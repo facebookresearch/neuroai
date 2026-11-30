@@ -74,6 +74,7 @@ def test_image(tmp_path: Path) -> None:
         "frequency",
         "imsize",
         "aggregation",
+        "batch_transform",
         "pretrained",
         "dtype",
         "cache_n_layers",

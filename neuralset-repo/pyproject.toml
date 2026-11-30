@@ -52,6 +52,7 @@ neuralset = "neuralset.events.testing"
         "opencv-python",
         "wordfreq",
         "pybids",
+        "braindecode",
     ]
     dev = [
         # Test
@@ -117,7 +118,7 @@ namespaces = false  # to disable scanning PEP 420 namespaces (true by default)
   'bs4', 'mne_nirs',
   'soundfile', 'matplotlib.*', 'plotly', 'plotly.*',
   'cv2', 'h5py', 'huggingface_hub', 'hcp_utils',
-  'sonar.*', 'deepmultilingualpunctuation']
+  'sonar.*', 'deepmultilingualpunctuation', 'braindecode', 'braindecode.*']
   ignore_missing_imports = true
 [[tool.mypy.overrides]]
   # many overrides of Model and Processor
