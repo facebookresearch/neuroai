@@ -17,6 +17,7 @@ import neuralset as ns
 import neuralset.segments as seg
 from neuralset import dataloader as dl
 from neuralset.events import etypes
+from neuralset.extractors import batch_transforms as bt
 from neuralset.segments import list_segments
 
 from . import utils
@@ -367,8 +368,13 @@ def test_dataset_pickle_carries_store() -> None:
     ] + [dict(type="Stimulus", start=0.0, duration=10.0, timeline="tl0")]
     df = standardize_events(pd.DataFrame(rows))
     segments = list_segments(df, triggers=df.type == "Word", duration=2.0)
-    ext = ns.extractors.Pulse(frequency=100.0, event_types="Stimulus", aggregation="sum")
-    ds = dl.SegmentDataset({"pulse": ext}, segments, pad_duration=2.0)
+    ext = ns.extractors.Pulse(
+        frequency=100.0,
+        event_types="Stimulus",
+        aggregation="sum",
+        batch_transform=bt.Padding(length=200),
+    )
+    ds = dl.SegmentDataset({"pulse": ext}, segments)
 
     blob = pickle.dumps(ds)
     old_registry = dict(seg._EventStore._REGISTRY)

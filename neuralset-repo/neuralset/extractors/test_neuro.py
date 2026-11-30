@@ -853,6 +853,7 @@ def test_base_meg(tmp_path: Path) -> None:
         "offset",
         "scaler",
         "aggregation",
+        "batch_transform",
         "clamp",
         "channel_order",
         "apply_hilbert",

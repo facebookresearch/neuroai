@@ -264,7 +264,6 @@ def finite_target_fraction(
     probe = SegmentDataset(
         extractors={"target": target},
         segments=dataset.segments,
-        pad_duration=dataset.pad_duration,
     )
     loader = DataLoader(
         probe,

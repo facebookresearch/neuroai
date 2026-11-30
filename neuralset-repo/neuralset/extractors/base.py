@@ -21,6 +21,8 @@ from neuralset.base import TimedArray as TimedArray
 from neuralset.events import Event, EventTypesHelper, etypes
 from neuralset.segments import Segment
 
+from . import batch_transforms
+
 logger = logging.getLogger(__name__)
 
 
@@ -69,6 +71,12 @@ class BaseExtractor(base.NamedModel, base._Module):
         Output sampling rate in Hz.  Use ``"native"`` to keep the original
         sampling rate of the input data.  ``0`` requires a static extractor,
         i.e. one whose data has no time axis (e.g. :class:`BaseStatic`).
+    batch_transform : Step, list of Step or None
+        Transform applied at collation time (see :meth:`collate`) to the
+        tensors of the collated segments, e.g. padding to a uniform size,
+        normalization or augmentation.  A list is converted to a chain applied
+        in order.  See :mod:`neuralset.extractors.batch_transforms`.
+        Experimental: batch transforms will probably evolve in form.
     """
 
     event_types: str | tuple[str, ...] = ""
@@ -88,6 +96,7 @@ class BaseExtractor(base.NamedModel, base._Module):
     # builds output even when no corresponding event is provided
     allow_missing: bool = False
     frequency: float | tp.Literal["native"] = 0.0
+    batch_transform: base.Step | None = None
 
     # internal
     _CLASSES: tp.ClassVar[dict[str, type["BaseExtractor"]]] = {}
@@ -166,9 +175,18 @@ class BaseExtractor(base.NamedModel, base._Module):
             msg += "no time axis (did you mean 'native'?)"
             raise ValueError(msg)
 
+    def apply_batch_transform(
+        self, tensors: list[torch.Tensor] | torch.Tensor
+    ) -> torch.Tensor:
+        """Apply :attr:`batch_transform` to batched tensors (each with a leading
+        batch dimension) and concatenate them."""
+        if self.batch_transform is not None:
+            tensors = self.batch_transform.run(tensors)
+        return batch_transforms.concatenate(tensors)
+
     def _exclude_from_cache_uid(self) -> list[str]:
         # extractor convention from inheriting cache uid exclusion list
-        return ["aggregation", "allow_missing"]
+        return ["aggregation", "allow_missing", "batch_transform"]
 
     def prepare(
         self, obj: pd.DataFrame | tp.Sequence[Event] | tp.Sequence[Segment]
@@ -312,8 +330,9 @@ class BaseExtractor(base.NamedModel, base._Module):
         return tensor
 
     def collate(self, values: list[torch.Tensor]) -> torch.Tensor:
-        """Batches the outputs of several segments along a new first dimension."""
-        return torch.stack(values)
+        """Batches the outputs of several segments along a new first dimension,
+        through :attr:`batch_transform` if any."""
+        return self.apply_batch_transform([value[None] for value in values])
 
     def _get_relevant_events(
         self,
