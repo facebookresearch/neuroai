@@ -1409,10 +1409,6 @@ class FmriCleaner(pydantic.BaseModel):
         return data
 
 
-# nilearn dataset-fetch serialization ----------------------------------------
-# How long to wait for the lock before giving up and fetching anyway, how old a
-# lock must be to be treated as stale (left by a crashed holder), and the retry
-# poll interval -- all in seconds.
 _DOWNLOAD_LOCK_TIMEOUT_S = 600.0
 _DOWNLOAD_LOCK_STALE_S = 600.0
 _DOWNLOAD_LOCK_POLL_S = 1.0
@@ -1427,23 +1423,9 @@ def _nilearn_data_dir() -> Path:
 
 @contextlib.contextmanager
 def _nilearn_download_lock() -> tp.Iterator[None]:
-    """Serialize concurrent nilearn dataset fetches across processes.
+    """Serialize nilearn fetches across processes, which share one temp dir per dataset.
 
-    nilearn's ``fetch_files`` downloads into a temp dir named by the md5 of the
-    requested file list and ``shutil.rmtree``s it once done. Two processes
-    fetching the *same* dataset into a shared ``~/nilearn_data`` therefore share
-    one temp dir: when the first finishes and removes it, the second's
-    ``*.part`` download vanishes mid-write and raises ``FileNotFoundError``.
-    This happens routinely when exca/submitit fans :class:`FmriExtractor` out
-    over an array of tasks against a cold cache.
-
-    We take a best-effort cross-process lock (a portable ``O_CREAT | O_EXCL``
-    lock file -- no ``flock``, so it also works on NFS/SMB) so only one process
-    fetches at a time; the others wait and then find the dataset already cached.
-    The lock degrades to a no-op on any error, after
-    :data:`_DOWNLOAD_LOCK_TIMEOUT_S`, or when an existing lock looks stale, so a
-    crashed holder can never wedge fetching permanently -- worst case we simply
-    fall back to today's unserialized behavior.
+    Best effort: a no-op on error, after the timeout, or over a stale lock.
     """
     try:
         data_dir = _nilearn_data_dir()
@@ -1461,6 +1443,7 @@ def _nilearn_download_lock() -> tp.Iterator[None]:
     deadline = time.monotonic() + _DOWNLOAD_LOCK_TIMEOUT_S
     while True:
         try:
+            # O_EXCL lock file, not flock: works on NFS/SMB
             fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)
             try:
                 os.write(fd, token)
@@ -1469,7 +1452,6 @@ def _nilearn_download_lock() -> tp.Iterator[None]:
             held = True
             break
         except FileExistsError:
-            # Reclaim a lock left behind by a crashed holder.
             try:
                 if time.time() - lock.stat().st_mtime > _DOWNLOAD_LOCK_STALE_S:
                     lock.unlink()

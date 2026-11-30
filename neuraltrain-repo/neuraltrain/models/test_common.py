@@ -282,7 +282,7 @@ def test_channel_merger_select_first_if_positions_equal(unmerge: bool) -> None:
     if not unmerge:  # dropout is not implemented for unmerge
         merger.dropout, merger.dropout_around_channel = 0.1, True
         weights = merger._get_weights(torch.arange(1), positions[1:2], positions.device)
-        assert (weights == 0.0).all()  # all channels banned
+        assert (weights == 0.0).all(), "dropout around the channel bans all channels"
 
 
 def test_channel_unmerger_shape(fake_meg):
@@ -455,7 +455,6 @@ def test_apply_temporal_adjustment_noop() -> None:
 
 
 def test_channel_merger_embed_ref_auto_pad(fake_meg: torch.Tensor) -> None:
-    """ChannelMergerModel auto-pads positions from n_dims to 2*n_dims when embed_ref=True."""
     n_virtual_channels = 8
     n_pos_dims = 2
     pos_dim = (12**n_pos_dims) * 2

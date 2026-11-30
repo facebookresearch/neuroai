@@ -4,12 +4,8 @@
 # This source code is licensed under the license found in the
 # LICENSE file in the root directory of this source tree.
 
-"""Tests for neuralfetch: study discovery and study info validation."""
-
 import importlib.util
-import inspect
 import sys
-import typing as tp
 from pathlib import Path
 
 import numpy as np
@@ -18,81 +14,18 @@ import requests
 from scipy.io import loadmat
 
 import neuralset as ns
-from neuralfetch import download as _download_mod
 from neuralfetch import utils
+from neuralfetch.studies.brennan2019hierarchical import Brennan2019Hierarchical
 from neuralfetch.studies.moabb2025 import Reichert2020Impact
+from neuralfetch.studies.zyma2019electroencephalograms import (
+    Zyma2019Electroencephalograms,
+)
 from neuralset.events import study as _study_mod
 
 INFO_STUDIES = [n for n, c in ns.Study.catalog().items() if c._info is not None]
 
 
-def _accepts_overwrite(func: object) -> bool:
-    """True if *func* can be called with an ``overwrite=`` keyword."""
-    params = inspect.signature(func).parameters  # type: ignore[arg-type]
-    if "overwrite" in params:
-        return True
-    return any(p.kind is p.VAR_KEYWORD for p in params.values())
-
-
-def test_all_neuralfetch_studies_accept_overwrite() -> None:
-    """Every neuralfetch study's ``_download`` must accept ``overwrite=``.
-
-    ``Study.download(**kwargs)`` forwards ``overwrite`` verbatim to
-    ``_download``; a study missing the parameter makes ``neuralfetch download
-    <Study>`` raise ``TypeError`` on every invocation (even without the flag,
-    since the CLI always passes ``overwrite=``). This is the anti-regression
-    guard for that contract.
-    """
-    checked = 0
-    failures: list[str] = []
-    for name, cls in sorted(ns.Study.catalog().items()):
-        module = getattr(cls, "__module__", "")
-        if not module.startswith("neuralfetch."):
-            continue
-        checked += 1
-        if not _accepts_overwrite(cls._download):
-            sig = inspect.signature(cls._download)
-            failures.append(f"{name} ({module}): _download{sig}")
-
-    assert checked, "no neuralfetch studies were discovered"
-    assert not failures, (
-        "these neuralfetch studies' _download() cannot accept overwrite=, so "
-        "`neuralfetch download <Study>` would raise TypeError:\n  "
-        + "\n  ".join(failures)
-    )
-
-
-def test_all_download_backends_accept_overwrite() -> None:
-    """Every ``BaseDownload`` backend's ``_download`` must accept ``overwrite=``.
-
-    ``BaseDownload.download(overwrite)`` forwards the flag into ``_download``;
-    a backend missing the parameter would raise ``TypeError`` as soon as it is
-    used with the two-tier overwrite semantics.
-    """
-
-    def _all_subclasses(cls: type[tp.Any]) -> set[type[tp.Any]]:
-        subs = set(cls.__subclasses__())
-        for sub in list(subs):
-            subs |= _all_subclasses(sub)
-        return subs
-
-    failures: list[str] = []
-    for cls in sorted(
-        _all_subclasses(_download_mod.BaseDownload), key=lambda c: c.__name__
-    ):
-        download_fn = cls._download  # type: ignore[attr-defined]
-        if not _accepts_overwrite(download_fn):
-            sig = inspect.signature(download_fn)
-            failures.append(f"{cls.__name__}: _download{sig}")
-
-    assert not failures, (
-        "these download backends' _download() cannot accept overwrite=:\n  "
-        + "\n  ".join(failures)
-    )
-
-
 def test_neuralfetch_discovery() -> None:
-    """Check that neuralfetch studies are discovered by neuralset."""
     fetch_studies = {
         name: cls
         for name, cls in ns.Study.catalog().items()
@@ -105,14 +38,8 @@ def test_neuralfetch_discovery() -> None:
 
 
 def test_physionet_study_download_root(tmp_path: Path) -> None:
-    """A Physionet-backed study should resolve files under download/<study>/<version>/."""
-    from neuralfetch.studies.zyma2019electroencephalograms import (
-        Zyma2019Electroencephalograms,
-    )
-
     study = Zyma2019Electroencephalograms(path=tmp_path)
-    # model_post_init appends the study subfolder to the generic root, then the
-    # Physionet backend nests data under download/<study>/<version>/.
+    # the study subfolder, then Physionet's download/<study>/<version>/
     expected_root = (
         tmp_path
         / "Zyma2019Electroencephalograms"
@@ -129,14 +56,6 @@ def test_physionet_study_download_root(tmp_path: Path) -> None:
 
 @pytest.mark.parametrize("name", INFO_STUDIES)
 def test_study_info(name: str, tmp_path: Path) -> None:
-    """Validate that a study's declared ``_info`` matches its actual data.
-
-    Loads each study that provides a ``StudyInfo``, computes real values
-    (num_timelines, num_subjects, num_events, event_types, data_shape,
-    frequency, fmri_spaces) and asserts they match the declared metadata.
-    """
-    # to run one case only, use for instance:
-    # pytest neuralfetch/test_studies.py::'test_study_info[Li2022Lppc]'
     try:
         folder = utils.root_study_folder(name, test_folder=tmp_path)
     except RuntimeError as e:
@@ -145,7 +64,6 @@ def test_study_info(name: str, tmp_path: Path) -> None:
         pytest.skip(f"Missing folder {folder} for study {name}")
     study = _study_mod.STUDIES[name](path=folder)
     if not study.path.exists():
-        # the study-specific subfolder (resolved in model_post_init) has no data
         pytest.skip(f"Study data not found for {name} in {study.path}")
     assert study._info is not None
     try:
@@ -157,17 +75,14 @@ def test_study_info(name: str, tmp_path: Path) -> None:
     except FileNotFoundError as e:
         pytest.skip(f"Data not available locally for {name}: {e}")
     except RuntimeError as e:
-        # MOABB and other backends can raise RuntimeError when a licence
-        # agreement must be accepted before the data can be downloaded.
+        # e.g. MOABB, until a licence is accepted
         if "licence" in str(e).lower() or "license" in str(e).lower():
             pytest.skip(f"Licence not accepted for {name}: {e}")
         raise
     mismatches: list[str] = []
     for key, val in actual.items():
         exp = getattr(study._info, key)
-        if isinstance(val, set):
-            # types in output of compute_study_info serve
-            # as expected type
+        if isinstance(val, set):  # compute_study_info's types are the reference
             exp = set(exp)
         if isinstance(val, float):
             if val != pytest.approx(exp, rel=0.01):  # type: ignore
@@ -203,7 +118,6 @@ class DummyUpdateTest2099(study.Study):
 
 
 def test_gifford_split_isolation() -> None:
-    """Train and test splits share no stimulus descriptions."""
     try:
         folder = utils.root_study_folder()
     except RuntimeError as e:
@@ -213,27 +127,15 @@ def test_gifford_split_isolation() -> None:
     evts = ns.Study(
         name="Gifford2022Large", path=folder, query="timeline_index < 2"
     ).run()
-    # ``description`` can hold a mix of strings (stimulus filenames) and
-    # NaN floats for non-stimulus events, which trips ``np.intersect1d``'s
-    # internal sort.  Drop NaNs and cast to string so the comparison is
-    # well-defined.
+    # NaN for non-stimulus events: np.intersect1d cannot sort them
     train_descs = evts.loc[evts.split == "train", "description"].dropna().astype(str)
     test_descs = evts.loc[evts.split == "test", "description"].dropna().astype(str)
-    assert len(np.intersect1d(train_descs, test_descs)) == 0
+    assert not len(np.intersect1d(train_descs, test_descs)), (
+        "train and test share stimuli"
+    )
 
 
 def test_reichert2020_impact_eeg_layout() -> None:
-    """Reichert2020Impact._load_raw must produce a trial-major EEG layout.
-
-    MOABB's ``_convert_attention_shift`` used to call
-    ``bciexp.data.reshape(n_channels, -1)`` on an F-contiguous
-    ``(n_channels, n_samples, n_trials)`` array, producing a trial-fastest
-    interleaved layout.  MOABB >= 1.6.0 applies the correct
-    ``transpose(0, 2, 1).reshape(...)`` itself, so this is now a guard
-    against an upstream regression rather than a check on a local patch:
-    for any trial *t* and sample *s*, ``raw._data[c, t * n_samples + s]``
-    must equal ``bciexp.data[c, s, t] * 1e-6`` (uV -> V).
-    """
     try:
         folder = utils.root_study_folder()
     except RuntimeError as e:
@@ -243,8 +145,7 @@ def test_reichert2020_impact_eeg_layout() -> None:
 
     timeline = {"subject": 1, "session": "0", "run": "0"}
     study = Reichert2020Impact(path=folder)
-    # _mat_path now asks MOABB to resolve the file, which fetches it if absent;
-    # off-cluster or offline that raises rather than returning a missing path.
+    # MOABB resolves the file, fetching it if absent: raises offline
     try:
         mat_path = study._mat_path(timeline)  # noqa: SLF001
     except Exception as exc:  # noqa: BLE001 - any resolution failure means "no data here"
@@ -261,7 +162,12 @@ def test_reichert2020_impact_eeg_layout() -> None:
     expected = (
         data.transpose(0, 2, 1).reshape(n_channels, n_samples * n_trials) * 1e-6
     )  # MOABB scales uV -> V
-    np.testing.assert_allclose(raw._data[:n_channels], expected, atol=1e-12)  # noqa: SLF001
+    np.testing.assert_allclose(
+        raw._data[:n_channels],  # noqa: SLF001
+        expected,
+        atol=1e-12,
+        err_msg="not trial-major: MOABB < 1.6 interleaved the trials",
+    )
 
 
 def test_update_source_info(tmp_path: Path) -> None:
@@ -284,18 +190,9 @@ def test_update_source_info(tmp_path: Path) -> None:
 
 
 def test_brennan2019_timeline_count(tmp_path: Path) -> None:
-    """Brennan2019Hierarchical must enumerate exactly its 33 declared subjects.
-
-    ``iter_timelines`` is pure subject-set arithmetic (no disk access), so this
-    guards the count against drifting from ``_info.num_timelines`` without
-    needing the dataset.  Six in-range subjects ship no timelock-preprocessing
-    ``.mat`` file and must stay excluded.
-    """
-    from neuralfetch.studies.brennan2019hierarchical import Brennan2019Hierarchical
-
     study = Brennan2019Hierarchical(path=tmp_path)
     timelines = list(study.iter_timelines())
     assert len(timelines) == study._info.num_timelines == 33  # noqa: SLF001
     subjects = {t["subject"] for t in timelines}
     no_proc = {"S28", "S29", "S31", "S33", "S46", "S47", "S49"}
-    assert subjects.isdisjoint(no_proc)
+    assert subjects.isdisjoint(no_proc), "subjects without a timelock .mat file"

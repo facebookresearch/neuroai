@@ -51,7 +51,7 @@ def test_features_model() -> None:
 """
     )
     string = repr(model.extractors[0])
-    assert model.extractors[0].name == "Pulse"  # compatibility
+    assert model.extractors[0].name == "Pulse", "the name field is kept (compatibility)"
     assert "\n  'name': 'Pulse'" in string, "Wrong custom repr"
 
 
@@ -233,15 +233,8 @@ def test_single_aggregation_accepts_disjoint() -> None:
         feat(events, start=0.0, duration=2.0)
 
 
-def test_trigger_outside_window() -> None:
-    feat = ns.extractors.WordFrequency(aggregation="trigger")
-    trigger = etypes.Word(text="Hello", start=0, duration=1, timeline="stuff")
-    out = feat([], start=2, duration=1, trigger=trigger).item()
-    assert out > 0
-
-
 def test_series_input() -> None:
-    """Passing a pd.Series (e.g. events.iloc[0]) as events or trigger."""
+    # a pd.Series, e.g. events.iloc[0]
     word = etypes.Word(text="Hello", start=0, duration=1, timeline="stuff")
     row = pd.Series(word.to_dict())
     # as events
@@ -251,6 +244,7 @@ def test_series_input() -> None:
     # as trigger
     feat_trig = ns.extractors.WordFrequency(aggregation="trigger")
     ref_trig = feat_trig([], start=2, duration=1, trigger=word).item()
+    assert ref_trig > 0, "a trigger outside the window must still be read"
     assert feat_trig([], start=2, duration=1, trigger=row).item() == ref_trig
 
 
@@ -278,8 +272,7 @@ def test_fill_slice_load_testing() -> None:
 
 
 def test_meg_border_cases(test_data_path: Path) -> None:
-    # neuro has its own fill slice to deal with mne, so
-    # we need a similar check
+    # neuro fills its own slice to handle mne: check it too
     query = "timeline_index < 1"
     events = ns.Study(name="Test2023Meg", path=test_data_path, query=query).run()
     event = etypes.Meg.from_dict(events.query('type=="Meg"').iloc[0])
@@ -518,7 +511,6 @@ def test_label_encoder_allow_missing(
 
 
 def test_label_encoder_reprepare() -> None:
-    """prepare() on a subset is a no-op; on new labels it raises (#2507)."""
     words = ["cat", "dog", "bird"]
     events = pd.DataFrame(
         [
@@ -537,9 +529,9 @@ def test_label_encoder_reprepare() -> None:
     assert enc._n_classes == 3
 
     enc.prepare(events[events.text == "cat"])
-    assert enc._n_classes == 3
+    assert enc._n_classes == 3, "prepare() on a subset must be a no-op"
     ev_dog = etypes.Word.from_dict(events.iloc[1].to_dict())
-    assert enc.get_static(ev_dog).item() == 2  # {'bird': 0, 'cat': 1, 'dog': 2}
+    assert enc.get_static(ev_dog).item() == 2, "{'bird': 0, 'cat': 1, 'dog': 2}"
 
     unknown = pd.DataFrame(
         [

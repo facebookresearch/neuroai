@@ -198,60 +198,44 @@ def test_fmri(test_data_path: Path, tmp_path: Path) -> None:
     assert nifti.shape == cached_val.data.shape
 
 
-def test_nilearn_download_lock_serializes(tmp_path: Path, monkeypatch) -> None:
-    """Concurrent fetches must not overlap: the lock serializes downloads so
-    nilearn's shared temp dir can't be removed out from under another fetch."""
+def test_nilearn_download_lock(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setattr(neuro, "_nilearn_data_dir", lambda: tmp_path)
-    inside = 0
-    max_concurrent = 0
-    lock = threading.Lock()
+    inside = max_inside = 0
+    counter = threading.Lock()
     barrier = threading.Barrier(5)
 
-    def worker() -> None:
-        nonlocal inside, max_concurrent
+    def fetch() -> None:
+        nonlocal inside, max_inside
         barrier.wait()
         with neuro._nilearn_download_lock():
-            with lock:
+            with counter:
                 inside += 1
-                max_concurrent = max(max_concurrent, inside)
+                max_inside = max(max_inside, inside)
             time.sleep(0.05)  # emulate a download
-            with lock:
+            with counter:
                 inside -= 1
 
-    threads = [threading.Thread(target=worker) for _ in range(5)]
+    threads = [threading.Thread(target=fetch) for _ in range(5)]
     for t in threads:
         t.start()
     for t in threads:
         t.join()
+    assert max_inside == 1
+    lock = tmp_path / ".neuralset_fetch.lock"
+    assert not lock.exists(), "lock not released"
 
-    assert max_concurrent == 1
-    # the lock file is released on exit
-    assert not (tmp_path / ".neuralset_fetch.lock").exists()
-
-
-def test_nilearn_download_lock_reclaims_stale(tmp_path: Path, monkeypatch) -> None:
-    """A stale lock from a crashed holder is reclaimed, not waited on forever."""
-    monkeypatch.setattr(neuro, "_nilearn_data_dir", lambda: tmp_path)
     monkeypatch.setattr(neuro, "_DOWNLOAD_LOCK_STALE_S", 0.0)
-    stale = tmp_path / ".neuralset_fetch.lock"
-    stale.write_bytes(b"dead holder")
-
+    lock.write_bytes(b"crashed holder")
     start = time.monotonic()
     with neuro._nilearn_download_lock():
         pass
-    # reclaimed immediately rather than blocking for the full timeout
-    assert time.monotonic() - start < 5.0
+    assert time.monotonic() - start < 5.0, "stale lock waited on"
 
-
-def test_nilearn_download_lock_degrades_without_data_dir(monkeypatch) -> None:
-    """If the data dir cannot be resolved, fetching still proceeds (no-op lock)."""
-
-    def boom() -> Path:
-        raise RuntimeError("no nilearn")
-
-    monkeypatch.setattr(neuro, "_nilearn_data_dir", boom)
-    with neuro._nilearn_download_lock():
-        pass  # must not raise
+    blocker = tmp_path / "file"
+    blocker.touch()
+    monkeypatch.setattr(neuro, "_nilearn_data_dir", lambda: blocker / "nilearn")
+    with neuro._nilearn_download_lock():  # no data dir: no lock, no error
+        pass
 
 
 @pytest.mark.parametrize("kind", ["Fmri", "Meg"])
@@ -1202,11 +1186,11 @@ def _assert_raw_equal(raw_out: mne.io.Raw, raw_in: mne.io.Raw) -> None:
     np.testing.assert_array_equal(raw_out.get_data(), raw_in.get_data())
     locs = lambda r: np.array([ch["loc"] for ch in r.info["chs"]])
     np.testing.assert_array_equal(locs(raw_out), locs(raw_in))
+    coils = lambda r: [ch["coil_type"] for ch in r.info["chs"]]
+    assert coils(raw_out) == coils(raw_in)
 
 
 def test_mne_timed_array_roundtrip() -> None:
-    from neuralset.extractors.neuro import MneTimedArray
-
     ch_names = ["EEG 001", "EEG 002", "EEG 003"]
     sfreq = 256.0
     data = (
@@ -1218,23 +1202,16 @@ def test_mne_timed_array_roundtrip() -> None:
     ta = MneTimedArray.from_native(raw_in)
     _assert_raw_equal(ta.to_native(), raw_in)
 
-
-def test_mne_timed_array_keeps_coil_types() -> None:
-    """OPM coil types survive the header, so MNE still recognises OPM sensors;
-    headers written before coil types were stored fall back to the defaults."""
-    from neuralset.extractors.neuro import MneTimedArray
-
     opm = mne.io.constants.FIFF.FIFFV_COIL_QUSPIN_ZFOPM_MAG2
-    info = mne.create_info(["X1", "Y1", "Z1"], sfreq=100.0, ch_types="mag")
+    info = mne.create_info(ch_names, sfreq=sfreq, ch_types="mag")
     with info._unlock():
         for ch in info["chs"]:
             ch["coil_type"] = opm
-    raw = mne.io.RawArray(np.zeros((3, 10)), info, verbose=False)
-    ta = MneTimedArray.from_native(raw)
-    assert [ch["coil_type"] for ch in ta.to_info()["chs"]] == [opm] * 3
-
+    raw_in = mne.io.RawArray(data, info, first_samp=512, verbose=False)
+    ta = MneTimedArray.from_native(raw_in)
+    _assert_raw_equal(ta.to_native(), raw_in)
     del ta.header["ch_coil_types"]  # as in an older cache
-    default = mne.create_info(["X1"], sfreq=100.0, ch_types="mag")["chs"][0]["coil_type"]
+    default = mne.create_info(["X1"], sfreq=sfreq, ch_types="mag")["chs"][0]["coil_type"]
     assert [ch["coil_type"] for ch in ta.to_info()["chs"]] == [default] * 3
 
 
@@ -1244,8 +1221,6 @@ def test_mne_timed_array_cache_roundtrip(tmp_path: Path) -> None:
     Also enforces the on-disk jsonl structure so format changes are caught.
     """
     from exca.cachedict import DumpContext
-
-    from neuralset.extractors.neuro import MneTimedArray
 
     ch_names = ["EEG 001", "EEG 002"]
     sfreq = 128.0
@@ -1836,9 +1811,7 @@ def test_glasser_projector(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_atlas_projector_resampling_target(
     monkeypatch: pytest.MonkeyPatch, target: tp.Literal["data", "labels"]
 ) -> None:
-    # resampling_target must reach the nilearn masker: "labels" resamples each
-    # scan onto the fixed atlas grid so parcel count is stable across scans
-    # (required to stack ROI features across subjects); "data" is the default.
+    # "labels" (default: "data") snaps to the atlas grid: stable parcels to stack subjects
     AP = ns.extractors.neuro.AtlasProjector
     labels = np.zeros((4, 4, 4), dtype=np.int16)
     labels[0], labels[1], labels[2] = 1, 2, 3  # 3 parcels; row 3 is background
@@ -1846,7 +1819,7 @@ def test_atlas_projector_resampling_target(
     proj = AP(atlas="schaefer_2018", resampling_target=target)
     monkeypatch.setattr(AP, "get_atlas", lambda self: SimpleNamespace(maps=atlas_img))
 
-    assert proj._get_masker().resampling_target == target
+    assert proj._get_masker().resampling_target == target, "reaches the nilearn masker"
     bold = nib.Nifti1Image(np.random.randn(4, 4, 4, 5).astype("float32"), np.eye(4))
     out = proj.apply(bold)
     assert out.shape == (3, 5)  # (n_parcels, time)
