@@ -137,6 +137,19 @@ Extractors — Base
    BaseExtractor
    BaseStatic
 
+Extractors — Batch transforms
+-----------------------------
+
+.. currentmodule:: neuralset.extractors.batch_transforms
+
+.. autosummary::
+   :toctree: generated/
+   :nosignatures:
+
+   Padding
+   BatchNormalization
+   BraindecodeAugmentation
+
 Extractors — General
 --------------------
 
