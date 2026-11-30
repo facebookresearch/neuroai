@@ -47,6 +47,7 @@ def test_include_resolves_within_a_package(tmp_path: Path) -> None:
     config_path = tmp_path / "model.yaml"
     config_path.write_text(f"mapping: !include neuralbench:{rel_path}\n")
     config = registry.load_yaml_config(config_path)
+    assert config is not None
     assert config["mapping"] == json.loads(
         (Path(registry.__file__).parent / rel_path).read_text("utf8")
     )
