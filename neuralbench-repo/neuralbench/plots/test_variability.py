@@ -6,8 +6,6 @@
 
 """Unit tests for the dataset-level variability analysis."""
 
-from __future__ import annotations
-
 from pathlib import Path
 
 import pandas as pd

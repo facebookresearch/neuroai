@@ -619,20 +619,19 @@ def find_overlap(
             events.start + events.duration >= start + duration
         )
         return pd.Series(events.index[has_overlap])
-    else:
-        sel: list[int] = []
-        for segment in list_segments(
-            events,
-            triggers=triggers,
-            start=start,
-            duration=duration,
-        ):
-            sel.extend(e._index for e in segment.ns_events)  # type: ignore[misc]
-        return pd.Series(sel)
+    sel: list[int] = []
+    for segment in list_segments(
+        events,
+        triggers=triggers,
+        start=start,
+        duration=duration,
+    ):
+        sel.extend(e._index for e in segment.ns_events)  # type: ignore[misc]
+    return pd.Series(sel)
 
 
 def find_incomplete_segments(
-    segments: tp.Sequence[Segment], event_types: tp.Sequence[tp.Type[Event]]
+    segments: tp.Sequence[Segment], event_types: tp.Sequence[type[Event]]
 ) -> list[int]:
     """Find segments missing required event types.
 
@@ -681,4 +680,4 @@ def find_incomplete_segments(
             msg = f"{len(invalid_indices)} segments out of {len(segments)} did not contain valid events for event type {event_type}"
             logger.warning(msg)
         all_invalid_indices.update(invalid_indices)
-    return sorted(list(all_invalid_indices))
+    return sorted(all_invalid_indices)

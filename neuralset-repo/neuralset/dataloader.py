@@ -253,8 +253,7 @@ def _pad_to(tensor: torch.Tensor, pad_len: int | None):
         msg = "Pad duration is shorter than segment duration, cropping."
         warnings.warn(msg, UserWarning)
         return tensor[:, :pad_len]
-    else:
-        return torch.nn.functional.pad(tensor, (0, pad_len - tensor.shape[-1]))
+    return torch.nn.functional.pad(tensor, (0, pad_len - tensor.shape[-1]))
 
 
 @dataclasses.dataclass

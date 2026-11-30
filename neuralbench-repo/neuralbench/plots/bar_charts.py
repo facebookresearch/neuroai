@@ -223,7 +223,7 @@ def plot_bar_chart(
         )
 
     grid: list[list[SubplotSpec | MarginalRankSpec | None]] = []
-    for row_idx, row_tasks in enumerate(row_layouts):
+    for _row_idx, row_tasks in enumerate(row_layouts):
         # Marginal mean-rank panel for this row's tasks.
         rank_stats = compute_row_rank_stats(
             df,

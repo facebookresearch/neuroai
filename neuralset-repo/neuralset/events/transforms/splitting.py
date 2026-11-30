@@ -235,9 +235,9 @@ class SklearnSplit(EventsTransform):
         )
 
         split_mapping = {
-            **{k: "train" for k in events.loc[inds_train, self.split_by].unique()},
-            **{k: "val" for k in events.loc[inds_valid, self.split_by].unique()},
-            **{k: "test" for k in events.loc[inds_test, self.split_by].unique()},
+            **dict.fromkeys(events.loc[inds_train, self.split_by].unique(), "train"),
+            **dict.fromkeys(events.loc[inds_valid, self.split_by].unique(), "val"),
+            **dict.fromkeys(events.loc[inds_test, self.split_by].unique(), "test"),
         }
         events["split"] = events[self.split_by].map(split_mapping)
         return events

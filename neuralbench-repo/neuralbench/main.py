@@ -267,7 +267,7 @@ class Experiment(BaseExperiment):
         # Save full config as yaml
         if not savedir.exists():
             savedir.mkdir(parents=True, exist_ok=False)
-            with open(savedir / "config.yaml", "w") as outfile:
+            with (savedir / "config.yaml").open("w", encoding="utf8") as outfile:
                 yaml.dump(self.model_dump(), outfile, indent=4, default_flow_style=False)
 
         if self.wandb_config is not None:

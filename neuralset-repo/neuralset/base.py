@@ -451,7 +451,7 @@ class TimedArray:
     def _overlap_slice(
         self, start: float, duration: float
     ) -> tuple[float, float, slice | None] | None:
-        if self.start == _UNSET_START or start == _UNSET_START:
+        if _UNSET_START in (self.start, start):
             raise RuntimeError(
                 "Cannot compute overlap on a TimedArray with unset start time. "
                 "Call copy(start=...) first."

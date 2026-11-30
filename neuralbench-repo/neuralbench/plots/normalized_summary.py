@@ -11,8 +11,6 @@ wildly different metrics (balanced accuracy %, Pearson R, top-5
 retrieval %, ...) directly comparable across tasks.
 """
 
-from __future__ import annotations
-
 import typing as tp
 import warnings
 from pathlib import Path
@@ -41,7 +39,7 @@ Ceiling = tp.Literal["perfect", "task_max"]
 # ---------------------------------------------------------------------------
 
 # Per-task normalisation parameters: ``(dummy_floor, ceiling)``.
-TaskBounds = tp.Dict[str, tp.Tuple[float, float]]
+TaskBounds = dict[str, tuple[float, float]]
 
 
 def compute_task_bounds(
@@ -106,10 +104,10 @@ def compute_task_bounds(
 
 
 def apply_task_norm(
-    value: "float | np.ndarray | pd.Series",
-    dummy_val: "float | np.ndarray",
-    ceiling_val: "float | np.ndarray",
-) -> "float | np.ndarray | pd.Series":
+    value: float | np.ndarray | pd.Series,
+    dummy_val: float | np.ndarray,
+    ceiling_val: float | np.ndarray,
+) -> float | np.ndarray | pd.Series:
     """Map a raw score to ``[0, 1]`` given a task's dummy/ceiling bounds.
 
     ``0`` = dummy level, ``1`` = ceiling.  This single ratio also handles

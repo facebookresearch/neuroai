@@ -4,6 +4,7 @@
 # This source code is licensed under the license found in the
 # LICENSE file in the root directory of this source tree.
 
+import itertools
 import types
 
 import numpy as np
@@ -38,7 +39,7 @@ def test_windows_partition(
 ) -> None:
     windows = _windows(duration, context, stride, token_rate=25.0, causal=causal)
     assert windows[0][2] == 0 and windows[-1][3] == duration
-    for (*_, keep_stop), (_, _, keep_start, _) in zip(windows, windows[1:]):
+    for (*_, keep_stop), (_, _, keep_start, _) in itertools.pairwise(windows):
         assert keep_stop == keep_start
     margin = context - stride if causal else (context - stride) / 2
     for start, stop, keep_start, keep_stop in windows:

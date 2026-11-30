@@ -352,11 +352,10 @@ class Li2022PetitSample(Li2022Petit):
             resp.raise_for_status()
             zip_path.write_bytes(resp.content)
         except Exception as e:
-            # Create placeholder with instructions if download fails
             raise RuntimeError(
                 f"Failed to download transcripts from {self._TRANSCRIPTS_URL}: {e}\n"
                 f"Please manually place English text files in {transcripts_dir}"
-            )
+            ) from e
 
     def iter_timelines(self) -> tp.Iterator[dict[str, tp.Any]]:
         """Yield only subject EN057, section 1."""

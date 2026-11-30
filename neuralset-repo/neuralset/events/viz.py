@@ -113,7 +113,7 @@ def plot_events(events: pd.DataFrame) -> tp.Any:
                         base=[start],
                         orientation="h",
                         marker_color=colors[i],
-                        text=label if label else None,
+                        text=label or None,
                         textposition="inside",
                         insidetextanchor="middle",
                         textfont_size=9,
@@ -236,7 +236,7 @@ def plot_study(events: pd.DataFrame) -> tp.Any:
 def plot_overlap(
     events: pd.DataFrame,
     *,
-    event_type: str | tp.Type,
+    event_type: str | type,
     x: str = "subject",
     y: str | None = None,
     n_top: int = 25,
@@ -297,7 +297,7 @@ def plot_overlap(
     all_groups = sorted(df[x].astype(str).unique())
     n_groups = len(all_groups)
 
-    set_sizes: dict[str, int] = {g: 0 for g in all_groups}
+    set_sizes: dict[str, int] = dict.fromkeys(all_groups, 0)
     for groups in membership.values():
         for g in groups:
             set_sizes[g] += 1

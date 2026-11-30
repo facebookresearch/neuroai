@@ -29,13 +29,12 @@ def prompt_user_for_path(
     """Prompt user for a path with optional default value."""
     if default_value:
         response = input(f"{description}\n[Default: {default_value}]: ").strip()
-        return response if response else default_value
-    else:
+        return response or default_value
+    response = input(f"{description}: ").strip()
+    while not response:
+        print("This field is required. Please provide a path.")
         response = input(f"{description}: ").strip()
-        while not response:
-            print("This field is required. Please provide a path.")
-            response = input(f"{description}: ").strip()
-        return response
+    return response
 
 
 def _make_dirs(config: dict[str, Any]) -> list[Path]:
@@ -155,7 +154,7 @@ def setup_config(config_path: Path | None = None) -> dict[str, Any]:
 
     # Save configuration
     config_path.parent.mkdir(parents=True, exist_ok=True)
-    with open(config_path, "w") as f:
+    with config_path.open("w", encoding="utf8") as f:
         json.dump(config, f, indent=2)
 
     print(f"\nConfiguration saved to: {config_path}")

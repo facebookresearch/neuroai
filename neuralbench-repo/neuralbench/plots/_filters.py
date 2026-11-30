@@ -11,8 +11,6 @@ out tasks with more than one dataset, and the per-task "core" dataset
 filter that several of the multi-dataset analyses depend on.
 """
 
-from __future__ import annotations
-
 import warnings
 
 import pandas as pd

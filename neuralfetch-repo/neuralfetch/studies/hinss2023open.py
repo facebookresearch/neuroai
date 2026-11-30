@@ -98,7 +98,7 @@ class Hinss2023Open(study.Study):
         return filepath
 
     def iter_timelines(self):
-        for sub_id in self._SUBJECT_RUNS.keys():
+        for sub_id in self._SUBJECT_RUNS:
             for task in self._TASKS:
                 for ii in range(1, 4):
                     ses_id = f"ses-S{ii}"

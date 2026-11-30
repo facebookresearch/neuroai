@@ -10,6 +10,7 @@ The class `Event` and its children (e.g. `Audio`, `Word`, etc.) define the
 expected fields for each event type.
 """
 
+import builtins
 import hashlib
 import inspect
 import itertools
@@ -67,7 +68,7 @@ class Event(_Module):
     duration: pydantic.NonNegativeFloat = 0.0
     extra: dict[str, tp.Any] = {}
     type: tp.ClassVar[str] = "Event"
-    _CLASSES: tp.ClassVar[dict[str, tp.Type["Event"]]] = {}
+    _CLASSES: tp.ClassVar[dict[str, builtins.type["Event"]]] = {}
     _index: int | None = None  # records index in dataframe for debugging
 
     def __init_subclass__(cls) -> None:
@@ -82,7 +83,7 @@ class Event(_Module):
             raise ValueError(f"Start time needs to be provided for {self!r}")
 
     @classmethod
-    def from_dict(cls: tp.Type[E], row: tp.Any) -> E:
+    def from_dict(cls: builtins.type[E], row: tp.Any) -> E:
         """Create event from dictionary/row/named-tuple while grouping non-specified fields.
 
         Fields not defined in the event class schema are automatically grouped under the
@@ -236,10 +237,10 @@ class EventTypesHelper:
         print(helper.classes)  # (Word, Sentence)
     """
 
-    def __init__(self, event_types: str | tp.Type[Event] | tp.Sequence[str]) -> None:
+    def __init__(self, event_types: str | type[Event] | tp.Sequence[str]) -> None:
         self.specified = event_types
         if inspect.isclass(event_types):
-            self.classes: tuple[tp.Type[Event], ...] = (event_types,)
+            self.classes: tuple[type[Event], ...] = (event_types,)
         else:
             if isinstance(event_types, str):
                 event_types = (event_types,)
@@ -1215,7 +1216,7 @@ class Fmri(BaseSplittableEvent):
     subject: StrCast
     space: str = "custom"
     preproc: str = "custom"
-    mask_filepath: tp.Optional[str] = None
+    mask_filepath: str | None = None
     spec: FmriSpec | None = None
 
     def model_post_init(self, log__: tp.Any) -> None:

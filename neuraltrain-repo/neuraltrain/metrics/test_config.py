@@ -28,9 +28,7 @@ def inputs() -> tuple[torch.Tensor, torch.Tensor]:
 class Trainer(pydantic.BaseModel):
     metrics: list[BaseMetric]
 
-    def compute_metrics(
-        self, inputs: tuple[torch.Tensor, torch.Tensor]
-    ) -> tp.List[float]:
+    def compute_metrics(self, inputs: tuple[torch.Tensor, torch.Tensor]) -> list[float]:
         metrics = {metric.log_name: metric.build() for metric in self.metrics}
         return [metrics[k](*inputs) for k in metrics]
 

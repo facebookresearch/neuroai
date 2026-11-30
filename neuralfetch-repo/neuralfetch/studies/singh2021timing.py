@@ -67,9 +67,9 @@ class Singh2021Timing(study.Study):
         "EEG recordings in 83 Parkinson's disease patients and 37 controls during interval timing."
     )
     _SUBJECT_RUNS: tp.ClassVar[dict[str, tp.Iterable[int]]] = {
-        "Control": set(range(1025, 1420, 10)) - set((1045, 1165, 1355)),
-        "PD": (set(range(1005, 1870, 10)) | set([3445, 3515, 3565, 3625]))
-        - set((1205, 1255, 1345, 1355, 1495, 1545, 1805, 1825)),
+        "Control": set(range(1025, 1420, 10)) - {1045, 1165, 1355},
+        "PD": (set(range(1005, 1870, 10)) | {3445, 3515, 3565, 3625})
+        - {1205, 1255, 1345, 1355, 1495, 1545, 1805, 1825},
     }
     # There are 9 PD subjects with two sessions, but recorded under a different subject name in
     # session 2 (see README in url above)

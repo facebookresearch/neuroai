@@ -208,7 +208,7 @@ class TestFullRetrievalMetrics(Callback):
         test_full_metrics = {
             k: v
             for k, v in pl_module.test_full_retrieval_metrics.items()
-            if ((k.startswith("val") or k.startswith("test")) and "retrieval" in k)
+            if ((k.startswith(("val", "test"))) and "retrieval" in k)
         }
         if not test_full_metrics:
             raise ValueError(
@@ -357,7 +357,7 @@ class TestFullRetrievalMetrics(Callback):
             subjects_pred = full["subject"]
             if self.retrieval_item == "window":
                 groups_pred = full["window"]
-            elif "text" in full.keys():
+            elif "text" in full:
                 groups_pred = full["text"]
             else:
                 groups_pred = full["filepath"]
@@ -902,9 +902,9 @@ class PlotRegressionVectors(Callback):
         if self.sample_indices is None and trainer.num_test_batches[dataloader_idx] > 0:
             total_batches = trainer.num_test_batches[dataloader_idx]
             # Calculate evenly spaced indices to collect exactly num_samples
-            self.sample_indices = set(
+            self.sample_indices = {
                 int(i * total_batches / self.num_samples) for i in range(self.num_samples)
-            )
+            }
 
         # Collect samples at predetermined indices
         if self.sample_indices is not None and batch_idx in self.sample_indices:

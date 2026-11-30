@@ -316,13 +316,13 @@ def test_downstream_wrapper_with_preprocessor():
         aggregation="flatten",
     ).build(nn.Identity(), dummy_batch, Fp)
     assert wrapped.preprocessor is not None
-    out = wrapped(**{"input": raw_input.clone()})
+    out = wrapped(input=raw_input.clone())
     assert out.shape == (B, Fp)
 
     no_preproc = DownstreamWrapper(aggregation="flatten").build(
         nn.Identity(), dummy_batch, Fp
     )
-    out_no_preproc = no_preproc(**{"input": raw_input.clone()})
+    out_no_preproc = no_preproc(input=raw_input.clone())
     assert not torch.allclose(out, out_no_preproc), "preprocessor did not alter output"
 
 
@@ -395,7 +395,7 @@ def test_downstream_wrapper_with_channel_projection():
     ).build(nn.Identity(), dummy_batch, C_target * T)
     assert wrapped.channel_adapter is not None
     assert not wrapped._adapter_needs_positions
-    assert wrapped(**{"input": raw_input.clone()}).shape == (B, C_target * T)
+    assert wrapped(input=raw_input.clone()).shape == (B, C_target * T)
 
 
 # ---------------------------------------------------------------------------
@@ -601,7 +601,7 @@ def test_channel_projection_identity_end_to_end():
         aggregation="flatten",
         probe_config=None,
     ).build(nn.Identity(), dummy_batch, len(target) * T, input_channel_names=target)
-    out = wrapped(**{"input": raw_input.clone()})
+    out = wrapped(input=raw_input.clone())
     assert torch.allclose(out, raw_input.flatten(1))
 
 
@@ -628,7 +628,7 @@ def test_channel_projection_bipolar_end_to_end():
     # Strip the Kaiming baseline to isolate the bipolar pattern's contribution.
     with torch.no_grad():
         adapter.weight.copy_(_bipolar_expected(target, inputs))
-    out = wrapped(**{"input": raw_input.clone()}).reshape(B, len(target), T)
+    out = wrapped(input=raw_input.clone()).reshape(B, len(target), T)
     assert torch.allclose(out[:, 0, :], raw_input[:, 0, :] - raw_input[:, 1, :])
     assert torch.allclose(out[:, 1, :], raw_input[:, 1, :] - raw_input[:, 2, :])
 

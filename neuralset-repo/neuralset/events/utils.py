@@ -27,7 +27,7 @@ from neuralset import utils
 from .etypes import Event, EventTypesHelper
 
 logger = logging.getLogger(__name__)
-TypesParam = str | tp.Sequence[str] | tp.Type[Event] | EventTypesHelper
+TypesParam = str | tp.Sequence[str] | type[Event] | EventTypesHelper
 
 # Standard BIDS entity columns enforced on all events DataFrames
 # (not fields on Event classes -- managed at the DataFrame level)
@@ -339,7 +339,7 @@ def standardize_events(
             warnings.warn(msg)
             events = events.drop(columns=[name])
     msg = 'events DataFrame must have a "type" column with strings'
-    if "type" not in events.keys():
+    if "type" not in events:
         raise ValueError(msg)
     types = events["type"].unique()
     if not all(isinstance(typ, str) for typ in types):

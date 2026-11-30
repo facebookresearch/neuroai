@@ -240,9 +240,7 @@ def _expand_grid(
     flat_grid = grid.flat()
     if not quiet:
         LOGGER.info("Grid:\n%s", yaml.dump(flat_grid, default_flow_style=None).rstrip())
-    grid_product = list(
-        dict(zip(flat_grid.keys(), v)) for v in product(*flat_grid.values())
-    )
+    grid_product = [dict(zip(flat_grid.keys(), v)) for v in product(*flat_grid.values())]
 
     configs = []
     for params in grid_product:

@@ -13,8 +13,6 @@ the Code Builder exposes — so any (neuro × stim) combination yields a
 runnable script.
 """
 
-from __future__ import annotations
-
 import typing as tp
 
 import numpy as np

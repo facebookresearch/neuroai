@@ -61,8 +61,8 @@ class Albrecht2019Increased(study.Study):
         "https://huggingface.co/datasets/jalauer/Albrecht2019/tree/main"
     )
     _SUBJECT_RUNS: dict[str, tp.Iterable[int]] = {
-        "P": set(range(101, 149)) - set((106, 118)),
-        "N": set(range(149, 181)) - set((175,)),
+        "P": set(range(101, 149)) - {106, 118},
+        "N": set(range(149, 181)) - {175},
     }
     _info: tp.ClassVar[study.StudyInfo] = study.StudyInfo(
         # on HF, the uploader placed `CC_EEG_s118_P.mat` in a `Not_used` folder
@@ -171,6 +171,6 @@ class Albrecht2019Increased(study.Study):
         raw = mne.io.RawArray(data=data, info=info)
         eog_channels = [ch for ch in raw.ch_names if ch.startswith("VEOG")]
         if eog_channels:
-            raw.set_channel_types({ch: "eog" for ch in eog_channels})
+            raw.set_channel_types(dict.fromkeys(eog_channels, "eog"))
         raw.set_montage("standard_1005", on_missing="ignore")
         return raw
