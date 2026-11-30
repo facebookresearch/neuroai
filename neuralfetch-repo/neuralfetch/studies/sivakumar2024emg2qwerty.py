@@ -6,8 +6,6 @@
 
 """NM000104 (CTRL-Labs emg2qwerty) — surface-EMG keystroke decoding."""
 
-from __future__ import annotations
-
 import logging
 import string
 import typing as tp

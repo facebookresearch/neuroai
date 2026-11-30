@@ -17,8 +17,6 @@ Lower values mean a more stable model on that task; ``0`` means the
 model achieves the same rank on every dataset of the task.
 """
 
-from __future__ import annotations
-
 import typing as tp
 
 import matplotlib.colors as mcolors

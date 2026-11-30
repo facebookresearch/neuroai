@@ -34,9 +34,10 @@ and ``braindecode``.
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Callable, Literal
+from typing import TYPE_CHECKING, Literal
 
 if TYPE_CHECKING:
     import torch
@@ -135,7 +136,7 @@ class ModelEntry:
     pretrain_n_hours: float | None = None
     fmri_space: str | None = None
     pretraining_overlap: frozenset[str] | None = None
-    builder: Callable[[], "torch.nn.Module"] | None = None
+    builder: Callable[[], torch.nn.Module] | None = None
     backbone_subtract: tuple[str, ...] = field(default_factory=tuple)
 
 
@@ -144,8 +145,8 @@ class ModelEntry:
 # ---------------------------------------------------------------------------
 
 
-def _make_classic_braindecode_builder(cls_name: str) -> Callable[[], "torch.nn.Module"]:
-    def _build() -> "torch.nn.Module":
+def _make_classic_braindecode_builder(cls_name: str) -> Callable[[], torch.nn.Module]:
+    def _build() -> torch.nn.Module:
         import braindecode.models as bdm
 
         cls = getattr(bdm, cls_name)
@@ -158,7 +159,7 @@ def _make_classic_braindecode_builder(cls_name: str) -> Callable[[], "torch.nn.M
     return _build
 
 
-def _build_emg2qwerty() -> "torch.nn.Module":
+def _build_emg2qwerty() -> torch.nn.Module:
     import braindecode.models as bdm
 
     # ``n_chans`` must equal ``num_bands * electrodes_per_band`` (2 * 16 = 32),
@@ -172,7 +173,7 @@ def _build_emg2qwerty() -> "torch.nn.Module":
     )
 
 
-def _build_vemg2pose() -> "torch.nn.Module":
+def _build_vemg2pose() -> torch.nn.Module:
     import braindecode.models as bdm
 
     # 16 EMG channels at 2 kHz over the paper's 5 s evaluation window.
@@ -184,7 +185,7 @@ def _build_vemg2pose() -> "torch.nn.Module":
     )
 
 
-def _build_simpleconv_time_agg() -> "torch.nn.Module":
+def _build_simpleconv_time_agg() -> torch.nn.Module:
     import torch
 
     from neuraltrain.models.common import ChannelMerger, FourierEmb, Mlp
@@ -230,7 +231,7 @@ def _build_simpleconv_time_agg() -> "torch.nn.Module":
     return model
 
 
-def _build_bendr() -> "torch.nn.Module":
+def _build_bendr() -> torch.nn.Module:
     import braindecode.models as bdm
 
     # Architectural instantiation only (no pretrained-weight loading): the
@@ -248,7 +249,7 @@ def _build_bendr() -> "torch.nn.Module":
     )
 
 
-def _build_biot() -> "torch.nn.Module":
+def _build_biot() -> torch.nn.Module:
     import braindecode.models as bdm
 
     return bdm.BIOT.from_pretrained(
@@ -258,7 +259,7 @@ def _build_biot() -> "torch.nn.Module":
     )
 
 
-def _build_labram() -> "torch.nn.Module":
+def _build_labram() -> torch.nn.Module:
     import braindecode.models as bdm
 
     return bdm.Labram.from_pretrained(
@@ -269,7 +270,7 @@ def _build_labram() -> "torch.nn.Module":
     )
 
 
-def _build_cbramod() -> "torch.nn.Module":
+def _build_cbramod() -> torch.nn.Module:
     import braindecode.models as bdm
 
     return bdm.CBraMod.from_pretrained(
@@ -278,7 +279,7 @@ def _build_cbramod() -> "torch.nn.Module":
     )
 
 
-def _build_reve() -> "torch.nn.Module":
+def _build_reve() -> torch.nn.Module:
     import braindecode.models as bdm
 
     return bdm.REVE.from_pretrained(
@@ -289,7 +290,7 @@ def _build_reve() -> "torch.nn.Module":
     )
 
 
-def _build_luna() -> "torch.nn.Module":
+def _build_luna() -> torch.nn.Module:
     import braindecode.models as bdm
 
     return bdm.LUNA(

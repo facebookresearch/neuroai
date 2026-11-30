@@ -30,9 +30,9 @@ def _install_config(
 def neuralbench_config(tmp_path_factory: pytest.TempPathFactory) -> Iterator[None]:
     """Point ``NEURALBENCH_CONFIG`` at a throwaway config for the whole session."""
     root = tmp_path_factory.mktemp("neuralbench")
-    config: dict[str, str] = {
-        key: "neuralbench" for key in ("USER", "ENTITY_NAME", "PROJECT_NAME")
-    }
+    config: dict[str, str] = dict.fromkeys(
+        ("USER", "ENTITY_NAME", "PROJECT_NAME"), "neuralbench"
+    )
     for name in ("data", "cache", "save"):
         config[f"{name.upper()}_DIR"] = str(root / name)
     path = root / "config.json"

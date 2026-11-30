@@ -8,7 +8,6 @@
 import typing as tp
 import warnings
 from abc import abstractmethod
-from typing import List
 
 import numpy as np
 import pydantic
@@ -84,7 +83,7 @@ class BaseAudio(BaseExtractor, _ContextMixin):
         if self.query is not None:
             self._query_predicate = eventquery.compile_event_query(self.query)
 
-    def _exclude_from_cache_uid(self) -> List[str]:
+    def _exclude_from_cache_uid(self) -> list[str]:
         # the events are selected before their cached data is read
         return [*super()._exclude_from_cache_uid(), "query"]
 

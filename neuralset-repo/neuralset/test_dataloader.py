@@ -183,7 +183,7 @@ def test_select() -> None:
 
 
 class ExampleDataLoader(ns.BaseModel):
-    studies: tp.List[ns.Step]
+    studies: list[ns.Step]
     segmenter: dl.Segmenter
     batch_size: int = 1
     num_workers: int = 0
@@ -394,7 +394,7 @@ def test_segment_data_no_leak(tmp_path: Path) -> None:
     count = lambda tp_: sum(1 for o in gc.get_objects() if type(o) is tp_)
     sd_before, np_before = count(dl.Batch), count(np.ndarray)
     for _ in range(3):
-        for batch in loader:
+        for batch in loader:  # noqa: B007 (deleted below to release the last batch)
             pass
     del batch
     gc.collect()

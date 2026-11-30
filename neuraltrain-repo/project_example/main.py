@@ -131,9 +131,8 @@ class Experiment(pydantic.BaseModel):
         if checkpoint_path.exists() and self.load_checkpoint:
             print(f"\nLoading model from {checkpoint_path}\n")
             return checkpoint_path
-        else:
-            print(f"\nNo checkpoint found at {checkpoint_path}\n")
-            return None
+        print(f"\nNo checkpoint found at {checkpoint_path}\n")
+        return None
 
     def setup_wandb_logger(
         self,

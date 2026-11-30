@@ -117,7 +117,7 @@ def _loadmat(filename):
 _S3_BUCKET = "s3://natural-scenes-dataset"
 
 
-@functools.lru_cache(maxsize=None)
+@functools.cache
 def _get_roi_mask(path: Path) -> np.ndarray:
     roi_img: nibabel.Nifti1Image = nibabel.load(path)  # type: ignore[assignment]
     return roi_img.get_fdata() > 0
@@ -457,7 +457,7 @@ IIS-1822929."
     def _run_aws(self, command: str) -> None:
         result = subprocess.run(command, shell=True, capture_output=True, text=True)
         if result.returncode != 0:
-            error_msg = result.stderr if result.stderr else result.stdout
+            error_msg = result.stderr or result.stdout
             raise RuntimeError(
                 f"AWS command failed with return code {result.returncode}:\n"
                 f"Command: {command}\n"
@@ -552,8 +552,7 @@ IIS-1822929."
     # ---- timelines ----
 
     def iter_timelines(self) -> tp.Iterator[dict[str, tp.Any]]:
-        for tl in self._iter_subject_session_run():
-            yield tl
+        yield from self._iter_subject_session_run()
 
     @classmethod
     def _iter_subject_session_run(cls) -> tp.Iterator[dict[str, tp.Any]]:
@@ -610,7 +609,7 @@ IIS-1822929."
         stimuli_dir = self.path / "nsd_stimuli"
 
         image_events = []
-        with open(design_path) as f:
+        with Path(design_path).open(encoding="utf8") as f:
             for timestep, line in enumerate(f):
                 image_id = int(line.strip())  # 1-based, 0=no stimulus
                 if image_id == 0:
@@ -768,7 +767,7 @@ class Allen2022MassiveRaw(Allen2022Massive):
         for aws_cmd in aws_cmds:
             result = subprocess.run(aws_cmd, shell=True, capture_output=True, text=True)
             if result.returncode != 0:
-                error_msg = result.stderr if result.stderr else result.stdout
+                error_msg = result.stderr or result.stdout
                 raise RuntimeError(
                     f"AWS command failed with return code {result.returncode}:\n"
                     f"Command: {aws_cmd}\n"
@@ -801,8 +800,7 @@ class Allen2022MassiveRaw(Allen2022Massive):
 
     def iter_timelines(self) -> tp.Iterator[dict[str, tp.Any]]:
         self._validate_downloaded_and_fmriprepped_dataset()
-        for tl in self._iter_subject_session_run():
-            yield tl
+        yield from self._iter_subject_session_run()
 
     def _load_timeline_events(self, timeline: dict[str, tp.Any]) -> pd.DataFrame:
         fp = get_bids_filepath(
@@ -874,7 +872,7 @@ class Allen2022MassiveRaw(Allen2022Massive):
 
     @classmethod
     def _iter_subject_session_run(cls) -> tp.Iterator[dict[str, tp.Any]]:
-        for subject in cls.SESSIONS_PER_SUBJECT.keys():
+        for subject in cls.SESSIONS_PER_SUBJECT:
             for session in range(1, cls.SESSIONS_PER_SUBJECT[subject] + 1):
                 for run in range(1, cls.RUNS_PER_SESSION + 1):
                     yield dict(subject=subject, session=session, task=cls.TASK, run=run)

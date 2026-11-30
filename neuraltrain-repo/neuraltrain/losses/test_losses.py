@@ -110,7 +110,7 @@ def test_multi_loss(weights):
     mse_loss = losses["mse"](y_pred, y_true)
     clip_loss = losses["clip"](y_pred, y_true)
     if weights is None:
-        weights = {name: 1.0 for name in losses}
+        weights = dict.fromkeys(losses, 1.0)
     total = sum([weights[name] * out[name] for name in losses])
 
     assert out["total"] == total

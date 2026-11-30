@@ -261,8 +261,8 @@ class PredefinedSplit(_transf.EventsTransform):
                     "Empty validation set, try increasing `valid_split_ratio`."
                 )
             split_mapping = {
-                **{k: "train" for k in train},
-                **{k: "val" for k in valid},
+                **dict.fromkeys(train, "train"),
+                **dict.fromkeys(valid, "val"),
             }
             train_events.loc[:, self.col_name] = train_events[
                 self.valid_split_by

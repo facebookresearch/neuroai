@@ -65,7 +65,7 @@ def _make_test_events() -> pd.DataFrame:
         text.SpacyEmbedding,
     ],
 )
-def test_word_embedding(extractor_cls: tp.Type[text.BaseText]) -> None:
+def test_word_embedding(extractor_cls: type[text.BaseText]) -> None:
     events = _make_test_events()
     extractor = extractor_cls(aggregation="sum")
     extractor.prepare(events)

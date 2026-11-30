@@ -98,7 +98,7 @@ def success_writer(
         success_fname.unlink(missing_ok=True)
     yield already_done
     if not already_done:
-        with open(success_fname, "w") as f:
+        with Path(success_fname).open("w", encoding="utf8") as f:
             f.write(success_msg)
 
 
@@ -293,11 +293,7 @@ def extract_zip(
             if len(top_entries) == 1:
                 root_prefix = top_entries.pop() + "/"
                 for info in zip_ref.infolist():
-                    stripped = (
-                        info.filename[len(root_prefix) :]
-                        if info.filename.startswith(root_prefix)
-                        else info.filename
-                    )
+                    stripped = info.filename.removeprefix(root_prefix)
                     if not stripped:
                         continue
                     target = destination / stripped
@@ -833,8 +829,7 @@ class Gin(Datalad):
     def _https_base(self) -> str:
         """``https://...<repo>.git`` -> ``https://...<repo>/raw/<branch>``."""
         base = self.repo_url
-        if base.endswith(".git"):
-            base = base[:-4]
+        base = base.removesuffix(".git")
         return f"{base}/raw/{self.branch}"
 
     @staticmethod
@@ -1236,7 +1231,7 @@ class Figshare(BaseDownload):
         import hashlib
 
         h = hashlib.md5()
-        with open(path, "rb") as fh:
+        with Path(path).open("rb") as fh:
             for chunk in iter(lambda: fh.read(1 << 20), b""):
                 h.update(chunk)
         return h.hexdigest()
@@ -1268,7 +1263,7 @@ class Figshare(BaseDownload):
                 )
 
             last_err: str | None = None
-            for attempt in range(1, self.max_retries + 1):
+            for _attempt in range(1, self.max_retries + 1):
                 response = requests.get(f"{BASE_URL}/file/download/{k['id']}")
                 # A failed/expired download often returns a small XML/HTML error
                 # page with a 2xx-on-redirect body; validate before trusting it.
@@ -1618,8 +1613,7 @@ class Osf(BaseDownload):
         for ind in self.storage_inds:
             for source in store[ind].files:
                 path = source.path
-                if path.startswith("/"):
-                    path = path[1:]
+                path = path.removeprefix("/")
 
                 if not self._selects(path):
                     continue

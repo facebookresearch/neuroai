@@ -33,8 +33,6 @@ Public helpers
   unit tests and ad-hoc tooling).
 """
 
-from __future__ import annotations
-
 import json
 import os
 import re

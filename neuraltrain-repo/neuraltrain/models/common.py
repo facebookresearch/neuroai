@@ -322,32 +322,28 @@ class SubjectLayersModel(nn.Module):
             if self.bias is not None:
                 out += self.bias[self.n_subjects].view(1, D, 1)
             return out if has_time_dimension else out.squeeze(2)
+        if self.training and self.subject_dropout:
+            subject_dropout_mask = (
+                torch.rand(subjects.shape, device=subjects.device) < self.subject_dropout
+            )
+            subjects = subjects.clone()
+            subjects[subject_dropout_mask] = self.n_subjects
+        if subjects.max() >= N:
+            raise ValueError(
+                f"Subject index {subjects.max()} out of range for {N} weight slots"
+            )
+        if self.mode == "gather":
+            weights = self.weights.index_select(0, subjects.flatten())
+            out = torch.einsum("bct,bcd->bdt", x, weights)
+            if self.bias is not None:
+                out += self.bias.index_select(0, subjects.flatten()).view(B, D, 1)
         else:
-            if self.training and self.subject_dropout:
-                subject_dropout_mask = (
-                    torch.rand(subjects.shape, device=subjects.device)
-                    < self.subject_dropout
-                )
-                subjects = subjects.clone()
-                subjects[subject_dropout_mask] = self.n_subjects
-            if subjects.max() >= N:
-                raise ValueError(
-                    f"Subject index {subjects.max()} out of range for {N} weight slots"
-                )
-            if self.mode == "gather":
-                weights = self.weights.index_select(0, subjects.flatten())
-                out = torch.einsum("bct,bcd->bdt", x, weights)
+            out = torch.empty((B, D, T), device=x.device)
+            for subject in subjects.unique():
+                mask = subjects.reshape(-1) == subject
+                out[mask] = torch.einsum("bct,cd->bdt", x[mask], self.weights[subject])
                 if self.bias is not None:
-                    out += self.bias.index_select(0, subjects.flatten()).view(B, D, 1)
-            else:
-                out = torch.empty((B, D, T), device=x.device)
-                for subject in subjects.unique():
-                    mask = subjects.reshape(-1) == subject
-                    out[mask] = torch.einsum(
-                        "bct,cd->bdt", x[mask], self.weights[subject]
-                    )
-                    if self.bias is not None:
-                        out[mask] += self.bias[subject].view(1, D, 1)
+                    out[mask] += self.bias[subject].view(1, D, 1)
         return out if has_time_dimension else out.squeeze(2)
 
     def __repr__(self):
@@ -765,7 +761,7 @@ class Mlp(model_base.BaseModelConfig):
     dropout: float = 0.0
 
     @staticmethod
-    def _get_norm_layer(kind: str | None) -> tp.Type[nn.Module] | None:
+    def _get_norm_layer(kind: str | None) -> type[nn.Module] | None:
         return {
             "batch": nn.BatchNorm1d,
             "layer": nn.LayerNorm,
@@ -775,7 +771,7 @@ class Mlp(model_base.BaseModelConfig):
         }[kind]
 
     @staticmethod
-    def _get_activation_layer(kind: str | None) -> tp.Type[nn.Module]:
+    def _get_activation_layer(kind: str | None) -> type[nn.Module]:
         return {
             "gelu": nn.GELU,
             "relu": nn.ReLU,

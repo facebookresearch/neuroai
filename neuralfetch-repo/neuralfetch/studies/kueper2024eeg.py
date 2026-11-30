@@ -85,9 +85,9 @@ class Kueper2024Eeg(study.Study):
         frequency=500,
     )
     _SUBJECT_RUNS: tp.ClassVar[dict[str, dict[str, list]]] = {
-        "AA56D": {"date": ["20230427"], "runs": list(set(range(1, 12)) - set([8]))},
+        "AA56D": {"date": ["20230427"], "runs": list(set(range(1, 12)) - {8})},
         "AC17D": {"date": ["20230424"], "runs": list(range(1, 11))},
-        "AJ05D": {"date": ["20230426"], "runs": list(set(range(1, 13)) - set([8, 9]))},
+        "AJ05D": {"date": ["20230426"], "runs": list(set(range(1, 13)) - {8, 9})},
         "AQ59D": {
             "date": ["20230421"],
             "runs": list(range(2, 12)),
@@ -103,7 +103,7 @@ class Kueper2024Eeg(study.Study):
         },
         "BS34D": {
             "date": ["20230426"],
-            "runs": list(set(range(1, 12)) - set([9])),
+            "runs": list(set(range(1, 12)) - {9}),
             "additional_runs": [9],
         },
         "BY74D": {"date": ["20230424"], "runs": list(range(1, 11))},

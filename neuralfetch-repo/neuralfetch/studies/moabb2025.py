@@ -2919,7 +2919,7 @@ class Romani2025Brainform(_BaseMoabb):
             if d.is_dir() and d.name.startswith("sub-")
         )
         labels = [s for s in labels if s not in self._EXCLUDE_SUBJECTS]
-        return {i: s for i, s in enumerate(labels)}
+        return dict(enumerate(labels))
 
     def _download(self, overwrite: bool = False) -> None:
         """Build timelines.csv by scanning BIDS directory (no mne_bids needed)."""

@@ -193,7 +193,7 @@ class Gifford2022Large(study.Study):
         event_desc = {
             i + 1: concept + "/" + basename
             for i, (concept, basename) in enumerate(
-                zip(image_metadata[concept_key], image_metadata[files_key])
+                zip(image_metadata[concept_key], image_metadata[files_key], strict=True)
             )
         }
 

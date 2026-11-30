@@ -6,8 +6,6 @@
 
 """NM000281 (Meta emg2pose) -- surface-EMG hand-pose recordings."""
 
-from __future__ import annotations
-
 import logging
 import re
 import typing as tp
