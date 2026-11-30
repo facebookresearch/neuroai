@@ -777,8 +777,6 @@ class Nothing(_transf.EventsTransform):
 
 
 def _custom_study(test_data_path: Path, tmp_path: Path) -> ns.Chain:
-    from neuralset.extractors.test_audio import create_wav
-
     create_wav(tmp_path / "noise.wav", fs=44100, duration=10)
     steps: list[tp.Any] = [
         # no multiproc in tests
@@ -1162,7 +1160,6 @@ def test_invalid_transform_event_type(
     field: str,
     kwargs: dict[str, tp.Any],
 ) -> None:
-    # One check per field binding; chunk-type validation is covered in test_chunking.
     with pytest.raises(pydantic.ValidationError, match="Unknown event type") as err:
         transform_cls.model_validate(kwargs)
     assert err.value.errors()[0]["loc"] == (field,)
@@ -1183,13 +1180,13 @@ def test_add_aligned_texts_split_by(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     if event_type == "ExperimentSplit":
-        # A type registered after importing transforms must work without a fixed list.
+        # registered after importing transforms: no fixed list of event types
         monkeypatch.setattr(etypes.Event, "_CLASSES", etypes.Event._CLASSES.copy())
 
         class ExperimentSplit(etypes.Event):
             pass
 
-    # Exercise the real timing emitter without downloading/loading a language model.
+    # the real timing emitter, without a language model
     monkeypatch.setattr(
         HuggingFaceText,
         "_get_data",
@@ -1198,8 +1195,7 @@ def test_add_aligned_texts_split_by(
         ],
     )
     extractor = HuggingFaceText(frequency=0)
-    # Split boundaries at 1.5 and 2.5 s. The second word straddles the first;
-    # the last two words start exactly at boundaries and belong to the next section.
+    # boundaries at 1.5 and 2.5 s: "runs" straddles one, "she" and "eats" start on them
     words = "he runs she eats".split()
     onsets = [0.0, 1.0, 1.5, 2.5]
     durations = [0.5, 0.75, 0.5, 0.5]
@@ -1237,21 +1233,20 @@ def test_add_aligned_texts_split_by(
             text_type=text_type, event_type_to_split_by=event_type
         )
         out = transform(df)
-        # Clip only the emitted AlignedText timings, not the source Word events.
         original_words = out.loc[out.type == "Word"].sort_values("start")
-        np.testing.assert_allclose(original_words.duration, durations)
+        np.testing.assert_allclose(
+            original_words.duration, durations, err_msg="source Words are not clipped"
+        )
         texts = etypes.EventTypesHelper("AlignedText").extract(out)
         return sorted(texts, key=lambda e: e.start)  # type: ignore
 
     texts = aligned(pieces)
-    # one AlignedText per split (and sentence), with its own words only
     spans = [zip(t.word_char_starts, t.word_char_stops) for t in texts]
     assert [[t.text[a:b].lower() for a, b in s] for t, s in zip(texts, spans)] == [
         ["he", "runs"],
         ["she"],
         ["eats"],
-    ]
-    # Event spans, stored words and emitted features must all stay in their section.
+    ], "one AlignedText per split (and sentence), with its own words"
     for t, (low, high) in zip(texts, [(-np.inf, 1.5), (1.5, 2.5), (2.5, np.inf)]):
         stop = t.start + t.duration
         assert low <= t.start and stop <= high + 1e-9
@@ -1265,11 +1260,12 @@ def test_add_aligned_texts_split_by(
     starts = np.concatenate([t.start + t.word_starts for t in texts])
     np.testing.assert_allclose(starts, onsets)
     np.testing.assert_allclose(np.concatenate([t.word_durations for t in texts]), 0.5)
-    # A single split preserves the original word durations, including the 0.75s word.
     unsplit = aligned([{**p, "split": "test"} for p in pieces])
     assert len(unsplit) == (1 if text_type == "Text" else 2)
     np.testing.assert_allclose(
-        np.concatenate([t.word_durations for t in unsplit]), durations
+        np.concatenate([t.word_durations for t in unsplit]),
+        durations,
+        err_msg="a single split keeps the original durations",
     )
 
 

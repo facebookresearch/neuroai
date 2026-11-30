@@ -527,8 +527,7 @@ def _bipolar_expected(
     ],
 )
 def test_channel_projection_bipolar_patterns(target, inputs, rename):
-    # Build the same-shape adapter with init='random' under the same seed and
-    # assert W_bipolar - W_kaiming == pattern.
+    # same-shape adapter, init='random', same seed: W_bipolar - W_kaiming == pattern
     kwargs: dict = dict(
         n_target_channels=len(target),
         target_channel_names=target,
@@ -547,12 +546,11 @@ def test_channel_projection_bipolar_patterns(target, inputs, rename):
     assert bipolar.bias is not None
     assert torch.allclose(bipolar.bias, torch.zeros_like(bipolar.bias))
 
-    # Rows left at the Kaiming baseline must stay non-zero, else BIOT's
-    # |STFT(0)| would freeze their gradient.
     pattern_row_abs = expected.abs().sum(dim=(1, 2))
+    msg = "rows at the Kaiming baseline stay non-zero, else BIOT's |STFT(0)| freezes them"
     for i in range(len(target)):
         if pattern_row_abs[i] == 0:
-            assert bipolar.weight[i].abs().sum() > 0
+            assert bipolar.weight[i].abs().sum() > 0, msg
 
 
 @pytest.mark.parametrize(

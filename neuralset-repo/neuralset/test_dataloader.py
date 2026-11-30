@@ -348,12 +348,7 @@ def test_repr_segments() -> None:
 
 
 def test_segment_data_no_leak(tmp_path: Path) -> None:
-    """Batch and numpy array counts must not grow across epochs.
-
-    Note: this does NOT detect memmap page-in (RSS growth from MemmapArray,
-    +10 GB/epoch with ~500 cached recordings, invisible to object counts).
-    See the commented-out RSS snippet below and memmap-consolidated-report.md.
-    """
+    # blind to memmap page-in (RSS growth, +10 GB/epoch with ~500 cached recordings)
     sfreq, duration_s, n_ch = 100.0, 10.0, 5
     mne_info = mne.create_info([f"MEG {j:03d}" for j in range(n_ch)], sfreq, "mag")
     meg_rows = []
@@ -402,8 +397,3 @@ def test_segment_data_no_leak(tmp_path: Path) -> None:
     np_leak = count(np.ndarray) - np_before
     assert sd_leak < 5, f"Batch leak: {sd_leak} instances after 3 epochs"
     assert np_leak < 10, f"numpy array leak: {np_leak} new arrays after 3 epochs"
-    # Memmap page-in is not caught by object counts — track RSS instead:
-    # import resource
-    # rss = lambda: resource.getrusage(resource.RUSAGE_SELF).ru_maxrss // (1024 * 1024)
-    # rss0 = rss(); [None for _ in range(3) for _ in loader]
-    # print(f"RSS delta: +{rss() - rss0} MB")  # increase n_ch/duration_s to see effect

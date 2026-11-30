@@ -303,8 +303,6 @@ def test_word_tokens() -> None:
 
 @pytest.mark.parametrize("model_name", ["openai-community/gpt2", "google-t5/t5-small"])
 def test_special_tokens_read_but_not_aggregated(model_name: str) -> None:
-    """The model reads the special tokens of its tokenizer (none for GPT-2, EOS for
-    T5, BOS for Llama), but only the tokens of the text are aggregated."""
     extractor = text.HuggingFaceWord(layers=0.5, model_name=model_name, device="cpu")
     word = etypes.Word(text="internationalization", start=0, duration=1, timeline="x")
     tokenizer = extractor.tokenizer

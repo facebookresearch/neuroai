@@ -191,7 +191,6 @@ def test_mel_spectrum_size_issue(tmp_path: Path) -> None:
 
 @pytest.mark.parametrize("fs", [16000, 44100])
 def test_speech_envelope_basic(tmp_path: Path, fs: int) -> None:
-    """Test basic envelope extraction from audio."""
     fp = tmp_path / "noise.wav"
     create_wav(fp, fs=fs, duration=2.0)
     event = etypes.Audio(start=0, timeline="whatever", filepath=fp)
@@ -208,7 +207,6 @@ def test_speech_envelope_basic(tmp_path: Path, fs: int) -> None:
 
 @pytest.mark.parametrize("lowpass_freq", [10.0, 30.0, 50.0])
 def test_speech_envelope_different_lowpass(tmp_path: Path, lowpass_freq: float) -> None:
-    """Test envelope extraction with different lowpass frequencies."""
     fp = tmp_path / "noise.wav"
     create_wav(fp, fs=16000, duration=2.0)
     event = etypes.Audio(start=0, timeline="whatever", filepath=fp)

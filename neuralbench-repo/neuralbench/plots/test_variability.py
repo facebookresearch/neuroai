@@ -90,7 +90,6 @@ def test_compute_model_task_rank_variability_std() -> None:
 def test_plot_full_variability_panel_returns_none_without_multi_dataset(
     tmp_path: Path,
 ) -> None:
-    """No multi-dataset paradigm -> heatmap can't render -> panel returns None."""
     df = pd.DataFrame(
         [
             dict(

@@ -293,14 +293,14 @@ def test_huggingface_video_windows(
         return extractor(event, start=0.0, duration=event.duration)
 
     assert extract(1.0, overlap=0.2).shape == (3, 5)
-    # overlap=0.2 rounds to 0 of the 2 tokens: 2s windows starting at 0, 2 and 3s
-    # (ending at the event end)
-    assert n_frames == [4, 4, 4]
+    assert n_frames == [4, 4, 4], (
+        "overlap=0.2 rounds to 0 of the 2 tokens: 2 s windows at 0, 2 and 3 s (the end)"
+    )
     assert extract(0.4, overlap=0.2).shape == (3, 2)
     assert extract(1.0).shape == (3, 5)
-    assert len(n_frames) == 3 + 3 + 4  # default overlap=0.5: windows every second
+    assert len(n_frames) == 3 + 3 + 4, "the default overlap=0.5: a window every second"
     assert extract(1.0, min_context_duration=0.5).shape == (3, 5)
-    assert len(n_frames) == 3 + 3 + 4  # overlap=0.5: same cache
+    assert len(n_frames) == 3 + 3 + 4, "overlap=0.5 again: the same cache"
     assert extract(1.0, causal=True).shape == (3, 5)
     assert len(n_frames) == 3 + 3 + 4 + 4
     with pytest.raises(ValueError, match="native frequency"):
@@ -316,11 +316,11 @@ def test_huggingface_video_previous_api() -> None:
     with mock.patch.object(vid.HuggingFaceVideo, "_download_huggingface_snapshot"):
         extractor = vid.HuggingFaceVideo(frequency=1.0, **kwargs)
         assert extractor.context == ContextWindow(duration=8.0, overlap=0.5)
-        # fields missing from a context input keep the default's
         extractor = vid.HuggingFaceVideo.model_validate(
             dict(frequency=1.0, context={"overlap": 0.2}, **kwargs)
         )
-        assert extractor.context == ContextWindow(duration=8.0, overlap=0.2)
+        msg = "fields missing from a context input keep the default's"
+        assert extractor.context == ContextWindow(duration=8.0, overlap=0.2), msg
         with pytest.raises(ValueError, match="context.duration must be set"):
             vid.HuggingFaceVideo.model_validate(
                 dict(frequency=1.0, context={"duration": None}, **kwargs)
@@ -331,10 +331,11 @@ def test_huggingface_video_previous_api() -> None:
             read.return_value = {"num_frames": 16}
             with pytest.raises(ValueError, match="takes 16 frames per clip"):
                 vid.HuggingFaceVideo(frequency=1.0, **{**kwargs, "num_frames": 8})
-            # None reads the model's own: num_frames, else V-JEPA 2's frames_per_clip
-            assert vid.HuggingFaceVideo(frequency=1.0).num_frames == 16
+            msg = "None reads the model's num_frames"
+            assert vid.HuggingFaceVideo(frequency=1.0).num_frames == 16, msg
             read.return_value = {"frames_per_clip": 64, "tubelet_size": 2}
-            assert vid.HuggingFaceVideo(frequency=1.0).num_frames == 64
+            msg = "else V-JEPA 2's frames_per_clip"
+            assert vid.HuggingFaceVideo(frequency=1.0).num_frames == 64, msg
             read.return_value = {}
             with pytest.raises(ValueError, match="num_frames must be set"):
                 vid.HuggingFaceVideo(frequency=1.0)
@@ -345,11 +346,3 @@ def test_huggingface_video_previous_api() -> None:
                 context=ContextWindow(duration=2.0),
                 model_name="facebook/dinov2-small",
             )
-
-
-# for future TEXT + VIDEO models?
-# def test_multimodal(tmp_path: Path) -> None:
-#     text_events = test_text._make_test_events()
-#     video_event = make_video_event(folder=tmp_path, fps=24, duration=6)
-#     events = pd.DataFrame(text_events.to_dict(orient="records") + [video_event.to_dict()])
-#     events = segs.validate_events(events)

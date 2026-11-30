@@ -134,7 +134,7 @@ def test_run_grid_debug(tmp_path: Path):
         grid,
         debug=True,
     )
-    assert len(out) == 1  # Only the first exp in the grid should have run
+    assert len(out) == 1, "debug runs only the first experiment of the grid"
 
 
 def test_run_grid_random_state(tmp_path: Path):
@@ -303,7 +303,7 @@ def test_timed_iterator():
     g = utils.TimedIterator(_gen())
     for _ in g:
         time.sleep(0.001)
-    assert 0.04 < g.estimated_ratio() < 0.25  # should be 0.1
+    assert 0.04 < g.estimated_ratio() < 0.25, "should be 0.1"
     for _ in g:
         pass
     # storage is reinitialized + generator cannot rerun

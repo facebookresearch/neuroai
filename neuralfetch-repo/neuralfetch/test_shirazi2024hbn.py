@@ -4,8 +4,6 @@
 # This source code is licensed under the license found in the
 # LICENSE file in the root directory of this source tree.
 
-"""Tests for the ``Shirazi2024Hbn`` contrast-change-detection events."""
-
 from __future__ import annotations
 
 import pytest
@@ -14,9 +12,7 @@ from neuralfetch.studies.shirazi2024hbn import Shirazi2024Hbn
 
 _RELEASE, _SUBJECT, _TASK = "R5", "sub-NDARAA000AAA", "task-contrastChangeDetection"
 
-# Three trials: a single response, two responses after the contrast change, and a
-# premature response before it. Onsets are spaced so trial numbering (a cumsum over
-# ``contrastTrial_start``) assigns every row to the intended trial.
+# 3 trials: 1 response, 2 after the change, 1 premature; spaced for cumsum trial numbers
 _EVENTS_TSV = "\n".join(
     [
         "onset\tduration\tvalue\tfeedback",
@@ -54,22 +50,13 @@ def targets(tmp_path):
     return targets.set_index("trial_num")
 
 
-def test_reaction_time_uses_the_first_press_after_the_target(targets) -> None:
-    """A trial with several responses is labelled with the first one.
-
-    Trial 2 has presses 1.0 s and 2.5 s after the contrast change. The reaction
-    time is the first, as in the EEG Foundation Challenge's own trial table;
-    taking the last would overstate it by 1.5 s.
-    """
+def test_reaction_time(targets) -> None:
     assert targets.loc[1.0, "reaction_time"] == pytest.approx(1.2)
-    assert targets.loc[2.0, "reaction_time"] == pytest.approx(1.0)
-
-
-def test_reaction_time_ignores_presses_before_the_target(targets) -> None:
-    """A press preceding the contrast change is premature, not a response.
-
-    Trial 3 opens with a press 0.5 s before the target (``non_target``
-    feedback), which would give a negative reaction time.
-    """
-    assert targets.loc[3.0, "reaction_time"] == pytest.approx(1.4)
+    assert targets.loc[2.0, "reaction_time"] == pytest.approx(1.0), (
+        "the first press after the target, as in the EEG Foundation Challenge's "
+        "trial table (the press 2.5 s out would overstate it by 1.5 s)"
+    )
+    assert targets.loc[3.0, "reaction_time"] == pytest.approx(1.4), (
+        "a press 0.5 s before the target is premature (a negative reaction time)"
+    )
     assert not targets.loc[3.0, "is_correct"]

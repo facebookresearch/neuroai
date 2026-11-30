@@ -14,6 +14,7 @@ import torch
 
 import neuralset as ns
 from neuralset.events import etypes
+from neuralset.extractors.test_audio import create_wav
 
 from . import meta
 
@@ -275,8 +276,6 @@ def test_crop_extractor_static() -> None:
 
 
 def test_tostatic(tmp_path: Path):
-    from neuralset.extractors.test_audio import create_wav
-
     wavfile = tmp_path / "noise.wav"
     create_wav(wavfile, fs=44100, duration=10)
     event = etypes.Audio(start=1, timeline="x", filepath=wavfile)
