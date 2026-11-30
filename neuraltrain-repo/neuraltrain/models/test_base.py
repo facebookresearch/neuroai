@@ -173,7 +173,7 @@ def test_build_params_are_context_backed() -> None:
             )
             param_type = hints.get(name)
             allowed_type = allowed[name]
-            assert param_type in (allowed_type, tp.Optional[allowed_type]), (
+            assert param_type in (allowed_type, allowed_type | None), (
                 f"{cls.__name__}.build param '{name}' is typed "
                 f"{param_type!r}, but BrainModelBuildContext.{name} is "
                 f"{allowed_type!r}. Match it exactly (optionally widened with "

@@ -90,7 +90,7 @@ class BaseExtractor(base.NamedModel, base._Module):
     frequency: float | tp.Literal["native"] = 0.0
 
     # internal
-    _CLASSES: tp.ClassVar[dict[str, tp.Type["BaseExtractor"]]] = {}
+    _CLASSES: tp.ClassVar[dict[str, type["BaseExtractor"]]] = {}
     _effective_frequency: float | None = pydantic.PrivateAttr(None)
     _event_types_helper: EventTypesHelper = pydantic.PrivateAttr()
     _missing_default: torch.Tensor | None = pydantic.PrivateAttr(None)
@@ -191,7 +191,7 @@ class BaseExtractor(base.NamedModel, base._Module):
         """
         events = self._event_types_helper.extract(obj)
         if self.frequency == "native" and events and hasattr(events[0], "frequency"):
-            freqs = set(e.frequency for e in events)  # type: ignore
+            freqs = {e.frequency for e in events}  # type: ignore
             cls = self.__class__.__name__
             if len(freqs) > 1:
                 msg = f"frequency='native' in {cls} with several different frequencies: {freqs}"
@@ -265,9 +265,8 @@ class BaseExtractor(base.NamedModel, base._Module):
                         reps = [1 for _ in range(default.ndim)] + [n_times]
                         default = default.unsqueeze(-1).repeat(reps)
                     return default
-                else:
-                    msg = f"_missing_default was set for {self.name} but _effective_frequency is missing"
-                    raise RuntimeError(msg)
+                msg = f"_missing_default was set for {self.name} but _effective_frequency is missing"
+                raise RuntimeError(msg)
 
             # Raise if you can't return default values.
             event_types = self._event_types_helper.classes
@@ -495,7 +494,7 @@ class EventField(BaseStatic):
         events = self._event_types_helper.extract(obj)
         if not events:
             raise ValueError(f"No events found for {self.name}")
-        return set(e._get_field_or_extra(self.event_field) for e in events)
+        return {e._get_field_or_extra(self.event_field) for e in events}
 
     def prepare(
         self, obj: pd.DataFrame | tp.Sequence[Event] | tp.Sequence[Segment]

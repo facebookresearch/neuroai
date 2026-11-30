@@ -94,7 +94,7 @@ class Zyma2019Electroencephalograms(study.Study):
 
     def iter_timelines(self) -> tp.Iterator[dict[str, tp.Any]]:
         task_map = {"1": "rest", "2": "mental_arithmetic"}
-        for i in range(0, 36):
+        for i in range(36):
             for run in ["1", "2"]:
                 yield dict(subject=f"Subject{i:02}", run=run, task=task_map[run])
 

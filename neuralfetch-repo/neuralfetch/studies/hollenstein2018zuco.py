@@ -291,7 +291,7 @@ class Hollenstein2018Zuco(study.Study):
             df[event_type[:-1]] = True
             et_dfs.append(df)
         et_data = pd.concat(et_dfs, ignore_index=True)
-        for event_type in et["eyeevent"].keys():
+        for event_type in et["eyeevent"]:
             et_data[event_type[:-1]] = et_data[event_type[:-1]].fillna(False)
         et_data["duration"] = et_data["endtime"] - et_data["latency"]  # fix duration
         et_data = et_data.rename(columns={"latency": "start"})
@@ -333,7 +333,7 @@ class Hollenstein2018Zuco(study.Study):
 
         # retrieve word bounds
         word_bounds = list(data["wordbounds"][0])
-        for i, (words_, bounds_) in enumerate(zip(words, word_bounds)):
+        for i, (words_, bounds_) in enumerate(zip(words, word_bounds, strict=True)):
             if np.isnan(bounds_).all():
                 # E.g. timeline='Hollenstein2018Zuco_subject-ZDN_task-task1-SR_run-SNR1_block-1'
                 bounds_ = np.full((len(words_), 4), np.nan)

@@ -131,7 +131,7 @@ class AggregatedExtractor(base.BaseExtractor):
             if len(frequencies) > 1:
                 raise ValueError("All extractors must have the same frequency.")
             self.frequency = frequencies.pop()
-        all_event_types = set(c for f in fts for c in f._event_types_helper.classes)
+        all_event_types = {c for f in fts for c in f._event_types_helper.classes}
         self.event_types = tuple(sorted(c.__name__ for c in all_event_types))
         super().model_post_init(log__)
 

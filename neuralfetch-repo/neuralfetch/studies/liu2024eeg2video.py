@@ -158,7 +158,7 @@ class Liu2024Eeg2video(study.Study):
     description: tp.ClassVar[str] = (
         "EEG recordings of 20 participants viewing 1,400 video clips (2s) for 40 concepts"
     )
-    requirements: tp.ClassVar[tp.Tuple[str, ...]] = ("moviepy>=2.1.2",)
+    requirements: tp.ClassVar[tuple[str, ...]] = ("moviepy>=2.1.2",)
     _info: tp.ClassVar[study.StudyInfo] = study.StudyInfo(
         num_subjects=20,
         num_timelines=147,

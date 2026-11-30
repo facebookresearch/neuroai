@@ -265,8 +265,7 @@ class Chang2019Bold5000(study.Study):
             match = re.match(r"([a-zA-Z_]+)(\d|[.])", stim_file)
             if match is not None:
                 return match.group(1)
-            else:
-                raise ValueError(f"'{stim_file}' has an unexpected pattern")
+            raise ValueError(f"'{stim_file}' has an unexpected pattern")
         elif img_type in ["imagenet", "rep_imagenet"]:
             return image_net_classes[stim_file.split("_")[0]]
         elif img_type in ["coco", "rep_coco"]:

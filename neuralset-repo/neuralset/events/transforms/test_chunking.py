@@ -5,6 +5,7 @@
 # LICENSE file in the root directory of this source tree.
 
 import functools
+import itertools
 import types
 import typing as tp
 from pathlib import Path
@@ -164,7 +165,7 @@ def test_chunk_meg_first_samp() -> None:
     assert chunks[0].start == event.start and chunks[0].offset == 0.0
     for ch in chunks[:3]:
         assert ch.duration == pytest.approx(target_dur, abs=1 / event.frequency)
-    for a, b in zip(chunks, chunks[1:]):
+    for a, b in itertools.pairwise(chunks):
         assert b.start == pytest.approx(a.start + a.duration)
         assert b.offset == pytest.approx(a.offset + a.duration)
     last_chunk_stop = chunks[-1].start + chunks[-1].duration

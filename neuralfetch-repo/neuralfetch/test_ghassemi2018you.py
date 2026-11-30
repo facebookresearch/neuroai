@@ -6,8 +6,6 @@
 
 """Tests for the ``Ghassemi2018You`` sleep annotations."""
 
-from __future__ import annotations
-
 import numpy as np
 import pytest
 

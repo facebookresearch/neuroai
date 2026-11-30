@@ -23,7 +23,7 @@ from sklearn.model_selection import GroupShuffleSplit
 X = tp.TypeVar("X", covariant=True)
 
 
-def all_subclasses(cls: tp.Type[X]) -> tp.Set[tp.Type[X]]:
+def all_subclasses(cls: type[X]) -> set[type[X]]:
     """Get all subclasses of cls recursively."""
     subs = set(cls.__subclasses__())
     return subs | {s for c in subs for s in all_subclasses(c)}
@@ -48,7 +48,7 @@ def match_list(A, B, on_replace="delete"):
 
     if not isinstance(A, str):
         unique = np.unique(np.r_[A, B])
-        label_encoder = dict((k, v) for v, k in enumerate(unique))
+        label_encoder = {k: v for v, k in enumerate(unique)}
 
         def int_to_unicode(array: np.ndarray) -> str:
             return "".join([str(chr(label_encoder[ii])) for ii in array])
@@ -91,7 +91,7 @@ def warn_once(message: str) -> None:
 # Define a dummy context manager to suppress output
 @contextlib.contextmanager
 def ignore_all() -> tp.Iterator[None]:
-    with open(os.devnull, "w", encoding="utf8") as fnull:
+    with Path(os.devnull).open("w", encoding="utf8") as fnull:
         with contextlib.redirect_stdout(fnull), contextlib.redirect_stderr(fnull):
             with warnings.catch_warnings():
                 warnings.simplefilter("ignore")
@@ -197,7 +197,7 @@ def approx_match_samples(
         # if we match within the tolerance limit, then move on
         # otherwise move the pointer for the less advanced sequence
         if tolerance(seqs[0].diff(), seqs[1].diff()):
-            for k, s in enumerate(seqs):
+            for s in seqs:
                 s.matches.append(s.current)
                 s.current += 1
         else:
@@ -260,7 +260,7 @@ def strided_windows(
         splits = [prev + context for prev in starts[:-1]]
     else:
         splits = [
-            (prev + context + start) // 2 for prev, start in zip(starts, starts[1:])
+            (prev + context + start) // 2 for prev, start in itertools.pairwise(starts)
         ]
     bounds = [0, *splits, n_samples]
     return list(zip(starts, bounds[:-1], bounds[1:]))

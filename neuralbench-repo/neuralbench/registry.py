@@ -78,7 +78,7 @@ def load_yaml_config(fname: Path, safe: bool = False) -> dict[str, tp.Any] | Non
         loader = _make_include_loader(base_dir, parent=_SafeIgnoreLoader)
     else:
         loader = _make_include_loader(base_dir)
-    with open(fname, "r") as f:
+    with Path(fname).open(encoding="utf8") as f:
         return yaml.load(f, Loader=loader)
 
 
@@ -87,7 +87,7 @@ def load_yaml_config(fname: Path, safe: bool = False) -> dict[str, tp.Any] | Non
 # ---------------------------------------------------------------------------
 
 
-@functools.lru_cache(maxsize=None)
+@functools.cache
 def _discover_entry_point_dirs(group: str) -> tuple[Path, ...]:
     """Import entry-point modules and return their package directories.
 
@@ -611,7 +611,7 @@ def _resolve_tasks(device: str, task: str | list[str]) -> list[str]:
     """Resolve ``"all"`` / ``"all_multi_dataset"`` into validated task lists for *device*."""
     if isinstance(task, str):
         task = [task]
-    if task == ["all"] or task == ["all_multi_dataset"]:
+    if task in (["all"], ["all_multi_dataset"]):
         unvalidated = UNVALIDATED_TASKS.get(device, [])
         if unvalidated:
             warn(

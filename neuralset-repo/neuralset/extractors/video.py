@@ -34,10 +34,9 @@ _VideoImage = image_extractors._VideoImage
 def _huggingface_video_event_uid(event: evts.Image | evts.Video) -> str:
     if event.type == "Video":
         return event._splittable_event_uid()  # type: ignore[union-attr]
-    elif event.type == "Image":
+    if event.type == "Image":
         return str(event.study_relative_path())
-    else:
-        raise ValueError(f"Incorrect event type for video extractor: {event.type}")
+    raise ValueError(f"Incorrect event type for video extractor: {event.type}")
 
 
 def resamp_first_dim(data: torch.Tensor, new_first_dim: int) -> torch.Tensor:

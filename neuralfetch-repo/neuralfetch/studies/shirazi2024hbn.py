@@ -140,7 +140,7 @@ class Shirazi2024Hbn(study.Study):
             )
 
     def iter_timelines(self):
-        for release in self.RELEASE_TO_STUDYID.keys():
+        for release in self.RELEASE_TO_STUDYID:
             folder = self.path / release / "download"
             for sub_dir in sorted(folder.glob("sub-*")):
                 if sub_dir.stem in BAD_SUBJECTS:

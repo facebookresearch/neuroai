@@ -34,7 +34,7 @@ from neuralset.extractors.neuro import FmriTimedArray, MneTimedArray, Whitening,
 
 
 @pytest.mark.parametrize("cls", (ns.extractors.MegExtractor, ns.extractors.FmriExtractor))
-def test_neuro_pkl(cls: tp.Type[ns.extractors.BaseExtractor]) -> None:
+def test_neuro_pkl(cls: type[ns.extractors.BaseExtractor]) -> None:
     inst = cls()
     string = pickle.dumps(inst)
     _ = pickle.loads(string)
@@ -134,7 +134,7 @@ def test_fmri(test_data_path: Path, tmp_path: Path) -> None:
     stds = np.unique(np.std(data, axis=1))
     np.testing.assert_array_almost_equal(stds, [0] + [0.948] * (len(stds) - 1), decimal=3)
     # check that cached value is an FmriTimedArray with projected space:
-    val = next(iter((feature2.infra.cache_dict._ram_data.values())))
+    val = next(iter(feature2.infra.cache_dict._ram_data.values()))
     assert isinstance(val, FmriTimedArray)
     assert val.header["space"] == "fsaverage5"
     assert val.header["preproc"] == "custom"
@@ -2085,7 +2085,7 @@ def test_pick_channel_names(test_data_path: Path, tmp_path: Path) -> None:
     events_ = extract_events(events, types=extractor.event_types)
     ta = next(iter(extractor._get_data(events_)))  # type: ignore
     assert ta.header is not None
-    assert set(["Fp1", "Fpz", "Fp2"]) == set(ta.header["ch_names"].split(","))
+    assert {"Fp1", "Fpz", "Fp2"} == set(ta.header["ch_names"].split(","))
     # Check that it works with drop_bads
     extractor = ns.extractors.EegExtractor(
         frequency=100.0,
@@ -2097,7 +2097,7 @@ def test_pick_channel_names(test_data_path: Path, tmp_path: Path) -> None:
     events_ = extract_events(events, types=extractor.event_types)
     ta = next(iter(extractor._get_data(events_)))  # type: ignore
     assert ta.header is not None
-    assert set(["Fp2"]) == set(ta.header["ch_names"].split(","))
+    assert {"Fp2"} == set(ta.header["ch_names"].split(","))
 
 
 def test_fake_meg_study() -> None:

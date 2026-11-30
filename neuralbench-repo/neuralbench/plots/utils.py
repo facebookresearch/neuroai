@@ -11,8 +11,6 @@ through ``neuralbench.plots.utils`` keeps any out-of-tree script that
 hasn't been updated yet working.
 """
 
-from __future__ import annotations
-
 from neuralbench.plots.normalized_summary import (  # noqa: F401
     _compute_dummy_normalized_scores,
     plot_normalized_lines_summary,

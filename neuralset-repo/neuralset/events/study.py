@@ -100,7 +100,7 @@ def _get_study_packages() -> tuple[str, ...]:
     return result
 
 
-def _resolve_study(name: str = "") -> tp.Type["Study"] | None:
+def _resolve_study(name: str = "") -> type["Study"] | None:
     """Look up *name* in STUDIES, scanning external packages if needed.
 
     Returns the class if found, None otherwise.
@@ -221,7 +221,7 @@ class EventsTransform(base.Step):
 
 # STUDY V2
 STUDY_PATHS: dict[str, Path] = {}
-STUDIES: dict[str, tp.Type["Study"]] = {}
+STUDIES: dict[str, type["Study"]] = {}
 
 
 def _dict_to_kv(d: dict[str, tp.Any]) -> str:
@@ -313,7 +313,7 @@ class Study(patterns.Scatter, base.Step):  # type: ignore[misc]
     description: tp.ClassVar[str] = ""
 
     @classmethod
-    def catalog(cls) -> dict[str, tp.Type["Study"]]:
+    def catalog(cls) -> dict[str, type["Study"]]:
         """All registered Study subclasses, keyed by name.
 
         Triggers lazy imports so that studies from all installed

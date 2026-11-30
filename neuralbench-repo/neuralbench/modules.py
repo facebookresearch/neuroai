@@ -406,7 +406,7 @@ class ChannelProjection(pydantic.BaseModel):
             "(missing: %s); %d/%d input channels contribute.",
             len(covered),
             self.n_target_channels,
-            missing if missing else "none",
+            missing or "none",
             sum(1 for canon in canon_inputs if canon in target_upper_to_idx),
             n_in,
         )
@@ -494,9 +494,9 @@ class ChannelProjection(pydantic.BaseModel):
             self.n_target_channels,
             len(partial),
             len(missing),
-            fully_covered if fully_covered else "none",
-            partial if partial else "none",
-            missing if missing else "none",
+            fully_covered or "none",
+            partial or "none",
+            missing or "none",
         )
 
         with torch.no_grad():
@@ -961,7 +961,7 @@ class DownstreamWrapperModel(nn.Module):
         if aggregation is None:
             self.aggregation = nn.Identity()
             return brain_model_output_size.numel()
-        elif aggregation == "flatten":
+        if aggregation == "flatten":
             self.aggregation = nn.Flatten(start_dim=1)
             return brain_model_output_size.numel()
 
@@ -981,7 +981,7 @@ class DownstreamWrapperModel(nn.Module):
             _require_rank(aggregation, brain_model_output_size, (2,))
             self.aggregation = IndexSelect(dim=1, index=torch.LongTensor([0]))
             return brain_model_output_size[1]
-        elif aggregation == "mean":
+        if aggregation == "mean":
             _require_rank(aggregation, brain_model_output_size, (2, 3))
             # (n_patches, emb_dim) or (n_chans, n_patches, emb_dim)
             dim: int | tuple[int, ...] = (
@@ -989,15 +989,14 @@ class DownstreamWrapperModel(nn.Module):
             )
             self.aggregation = Mean(dim=dim)
             return brain_model_output_size[-1]
-        elif isinstance(aggregation, int):
+        if isinstance(aggregation, int):
             _require_rank(aggregation, brain_model_output_size, (2,))
             self.aggregation = ConcatGroupedMean(dim=1, n_splits=aggregation)
             return aggregation * brain_model_output_size[1]
-        else:
-            raise ValueError(
-                f"unsupported aggregation={aggregation!r}; expected 'flatten', "
-                f"'mean', 'first', an int number of splits, or null."
-            )
+        raise ValueError(
+            f"unsupported aggregation={aggregation!r}; expected 'flatten', "
+            f"'mean', 'first', an int number of splits, or null."
+        )
 
     def _build_probe(
         self,

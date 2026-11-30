@@ -71,7 +71,7 @@ def _overlap(
     return start, max(0, stop - start)
 
 
-@functools.lru_cache(maxsize=None)
+@functools.cache
 def _fir_n_samples(sfreq: float, l_freq: float | None, h_freq: float | None) -> int:
     """Length of the FIR design MNE builds."""
     return len(mne.filter.create_filter(None, sfreq, l_freq, h_freq, verbose=False))
@@ -1438,7 +1438,7 @@ def _nilearn_download_lock() -> tp.Iterator[None]:
 
     token = (
         f"{socket.gethostname()} {os.getpid()} {time.time():.3f} {secrets.token_hex(8)}"
-    ).encode("utf-8")
+    ).encode()
     held = False
     deadline = time.monotonic() + _DOWNLOAD_LOCK_TIMEOUT_S
     while True:
@@ -1641,7 +1641,7 @@ class SurfaceProjector(BaseFmriProjector):
                 ]
             return np.vstack(hemis)
 
-        elif len(rec.shape) == 2:
+        if len(rec.shape) == 2:
             # 2-D surface data → downsample to target mesh resolution
             n_vertices = rec.shape[0] // 2
             if n_vertices not in list(FSAVERAGE_SIZES.values()) or rec.shape[0] % 2:
@@ -1664,10 +1664,7 @@ class SurfaceProjector(BaseFmriProjector):
                     right = right[:n_vertices_resampled]
                 data = np.concatenate([left, right], axis=0)
             return data
-        else:
-            raise ValueError(
-                f"Unexpected shape {rec.shape} (should have 2 or 4 dimensions)"
-            )
+        raise ValueError(f"Unexpected shape {rec.shape} (should have 2 or 4 dimensions)")
 
 
 class MaskProjector(BaseFmriProjector):
@@ -1703,7 +1700,7 @@ class MaskProjector(BaseFmriProjector):
                 selected_indices = [
                     i
                     for i, label in enumerate(atlas.labels)
-                    if any([exc.lower() in label.lower() for exc in excluded])
+                    if any(exc.lower() in label.lower() for exc in excluded)
                 ]
                 mask_data = atlas.maps.get_fdata()
                 mask_data[np.isin(mask_data, selected_indices)] = 0
@@ -2994,9 +2991,9 @@ class HrfConvolve(BaseExtractor):
     @infra.apply(item_uid=lambda tl_events: tl_events[0].timeline)
     def _get_data(self, timelines: list[list[etypes.Event]]) -> tp.Iterator[TimedArray]:
         for events in timelines:
-            if any([ev.start < 0 for ev in events]):
+            if any(ev.start < 0 for ev in events):
                 raise ValueError("HrfConvolve does not support events with start<0")
-            if len(set([ev.timeline for ev in events])) > 1:
+            if len({ev.timeline for ev in events}) > 1:
                 raise ValueError("events should be grouped by timeline.")
 
         if self.extractor._effective_frequency is None:

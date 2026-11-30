@@ -359,24 +359,22 @@ class HuggingFaceMixin(base.BaseModel):
         if len(layer_indices) == 1:
             if self.layer_aggregation is None:
                 return latents[layer_indices[0]][None, :]
-            else:
-                return latents[layer_indices[0]]
-        else:  # aggregate
-            latents = np.asarray(latents)  # ContiguousMemmap must be loaded first
-            if self.layer_aggregation == "mean":
-                return latents[layer_indices].mean(0)  # type: ignore
-            elif self.layer_aggregation == "sum":
-                return latents[layer_indices].sum(0)  # type: ignore
-            elif self.layer_aggregation == "group_mean":
-                groups = []
-                layer_indices[-1] += 1
-                for l1, l2 in zip(layer_indices[:-1], layer_indices[1:]):
-                    groups.append(latents[l1:l2].mean(0))
-                return np.stack(groups)
-            elif self.layer_aggregation is None:
-                return latents[layer_indices]
-            else:
-                raise ValueError(f"Unknown layer aggregation: {self.layer_aggregation}")
+            return latents[layer_indices[0]]
+        # aggregate
+        latents = np.asarray(latents)  # ContiguousMemmap must be loaded first
+        if self.layer_aggregation == "mean":
+            return latents[layer_indices].mean(0)  # type: ignore
+        if self.layer_aggregation == "sum":
+            return latents[layer_indices].sum(0)  # type: ignore
+        if self.layer_aggregation == "group_mean":
+            groups = []
+            layer_indices[-1] += 1
+            for l1, l2 in zip(layer_indices[:-1], layer_indices[1:]):
+                groups.append(latents[l1:l2].mean(0))
+            return np.stack(groups)
+        if self.layer_aggregation is None:
+            return latents[layer_indices]
+        raise ValueError(f"Unknown layer aggregation: {self.layer_aggregation}")
 
     def _layer_subselection(self, latents: T) -> T:
         n_layers = latents.shape[0]

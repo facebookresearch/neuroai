@@ -330,7 +330,7 @@ class MultiLoss(nn.Module):
 
         self.losses = nn.ModuleDict(losses)
         if weights is None:
-            weights = {name: 1.0 for name in losses}
+            weights = dict.fromkeys(losses, 1.0)
         self.weights = weights
         assert len(losses) == len(weights)
 

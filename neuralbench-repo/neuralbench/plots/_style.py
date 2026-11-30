@@ -841,7 +841,7 @@ def build_grouped_legend_stacked(
 
     handles: list[Patch] = []
     labels: list[str] = []
-    for idx, grp in enumerate(groups):
+    for _idx, grp in enumerate(groups):
         if not grp.members:
             continue
         if handles:
@@ -913,7 +913,7 @@ def _format_info_badge(
 
 def _draw_bars(
     ax: plt.Axes,  # type: ignore[name-defined]
-    agg: "pd.DataFrame",
+    agg: pd.DataFrame,
     model_order: list[str],
     color_dict: dict[str, str],
     dataset_name: str,
@@ -969,7 +969,7 @@ def _draw_slot_labels(
     ax: plt.Axes,  # type: ignore[name-defined]
     model_order: list[str],
     model_labels: dict[str, str],
-    heights: "pd.Series",
+    heights: pd.Series,
     *,
     fontsize: float = 5.0,
     y_axesfrac: float = 0.015,
@@ -1005,7 +1005,7 @@ def _draw_slot_labels(
 
 
 def should_break_axis(
-    agg: "pd.DataFrame",
+    agg: pd.DataFrame,
     *,
     threshold: float = 0.5,
 ) -> bool:
@@ -1074,7 +1074,7 @@ def _nice_break_low(min_bar: float) -> float:
 
 def render_bars_on_axis(
     ax: plt.Axes,  # type: ignore[name-defined]
-    agg: "pd.DataFrame",
+    agg: pd.DataFrame,
     model_order: list[str],
     color_dict: dict[str, str],
     dataset_name: str,
@@ -1242,7 +1242,7 @@ def render_bars_on_axis(
 def render_bars_on_broken_axis(
     fig: plt.Figure,  # type: ignore[name-defined]
     parent_ax: plt.Axes,  # type: ignore[name-defined]
-    agg: "pd.DataFrame",
+    agg: pd.DataFrame,
     model_order: list[str],
     color_dict: dict[str, str],
     dataset_name: str,
@@ -1487,7 +1487,7 @@ def render_bars_on_broken_axis(
 
 def render_marginal_rank_bars(
     ax: plt.Axes,  # type: ignore[name-defined]
-    rank_stats: "pd.DataFrame",
+    rank_stats: pd.DataFrame,
     model_order: list[str],
     color_dict: dict[str, str],
     n_models: int,
@@ -1646,7 +1646,7 @@ class SubplotSpec:
     """
 
     title: str
-    agg: "pd.DataFrame"
+    agg: pd.DataFrame
     dataset_name: str
     metric_key: str
     title_weight: str = "normal"
@@ -1668,7 +1668,7 @@ class MarginalRankSpec:
     over (e.g. ``"over Cognitive decoding"``).
     """
 
-    rank_stats: "pd.DataFrame"
+    rank_stats: pd.DataFrame
     # Two-line title keeps the heading inside the narrow marginal
     # column.  ``render_marginal_rank_bars`` uses ``annotate`` (not
     # ``set_title``) to place title + subtitle so the per-line offsets

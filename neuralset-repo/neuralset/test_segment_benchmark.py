@@ -53,8 +53,6 @@ Production (Gifford2025AlgonautsBold, 3 epochs, 1 GPU):
   Correctness: val/loss and val/pearson identical.
 """
 
-from __future__ import annotations
-
 import gc
 import os
 import pickle
