@@ -237,6 +237,11 @@ def test_standardize_events() -> None:
     df = standardize_events(pd.DataFrame([e.to_dict() for e in events]))
     assert tuple(df.text) == ("b", "a", "d", "c")
     assert tuple(df.columns[:4]) == ("type", "start", "duration", "timeline")
+    edited = df.assign(text="")  # invalid, in a validated frame
+    queried = ns.events.transforms.QueryEvents(query="start > 0")(edited)
+    assert set(standardize_events(queried).text) == {""}, "no second validation"
+    with pytest.raises(ValueError, match="text"):  # rebuilt rows: validated again
+        standardize_events(pd.DataFrame(edited.to_dict("records")))
     event = etypes.Word(start=12, duration=0, text="d", timeline="t1")
     with pytest.warns(UserWarning, match="with null duration"):
         standardize_events(pd.DataFrame([event.to_dict()]))

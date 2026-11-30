@@ -61,15 +61,14 @@ def _scan_package_for_studies(base_dir: Path, base_module: str, name: str) -> No
             continue
         rel = fp.relative_to(base_dir).with_suffix("")
         module = base_module + "." + ".".join(rel.parts)
-        try:
-            text = fp.read_text("utf8")
-        except FileNotFoundError:
-            continue  # editable installs can race with file creation
-        if not name or name in text:
-            importlib.import_module(module)
-            if name and name in STUDIES:
-                logger.debug("study %r found in %s", name, module)
-                return
+        if not fp.exists():
+            continue  # dangling link: removed since a strict editable install
+        if name and name not in fp.read_text("utf8"):
+            continue
+        importlib.import_module(module)
+        if name and name in STUDIES:
+            logger.debug("study %r found in %s", name, module)
+            return
 
 
 @functools.lru_cache(maxsize=1)
