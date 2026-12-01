@@ -169,7 +169,8 @@ class ChunkEvents(EventsTransform):
 
     Invariants
     ----------
-    - Every emitted chunk has ``duration >= min_duration``.
+    - Every emitted chunk has ``duration >= min_duration`` (``"equal"``: up to one
+      sample less, from boundary snapping).
     - Every emitted chunk is label-homogeneous when ``event_type_to_split_by`` is set.
     - ``"equal"`` is lossless: concatenation reconstructs the input event.
     - ``"max"`` may silently drop sections/trailing pieces shorter than ``min_duration``.
@@ -311,6 +312,7 @@ class ChunkEvents(EventsTransform):
             added.extend(
                 p.to_dict()
                 for p in pieces
-                if p.duration >= self.min_duration - self._SAMPLE_GRID_TOL
+                if self.tiling == "equal"  # lossless; tile() checked min_duration
+                or p.duration >= self.min_duration - self._SAMPLE_GRID_TOL
             )
         return pd.concat([df.drop(rows.index), pd.DataFrame(added)])

@@ -15,7 +15,8 @@ Two scenarios modeled after actual studies:
   allen: 50k timelines x 2 events (Stimulus + Image). Trigger: Image.
     50k segments total.
 
-Run with ``pytest -v -s`` to see timing output.
+Run with ``NEURALSET_BENCHMARK=1 pytest -v -s`` to see timing output (skipped
+otherwise: these only time the code, assert nothing, and cost ~30 s of CI).
 Set ``BENCH_MAX_SEGS`` to control how many segments are used (default 500).
 
 Reference results (view design vs previous eager design)
@@ -71,6 +72,11 @@ from neuralset.extractors import batch_transforms as bt
 
 BATCH_SIZE = 32
 MAX_SEGS = int(os.environ.get("BENCH_MAX_SEGS", "500"))
+
+pytestmark = pytest.mark.skipif(
+    not os.environ.get("NEURALSET_BENCHMARK"),
+    reason="benchmark only: set NEURALSET_BENCHMARK=1 to run",
+)
 
 
 def _extractors(stim_ext: tp.Any, dur: float) -> dict[str, ns.extractors.Pulse]:
