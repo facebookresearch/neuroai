@@ -74,7 +74,6 @@ class Li2022Petit(study.Study):
     }
 
     @misc{li2024petit,
-        url = {https://openneuro.org/datasets/ds003643/versions/2.0.5/}
         author={Jixing Li and John Hale and Christophe Pallier},
         title={"Le Petit Prince: A multilingual fMRI corpus using ecological stimuli"},
         year={2024},
@@ -83,6 +82,7 @@ class Li2022Petit(study.Study):
         url={https://openneuro.org/datasets/ds003643/versions/2.0.5/}
     }
     """
+    url: tp.ClassVar[str] = "https://openneuro.org/datasets/ds003643/versions/2.0.5"
     licence: tp.ClassVar[str] = "CC0-1.0"
     description: tp.ClassVar[str] = (
         "Le Petit Prince fMRI Corpus: 3T fMRI recordings from 112 participants "
