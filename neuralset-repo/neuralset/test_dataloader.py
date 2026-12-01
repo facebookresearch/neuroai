@@ -520,3 +520,15 @@ def test_segment_data_no_leak(tmp_path: Path) -> None:
     np_leak = count(np.ndarray) - np_before
     assert sd_leak < 5, f"Batch leak: {sd_leak} instances after 3 epochs"
     assert np_leak < 10, f"numpy array leak: {np_leak} new arrays after 3 epochs"
+
+
+def test_batch_to_and_pin_memory() -> None:
+    segments = _make_segments()
+    batch = dl.Batch(data={"x": torch.ones(1, 3)}, segments=segments[:1])
+    moved = batch.to("cpu", non_blocking=True)
+    assert moved.segments is batch.segments
+    assert torch.equal(moved.data["x"], batch.data["x"])
+    if not torch.cuda.is_available():
+        pytest.skip("pinned memory needs CUDA")
+    pinned = batch.pin_memory()
+    assert pinned.data["x"].is_pinned() and pinned.segments is batch.segments

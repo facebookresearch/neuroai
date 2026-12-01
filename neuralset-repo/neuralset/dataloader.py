@@ -140,9 +140,16 @@ class Batch(SegmentsMixin):
                 f"Incoherent batch size {batch_size} for {len(self.segments)} segments in {self}"
             )
 
-    def to(self, device: str) -> "Batch":
+    def to(self, device: str | torch.device, non_blocking: bool = False) -> "Batch":
         """Creates a new instance on the appropriate device"""
-        out = {name: d.to(device) for name, d in self.data.items()}
+        out = {
+            name: d.to(device, non_blocking=non_blocking) for name, d in self.data.items()
+        }
+        return Batch(data=out, segments=self.segments)
+
+    def pin_memory(self) -> "Batch":
+        """A copy in page-locked memory, for ``DataLoader(pin_memory=True)``"""
+        out = {name: d.pin_memory() for name, d in self.data.items()}
         return Batch(data=out, segments=self.segments)
 
     # pylint: disable=unused-argument
