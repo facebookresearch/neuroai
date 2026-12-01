@@ -423,6 +423,29 @@ class BaseSplittableEvent(BaseDataEvent):
         """
         return f"{self.study_relative_path()}_{self.offset:.3f}_{self.duration:.3f}"
 
+    def _fill_from_file(self, frequency: float, file_duration: float) -> None:
+        """Fill whichever of ``frequency`` and ``duration`` is missing from the file
+        metadata. A provided duration is kept (only capped at the part of the file
+        after ``offset``), and a missing one spans the file from ``offset``.
+        """
+        if not self.frequency or pd.isna(self.frequency):
+            self.frequency = Frequency(frequency)
+        remaining = max(file_duration - self.offset, 0.0)
+        if not self.duration or pd.isna(self.duration):
+            self.duration = remaining
+        elif self.duration > remaining:
+            if self.duration > remaining + 1 / self.frequency:
+                logger.warning(
+                    "%s event duration %.3fs (offset %.3fs) exceeds the %.3fs of %s, "
+                    "capping it to the end of the file",
+                    self.__class__.__name__,
+                    self.duration,
+                    self.offset,
+                    file_duration,
+                    self.filepath,
+                )
+            self.duration = remaining
+
     def _split(self, timepoints: list[float]) -> tp.Sequence["BaseSplittableEvent"]:
         """Given n ordered timepoints, returns n + 1 corresponding events for each section.
         Timepoints are relative to the event start, not the absolute timeline time.
@@ -569,8 +592,7 @@ class Audio(BaseSplittableEvent):
 
             self._check_filepath(error=True)
             info = soundfile.info(str(self.filepath))
-            self.frequency = Frequency(info.samplerate)
-            self.duration = info.duration
+            self._fill_from_file(info.samplerate, info.duration)
         super().model_post_init(log__)
 
     def _read(self) -> tp.Any:
@@ -583,6 +605,11 @@ class Audio(BaseSplittableEvent):
         num = sr.to_ind(self.duration)
         fp = str(self.filepath)
         wav = soundfile.read(fp, start=offset, frames=num)[0]
+        if len(wav) < num:
+            utils.warn_once(
+                f"Audio event reads past the end of {fp} (offset={self.offset}s, "
+                f"duration={self.duration}s): got {len(wav)} of {num} samples"
+            )
         out = torch.Tensor(wav)
         if out.ndim == 1:
             out = out[:, None]
@@ -618,8 +645,7 @@ class Video(BaseSplittableEvent):
 
             self._check_filepath(error=True)
             video = VideoFileClip(str(self.filepath))
-            self.frequency = Frequency(video.fps)
-            self.duration = video.duration
+            self._fill_from_file(video.fps, video.duration)
             video.close()
         super().model_post_init(log__)
 
@@ -630,11 +656,12 @@ class Video(BaseSplittableEvent):
         with utils.ignore_all():
             clip = VideoFileClip(str(self.filepath))
             start, end = self.offset, self.offset + self.duration
-            if end > clip.duration:
+            if end > clip.duration + 1e-6:
                 raise ValueError(
                     f"Requested end {end} exceeds video duration {clip.duration}"
                 )
-            clip = clip.subclipped(start, end)
+            # offset + (file duration - offset) can overshoot by one ulp
+            clip = clip.subclipped(start, min(end, clip.duration))
         return clip
 
 

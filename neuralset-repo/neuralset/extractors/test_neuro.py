@@ -61,7 +61,8 @@ def test_store_dtype_cached_read(
     for dtype in ("float32", "float16"):
         infra: tp.Any = {"folder": tmp_path / dtype, "cluster": None}
         extractor = cls(store_dtype=dtype, infra=infra)
-        out.append(extractor(event, start=event.start, duration=2.0).numpy())
+        # whole recording: the float16 error is bounded relative to each channel's peak
+        out.append(extractor(event, start=event.start, duration=event.duration).numpy())
         stored = next(iter(extractor.infra.cache_dict.values())).data
         cached16 = isinstance(stored, quantize.Float16StoredArray)
         assert cached16 == (dtype == "float16"), f"{dtype} cached as {stored!r}"
@@ -2227,6 +2228,33 @@ def test_fmri_space_selection(tmp_path: Path) -> None:
     feat = ns.extractors.FmriExtractor(query='space == "nonexistent"')
     with pytest.raises(ValueError, match="Available spaces:.*available preprocs:"):
         feat.prepare(events)
+
+
+@pytest.mark.parametrize(
+    "start,duration",
+    [(26.0037, 7.0), (25.9978, 7.0), (28.717, 7.0), (7.0, 6.0), (9.0, 6.0)],
+)
+def test_fmri_window_keeps_last_volume(
+    tmp_path: Path, start: float, duration: float
+) -> None:
+    """Windows must not zero-fill their last slot: half-integer number of volumes
+    (7 s at TR 2 s, onsets from BOLD5000), and starts on a half-TR tie (which an
+    end-only crop margin would still truncate)."""
+    tr, n_vols = 2.0, 60
+    data = np.broadcast_to(
+        np.arange(n_vols, dtype=np.float32) * tr + 1000.0, (2, 2, 2, n_vols)
+    ).copy()
+    fp = tmp_path / "bold.nii.gz"
+    nib.save(nib.Nifti1Image(data, np.eye(4)), fp)
+    fmri = etypes.Fmri(
+        start=0.0, timeline="tl", filepath=str(fp), frequency=1 / tr, subject="s1"
+    )
+    feat = ns.extractors.FmriExtractor(cleaning=None)
+    feat.prepare([fmri])
+    out = feat([fmri], start=start, duration=duration).numpy()[0, 0, 0]
+    assert out.shape == (round(duration / tr),)
+    assert (out > 0).all(), out
+    np.testing.assert_array_equal(np.diff(out), tr)
 
 
 def test_mask_projector_subcortical_excludes_ventricles(monkeypatch: tp.Any) -> None:

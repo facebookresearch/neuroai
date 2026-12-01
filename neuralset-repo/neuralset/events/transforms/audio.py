@@ -61,7 +61,8 @@ class ExtractAudioFromVideo(EventsTransform):
             filepath = str(video_event.filepath)
             if filepath not in frequencies:
                 continue
-            # Audio overwrites duration with length of wav file if frequency is missing
+            # the wav's frequency, so that Audio does not reopen it for every event
+            # (the events keep their own offset and duration)
             audio_event = video_event._replace(
                 type="Audio",
                 filepath=str(Path(filepath).with_suffix(".wav")),

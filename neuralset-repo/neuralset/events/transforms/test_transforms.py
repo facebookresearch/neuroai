@@ -1102,6 +1102,17 @@ def test_sklearn_split() -> None:
     events["label"] = events.index % 2
     with pytest.raises(ValueError, match="Stratified splitting requires unique values"):
         _transf.SklearnSplit(test_split_ratio=0.2, stratify_by="label", **kw)(events)
+    # the split must not depend on the order of the events (e.g. Study.query
+    # sorting timelines by subject string)
+    events = events.drop(columns="label")
+    splitter = _transf.SklearnSplit(test_split_ratio=0.2, **kw)
+
+    def mapping(df: pd.DataFrame) -> dict[str, str]:
+        return dict(zip(df.timeline, df.split))
+
+    reference = mapping(splitter(events.copy()))
+    shuffled = events.sample(frac=1.0, random_state=0).reset_index(drop=True)
+    assert mapping(splitter(shuffled)) == reference
 
 
 def test_no_circular_import_extractors() -> None:

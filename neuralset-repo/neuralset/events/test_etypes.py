@@ -4,6 +4,7 @@
 # This source code is licensed under the license found in the
 # LICENSE file in the root directory of this source tree.
 
+import logging
 import tempfile
 import typing as tp
 from pathlib import Path
@@ -79,6 +80,29 @@ def test_sound(tmp_path: Path) -> None:
     json_fp = '{"cls": "Fake", "method": "_load", "timeline": {"subject": "s1"}}'
     event.filepath = json_fp
     assert str(event.study_relative_path()) == json_fp
+
+
+def test_sound_keeps_provided_duration(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A provided duration / offset must survive the frequency auto-fill."""
+    fp = tmp_path / "noise.wav"
+    Fs = 120
+    scipy.io.wavfile.write(fp, Fs, np.random.randn(10 * Fs))  # 10 s
+    base = dict(type="Audio", start=100, timeline="t", filepath=fp)
+    # duration and offset given, frequency missing (e.g. durations from triggers)
+    event = etypes.Audio.from_dict(dict(base, duration=2.0, offset=3.0))
+    assert (event.frequency, event.duration, event.offset) == (Fs, 2.0, 3.0)
+    assert event.read().shape[0] == 2 * Fs
+    # missing duration: the rest of the file after offset
+    event = etypes.Audio.from_dict(dict(base, offset=3.0))
+    assert event.duration == 7.0
+    assert event.read().shape[0] == 7 * Fs
+    # duration past the end of the file: capped, with a warning
+    with caplog.at_level(logging.WARNING):
+        event = etypes.Audio.from_dict(dict(base, duration=9.0, offset=3.0))
+    assert event.duration == 7.0
+    assert "capping it to the end of the file" in caplog.text
 
 
 def test_meg(tmp_path: Path) -> None:
