@@ -900,6 +900,24 @@ class Cattan2019Dataset(_BaseMoabb):
         frequency=512.0,
     )
 
+    def model_post_init(self, log__: tp.Any) -> None:
+        super().model_post_init(log__)
+        self.version = "v2"  # v2: Eeg rows read through _load_eeg_raw
+
+    def _load_timeline_events(self, timeline: dict[str, tp.Any]) -> pd.DataFrame:
+        events = super()._load_timeline_events(timeline)
+        # own loader name: caches keyed on _load_raw hold MOABB < 1.7.1 channel names
+        events.loc[events.type == "Eeg", "filepath"] = studies.SpecialLoader(
+            method=self._load_eeg_raw, timeline=timeline
+        ).to_json()
+        return events
+
+    def _load_eeg_raw(self, timeline: dict[str, tp.Any]) -> mne.io.RawArray:
+        raw = self._load_raw(timeline)
+        # MOABB < 1.7.1 named FC5/FC6 "Fc5"/"Fc6", which montages do not resolve
+        raw.rename_channels(lambda name: {"Fc5": "FC5", "Fc6": "FC6"}.get(name, name))
+        return raw
+
 
 class Chavarriaga2010Learning(_BaseMoabb):
     """Subset of MOABB: BNCI2015_013"""
@@ -1413,11 +1431,33 @@ class Haufe2011Eeg(_BaseMoabb):
     _info: tp.ClassVar[studies.StudyInfo] = studies.StudyInfo(
         num_timelines=15,
         num_subjects=15,
-        num_events_in_query=458,
+        num_events_in_query=455,
         event_types_in_query={"Eeg", "Stimulus"},
         data_shape=(59, 1619936),
         frequency=200.0,
     )
+    # MOABB's NonTarget (car_normal) is the lead car resuming ~3 s after each emergency
+    _nontarget_lead_s: tp.ClassVar[float] = 10.0
+    _nontarget_min_gap_s: tp.ClassVar[float] = 3.0
+
+    def model_post_init(self, log__: tp.Any) -> None:
+        super().model_post_init(log__)
+        self.version = "v1"  # v1: NonTarget = steady driving 10 s before each emergency
+
+    def _load_timeline_events(self, timeline: dict[str, tp.Any]) -> pd.DataFrame:
+        events = super()._load_timeline_events(timeline)
+        stim = events.type == "Stimulus"
+        marks = events.loc[stim, "start"].to_numpy(dtype=float)
+        rows = []
+        for _, tgt in events[stim & (events.description == "Target")].iterrows():
+            t = float(tgt.start) - self._nontarget_lead_s
+            gap = self._nontarget_min_gap_s
+            if t >= gap and not np.any(np.abs(marks - t) < gap):
+                rows.append(
+                    {**tgt.to_dict(), "start": t, "description": "NonTarget", "code": 2}
+                )
+        events = events[~(stim & (events.description == "NonTarget"))]
+        return pd.concat([events, pd.DataFrame(rows)], ignore_index=True)
 
 
 class Hinss2021Open(_BaseMoabb):
@@ -3721,7 +3761,12 @@ class Tangermann2012Review(_BaseMoabb):
 
 
 class Thielen2015Broad(_TemplatePositionsMoabb, _BaseCvepTrialMoabb):
-    """Subset of MOABB: Thielen2015"""
+    """Subset of MOABB: Thielen2015
+
+    Trials are labelled by the modulated Gold code they flashed (0-64), not by
+    their grid cell: each participant's 36 cells show their own subset and layout
+    of the 65 codes, so a cell flashes a different code for every participant.
+    """
 
     aliases: tp.ClassVar[tuple[str, ...]] = ("Thielen2015",)
     _code_length: tp.ClassVar[int] = 126
@@ -3749,7 +3794,7 @@ class Thielen2015Broad(_TemplatePositionsMoabb, _BaseCvepTrialMoabb):
     description: tp.ClassVar[str] = (
         "EEG recordings (64-ch) in 12 healthy participants while performing a 6x6 matrix c-VEP BCI speller task using modulated Gold codes."
     )
-    event_id: tp.ClassVar[dict[str, int]] = {f"symbol_{i}": i for i in range(36)}
+    event_id: tp.ClassVar[dict[str, int]] = {f"code_{i}": i for i in range(65)}
     _info: tp.ClassVar[studies.StudyInfo] = studies.StudyInfo(
         num_timelines=36,
         num_subjects=12,
@@ -3758,6 +3803,27 @@ class Thielen2015Broad(_TemplatePositionsMoabb, _BaseCvepTrialMoabb):
         data_shape=(64, 542542),
         frequency=2048.0,
     )
+
+    def model_post_init(self, log__: tp.Any) -> None:
+        super().model_post_init(log__)
+        self.version = "codes"  # trials labelled by their code, not their cell
+
+    def _load_timeline_events(self, timeline: dict[str, tp.Any]) -> pd.DataFrame:
+        events = super()._load_timeline_events(timeline)
+        dl_path = Path(self.path) / "download"
+        with temp_mne_data(dl_path, clear_dataset_configs=True):
+            paths = self._get_dataset().data_path(int(timeline["subject"]), path=dl_path)
+        # the run's .mat follows its .gdf (MOABB's Thielen2015.data_path)
+        mat = loadmat(paths[2 * int(timeline["run"]) + 1])
+        subset = mat["subset"].astype(int).ravel() - 1
+        layout = mat["layout"].astype(int).ravel() - 1
+        cell_to_code = subset[layout]  # as MOABB picks each cell's code
+        stim = events.type == "Stimulus"
+        cells = events.loc[stim, "code"].astype(int).to_numpy()
+        events.loc[stim, "cell"] = cells
+        events.loc[stim, "code"] = cell_to_code[cells]
+        events.loc[stim, "description"] = [f"code_{c}" for c in cell_to_code[cells]]
+        return events
 
 
 class Thielen2021From(_TemplatePositionsMoabb, _BaseCvepTrialMoabb):
