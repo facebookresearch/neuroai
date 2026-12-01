@@ -5,6 +5,10 @@ permissions:
 
 env:
   IN_GITHUB_ACTION: 1
+  # Uncapped OpenBLAS threads make MNE's SVD-heavy code ~15x slower on these
+  # runners (test_meg_apply_sss: 24-30 s, vs 1.7 s with 1 thread); MNE's own
+  # BLAS-thread cap does not kick in here. torch does not use OpenBLAS.
+  OPENBLAS_NUM_THREADS: 1
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
@@ -42,11 +46,17 @@ jobs:
           base: main
           filters: |
             neuralset:
+              - '.github/workflows/ci.yml'
+              - '.github/actions/**'
               - 'neuralset-repo/**'
             neuralfetch:
+              - '.github/workflows/ci.yml'
+              - '.github/actions/**'
               - 'neuralset-repo/**'
               - 'neuralfetch-repo/**'
             neuraltrain:
+              - '.github/workflows/ci.yml'
+              - '.github/actions/**'
               - 'neuraltrain-repo/**'
             # the end-to-end run below segments a real recording, so it is worth
             # its minute only when the example or the model it trains changes
@@ -54,6 +64,8 @@ jobs:
               - 'neuraltrain-repo/ssl_example/**'
               - 'neuraltrain-repo/neuraltrain/models/mae.py'
             neuralbench:
+              - '.github/workflows/ci.yml'
+              - '.github/actions/**'
               - 'neuralset-repo/**'
               - 'neuraltrain-repo/**'
               - 'neuralbench-repo/**'
@@ -117,9 +129,60 @@ jobs:
           assert n >= 60, f'expected >= 60 registered studies, got {n}'
           "
 
-      # Saving scoped to neuralset which makes most of the downloads (avoid empty cache from other jobs)
+      # Shrink the data cache before saving it: the repo's cache budget is 10 GB, and an
+      # oversized entry takes minutes to restore in each job
+      - name: Prune data cache
+        if: steps.setup.outputs.data-cache-hit != 'true' && github.ref == 'refs/heads/main'
+        run: |
+          du -sh ~/.cache/huggingface/hub/models--* ~/.cache/neuralset/* || true
+          python3 - <<'EOF'
+          import fnmatch
+          import shutil
+          from pathlib import Path
+
+          home = Path.home()
+
+          # HuggingFace: neuralset's extractors download whole repos, i.e. every weight
+          # format; keep the files transformers loads (gpt2: 5.3 GB -> 0.5 GB)
+          hub = home / ".cache/huggingface/hub"
+          unused = ["*.h5", "*.msgpack", "*.onnx", "*.onnx_data", "*.tflite"]
+          unused += ["rust_model*", "onnx/*", "coreml/*", "openvino/*", "*.mlpackage/*"]
+          for snapshot in hub.glob("models--*/snapshots/*"):
+              files = [p for p in snapshot.rglob("*") if not p.is_dir()]
+              rels = [p.relative_to(snapshot).as_posix() for p in files]
+              safetensors = any(fnmatch.fnmatch(r, "model*.safetensors") for r in rels)
+              for path, rel in zip(files, rels):
+                  dup = safetensors and fnmatch.fnmatch(rel, "pytorch_model*.bin*")
+                  if dup or any(fnmatch.fnmatch(rel, pattern) for pattern in unused):
+                      path.unlink()
+          for repo in hub.glob("models--*"):
+              kept = {p.resolve() for p in repo.glob("snapshots/**/*") if p.is_symlink()}
+              for blob in repo.glob("blobs/*"):
+                  if blob.resolve() not in kept:
+                      blob.unlink()
+              # with its tree listing cached, huggingface_hub deems a pruned snapshot
+              # incomplete and downloads the whole repo again
+              shutil.rmtree(repo / "trees", ignore_errors=True)
+
+          # neuralset: Mne2013Sample reads one recording of the MNE sample data (2.8 GB);
+          # MNE only checks the folder and its version.txt
+          keep = ("version.txt", "MEG/sample/sample_audvis_filt-0-40_raw.fif")
+          for sample in home.glob(".cache/neuralset/*/download/MNE-sample-data"):
+              for path in sorted(sample.rglob("*"), reverse=True):  # files before dirs
+                  rel = path.relative_to(sample)
+                  if rel.parts[0] == "fake-data" or rel.as_posix() in keep:
+                      continue
+                  if path.is_dir() and not path.is_symlink():
+                      if not any(path.iterdir()):
+                          path.rmdir()
+                  else:
+                      path.unlink()
+          EOF
+          du -sh ~/.cache/huggingface/hub/models--* ~/.cache/neuralset/* || true
+
+      # Saved by neuralset (most of the downloads) on main only: a PR's cache serves that PR alone
       - name: Save data cache
-        if: steps.setup.outputs.data-cache-hit != 'true'
+        if: steps.setup.outputs.data-cache-hit != 'true' && github.ref == 'refs/heads/main'
         uses: actions/cache/save@v4
         with:
           path: ${{ env.DATA_CACHE_PATH }}
@@ -172,6 +235,14 @@ jobs:
           source .venv/bin/activate
           cd neuralfetch-repo
           pytest neuralfetch --durations=10
+      - uses: actions/setup-node@v4
+        if: needs.changes.outputs.neuralfetch == 'true'
+        with:
+          node-version: '22'
+      - name: NeuralFetch explorer module
+        if: needs.changes.outputs.neuralfetch == 'true'
+        working-directory: neuralfetch-repo
+        run: node --test neuralfetch/_explorer/test_frontend.mjs
 
       - name: pytest neuralbench
         if: needs.changes.outputs.neuralbench == 'true'
@@ -179,14 +250,6 @@ jobs:
           source .venv/bin/activate
           cd neuralbench-repo
           pytest neuralbench --durations=10
-
-      # Saving scoped to downstream which runs for any package change (only after tests pass)
-      - name: Save .venv cache (main only)
-        if: steps.setup.outputs.venv-cache-hit != 'true' && github.ref == 'refs/heads/main'
-        uses: actions/cache/save@v4
-        with:
-          path: ./.venv
-          key: ${{ env.VENV_CACHE_KEY }}
 
   # ── Job 3: type checks (no data caches needed) ─────────────
   # mypy doesn't need HuggingFace/MNE data caches, only the venv.
@@ -202,27 +265,50 @@ jobs:
         with:
           restore-data-caches: 'false'
 
-      - name: mypy neuralset
-        if: needs.changes.outputs.neuralset == 'true'
+      # Reuse main's mypy cache (saved from main only)
+      - name: Restore mypy cache
+        uses: actions/cache/restore@v4
+        with:
+          path: '*-repo/.mypy_cache'
+          key: mypy-v1-${{ env.MONTH }}-${{ github.sha }}
+          restore-keys: |
+            mypy-v1-${{ env.MONTH }}-
+
+      # Check changed packages in parallel (one cache dir per package)
+      - name: mypy
+        env:
+          CHANGED_NEURALSET: ${{ needs.changes.outputs.neuralset }}
+          CHANGED_NEURALTRAIN: ${{ needs.changes.outputs.neuraltrain }}
+          CHANGED_NEURALFETCH: ${{ needs.changes.outputs.neuralfetch }}
+          CHANGED_NEURALBENCH: ${{ needs.changes.outputs.neuralbench }}
         run: |
           source .venv/bin/activate
-          cd neuralset-repo
-          mypy neuralset
-      - name: mypy neuraltrain
-        if: needs.changes.outputs.neuraltrain == 'true'
-        run: |
-          source .venv/bin/activate
-          cd neuraltrain-repo
-          mypy neuraltrain
-      - name: mypy neuralfetch
-        if: needs.changes.outputs.neuralfetch == 'true'
-        run: |
-          source .venv/bin/activate
-          cd neuralfetch-repo
-          mypy neuralfetch
-      - name: mypy neuralbench
-        if: needs.changes.outputs.neuralbench == 'true'
-        run: |
-          source .venv/bin/activate
-          cd neuralbench-repo
-          mypy neuralbench
+          pkgs=()
+          for pkg in neuralset neuraltrain neuralfetch neuralbench; do
+            changed="CHANGED_${pkg^^}"
+            [ "${!changed}" = true ] || continue
+            ( cd "$pkg-repo" || exit 1; SECONDS=0; rc=0; mypy "$pkg" || rc=$?; echo "($pkg: ${SECONDS}s)"; exit $rc ) \
+              > "$RUNNER_TEMP/mypy-$pkg.log" 2>&1 &
+            pkgs+=("$pkg:$!")
+          done
+          status=0
+          for entry in "${pkgs[@]}"; do
+            pkg=${entry%%:*}
+            if wait "${entry##*:}"; then
+              echo "::group::mypy $pkg: passed"
+              cat "$RUNNER_TEMP/mypy-$pkg.log"
+              echo "::endgroup::"
+            else
+              status=1
+              echo "::error::mypy $pkg failed"
+              cat "$RUNNER_TEMP/mypy-$pkg.log"
+            fi
+          done
+          exit $status
+
+      - name: Save mypy cache
+        if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+        uses: actions/cache/save@v4
+        with:
+          path: '*-repo/.mypy_cache'
+          key: mypy-v1-${{ env.MONTH }}-${{ github.sha }}
