@@ -802,10 +802,25 @@ class HuggingFaceText(BaseExtractor, _HuggingFaceLanguageModel, _ContextMixin):
         start: float,
         duration: float,
     ) -> tp.Iterable[TimedArray]:
+        text_latents = self._get_data(self._texts(events))
+        yield from self._word_timed_arrays(events, text_latents, start, duration)
+
+    def _word_timed_arrays(
+        self,
+        events: list[_ev.etypes.AlignedText],
+        text_latents: tp.Iterable[np.ndarray],
+        start: float,
+        duration: float,
+    ) -> tp.Iterator[TimedArray]:
+        """One static TimedArray per word of ``events`` overlapping the segment,
+        filling the word's own time span, from the ``(n_words, ...)`` latents of
+        each event (as cached by ``_get_data``, or derived from them, e.g. by
+        ``HuggingFacePCA``); a zero placeholder carrying the feature shape if no
+        word overlaps."""
         if not events:  # the zero placeholder below needs the latents of one
             raise RuntimeError("_get_timed_arrays should not be called with no event")
         found = False
-        for event, latents in zip(events, self._get_data(self._texts(events))):
+        for event, latents in zip(events, text_latents):
             indices = event.overlapping_words(start, start + duration)
             if not len(indices):
                 continue

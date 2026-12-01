@@ -23,7 +23,7 @@ from ..events.utils import extract_events
 from . import base
 from .hf import HuggingFaceMixin
 from .image import HuggingFaceImage
-from .text import HuggingFaceSentence, HuggingFaceWord
+from .text import HuggingFaceSentence, HuggingFaceText, HuggingFaceWord
 
 logger = logging.getLogger(__name__)
 
@@ -380,7 +380,7 @@ class ExtractorPCA(base.BaseStatic):
         super().model_post_init(log__)
         if self.infra.cluster is not None:
             raise ValueError(f"Cannot use a cluster on {self!r}")
-        if self.extractor.frequency != 0:
+        if self.extractor.frequency != 0 and not self._allows_frequency():
             msg = "Cannot handle extractors with a time axis (frequency != 0) for now"
             raise NotImplementedError(msg)
         if not hasattr(self.extractor, "infra"):
@@ -391,11 +391,17 @@ class ExtractorPCA(base.BaseStatic):
                 msg = "Setting ExtractorPCA infra folder to the underlying extractor's"
                 logger.warning(msg)
 
+    def _allows_frequency(self) -> bool:
+        """Whether the underlying extractor may have a non-zero frequency (its
+        static data then being placed in time by the subclass)."""
+        return False
+
+    def _item_uid(self, event: _ev.Event) -> str:
+        """Cache item uid of the event in the underlying extractor."""
+        return self.extractor.infra.item_uid(event)  # type: ignore
+
     def _prepare_pca_uid(self, obj: tp.Any) -> dict[str, _ev.Event]:
-        pca_events = {
-            self.extractor.infra.item_uid(e): e  # type: ignore
-            for e in self._event_types_helper.extract(obj)
-        }
+        pca_events = {self._item_uid(e): e for e in self._event_types_helper.extract(obj)}
         # compute a unique hash for this set of data
         m = hashlib.sha256()
         for uid in sorted(pca_events):
@@ -439,7 +445,7 @@ class ExtractorPCA(base.BaseStatic):
                     raise RuntimeError("Dynamic extractors are not currently supported")
                 main = np.asarray(main.data)
             data.append(main.ravel())
-        pca = PCA(n_components=self.n_components, whiten=self.whiten)
+        pca = PCA(n_components=self.n_components, whiten=self.whiten, random_state=0)
         pca_data = pca.fit_transform(np.array(data))
         if len(events) != len(pca_data):
             raise RuntimeError("Something went wrong")
@@ -456,7 +462,7 @@ class ExtractorPCA(base.BaseStatic):
         if not self._uid:
             msg = f"prepare method must be called first for extractor {self!r}"
             raise RuntimeError(msg)
-        uid = f"{self._uid},{self.extractor.infra.item_uid(event)}"  # type: ignore
+        uid = f"{self._uid},{self._item_uid(event)}"
         # apply item_uid because of automatic uid shortening
         return self.infra.item_uid(uid)
 
@@ -477,7 +483,16 @@ class ExtractorPCA(base.BaseStatic):
             )
 
 
-_PCA_EXTRACTORS = (HuggingFaceWord, HuggingFaceSentence, HuggingFaceImage)
+_PCA_EXTRACTORS = (
+    HuggingFaceWord,
+    HuggingFaceSentence,
+    HuggingFaceImage,
+    HuggingFaceText,
+)
+_PCA_TYPE_ERROR = (
+    "Only HuggingFaceWord, HuggingFaceSentence, HuggingFaceImage and HuggingFaceText "
+    "are supported"
+)
 
 
 class HuggingFacePCA(ExtractorPCA):
@@ -485,8 +500,17 @@ class HuggingFacePCA(ExtractorPCA):
     The underlying extractor is first computed through the prepare method, and then
     the current extractor applies the PCA on it.
     Compared to the ExtractorPCA extractor, HuggingFacePCA handles caching of multiple
-    layers at once in the cache.
+    layers at once in the cache: one PCA is fitted per cached layer
+    (``cache_n_layers``), and layers are aggregated after the PCA.
     By default, the hugging face extractor cache is deleted afterwards.
+    PCAs are seeded (``random_state=0``), so that their results are reproducible.
+
+    With :class:`~neuralset.extractors.text.HuggingFaceText`, the PCA is fitted on
+    the words of the prepared AlignedText events (each text counted once) instead
+    of on the events: one ``(n_words, [n_layers,] n_components)`` array is cached
+    per AlignedText, and the output follows the underlying extractor: its
+    ``frequency`` (dynamic, or static with 0) and ``aggregation``, each word
+    filling its own time span.
 
     Parameters
     ----------
@@ -499,17 +523,21 @@ class HuggingFacePCA(ExtractorPCA):
     use_tmp_cache: bool
         whether to use a temporary cache folder for the underlying
         extractor that gets deleted afterwards
+    max_fit_samples: int or None
+        if set, each layer's PCA is fitted on at most this many rows (words with
+        HuggingFaceText, else events) drawn at random (with a fixed seed), then
+        applied to all the rows, which bounds the memory of the fit. By default,
+        the PCA is fitted on all the rows (one layer of them in memory at a time).
     """
 
     extractor: base.BaseExtractor
     # uses a temporary cache for the extractor which gets deleted afterwards
     use_tmp_cache: bool = True
+    max_fit_samples: pydantic.PositiveInt | None = None
 
     def model_post_init(self, log__: tp.Any) -> None:
         if not isinstance(self.extractor, _PCA_EXTRACTORS):
-            raise TypeError(
-                "Only HuggingFaceWord, HuggingFaceSentence and HuggingFaceImage are supported"
-            )
+            raise TypeError(_PCA_TYPE_ERROR)
         if self.extractor.infra.folder is None:
             raise RuntimeError("extractor's infra folder should be provided")
         super().model_post_init(log__)
@@ -524,12 +552,29 @@ class HuggingFacePCA(ExtractorPCA):
             excl.append("frequency")
         return super()._exclude_from_cache_uid() + excl
 
+    def _allows_frequency(self) -> bool:
+        return isinstance(self.extractor, HuggingFaceText)
+
+    def _item_uid(self, event: _ev.Event) -> str:
+        if isinstance(self.extractor, HuggingFaceText):  # keyed on the text
+            (text,) = self.extractor._texts([tp.cast(_ev.etypes.AlignedText, event)])
+            return self.extractor.infra.item_uid(text)
+        return super()._item_uid(event)
+
     def prepare(self, obj: tp.Any) -> None:
-        pca_events = self._prepare_pca_uid(obj)
+        events = self._event_types_helper.extract(obj)
+        if isinstance(self.extractor, HuggingFaceText) and not events:
+            self.extractor.prepare(obj)  # raises if Words were left unaligned
+            return
+        self._prepare_pca(events)
+        if events:  # populates the output shape, for allow_missing
+            event = events[0]
+            self(event, start=event.start, duration=0.001, trigger=event)
+
+    def _prepare_pca(self, events: list[_ev.Event]) -> None:
+        pca_events = self._prepare_pca_uid(events)
         if not isinstance(self.extractor, HuggingFaceMixin):  # for typing
-            raise TypeError(
-                "Only HuggingFaceWord, HuggingFaceSentence and HuggingFaceImage are supported"
-            )
+            raise TypeError(_PCA_TYPE_ERROR)
         basefolder = Path(self.extractor.infra.folder)
         # uid-keyed (events + extractor): retries reuse it, other models can't rmtree it
         uid_folder = self.extractor.infra.uid_folder()
@@ -540,56 +585,92 @@ class HuggingFacePCA(ExtractorPCA):
                 shutil.rmtree(staging, ignore_errors=True)  # kill leftover
             return  # all done
 
-        from sklearn.decomposition import PCA
-
         # Note: all the PCA has to be done on prepare (in the main thread)
         # because it cannot be split and distributed onto many machines
+        words = isinstance(self.extractor, HuggingFaceText)
         events = list(pca_events.values())
         feat_folder = staging if self.use_tmp_cache else basefolder
         feat = self.extractor.infra.clone_obj(**{"infra.folder": feat_folder})
-        embds: list[np.ndarray] = []
+        arrays: list[np.ndarray] = []
         try:
             feat.prepare(events)
-            embds = list(feat._get_data(events))  # N x Layer x *Embd
-            # note: this may be too big to keep in memory, so we dont turn it to array
-            # (keep as list of memmaps)
-            # compute PCA per layer
-            layers = []
-            for k in range(embds[0].shape[0]):
-                layer = np.array([e[k].ravel() for e in embds])  # N * prod(*Embd)
-                pca = PCA(n_components=self.n_components, whiten=self.whiten)
-                layers.append(pca.fit_transform(layer))
-                del layer  # free memory if need be
+            # kept as memmaps: may not fit in memory
+            if words:  # rows are words: (n_words, *feature) per text
+                arrays = list(feat._get_data(feat._texts(events)))
+            else:  # one row per event
+                arrays = [e[None] for e in feat._get_data(events)]
+            pca_arrays = self._fit_transform(arrays)
         finally:
             # open fd + a peer's rmtree -> ".nfs*" ghost ("Device or resource busy")
-            embds.clear()
+            arrays.clear()
             del feat.infra._state.cache_dict
             del feat
-        # back to N * Layer * prod(*Embd)
-        pca_embds = np.array(layers).transpose((1, 0, 2))
-        if len(events) != len(pca_embds):
+        if not words:
+            pca_arrays = [d[0] for d in pca_arrays]
+        if len(events) != len(pca_arrays):
             raise RuntimeError("Something went wrong")
         # write to cache
-        done = set()
         with self.infra.cache_dict.write() as w:
-            for i_uid, d in zip(pca_events, pca_embds):
-                if i_uid not in done:
-                    w[i_uid] = d
-                    done.add(i_uid)
+            for i_uid, d in zip(pca_events, pca_arrays):
+                w[i_uid] = d
         # failures skip this: staging survives for the retry
         if self.use_tmp_cache:
             shutil.rmtree(staging, ignore_errors=True)
         logger.debug("%r.prepare finished with uid=%r", self, self._uid)
+
+    def _fit_transform(self, arrays: list[np.ndarray]) -> list[np.ndarray]:
+        """One PCA per layer (first feature axis, if several) on the rows of
+        ``(n_rows, *feature)`` arrays, loading one layer at a time: returns one
+        ``(n_rows, [n_layers,] n_components)`` array per input."""
+        from sklearn.decomposition import PCA
+
+        layered = arrays[0].ndim > 2
+        bounds = np.cumsum([0] + [len(a) for a in arrays])
+        n_rows = int(bounds[-1])
+        n_features = int(np.prod(arrays[0].shape[2 if layered else 1 :]))
+        dtype = arrays[0].dtype
+        fit_rows: np.ndarray | None = None
+        if self.max_fit_samples is not None and self.max_fit_samples < n_rows:
+            rng = np.random.default_rng(0)
+            fit_rows = np.sort(rng.choice(n_rows, self.max_fit_samples, replace=False))
+
+        def read(array: np.ndarray, layer: int, rows: tp.Any = slice(None)) -> np.ndarray:
+            data = np.asarray(array[rows, layer] if layered else array[rows])
+            return data.reshape(len(data), -1)  # (n_rows, n_features)
+
+        layers = []
+        for k in range(arrays[0].shape[1] if layered else 1):
+            pca = PCA(n_components=self.n_components, whiten=self.whiten, random_state=0)
+            if fit_rows is None:
+                data = np.empty((n_rows, n_features), dtype=dtype)
+                for array, start in zip(arrays, bounds):
+                    data[start : start + len(array)] = read(array, k)
+                layers.append(pca.fit_transform(data))
+            else:
+                data = np.empty((len(fit_rows), n_features), dtype=dtype)
+                owners = np.searchsorted(bounds, fit_rows, side="right") - 1
+                for i in np.unique(owners):
+                    mine = owners == i
+                    data[mine] = read(arrays[i], k, fit_rows[mine] - bounds[i])
+                pca.fit(data)
+                layers.append(np.concatenate([pca.transform(read(a, k)) for a in arrays]))
+            del data  # free memory before the next layer
+        out = np.stack(layers, axis=1) if layered else layers[0]
+        return [out[start:stop] for start, stop in zip(bounds[:-1], bounds[1:])]
 
     def _get_timed_arrays(
         self, events: list[_ev.Event], start: float, duration: float
     ) -> tp.Iterable[base.TimedArray]:
         uids = [self._to_uid(e) for e in events]
         feat = self.extractor
-        if not isinstance(feat, HuggingFaceMixin):  # for typing
-            raise TypeError(
-                "Only HuggingFaceWord, HuggingFaceSentence and HuggingFaceImage are supported"
+        if isinstance(feat, HuggingFaceText):  # each word fills its own time span
+            texts = tp.cast(list[_ev.etypes.AlignedText], events)
+            yield from feat._word_timed_arrays(
+                texts, self._get_data(uids), start, duration
             )
+            return
+        if not isinstance(feat, HuggingFaceMixin):  # for typing
+            raise TypeError(_PCA_TYPE_ERROR)
         for event, d in zip(events, self._get_data(uids)):
             if feat.cache_n_layers is not None:
                 d = feat._aggregate_layers(d)
