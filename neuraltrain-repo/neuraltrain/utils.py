@@ -460,9 +460,11 @@ class StandardScaler(BaseModel):
         previous_var = (
             torch.zeros(X.shape[1], device=X.device) if self._var is None else self._var
         )
+        # one example has no spread around its own mean, where var() is NaN
+        batch_var = X.var(dim=0) if n > 1 else torch.zeros_like(batch_mean)
         self._var = (
             (m / (m + n)) * previous_var
-            + (n / (m + n)) * X.var(dim=0)
+            + (n / (m + n)) * batch_var
             + (m * n / (m + n) ** 2) * (previous_mean - batch_mean) ** 2
         )
         scale = self._var.sqrt()  # type: ignore

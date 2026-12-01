@@ -52,7 +52,12 @@ class BidsEmg(etypes.Emg):
 
 
 class Sivakumar2024Emg2qwerty(study.Study):
-    """emg2qwerty (CTRL-Labs, NeurIPS 2024) — surface-EMG keystroke decoding."""
+    """emg2qwerty (CTRL-Labs, NeurIPS 2024) — surface-EMG keystroke decoding.
+
+    Experimental Design:
+        - Paradigm: touch typing of prompted text
+            * Stimulus language: English
+    """
 
     bibtex: tp.ClassVar[str] = """
     @inproceedings{NEURIPS2024_a64d5307,

@@ -210,7 +210,6 @@ def _build_simpleconv_time_agg() -> torch.nn.Module:
                 n_dims=3,
             ),
             dropout=0.2,
-            per_subject=False,
             embed_ref=False,
         ),
         initial_linear=270,

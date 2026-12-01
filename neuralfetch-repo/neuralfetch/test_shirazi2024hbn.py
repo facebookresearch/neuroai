@@ -6,6 +6,8 @@
 
 from __future__ import annotations
 
+import mne
+import numpy as np
 import pytest
 
 from neuralfetch.studies.shirazi2024hbn import Shirazi2024Hbn
@@ -60,3 +62,27 @@ def test_reaction_time(targets) -> None:
         "a press 0.5 s before the target is premature (a negative reaction time)"
     )
     assert not targets.loc[3.0, "is_correct"]
+
+
+def test_load_raw_positions(tmp_path, monkeypatch) -> None:
+    template = mne.channels.make_standard_montage("GSN-HydroCel-129")
+    native = template.get_positions()["ch_pos"]
+    info = mne.create_info(list(native), 500.0, "eeg")
+    # what read_raw_eeglab makes of HBN's chanlocs: native coordinates as head ones
+    raw = mne.io.RawArray(np.zeros((len(native), 10)), info.copy())
+    raw.set_montage(mne.channels.make_dig_montage(ch_pos=native, coord_frame="head"))
+    monkeypatch.setattr(mne.io, "read_raw_eeglab", lambda *args, **kwargs: raw)
+    study = Shirazi2024Hbn(path=tmp_path)
+    download = study.path / _RELEASE / "download"
+    download.mkdir(parents=True)
+    (download / f"{_TASK}_eeg.json").write_text('{"EEGReference": "Cz"}', encoding="utf8")
+
+    loaded = study._load_raw(
+        {"subject": _SUBJECT, "task": _TASK, "run": None, "release": _RELEASE}
+    )
+    head = info.set_montage(template)
+    np.testing.assert_allclose(
+        [ch["loc"][:3] for ch in loaded.info["chs"]],
+        [ch["loc"][:3] for ch in head["chs"]],
+        atol=1e-9,
+    )

@@ -392,6 +392,7 @@ class Experiment(BaseExperiment):
             accelerator="cpu" if self.infra.gpus_per_node == 0 else "auto",
             devices=1 if is_test else self.infra.gpus_per_node,
             num_nodes=1,
+            single_process=is_test,
         )
 
     def _train_batch_limit(self, train_loader: DataLoader) -> int | None:

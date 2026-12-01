@@ -290,11 +290,12 @@ def plot_overlap(
         if col not in df.columns:
             raise ValueError(f"Column {col!r} not found in events")
 
+    labels = df[[x, y]].astype(str).where(df[[x, y]].notna(), "<missing>")
     membership: dict[str, set[str]] = {}
-    for elem, grp in zip(df[y].astype(str), df[x].astype(str)):
+    for elem, grp in zip(labels[y], labels[x]):
         membership.setdefault(elem, set()).add(grp)
 
-    all_groups = sorted(df[x].astype(str).unique())
+    all_groups = sorted(labels[x].unique())
     n_groups = len(all_groups)
 
     set_sizes: dict[str, int] = dict.fromkeys(all_groups, 0)

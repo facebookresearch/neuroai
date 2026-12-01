@@ -21,6 +21,7 @@ from .common import (
     Mean,
     Mlp,
     NormDenormScaler,
+    SubjectLayers,
     SubjectLayersModel,
     TemporalDownsampling,
     UnitNorm,
@@ -199,8 +200,7 @@ def test_channel_merger_shape(fake_meg, dropout, usage_penalty, per_subject, n_p
         ),
         dropout=dropout,
         usage_penalty=usage_penalty,
-        n_subjects=10,
-        per_subject=per_subject,
+        subject_layer=SubjectLayers(n_subjects=10, bias=False) if per_subject else None,
     ).build()
     assert isinstance(merger, ChannelMergerModel)
 
@@ -226,8 +226,6 @@ def test_channel_merger_bipolar(fake_meg, n_pos_dims):
         ),
         dropout=0.0,
         usage_penalty=0.0,
-        n_subjects=10,
-        per_subject=False,
         embed_ref=True,
     ).build()
     assert isinstance(merger, ChannelMergerModel)
@@ -319,6 +317,44 @@ def test_channel_unmerger_shape(fake_meg):
 
     out = merger(fake_meg, subject_ids, positions)
     assert out.shape == (batch_size, chout, n_times)
+
+
+@pytest.mark.parametrize("unmerge", [False, True])
+def test_channel_merger_subject_layer(fake_meg: torch.Tensor, unmerge: bool) -> None:
+    batch_size, n_virtual_channels, _ = fake_meg.shape
+    positions = torch.rand(batch_size, n_virtual_channels, 2)
+    positions[:, -2:] = INVALID_POS_VALUE
+    subject_ids = torch.zeros(batch_size, dtype=torch.long)
+    merger = ChannelMerger(
+        n_virtual_channels=n_virtual_channels,
+        unmerge=unmerge,
+        subject_layer=SubjectLayers(n_subjects=3, bias=False, subject_dropout=1.0),
+    ).build()
+    layer = merger.subject_layer
+    assert isinstance(layer, SubjectLayersModel)
+    training = merger(fake_meg, subject_ids, positions)
+    merger.eval()
+    shared = merger(fake_meg, subject_ids + 3, positions)
+    torch.testing.assert_close(training, shared)
+    assert not torch.allclose(merger(fake_meg, subject_ids, positions), shared)
+    layer.average_subjects = True
+    torch.testing.assert_close(merger(fake_meg, subject_ids, positions), shared)
+    if unmerge:
+        assert not training[:, -2:].any(), "padded channels must output 0"
+    training.sum().backward()
+    assert layer.weights.grad is not None and layer.weights.grad.isfinite().all()
+
+
+def test_channel_unmerger_invalid_channels_have_finite_grads(fake_meg) -> None:
+    batch_size, n_virtual_channels, _ = fake_meg.shape
+    positions = torch.rand(batch_size, 12, 2)
+    positions[:, -3:] = INVALID_POS_VALUE
+    merger = ChannelMerger(n_virtual_channels=n_virtual_channels, unmerge=True).build()
+    out = merger(fake_meg, torch.arange(batch_size), positions)
+    out.sum().backward()
+    assert not out[:, -3:].any(), "padded channels must output 0"
+    assert merger.heads is not None
+    assert merger.heads.grad is not None and merger.heads.grad.isfinite().all()
 
 
 @pytest.mark.parametrize("affine", [True, False])
@@ -487,7 +523,6 @@ def test_channel_merger_embed_ref_auto_pad(fake_meg: torch.Tensor) -> None:
         ),
         dropout=0.0,
         usage_penalty=0.0,
-        n_subjects=10,
         embed_ref=True,
     ).build()
     assert isinstance(merger, ChannelMergerModel)

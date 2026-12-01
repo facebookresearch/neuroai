@@ -1681,19 +1681,21 @@ class SurfaceProjector(BaseFmriProjector):
 
 class MaskProjector(BaseFmriProjector):
     """Apply a mask to volumetric images.
-    This converts the volumetric data of shape [x, y, z, time] to [n_voxels, time].
+    This converts the volumetric data of shape [x, y, z, time] to [n_voxels, time];
+    :meth:`unmask` rebuilds the volume.
 
     Parameters
     ----------
     mask: str
-        Mask to load from nilearn.datasets.
+        Mask to load from nilearn.datasets, or ``MNI152NLin6Asym``: the brain mask
+        of this TemplateFlow template (requires ``templateflow``).
     resolution: int
         Resolution of the mask in millimeters. Must be 1 or 2.
     """
 
-    mask: tp.Literal["mni152_brain", "mni152_gm", "mni152_wm", "subcortical"] = (
-        "mni152_gm"
-    )
+    mask: tp.Literal[
+        "mni152_brain", "mni152_gm", "mni152_wm", "subcortical", "MNI152NLin6Asym"
+    ] = "mni152_gm"
     resolution: tp.Literal[1, 2] = 2
     _mask: tp.Any | None = pydantic.PrivateAttr(default=None)
 
@@ -1702,7 +1704,19 @@ class MaskProjector(BaseFmriProjector):
         from nilearn import datasets
 
         if self._mask is None:
-            if self.mask == "subcortical":
+            if self.mask == "MNI152NLin6Asym":
+                import templateflow.api as tflow
+
+                mask = nib.load(
+                    tflow.get(
+                        self.mask,
+                        desc="brain",
+                        resolution=self.resolution,
+                        suffix="mask",
+                        extension="nii.gz",
+                    )
+                )
+            elif self.mask == "subcortical":
                 with _nilearn_download_lock():
                     atlas = datasets.fetch_atlas_harvard_oxford(
                         f"sub-maxprob-thr50-{self.resolution}mm"
@@ -1732,6 +1746,13 @@ class MaskProjector(BaseFmriProjector):
         mask = self.get_mask()
         rec = resample_to_img(rec, mask, copy_header=True)
         return rec.get_fdata()[mask.get_fdata() > 0, :]
+
+    def unmask(self, data: np.ndarray, fill: float = 0.0) -> np.ndarray:
+        """Rebuild [x, y, z, time] from :meth:`apply`'s [n_voxels, time] output."""
+        is_masked = self.get_mask().get_fdata() > 0
+        volume = np.full((*is_masked.shape, data.shape[1]), fill, dtype=data.dtype)
+        volume[is_masked] = data
+        return volume
 
 
 class AtlasProjector(BaseFmriProjector):
@@ -2582,8 +2603,12 @@ class FmriExtractor(BaseExtractor):
             raise RuntimeError("Fmri.prepare needs to be called to compute auto padding")
         for event, ta in zip(events, self._get_data(events)):
             out = ta.copy(start=event.start - self.offset)
-            # memmap I/O: time-crop before row-mask projection
-            out = out.overlap(start, duration)
+            # memmap I/O: time-crop before row-mask projection, with a one-volume
+            # margin: overlap() snaps the crop to the volume grid, so cropping to
+            # the exact window could leave the segment tensor (which rounds the
+            # window again) one volume short, zero-filling its last slot
+            margin = 1 / out.frequency
+            out = out.overlap(start - margin, duration + 2 * margin)
             if self.projection is not None:
                 out.data = self.projection.apply_after_cache(out.data)
             if self._padding is not None:

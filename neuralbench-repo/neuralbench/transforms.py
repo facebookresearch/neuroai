@@ -250,7 +250,14 @@ class PredefinedSplit(_transf.EventsTransform):
                     train_events = train_events.copy()
                     train_events["_index"] = range(len(train_events))
                     events.loc[train_events.index, "_index"] = train_events["_index"]
-            train_groups = np.asarray(train_events[self.valid_split_by].dropna().unique())
+            # sorted (by string, then type): the split must not depend on the order
+            # of the events; indexing keeps mixed-type values as objects
+            groups = np.asarray(train_events[self.valid_split_by].dropna().unique())
+            order = sorted(
+                range(len(groups)),
+                key=lambda i: (str(groups[i]), type(groups[i]).__name__),
+            )
+            train_groups = groups[order]
             train, valid = train_test_split(
                 train_groups,
                 test_size=self.valid_split_ratio,

@@ -22,6 +22,7 @@ from .utils import (
     MISSING_SENTENCE,
     TextWordMatcher,
     _extract_sentences,
+    is_unspaced,
     parse_text,
     validate_event_types,
     validate_split_labels,
@@ -57,6 +58,11 @@ def _get_punct_model() -> tp.Any:
     return _Pinned()
 
 
+def _word_separator(language: tp.Any) -> str:
+    """No space between the words of a language written without them."""
+    return "" if is_unspaced(language) else " "
+
+
 class EnsureTexts(EventsTransform):
     """Create Text events from Words if not already present.
 
@@ -69,7 +75,10 @@ class EnsureTexts(EventsTransform):
         ``"fullstop"`` — ``oliverguhr/fullstop-punctuation-multilang-large``
         DL punctuation restoration (requires
         ``deepmultilingualpunctuation``).  May need a GPU.
-        ``None`` — plain space-join (no punctuation added).
+        ``None`` — plain join (no punctuation added).
+
+    Words are joined with spaces, except in languages written without them
+    (Chinese, Japanese), whose words are concatenated.
     """
 
     punctuation: tp.Literal["spacy", "fullstop"] | None = "spacy"
@@ -86,7 +95,10 @@ class EnsureTexts(EventsTransform):
             return events
         text_rows: list[dict[str, tp.Any]] = []
         for timeline, word_group in words.groupby("timeline"):
-            raw = " ".join(word_group.text.values)
+            language = (
+                word_group.language.iloc[0] if "language" in word_group.columns else ""
+            )
+            raw = _word_separator(language).join(word_group.text.values)
             text_str = self._punctuate(raw, word_group)
             start = float(word_group.start.min())
             stop = float((word_group.start + word_group.duration).max())
@@ -97,11 +109,7 @@ class EnsureTexts(EventsTransform):
                     duration=stop - start,
                     timeline=timeline,
                     text=text_str,
-                    language=(
-                        word_group.language.iloc[0]
-                        if "language" in word_group.columns
-                        else ""
-                    ),
+                    language=language,
                 )
             )
         return pd.concat([events, pd.DataFrame(text_rows)], ignore_index=True)
@@ -113,14 +121,8 @@ class EnsureTexts(EventsTransform):
             return _add_punctuation(raw)
         lang = words_df.language.iloc[0] if "language" in words_df.columns else ""
         doc = parse_text(raw, lang)
-        periods = {
-            "chinese": "\u3002",
-            "zh": "\u3002",
-            "japanese": "\u3002",
-            "ja": "\u3002",
-        }
-        period = periods.get(lang, ".")
-        sep = period + " "
+        period = "\u3002" if is_unspaced(lang) else "."
+        sep = period + _word_separator(lang)
         parts: list[str] = []
         for sent in doc.sents:
             s = sent.text.strip()
@@ -158,11 +160,15 @@ class AddSentenceToWords(EventsTransform):
         Tolerance (in seconds) for Text event start and end times.
     override_sentences : bool, default=False
         Whether to replace existing Sentence rows if they are already present.
+    merge_contractions : bool, default=False
+        Rejoin the contractions spaCy splits at an apostrophe before matching the
+        Words, as :class:`~neuralset.events.transforms.utils.TextWordMatcher`.
     """
 
     max_unmatched_ratio: float = 0.0  # raises if did not match enough words
     tolerance: float = 0.0
     override_sentences: bool = False
+    merge_contractions: bool = False
 
     @classmethod
     def _exclude_from_cls_uid(cls) -> list[str]:
@@ -225,7 +231,11 @@ class AddSentenceToWords(EventsTransform):
             if not isinstance(context_text, str):
                 raise ValueError(f"Need text for Text field {context}")
             info = pd.DataFrame(
-                TextWordMatcher(context_text, language=lang).match(wordseq),
+                TextWordMatcher(
+                    context_text,
+                    language=lang,
+                    merge_contractions=self.merge_contractions,
+                ).match(wordseq),
                 index=sel,
             )
             events.loc[sel, info.columns] = info
@@ -308,6 +318,9 @@ class AddConcatenationContext(EventsTransform):
         raise ValueError(_removed_context_message(cls.__name__, data))
 
 
+_ENCLOSING_TOL = 1e-9  # seconds
+
+
 class AddAlignedTexts(EventsTransform):
     """Build :class:`~neuralset.events.etypes.AlignedText` events for contextual
     word embeddings with :class:`~neuralset.extractors.text.HuggingFaceText`.
@@ -338,11 +351,16 @@ class AddAlignedTexts(EventsTransform):
         windows contain only that section's words. Leading/trailing words stay
         in the first/last section. ``None`` (default), no selected events or no
         label changes leave the timeline unsplit.
+    merge_contractions : bool
+        Rejoin the contractions spaCy splits at an apostrophe before matching the
+        Words, as :class:`~neuralset.events.transforms.utils.TextWordMatcher`.
+        Default: False.
     """
 
     drop_words: bool = False
     text_type: tp.Literal["Text", "Sentence"] = "Text"
     event_type_to_split_by: str | None = None
+    merge_contractions: bool = False
 
     _check_event_types = pydantic.field_validator("event_type_to_split_by")(
         validate_event_types
@@ -478,17 +496,18 @@ class AddAlignedTexts(EventsTransform):
         texts = texts.loc[texts.type.isin(text_names)]
         return pd.concat([events, texts], ignore_index=True)
 
-    @staticmethod
     def _match(
-        words: pd.DataFrame, texts: pd.DataFrame
+        self, words: pd.DataFrame, texts: pd.DataFrame
     ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
         """Index of the last Text enclosing each word (-1 if none), character
         offset of the word in that Text (-1 if unmatched), and (start, stop)
         characters of its sentence in the Text (spaCy, as ``AddSentenceToWords``)."""
         word_starts = words.start.to_numpy()
         word_stops = word_starts + words.duration.to_numpy()
-        text_starts = texts.start.to_numpy()
-        text_stops = text_starts + texts.duration.to_numpy()
+        # a Text built from its words (EnsureTexts) ends at start + (stop - start),
+        # which rounding can put a few 1e-16 s before its last word's stop
+        text_starts = texts.start.to_numpy() - _ENCLOSING_TOL
+        text_stops = texts.start.to_numpy() + texts.duration.to_numpy() + _ENCLOSING_TOL
         languages = texts.get("language", pd.Series("", index=texts.index))
         owners = np.full(len(words), -1)
         text_chars = np.full(len(words), -1)
@@ -500,7 +519,9 @@ class AddAlignedTexts(EventsTransform):
             if not enclosed.any():
                 continue
             matcher = TextWordMatcher(
-                content, language=language if isinstance(language, str) else ""
+                content,
+                language=language if isinstance(language, str) else "",
+                merge_contractions=self.merge_contractions,
             )
             matches = matcher.match(words.text.to_numpy()[enclosed].tolist())
             owners[enclosed] = k

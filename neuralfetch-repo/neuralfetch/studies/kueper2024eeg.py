@@ -12,6 +12,7 @@ import numpy as np
 import pandas as pd
 
 from neuralfetch import download
+from neuralfetch.utils.montage import set_template_montage
 from neuralset.events import study
 
 logger = logging.getLogger(__name__)
@@ -187,6 +188,5 @@ class Kueper2024Eeg(study.Study):
         filepath = basename.with_suffix(".vhdr")
 
         raw = mne.io.read_raw(filepath)
-        raw.set_montage("brainproducts-RNP-BA-128", match_case=False)
-
+        set_template_montage(raw)
         return raw

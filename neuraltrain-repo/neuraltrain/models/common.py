@@ -497,6 +497,10 @@ class ChannelMerger(model_base.BaseBrainModelConfig):
         If True, examples whose valid channels all have the same position (e.g. all filled with 0
         by `ns.extractors.ChannelPositions(zero_unknown=True)`) skip the attention and select their
         first `n_virtual_channels` valid channels instead.
+    subject_layer :
+        Optional per-subject projection of Fourier embeddings to attention scores. Its
+        configuration controls subject count, bias, initialization, execution mode, subject
+        dropout and explicit average-subject selection. If None, use one shared attention head.
     """
 
     n_virtual_channels: int = 270
@@ -508,8 +512,7 @@ class ChannelMerger(model_base.BaseBrainModelConfig):
     dropout: float = 0
     dropout_around_channel: bool = False
     usage_penalty: float = 0.0
-    n_subjects: int = 200
-    per_subject: bool = False
+    subject_layer: SubjectLayers | None = None
     embed_ref: bool = False
     unmerge: bool = False
     invalid_value: float = INVALID_POS_VALUE
@@ -532,21 +535,22 @@ class ChannelMergerModel(nn.Module):
         pos_dim = self.embedding.total_dim
         assert isinstance(pos_dim, int)  # for mypy
 
-        self.per_subject = config.per_subject
+        self.n_virtual_channels = config.n_virtual_channels
         self.embed_ref = config.embed_ref
         n_params_pos_dim = pos_dim * 2 if self.embed_ref else pos_dim
-        if self.per_subject:
-            self.heads = nn.Parameter(
-                torch.randn(
-                    config.n_subjects, config.n_virtual_channels, n_params_pos_dim
-                )
+        self.subject_layer = (
+            config.subject_layer.build(n_params_pos_dim, config.n_virtual_channels)
+            if config.subject_layer is not None
+            else None
+        )
+        self.heads = (
+            nn.Parameter(
+                torch.randn(config.n_virtual_channels, n_params_pos_dim) / pos_dim**0.5
             )
-        else:
-            self.heads = nn.Parameter(
-                torch.randn(config.n_virtual_channels, n_params_pos_dim)
-            )
+            if self.subject_layer is None
+            else None
+        )
         self.invalid_value = config.invalid_value
-        self.heads.data /= pos_dim**0.5  # XXX Double check
         self.dropout = config.dropout
         self.dropout_around_channel = config.dropout_around_channel
         self.usage_penalty = config.usage_penalty
@@ -612,19 +616,27 @@ class ChannelMergerModel(nn.Module):
             ) <= radius_to_ban
             score_offset = score_offset.masked_fill(banned, float("-inf"))
 
-        if self.per_subject:
-            _, cout, pos_dim = self.heads.shape
-            heads = self.heads.gather(
-                0, subject_ids.view(-1, 1, 1).expand(-1, cout, pos_dim)
-            )
+        if self.subject_layer is not None:
+            scores = self.subject_layer(embedding.transpose(1, 2), subject_ids)
         else:
-            heads = self.heads[None].expand(B, -1, -1)
-
-        scores = torch.einsum("bcd,bod->boc", embedding, heads)
-        scores += score_offset[:, None]
+            assert self.heads is not None
+            scores = torch.einsum(
+                "bcd,od->boc", embedding, self.heads
+            )  # (batch, virtual_channels, physical_channels)
         if self.unmerge:
-            scores = scores.transpose(1, 2)
-        weights = torch.softmax(scores, dim=2).nan_to_num()  # Replace nans by 0
+            weights = torch.softmax(
+                scores.transpose(1, 2), dim=2
+            )  # (batch, physical_channels, virtual_channels)
+            # mask physical channels that are padded, after softmax to prevent NaN gradients
+            weights = weights.masked_fill(invalid_mask[..., None], 0.0)
+        else:
+            # set padded physical channel scores to -inf so softmax gives them zero weight
+            scores += score_offset[:, None]
+            # an example with no channel left (all padded or dropped out) gets zero weights
+            # without a NaN softmax: its gradient would turn every head NaN
+            empty = score_offset.isinf().all(dim=1)[:, None, None]
+            weights = torch.softmax(scores.masked_fill(empty, 0.0), dim=2)
+            weights = weights.masked_fill(empty, 0.0)
         if self.select_first_if_positions_equal:
             invalid = invalid_mask[..., None]
             pos_max = positions.masked_fill(invalid, float("-inf")).amax(dim=1)
@@ -632,7 +644,7 @@ class ChannelMergerModel(nn.Module):
             all_equal = (pos_max == pos_min).all(dim=-1)  # False if no valid channel
             valid = score_offset.isfinite()  # not invalid nor dropped out
             valid_rank = valid.cumsum(dim=1) - 1  # shape: (B, C)
-            virtual = torch.arange(self.heads.shape[-2], device=device)
+            virtual = torch.arange(self.n_virtual_channels, device=device)
             select_first = valid[:, None] & (valid_rank[:, None] == virtual[:, None])
             if self.unmerge:
                 select_first = select_first.transpose(1, 2)
