@@ -90,10 +90,9 @@ Transforms
    :nosignatures:
 
    EnsureTexts
+   AddAlignedTexts
    AddConcatenationContext
    AddContextToWords
-   AddPartOfSpeech
-   AddPhonemes
    AddSentenceToWords
    AddSummary
 
@@ -135,6 +134,19 @@ Extractors — Base
 
    BaseExtractor
    BaseStatic
+
+Extractors — Batch transforms
+-----------------------------
+
+.. currentmodule:: neuralset.extractors.batch_transforms
+
+.. autosummary::
+   :toctree: generated/
+   :nosignatures:
+
+   Padding
+   BatchNormalization
+   BraindecodeAugmentation
 
 Extractors — General
 --------------------
@@ -198,6 +210,8 @@ Extractors — Text
    :nosignatures:
 
    HuggingFaceText
+   HuggingFaceWord
+   HuggingFaceSentence
    SentenceTransformer
    SonarEmbedding
    SpacyEmbedding

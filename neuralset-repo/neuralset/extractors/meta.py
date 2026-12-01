@@ -23,7 +23,7 @@ from ..events.utils import extract_events
 from . import base
 from .hf import HuggingFaceMixin
 from .image import HuggingFaceImage
-from .text import HuggingFaceText
+from .text import HuggingFaceSentence, HuggingFaceWord
 
 logger = logging.getLogger(__name__)
 
@@ -131,8 +131,8 @@ class AggregatedExtractor(base.BaseExtractor):
             if len(frequencies) > 1:
                 raise ValueError("All extractors must have the same frequency.")
             self.frequency = frequencies.pop()
-        all_event_types = set(c for f in fts for c in f._event_types_helper.classes)
-        self.event_types = tuple(c.__name__ for c in all_event_types)
+        all_event_types = {c for f in fts for c in f._event_types_helper.classes}
+        self.event_types = tuple(sorted(c.__name__ for c in all_event_types))
         super().model_post_init(log__)
 
     def prepare(self, events: pd.DataFrame) -> None:
@@ -147,6 +147,211 @@ class AggregatedExtractor(base.BaseExtractor):
         if aggreg == "mean":
             return sum(out) / len(out)  # type: ignore
         return getattr(torch, aggreg)(out, dim=0)  # type: ignore
+
+
+class ContinuousPCA(base.BaseExtractor):
+    """Train-fitted PCA of post-aggregation continuous feature rows.
+
+    Parameters
+    ----------
+    extractor: BaseExtractor
+        Raw feature stream with a fixed positive output frequency.
+    n_components: int
+        Number of components, divided equally across blocks when configured; it
+        must not exceed the training rank of the features (or of any block).
+    whiten: bool
+        Scale each component to unit training variance.
+    scale: {"none", "std"}
+        Optional train-fitted feature standardisation before PCA.
+    blocks: list of int or None
+        Consecutive feature widths for separate block PCAs.
+    balance_blocks: bool
+        Give each block unit mean component variance; requires blocks and no whitening.
+
+    Examples
+    --------
+    Separate PCAs for concatenated audio and text features. ``blocks`` lists the
+    feature widths in concatenation order, and the 128 components are split equally
+    (64 audio + 64 text); this equals fitting one PCA per modality and stacking them.
+    Without whitening the two blocks keep their own scales, so ``balance_blocks``
+    rescales each to unit mean component variance and neither dominates the
+    shared ridge penalty:
+
+    .. code-block:: python
+
+        features = ns.extractors.AggregatedExtractor(
+            extractors=[
+                {"name": "Wav2VecBert", "frequency": 50},  # 1024 audio features
+                {
+                    "name": "HuggingFaceText",
+                    "model_name": "Qwen/Qwen3-4B",
+                    "frequency": 50,
+                },  # 2560 text features
+            ],
+        )
+        pca = ns.extractors.ContinuousPCA(
+            extractor=features,
+            n_components=128,
+            whiten=False,
+            blocks=[1024, 2560],
+            balance_blocks=True,
+        )
+    """
+
+    extractor: base.BaseExtractor
+    n_components: int
+    whiten: bool = True
+    scale: tp.Literal["none", "std"] = "none"
+    blocks: list[int] | None = None
+    balance_blocks: bool = False
+    event_types: str | tuple[str, ...] = "Event"
+    frequency: float | tp.Literal["native"] = "native"
+    _pca: tuple[torch.Tensor, torch.Tensor] | None = pydantic.PrivateAttr(None)
+
+    def model_post_init(self, log__: tp.Any) -> None:
+        if (
+            "allow_missing" in self.model_fields_set
+            and self.allow_missing != self.extractor.allow_missing
+        ):
+            raise ValueError(
+                "ContinuousPCA.allow_missing must match its wrapped extractor's "
+                f"({self.extractor.allow_missing!r})"
+            )
+        self.allow_missing = self.extractor.allow_missing
+        self.event_types = self.extractor.event_types
+        self.aggregation = self.extractor.aggregation
+        self.frequency = self.extractor.frequency
+        if (
+            self.frequency == "native"
+            or not np.isfinite(self.frequency)
+            or self.frequency <= 0
+        ):
+            raise ValueError(
+                "ContinuousPCA requires a fixed positive output frequency, "
+                f"got {self.frequency!r}"
+            )
+        super().model_post_init(log__)
+        if self.n_components < 1:
+            raise ValueError("n_components must be positive")
+        if self.balance_blocks and (self.blocks is None or self.whiten):
+            raise ValueError("Block balancing requires blocks and whiten=False")
+        if self.blocks is not None and (
+            not self.blocks
+            or any(size < 1 for size in self.blocks)
+            or self.n_components < len(self.blocks)
+        ):
+            raise ValueError(
+                "PCA blocks need positive sizes and at least one component each"
+            )
+        if self.blocks is not None and (
+            self.n_components % len(self.blocks)
+            or self.n_components // len(self.blocks) > min(self.blocks)
+        ):
+            raise ValueError(
+                f"n_components={self.n_components} must split equally across "
+                f"{len(self.blocks)} blocks, each at least as wide as its share"
+            )
+
+    def fit(self, X: np.ndarray | torch.Tensor) -> tp.Self:
+        """Fit caller-selected (samples, features) training rows."""
+        x = torch.as_tensor(X).detach()
+        if x.ndim != 2 or len(x) < 2 or not x.shape[1]:
+            raise ValueError("PCA fit needs at least two aligned training rows")
+        if x.dtype not in (torch.float32, torch.float64) or not torch.isfinite(x).all():
+            raise ValueError("PCA training samples must be finite float32/float64")
+        sizes = self.blocks or [x.shape[1]]
+        if sum(sizes) != x.shape[1]:
+            raise ValueError("PCA block sizes must sum to the input feature width")
+        share = self.n_components // len(sizes)
+        if share > min(sizes):
+            raise ValueError(
+                f"n_components={self.n_components} exceeds the feature width {x.shape[1]}"
+            )
+        mean = x.mean(0)
+        matrices = []
+        offset = 0
+        for size in sizes:
+            block = x[:, offset : offset + size]
+            std = (
+                block.std(0).clamp_min(1e-8)
+                if self.scale == "std"
+                else torch.ones_like(mean[offset : offset + size])
+            )
+            centered = ((block - mean[offset : offset + size]) / std).double()
+            cov = (centered.T @ centered) / (len(x) - 1)
+            del centered
+            values, vectors = torch.linalg.eigh(cov)
+            # whitening near-null directions would amplify arbitrary held-out noise
+            if not values[-1] > 0 or values[-share] <= 1e-8 * values[-1]:
+                rank = int((values > 1e-8 * values[-1].clamp_min(0)).sum())
+                raise ValueError(
+                    f"PCA requests {share} components from a training block of "
+                    f"rank {rank} (rows={len(x)}, width={size})"
+                )
+            axes = vectors[:, -share:].flip(1)
+            variance = values[-share:].flip(0)
+            if self.whiten:
+                axes = axes / variance.sqrt()[None]
+            elif self.balance_blocks:
+                axes = axes / variance.mean().sqrt()
+            axes = axes / std.double()[:, None]
+            full = torch.zeros((x.shape[1], share), dtype=torch.float64, device=x.device)
+            full[offset : offset + size] = axes
+            matrices.append(full)
+            offset += size
+        axes = torch.cat(matrices, dim=1).to(x.dtype)
+        self._pca = mean.detach().cpu().clone(), axes.detach().cpu().clone()
+        self._effective_frequency = float(self.frequency)
+        return self
+
+    def _fitted_pca(self) -> tuple[torch.Tensor, torch.Tensor]:
+        if self._pca is None:
+            raise RuntimeError("PCA must be fitted on training data before use")
+        return self._pca
+
+    def transform(self, X: np.ndarray | torch.Tensor) -> np.ndarray | torch.Tensor:
+        """Apply the learned affine projection to every row, including valid zeros."""
+        mean, axes = self._fitted_pca()
+        x = torch.as_tensor(X)
+        if x.ndim != 2 or x.shape[1] != len(mean):
+            raise ValueError("PCA input feature width/shape mismatch")
+        if x.dtype != mean.dtype or not torch.isfinite(x).all():
+            raise ValueError("PCA input dtype/nonfinite samples mismatch")
+        if isinstance(X, np.ndarray):
+            return (X - mean.numpy()) @ axes.numpy()
+        return (x - mean.to(x)) @ axes.to(x)
+
+    def __call__(
+        self,
+        events: tp.Any,
+        start: float,
+        duration: float,
+        trigger: Event | pd.Series | dict | None = None,
+    ) -> torch.Tensor:
+        self._fitted_pca()
+        values = self.extractor(events, start, duration, trigger)
+        if values.ndim != 2:
+            raise ValueError("ContinuousPCA expects aggregated (features,time) tensors")
+        return tp.cast(torch.Tensor, self.transform(values.T)).T
+
+    def prepare(self, obj: tp.Any) -> None:
+        if obj is not None:
+            self.extractor.prepare(obj)
+        self._effective_frequency = float(self.frequency)
+
+    def _get_timed_arrays(
+        self, events: list[_ev.Event], start: float, duration: float
+    ) -> tp.Iterable[base.TimedArray]:
+        trigger = (
+            events[0] if self.aggregation == "trigger" and len(events) == 1 else None
+        )
+        values = self(events, start, duration, trigger)
+        yield base.TimedArray(
+            data=values.numpy(),
+            frequency=float(self.frequency),
+            start=start,
+            duration=duration,
+        )
 
 
 class ExtractorPCA(base.BaseStatic):
@@ -272,6 +477,9 @@ class ExtractorPCA(base.BaseStatic):
             )
 
 
+_PCA_EXTRACTORS = (HuggingFaceWord, HuggingFaceSentence, HuggingFaceImage)
+
+
 class HuggingFacePCA(ExtractorPCA):
     """Applies a PCA to the underlying HuggingFace extractor.
     The underlying extractor is first computed through the prepare method, and then
@@ -298,8 +506,10 @@ class HuggingFacePCA(ExtractorPCA):
     use_tmp_cache: bool = True
 
     def model_post_init(self, log__: tp.Any) -> None:
-        if not isinstance(self.extractor, (HuggingFaceText, HuggingFaceImage)):
-            raise TypeError("Only HuggingFaceText and HuggingFaceImage are supported")
+        if not isinstance(self.extractor, _PCA_EXTRACTORS):
+            raise TypeError(
+                "Only HuggingFaceWord, HuggingFaceSentence and HuggingFaceImage are supported"
+            )
         if self.extractor.infra.folder is None:
             raise RuntimeError("extractor's infra folder should be provided")
         super().model_post_init(log__)
@@ -317,7 +527,9 @@ class HuggingFacePCA(ExtractorPCA):
     def prepare(self, obj: tp.Any) -> None:
         pca_events = self._prepare_pca_uid(obj)
         if not isinstance(self.extractor, HuggingFaceMixin):  # for typing
-            raise TypeError("Only HuggingFaceText and HuggingFaceImage are supported")
+            raise TypeError(
+                "Only HuggingFaceWord, HuggingFaceSentence and HuggingFaceImage are supported"
+            )
         basefolder = Path(self.extractor.infra.folder)
         # uid-keyed (events + extractor): retries reuse it, other models can't rmtree it
         uid_folder = self.extractor.infra.uid_folder()
@@ -375,7 +587,9 @@ class HuggingFacePCA(ExtractorPCA):
         uids = [self._to_uid(e) for e in events]
         feat = self.extractor
         if not isinstance(feat, HuggingFaceMixin):  # for typing
-            raise TypeError("Only HuggingFaceText and HuggingFaceImage are supported")
+            raise TypeError(
+                "Only HuggingFaceWord, HuggingFaceSentence and HuggingFaceImage are supported"
+            )
         for event, d in zip(events, self._get_data(uids)):
             if feat.cache_n_layers is not None:
                 d = feat._aggregate_layers(d)

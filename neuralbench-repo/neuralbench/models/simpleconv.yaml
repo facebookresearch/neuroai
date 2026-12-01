@@ -25,7 +25,7 @@ brain_model_config:
       total_dim: 2000
       n_dims: 3
     dropout: 0.2
-    per_subject: false
+    subject_layer: null
     embed_ref: false
   subject_layers_config: null
   initial_linear: 270

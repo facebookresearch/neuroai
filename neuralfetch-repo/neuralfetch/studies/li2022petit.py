@@ -74,7 +74,6 @@ class Li2022Petit(study.Study):
     }
 
     @misc{li2024petit,
-        url = {https://openneuro.org/datasets/ds003643/versions/2.0.5/}
         author={Jixing Li and John Hale and Christophe Pallier},
         title={"Le Petit Prince: A multilingual fMRI corpus using ecological stimuli"},
         year={2024},
@@ -83,6 +82,7 @@ class Li2022Petit(study.Study):
         url={https://openneuro.org/datasets/ds003643/versions/2.0.5/}
     }
     """
+    url: tp.ClassVar[str] = "https://openneuro.org/datasets/ds003643/versions/2.0.5"
     licence: tp.ClassVar[str] = "CC0-1.0"
     description: tp.ClassVar[str] = (
         "Le Petit Prince fMRI Corpus: 3T fMRI recordings from 112 participants "
@@ -352,11 +352,10 @@ class Li2022PetitSample(Li2022Petit):
             resp.raise_for_status()
             zip_path.write_bytes(resp.content)
         except Exception as e:
-            # Create placeholder with instructions if download fails
             raise RuntimeError(
                 f"Failed to download transcripts from {self._TRANSCRIPTS_URL}: {e}\n"
                 f"Please manually place English text files in {transcripts_dir}"
-            )
+            ) from e
 
     def iter_timelines(self) -> tp.Iterator[dict[str, tp.Any]]:
         """Yield only subject EN057, section 1."""

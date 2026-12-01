@@ -43,6 +43,7 @@ import numpy as np
 import pandas as pd
 
 from neuralfetch import utils
+from neuralfetch.utils.montage import set_bipolar_montage
 from neuralset.events import study
 from neuralset.events.etypes import CategoricalEvent
 from neuralset.events.study import _identify_study_subfolder
@@ -177,8 +178,8 @@ class _BaseTuhEeg(study.Study):
         raw = raw.drop_channels(to_drop)
         if to_drop:
             logger.info("Dropped %s unrecognized EEG channels: %s", len(to_drop), to_drop)
-        # XXX Double check whether this is necessary
-        raw = raw.set_montage(montage, on_missing="ignore")
+        # bipolar channels (e.g. FP1-F7) at their first electrode
+        set_bipolar_montage(raw, "standard_1005")
 
         return raw
 
@@ -187,9 +188,7 @@ class _BaseTuhEeg(study.Study):
         raw = self._fix_ch_names(raw)
         # Some files have an invalid measurement date; replacing by single date as we don't use
         # this information anyway
-        raw.info.set_meas_date(
-            datetime.datetime(2000, 1, 1, 0, 0, tzinfo=datetime.timezone.utc)
-        )
+        raw.info.set_meas_date(datetime.datetime(2000, 1, 1, 0, 0, tzinfo=datetime.UTC))
         return raw
 
     def _load_raw(self, timeline: dict[str, tp.Any]) -> mne.io.RawArray:
@@ -665,7 +664,9 @@ class Harati2015Tuev(_BaseTuhEeg):
             for t in sorted(data.stop, reverse=True):
                 stop_times -= set(np.linspace(t - 1, t - 0.1, 10).round(1))
 
-            for start_t, stop_t in zip(sorted(start_times), sorted(stop_times)):
+            for start_t, stop_t in zip(
+                sorted(start_times), sorted(stop_times), strict=True
+            ):
                 duration = stop_t - start_t
                 if duration <= 0:
                     msg = f"Duration should be strictly positive, got {duration}"

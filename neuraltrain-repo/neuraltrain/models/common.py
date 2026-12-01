@@ -9,6 +9,7 @@
 # pylint: disable=unused-variable
 
 import math
+import re
 import typing as tp
 from collections import deque
 
@@ -58,6 +59,37 @@ def resolve_with_anode_fallback(
         return None, False
     anode_value = lookup(pair[0])
     return anode_value, anode_value is not None
+
+
+def remap_chs_info(
+    chs_info: list[dict[str, tp.Any]],
+    channel_mapping: dict[str, str] | None,
+) -> list[dict[str, tp.Any]]:
+    """Rename channels in *chs_info* via *channel_mapping*, returning a new list.
+
+    Shared by the foundation-model wrappers that resolve channels by name
+    (REVE); channels absent from the mapping are left
+    untouched. MEG sensor names are also tried in either spelling of the
+    mapping: Neuromag / KIT whatever the separator (``MEG0113``, ``MEG-0113`` ->
+    ``MEG 0113`` or ``MEG0113``) and CTF without the serial suffix
+    (``MLC11-4504`` -> ``MLC11``). Other names must match exactly.
+    """
+    if not channel_mapping:
+        return chs_info
+    mapping = channel_mapping
+
+    def remap(name: str) -> str:
+        candidates = [name]
+        if neuromag := re.fullmatch(r"MEG[ -]?(\d+)", name):
+            candidates += [f"MEG {neuromag.group(1)}", f"MEG{neuromag.group(1)}"]
+        elif ctf := re.fullmatch(r"(M[LRZ][FCTPO]\d{2})-\d+", name):
+            candidates.append(ctf.group(1))
+        for candidate in candidates:
+            if candidate in mapping:
+                return mapping[candidate]
+        return name
+
+    return [{**ch, "ch_name": remap(ch["ch_name"])} for ch in chs_info]
 
 
 def compute_temporal_adjustment(n_times: int, patch_size: int) -> tuple[int, int]:
@@ -290,32 +322,28 @@ class SubjectLayersModel(nn.Module):
             if self.bias is not None:
                 out += self.bias[self.n_subjects].view(1, D, 1)
             return out if has_time_dimension else out.squeeze(2)
+        if self.training and self.subject_dropout:
+            subject_dropout_mask = (
+                torch.rand(subjects.shape, device=subjects.device) < self.subject_dropout
+            )
+            subjects = subjects.clone()
+            subjects[subject_dropout_mask] = self.n_subjects
+        if subjects.max() >= N:
+            raise ValueError(
+                f"Subject index {subjects.max()} out of range for {N} weight slots"
+            )
+        if self.mode == "gather":
+            weights = self.weights.index_select(0, subjects.flatten())
+            out = torch.einsum("bct,bcd->bdt", x, weights)
+            if self.bias is not None:
+                out += self.bias.index_select(0, subjects.flatten()).view(B, D, 1)
         else:
-            if self.training and self.subject_dropout:
-                subject_dropout_mask = (
-                    torch.rand(subjects.shape, device=subjects.device)
-                    < self.subject_dropout
-                )
-                subjects = subjects.clone()
-                subjects[subject_dropout_mask] = self.n_subjects
-            if subjects.max() >= N:
-                raise ValueError(
-                    f"Subject index {subjects.max()} out of range for {N} weight slots"
-                )
-            if self.mode == "gather":
-                weights = self.weights.index_select(0, subjects.flatten())
-                out = torch.einsum("bct,bcd->bdt", x, weights)
+            out = torch.empty((B, D, T), device=x.device)
+            for subject in subjects.unique():
+                mask = subjects.reshape(-1) == subject
+                out[mask] = torch.einsum("bct,cd->bdt", x[mask], self.weights[subject])
                 if self.bias is not None:
-                    out += self.bias.index_select(0, subjects.flatten()).view(B, D, 1)
-            else:
-                out = torch.empty((B, D, T), device=x.device)
-                for subject in subjects.unique():
-                    mask = subjects.reshape(-1) == subject
-                    out[mask] = torch.einsum(
-                        "bct,cd->bdt", x[mask], self.weights[subject]
-                    )
-                    if self.bias is not None:
-                        out[mask] += self.bias[subject].view(1, D, 1)
+                    out[mask] += self.bias[subject].view(1, D, 1)
         return out if has_time_dimension else out.squeeze(2)
 
     def __repr__(self):
@@ -458,6 +486,14 @@ class ChannelMerger(model_base.BaseBrainModelConfig):
         therefore some channels need to be ignored for some of the examples.
 
         NOTE: `ns.extractors.ChannelPositions` defines this value as well.
+    select_first_if_positions_equal :
+        If True, examples whose valid channels all have the same position (e.g. all filled with 0
+        by `ns.extractors.ChannelPositions(zero_unknown=True)`) skip the attention and select their
+        first `n_virtual_channels` valid channels instead.
+    subject_layer :
+        Optional per-subject projection of Fourier embeddings to attention scores. Its
+        configuration controls subject count, bias, initialization, execution mode, subject
+        dropout and explicit average-subject selection. If None, use one shared attention head.
     """
 
     n_virtual_channels: int = 270
@@ -469,11 +505,11 @@ class ChannelMerger(model_base.BaseBrainModelConfig):
     dropout: float = 0
     dropout_around_channel: bool = False
     usage_penalty: float = 0.0
-    n_subjects: int = 200
-    per_subject: bool = False
+    subject_layer: SubjectLayers | None = None
     embed_ref: bool = False
     unmerge: bool = False
     invalid_value: float = INVALID_POS_VALUE
+    select_first_if_positions_equal: bool = False
 
     def build(self) -> "ChannelMergerModel":
         return ChannelMergerModel(self)
@@ -492,26 +528,28 @@ class ChannelMergerModel(nn.Module):
         pos_dim = self.embedding.total_dim
         assert isinstance(pos_dim, int)  # for mypy
 
-        self.per_subject = config.per_subject
+        self.n_virtual_channels = config.n_virtual_channels
         self.embed_ref = config.embed_ref
         n_params_pos_dim = pos_dim * 2 if self.embed_ref else pos_dim
-        if self.per_subject:
-            self.heads = nn.Parameter(
-                torch.randn(
-                    config.n_subjects, config.n_virtual_channels, n_params_pos_dim
-                )
+        self.subject_layer = (
+            config.subject_layer.build(n_params_pos_dim, config.n_virtual_channels)
+            if config.subject_layer is not None
+            else None
+        )
+        self.heads = (
+            nn.Parameter(
+                torch.randn(config.n_virtual_channels, n_params_pos_dim) / pos_dim**0.5
             )
-        else:
-            self.heads = nn.Parameter(
-                torch.randn(config.n_virtual_channels, n_params_pos_dim)
-            )
+            if self.subject_layer is None
+            else None
+        )
         self.invalid_value = config.invalid_value
-        self.heads.data /= pos_dim**0.5  # XXX Double check
         self.dropout = config.dropout
         self.dropout_around_channel = config.dropout_around_channel
         self.usage_penalty = config.usage_penalty
         self._penalty = torch.tensor(0.0)
         self.unmerge = config.unmerge
+        self.select_first_if_positions_equal = config.select_first_if_positions_equal
 
     @property
     def training_penalty(self):
@@ -571,19 +609,42 @@ class ChannelMergerModel(nn.Module):
             ) <= radius_to_ban
             score_offset = score_offset.masked_fill(banned, float("-inf"))
 
-        if self.per_subject:
-            _, cout, pos_dim = self.heads.shape
-            heads = self.heads.gather(
-                0, subject_ids.view(-1, 1, 1).expand(-1, cout, pos_dim)
-            )
+        if self.subject_layer is not None:
+            scores = self.subject_layer(embedding.transpose(1, 2), subject_ids)
         else:
-            heads = self.heads[None].expand(B, -1, -1)
-
-        scores = torch.einsum("bcd,bod->boc", embedding, heads)
-        scores += score_offset[:, None]
+            assert self.heads is not None
+            scores = torch.einsum(
+                "bcd,od->boc", embedding, self.heads
+            )  # (batch, virtual_channels, physical_channels)
         if self.unmerge:
-            scores = scores.transpose(1, 2)
-        return torch.softmax(scores, dim=2).nan_to_num()  # Replace nans by 0
+            weights = torch.softmax(
+                scores.transpose(1, 2), dim=2
+            )  # (batch, physical_channels, virtual_channels)
+            # mask physical channels that are padded, after softmax to prevent NaN gradients
+            weights = weights.masked_fill(invalid_mask[..., None], 0.0)
+        else:
+            # set padded physical channel scores to -inf so softmax gives them zero weight
+            scores += score_offset[:, None]
+            # an example with no channel left (all padded or dropped out) gets zero weights
+            # without a NaN softmax: its gradient would turn every head NaN
+            empty = score_offset.isinf().all(dim=1)[:, None, None]
+            weights = torch.softmax(scores.masked_fill(empty, 0.0), dim=2)
+            weights = weights.masked_fill(empty, 0.0)
+        if self.select_first_if_positions_equal:
+            invalid = invalid_mask[..., None]
+            pos_max = positions.masked_fill(invalid, float("-inf")).amax(dim=1)
+            pos_min = positions.masked_fill(invalid, float("inf")).amin(dim=1)
+            all_equal = (pos_max == pos_min).all(dim=-1)  # False if no valid channel
+            valid = score_offset.isfinite()  # not invalid nor dropped out
+            valid_rank = valid.cumsum(dim=1) - 1  # shape: (B, C)
+            virtual = torch.arange(self.n_virtual_channels, device=device)
+            select_first = valid[:, None] & (valid_rank[:, None] == virtual[:, None])
+            if self.unmerge:
+                select_first = select_first.transpose(1, 2)
+            weights = torch.where(
+                all_equal[:, None, None].to(device), select_first.to(weights), weights
+            )
+        return weights
 
     def forward(
         self,
@@ -712,7 +773,7 @@ class Mlp(model_base.BaseModelConfig):
     dropout: float = 0.0
 
     @staticmethod
-    def _get_norm_layer(kind: str | None) -> tp.Type[nn.Module] | None:
+    def _get_norm_layer(kind: str | None) -> type[nn.Module] | None:
         return {
             "batch": nn.BatchNorm1d,
             "layer": nn.LayerNorm,
@@ -722,7 +783,7 @@ class Mlp(model_base.BaseModelConfig):
         }[kind]
 
     @staticmethod
-    def _get_activation_layer(kind: str | None) -> tp.Type[nn.Module]:
+    def _get_activation_layer(kind: str | None) -> type[nn.Module]:
         return {
             "gelu": nn.GELU,
             "relu": nn.ReLU,

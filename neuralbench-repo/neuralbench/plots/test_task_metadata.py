@@ -6,8 +6,6 @@
 
 """Tests for :mod:`neuralbench.plots._task_metadata`."""
 
-from __future__ import annotations
-
 from pathlib import Path
 
 import pytest

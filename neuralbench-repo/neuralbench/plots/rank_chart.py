@@ -6,8 +6,6 @@
 
 """Rank box-plot for the NeuralBench-Core summary view."""
 
-from __future__ import annotations
-
 import warnings
 from pathlib import Path
 

@@ -121,18 +121,17 @@ class OnlinePearsonCorr(torchmetrics.regression.PearsonCorrCoef):
             corrs = dim_zero_cat(self.sample_corrs)
             if self.reduction == "mean":
                 return torch.nanmean(corrs)
-            elif self.reduction == "sum":
+            if self.reduction == "sum":
                 return torch.nansum(corrs)
-            else:
-                return corrs
+            return corrs
 
         corrcoef = super().compute()
         if self.reduction == "mean":
             return torch.nanmean(corrcoef)
-        elif self.reduction == "sum":
+        if self.reduction == "sum":
             return torch.nansum(corrcoef)
-        else:  # No reduction
-            return corrcoef
+        # No reduction
+        return corrcoef
 
     def reset(self) -> None:
         self._initialized = False
@@ -692,7 +691,7 @@ class ImageSimilarity(torchmetrics.Metric):
         self,
         ground_truth: np.ndarray | torch.Tensor,
         predictions: np.ndarray | torch.Tensor,
-    ) -> tp.Tuple[float, float]:
+    ) -> tuple[float, float]:
         if isinstance(ground_truth, torch.Tensor):
             ground_truth = ground_truth.cpu()
         if isinstance(predictions, torch.Tensor):

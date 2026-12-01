@@ -24,11 +24,14 @@ data:
       model_name: "facebook/vjepa2-vitg-fpc64-256"
       frequency: 4
       num_frames: 64  # matches the fpc64 checkpoint (64 frames per clip)
+      context: {duration: 0.25, overlap: 0}  # one window per output sample
       aggregation: trigger
       infra:
         cluster: !!python/name:neuralbench.config_manager.CLUSTER
         keep_in_ram: false
         slurm_partition: !!python/name:neuralbench.config_manager.SLURM_PARTITION
+        slurm_account: !!python/name:neuralbench.config_manager.SLURM_ACCOUNT
+        slurm_qos: !!python/name:neuralbench.config_manager.SLURM_EXTRACTOR_QOS
         folder: !!python/name:neuralbench.config_manager.CACHE_DIR
         cpus_per_task: !!python/name:neuralbench.config_manager.N_CPUS
   trigger_event_type: Video

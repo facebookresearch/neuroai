@@ -4,6 +4,7 @@
 # This source code is licensed under the license found in the
 # LICENSE file in the root directory of this source tree.
 
+import pickle
 import typing as tp
 from pathlib import Path
 from unittest import mock
@@ -14,6 +15,7 @@ import torch
 
 import neuralset as ns
 from neuralset.events import etypes
+from neuralset.extractors.test_audio import create_wav
 
 from . import meta
 
@@ -141,15 +143,17 @@ def test_aggregated_extractor_accepts_temporal_static_extractors() -> None:
     )
 
     assert aggregated.frequency == 100.0
+    names = aggregated.event_types
+    assert names == tuple(sorted(names)), "set order would make the uid vary by process"
 
 
 def test_extractor_pca(tmp_path: Path) -> None:
     infra: tp.Any = {"infra": {"folder": tmp_path}}
-    fparams: tp.Any = {"name": "HuggingFaceText", "cache_n_layers": 3, **infra}
+    fparams: tp.Any = {"name": "HuggingFaceWord", "cache_n_layers": 3, **infra}
     feat = meta.ExtractorPCA(extractor=fparams, n_components=2)  # infra folder is copied
     events: list[tp.Any] = []
     for w in ["Hello", "world", "world", "blublu", "whatever"]:
-        events.append(etypes.Word(start=0, duration=1, timeline="t", text=w, context=w))
+        events.append(etypes.Word(start=0, duration=1, timeline="t", text=w))
     feat.prepare(events)
     np.random.shuffle(events)
     events.append(etypes.Image(start=0, duration=1, filepath=__file__, timeline="t"))
@@ -167,25 +171,49 @@ def test_extractor_pca(tmp_path: Path) -> None:
     assert out.shape == (2,)
 
 
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"n_components": 3, "whiten": False},
+        {"n_components": 3, "whiten": True},
+        {"n_components": 4, "whiten": False, "blocks": [2, 4], "balance_blocks": True},
+    ],
+)
+def test_continuous_pca(kwargs: dict[str, tp.Any]) -> None:
+    train = np.random.default_rng(31).normal(size=(31, 6)).astype(np.float32)
+    train[:, 2:] *= 30  # second block on a much larger scale
+    raw = ns.extractors.Pulse(frequency=10)
+    pca = meta.ContinuousPCA(extractor=raw, **kwargs).fit(train)
+    projected = np.asarray(pca.transform(train))
+    assert projected.shape == (31, kwargs["n_components"])
+    if kwargs["whiten"]:
+        np.testing.assert_allclose(projected.var(0, ddof=1), 1, rtol=1e-5)
+    if kwargs.get("balance_blocks"):  # 2 components per block, each balanced
+        for block in np.split(projected, 2, axis=1):
+            np.testing.assert_allclose(block.var(0, ddof=1).mean(), 1, rtol=1e-5)
+    restored = pickle.loads(pickle.dumps(pca))
+    test = train[:7] + 10
+    np.testing.assert_array_equal(restored.transform(test), pca.transform(test))
+
+
 def test_hf_pca(tmp_path: Path) -> None:
     fparams: tp.Any = {
-        "name": "HuggingFaceText",
+        "name": "HuggingFaceWord",
         "cache_n_layers": 3,
-        "contextualized": True,
         "infra": {"folder": tmp_path},
     }
     feat = meta.HuggingFacePCA(extractor=fparams, n_components=2)
     events = []
     kwargs: tp.Any = dict(start=0, duration=1, timeline="t")
     for w in ["Hello", "world", "blublu", "whatever"]:
-        c = w if w != "Hello" else ("blublu " * 64 + w)  # trigger key shortening
-        events.append(etypes.Word(text=w, context=c, **kwargs))
+        w = w if w != "Hello" else ("blublu" * 64 + w)  # trigger key shortening
+        events.append(etypes.Word(text=w, **kwargs))
     with mock.patch("sklearn.decomposition.PCA", side_effect=RuntimeError("boom")):
         with pytest.raises(RuntimeError):
             feat.prepare(events)
     staged = list(tmp_path.glob("HF-PCA-tmp-*"))
     assert len(staged) == 1, "failure should keep one uid-keyed staging folder"
-    assert list(staged[0].rglob("*HuggingFaceText*")), "extraction was discarded"
+    assert list(staged[0].rglob("*HuggingFaceWord*")), "extraction was discarded"
     msg = "staging must be keyed on the extractor, else another model shares it"
     assert "cache_n_layers=3" in staged[0].name, msg
     feat.prepare(events)
@@ -274,8 +302,6 @@ def test_crop_extractor_static() -> None:
 
 
 def test_tostatic(tmp_path: Path):
-    from neuralset.extractors.test_audio import create_wav
-
     wavfile = tmp_path / "noise.wav"
     create_wav(wavfile, fs=44100, duration=10)
     event = etypes.Audio(start=1, timeline="x", filepath=wavfile)

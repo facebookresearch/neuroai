@@ -11,8 +11,6 @@ which adaptation strategy wins, and by how much?".  It is a no-op unless the
 frame holds at least two distinct ``eval_mode`` values.
 """
 
-from __future__ import annotations
-
 import logging
 from pathlib import Path
 

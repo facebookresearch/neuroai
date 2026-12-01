@@ -6,8 +6,6 @@
 
 """Table generation and data aggregation helpers for benchmark results."""
 
-from __future__ import annotations
-
 import typing as tp
 import warnings
 from pathlib import Path
@@ -359,8 +357,8 @@ def print_skip_table(
     models = sorted({m for _, m in total})
 
     cells: dict[tuple[str, str], str] = {}
-    model_totals: dict[str, tuple[int, int]] = {m: (0, 0) for m in models}
-    task_totals: dict[str, tuple[int, int]] = {t: (0, 0) for t in tasks}
+    model_totals: dict[str, tuple[int, int]] = dict.fromkeys(models, (0, 0))
+    task_totals: dict[str, tuple[int, int]] = dict.fromkeys(tasks, (0, 0))
     for task in tasks:
         for model in models:
             key = (task, model)

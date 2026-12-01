@@ -13,8 +13,6 @@ Usage:
 
 # The download runner lives in neuralfetch.utils.runner; this module is argparse glue.
 
-from __future__ import annotations
-
 import argparse
 
 NAME = "download"

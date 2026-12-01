@@ -13,14 +13,15 @@ import numpy as np
 import pandas as pd
 import pydantic
 import torch
-from exca.base import DEFAULT_CHECK_SKIPS
 
 import neuralset as ns
-from neuralset import base
+from neuralset import base, utils
 from neuralset.base import Frequency as Frequency
 from neuralset.base import TimedArray as TimedArray
 from neuralset.events import Event, EventTypesHelper, etypes
 from neuralset.segments import Segment
+
+from . import batch_transforms
 
 logger = logging.getLogger(__name__)
 
@@ -49,7 +50,8 @@ class BaseExtractor(base.NamedModel, base._Module):
     event_types : str or tuple of str
         Event type name(s) this extractor operates on (e.g. ``"Audio"`` or
         ``("Image", "Text")``).  Must be set as a class-level default in
-        every concrete subclass.
+        every concrete subclass.  Tuples are sorted and deduplicated so that
+        their order does not change the cache uid.
     aggregation : str
         Strategy for combining values when multiple matching events fall
         inside the same segment:
@@ -69,6 +71,12 @@ class BaseExtractor(base.NamedModel, base._Module):
         Output sampling rate in Hz.  Use ``"native"`` to keep the original
         sampling rate of the input data.  ``0`` requires a static extractor,
         i.e. one whose data has no time axis (e.g. :class:`BaseStatic`).
+    batch_transform : Step, list of Step or None
+        Transform applied at collation time (see :meth:`collate`) to the
+        tensors of the collated segments, e.g. padding to a uniform size,
+        normalization or augmentation.  A list is converted to a chain applied
+        in order.  See :mod:`neuralset.extractors.batch_transforms`.
+        Experimental: batch transforms will probably evolve in form.
     """
 
     event_types: str | tuple[str, ...] = ""
@@ -88,9 +96,10 @@ class BaseExtractor(base.NamedModel, base._Module):
     # builds output even when no corresponding event is provided
     allow_missing: bool = False
     frequency: float | tp.Literal["native"] = 0.0
+    batch_transform: base.Step | None = None
 
     # internal
-    _CLASSES: tp.ClassVar[dict[str, tp.Type["BaseExtractor"]]] = {}
+    _CLASSES: tp.ClassVar[dict[str, type["BaseExtractor"]]] = {}
     _effective_frequency: float | None = pydantic.PrivateAttr(None)
     _event_types_helper: EventTypesHelper = pydantic.PrivateAttr()
     _missing_default: torch.Tensor | None = pydantic.PrivateAttr(None)
@@ -142,6 +151,14 @@ class BaseExtractor(base.NamedModel, base._Module):
         for etype in type_helper.classes:
             cls.requirements = cls.requirements + etype.requirements
 
+    @pydantic.field_validator("event_types", mode="after")
+    @classmethod
+    def _sort_event_types(cls, event_types: tp.Any) -> tp.Any:
+        # a set would not do: exca dumps it as a list in (randomized) hash order
+        if isinstance(event_types, tuple):
+            return tuple(sorted(set(event_types)))
+        return event_types
+
     def _is_static(self) -> bool:
         # no time axis in the data; may depend on the config (override)
         return False
@@ -158,9 +175,18 @@ class BaseExtractor(base.NamedModel, base._Module):
             msg += "no time axis (did you mean 'native'?)"
             raise ValueError(msg)
 
+    def apply_batch_transform(
+        self, tensors: list[torch.Tensor] | torch.Tensor
+    ) -> torch.Tensor:
+        """Apply :attr:`batch_transform` to batched tensors (each with a leading
+        batch dimension) and concatenate them."""
+        if self.batch_transform is not None:
+            tensors = self.batch_transform.run(tensors)
+        return batch_transforms.concatenate(tensors)
+
     def _exclude_from_cache_uid(self) -> list[str]:
         # extractor convention from inheriting cache uid exclusion list
-        return ["aggregation", "allow_missing"]
+        return ["aggregation", "allow_missing", "batch_transform"]
 
     def prepare(
         self, obj: pd.DataFrame | tp.Sequence[Event] | tp.Sequence[Segment]
@@ -183,7 +209,7 @@ class BaseExtractor(base.NamedModel, base._Module):
         """
         events = self._event_types_helper.extract(obj)
         if self.frequency == "native" and events and hasattr(events[0], "frequency"):
-            freqs = set(e.frequency for e in events)  # type: ignore
+            freqs = {e.frequency for e in events}  # type: ignore
             cls = self.__class__.__name__
             if len(freqs) > 1:
                 msg = f"frequency='native' in {cls} with several different frequencies: {freqs}"
@@ -257,9 +283,8 @@ class BaseExtractor(base.NamedModel, base._Module):
                         reps = [1 for _ in range(default.ndim)] + [n_times]
                         default = default.unsqueeze(-1).repeat(reps)
                     return default
-                else:
-                    msg = f"_missing_default was set for {self.name} but _effective_frequency is missing"
-                    raise RuntimeError(msg)
+                msg = f"_missing_default was set for {self.name} but _effective_frequency is missing"
+                raise RuntimeError(msg)
 
             # Raise if you can't return default values.
             event_types = self._event_types_helper.classes
@@ -305,8 +330,9 @@ class BaseExtractor(base.NamedModel, base._Module):
         return tensor
 
     def collate(self, values: list[torch.Tensor]) -> torch.Tensor:
-        """Batches the outputs of several segments along a new first dimension."""
-        return torch.stack(values)
+        """Batches the outputs of several segments along a new first dimension,
+        through :attr:`batch_transform` if any."""
+        return self.apply_batch_transform([value[None] for value in values])
 
     def _get_relevant_events(
         self,
@@ -442,16 +468,6 @@ class BaseStatic(BaseExtractor):
             yield ta
 
 
-# pylint: disable=unused-argument
-def _skip_new_event_types(key, val, prev):
-    if "event_types" in key and not prev:
-        return True
-    return False
-
-
-DEFAULT_CHECK_SKIPS.append(_skip_new_event_types)
-
-
 class Pulse(BaseStatic):
     """Constant-one extractor — returns a single 1.0 scalar for every event.
 
@@ -497,7 +513,7 @@ class EventField(BaseStatic):
         events = self._event_types_helper.extract(obj)
         if not events:
             raise ValueError(f"No events found for {self.name}")
-        return set(e._get_field_or_extra(self.event_field) for e in events)
+        return {e._get_field_or_extra(self.event_field) for e in events}
 
     def prepare(
         self, obj: pd.DataFrame | tp.Sequence[Event] | tp.Sequence[Segment]
@@ -711,3 +727,146 @@ class EventDetector(BaseExtractor):
             duration=duration,
             frequency=self.frequency,
         )
+
+
+_FLOAT, _BOOL = pydantic.TypeAdapter(float), pydantic.TypeAdapter(bool)
+
+
+class ContextWindow(base.BaseModel):
+    """Windows in which an extractor embeds long events: windows of ``duration``
+    seconds start every ``stride = (1 - overlap) * duration`` seconds, and the last
+    one ends at the event end (:func:`neuralset.utils.strided_windows`). The latents
+    kept from the windows (``#``) cover the event once, the others (``.``) are only
+    context::
+
+        causal=True: each window keeps its latents after the previous window
+        |##############################
+        |                    ..........####################
+        |                                        ..........####################
+        |<---------- duration -------->
+        |<----- stride -----><-overlap>
+
+        causal=False: each window keeps its central latents
+        |#########################.....
+        |                    .....####################.....
+        |                                        .....#########################
+
+    Every kept latent thus sees at least ``min_context`` seconds of context (fewer
+    at the edges of the event): ``overlap * duration`` of past if ``causal``, else
+    ``overlap * duration / 2`` on each side, up to the rounding of the stride to
+    the samples, tokens or words of the extractor.
+
+    Parameters
+    ----------
+    duration :
+        Duration (s) of the windows. None embeds each event at once.
+    overlap :
+        Fraction of ``duration`` shared by consecutive windows, in [0, 1)
+        (0: back-to-back windows), for ``1 / (1 - overlap)`` times the computation.
+    causal :
+        Windows keep their latents after the end of the previous window (for causal
+        models), instead of their central latents (for bidirectional ones).
+    min_context_duration :
+        Input only, exclusive with ``overlap``: ``min_context`` (s), converted to
+        ``overlap``.
+
+    Note
+    ----
+    In an extractor, the fields missing from a ``context`` input keep the values of
+    the extractor's default (see :meth:`complete`).
+    """
+
+    duration: pydantic.PositiveFloat | None = None
+    overlap: tp.Annotated[float, pydantic.Field(ge=0, lt=1)] = 0.5
+    causal: bool = False
+    # input-only alternatives to overlap -> window size they are expressed in
+    _MIN_CONTEXT: tp.ClassVar[dict[str, str]] = {"min_context_duration": "duration"}
+
+    @staticmethod
+    def _context_share(causal: bool) -> float:
+        return 1.0 if causal else 0.5  # all the overlap in the past, or half per side
+
+    @pydantic.model_validator(mode="before")
+    @classmethod
+    def _min_context_to_overlap(cls, data: tp.Any) -> tp.Any:
+        if not isinstance(data, dict):
+            return data
+        data = dict(data)
+        given = {k: data.pop(k) for k in cls._MIN_CONTEXT if k in data}
+        given = {k: v for k, v in given.items() if v is not None}
+        if not given:
+            return data
+        if len(given) > 1 or data.get("overlap") is not None:
+            options = ", ".join(["overlap", *cls._MIN_CONTEXT])
+            msg = f"Set only one of {options}, got overlap={data.get('overlap')} "
+            raise ValueError(msg + f"and {given} (overlap=None to unset a preset's)")
+        ((name, min_context),) = given.items()
+        size_name = cls._MIN_CONTEXT[name]
+        size, causal = data.get(size_name), data.get("causal")
+        if size is None or causal is None:  # extractors complete them from defaults
+            raise ValueError(f"{name}={min_context} requires {size_name} and causal")
+        # raw inputs (e.g. causal="false"), coerced as by their fields
+        size, min_context = (_FLOAT.validate_python(v) for v in (size, min_context))
+        causal = _BOOL.validate_python(causal)
+        max_context = size * cls._context_share(causal)
+        if not 0 <= min_context < max_context:
+            msg = f"{name}={min_context} must be in [0, {max_context}) with "
+            raise ValueError(msg + f"{size_name}={size} and causal={causal}")
+        data["overlap"] = min_context / max_context
+        return data
+
+    @property
+    def _size(self) -> float | None:
+        return self.duration
+
+    @property
+    def min_context(self) -> float | None:
+        """Context every kept latent sees at least, in the unit of the window size
+        (see the class docstring). None if events are embedded at once."""
+        if self._size is None:
+            return None
+        return self.overlap * self._size * self._context_share(self.causal)
+
+    def complete(self, value: tp.Any) -> tp.Any:
+        """``value`` (a ContextWindow or its dict) with the fields it does not set
+        taken from this window. Setting one of the window sizes (e.g. ``duration``)
+        unsets the others, and so does setting one of ``overlap`` and
+        ``min_context_*``. Extractors apply it to their ``context`` input."""
+        if isinstance(value, ContextWindow):
+            value = value.model_dump(include=value.model_fields_set)
+        if not isinstance(value, dict):
+            return value
+        defaults = self.model_dump()
+        for group in (set(self._MIN_CONTEXT.values()), {"overlap", *self._MIN_CONTEXT}):
+            if group & value.keys():
+                defaults = {k: v for k, v in defaults.items() if k not in group}
+        return defaults | value
+
+    def windows(self, n_samples: int, rate: float) -> list[tuple[int, int, int, int]]:
+        """(start, stop, keep_start, keep_stop) sample indices of the windows over
+        ``n_samples`` samples at ``rate`` samples per unit of the window size (e.g.
+        per second): a single window if the size is None."""
+        if self._size is None:
+            return [(0, n_samples, 0, n_samples)]
+        context = max(1, round(self._size * rate))
+        stride = max(1, round((1 - self.overlap) * context))
+        return [
+            (start, min(start + context, n_samples), keep_start, keep_stop)
+            for start, keep_start, keep_stop in utils.strided_windows(
+                n_samples, context, stride, causal=self.causal
+            )
+        ]
+
+
+class _ContextMixin(base.BaseModel):
+    """``context`` field (see :class:`ContextWindow`) of the extractors embedding
+    long events in windows (audio, ``HuggingFaceText``, ``HuggingFaceVideo``...),
+    which override its default. The fields missing from a ``context`` input keep
+    the values of the class default (see :meth:`ContextWindow.complete`)."""
+
+    context: ContextWindow = ContextWindow()
+
+    @pydantic.field_validator("context", mode="before")
+    @classmethod
+    def _complete_context(cls, value: tp.Any) -> tp.Any:
+        return cls.model_fields["context"].default.complete(value)

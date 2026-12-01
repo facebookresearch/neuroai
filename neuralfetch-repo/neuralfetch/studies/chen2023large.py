@@ -217,7 +217,7 @@ class Chen2023Large(study.Study):
             scores = clip["score"][0][0]
             trial = clip["trial"][0][0][0]
             video_ind = clip["vid"][0][0][0]
-            scores_dict = dict(zip(item_names, scores.tolist()))
+            scores_dict = dict(zip(item_names, scores.tolist(), strict=True))
             ratings.append({"video_index": str(video_ind), "trial": trial, **scores_dict})
         ratings_df = pd.DataFrame(ratings)
         return ratings_df

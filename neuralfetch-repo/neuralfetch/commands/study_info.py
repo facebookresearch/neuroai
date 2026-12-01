@@ -13,8 +13,6 @@ Usage:
 
 # The StudyInfo helpers live in neuralfetch.utils; this module is argparse glue.
 
-from __future__ import annotations
-
 import argparse
 
 NAME = "study-info"

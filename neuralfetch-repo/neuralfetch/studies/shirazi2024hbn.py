@@ -129,6 +129,10 @@ class Shirazi2024Hbn(study.Study):
     DUR_CONTRAST_CHANGE_TARGET: tp.ClassVar[float] = 2.4
     DUR_CONTRAST_CHANGE_FEEDBACK: tp.ClassVar[float] = 0.4
 
+    def model_post_init(self, log__: tp.Any) -> None:
+        super().model_post_init(log__)
+        self.version = "v1"  # v1: GSN-HydroCel-129 positions, in the loader key
+
     def _download(self, overwrite: bool = False) -> None:
         for release, study_id in self.RELEASE_TO_STUDYID.items():
             n = release.split("-")[-1]
@@ -140,7 +144,7 @@ class Shirazi2024Hbn(study.Study):
             )
 
     def iter_timelines(self):
-        for release in self.RELEASE_TO_STUDYID.keys():
+        for release in self.RELEASE_TO_STUDYID:
             folder = self.path / release / "download"
             for sub_dir in sorted(folder.glob("sub-*")):
                 if sub_dir.stem in BAD_SUBJECTS:
@@ -157,7 +161,9 @@ class Shirazi2024Hbn(study.Study):
 
     def _load_timeline_events(self, timeline: dict[str, tp.Any]) -> pd.DataFrame:
         tl = timeline
-        info = study.SpecialLoader(method=self._load_raw, timeline=timeline).to_json()
+        info = study.SpecialLoader(
+            method=self._load_raw, timeline=timeline, study_version=self.version
+        ).to_json()
         eeg = pd.DataFrame([dict(type="Eeg", filepath=info, start=0)])
 
         # Adds participant characteristics to EEG events
@@ -199,9 +205,15 @@ class Shirazi2024Hbn(study.Study):
             file_name = "participants.tsv"
         return file_dir / file_name
 
-    def _load_raw(self, timeline: dict[str, tp.Any]) -> mne.io.Raw:
+    def _load_raw(
+        self,
+        timeline: dict[str, tp.Any],
+        study_version: str = "",  # loader key only
+    ) -> mne.io.Raw:
         eeg_file = self._get_filename("eeg", timeline)
         raw = mne.io.read_raw_eeglab(eeg_file, preload=True)
+        # chanlocs: the template's native coordinates, read as head frame (no fiducials)
+        raw.set_montage(mne.channels.make_standard_montage("GSN-HydroCel-129"))
         ref_channel = self._get_task_info(timeline)["EEGReference"]
         if ref_channel in raw.ch_names:
             raw.load_data()
