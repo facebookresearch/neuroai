@@ -433,10 +433,7 @@ class Study(patterns.Scatter, base.Step):  # type: ignore[misc]
         if not any(self.path.iterdir()):
             raise RuntimeError(f"Directory is empty: {self.path}")
         logger.info(f"Success: Study downloaded to {self.path}.")
-        if hasattr(base.Step, "lookup"):  # exca >=0.5.24
-            self.lookup().clear_cache()  # type: ignore[attr-defined]
-        else:
-            self.clear_cache()  # type: ignore
+        self.lookup().clear_cache()
 
     def _cls_kwargs(self) -> dict[str, tp.Any]:
         """Descriptor for the study instance parametrization"""

@@ -220,27 +220,31 @@ def test_chunk_events_neuro(
 
 
 @pytest.mark.parametrize(
-    "audio_duration,expected_durations,expected_offsets",
+    "audio_duration,tiling,min_max,expected_durations,expected_offsets",
     [
-        (22.0, [10.0, 10.0], [0.0, 10.0]),  # trailing 2 s < min_duration → dropped
-        (25.0, [10.0, 10.0, 5.0], [0.0, 10.0, 20.0]),  # trailing 5 s >= min → kept
+        (22, "max", (3, 10), [10, 10], [0, 10]),  # trailing 2 s < min → dropped
+        (25, "max", (3, 10), [10, 10, 5], [0, 10, 20]),  # trailing 5 s >= min → kept
+        # 2.75 s ideal halves snap to the 0.5 s grid: the 2.5 s piece < min stays
+        (5.5, "equal", (2.7, 5.4), [3, 2.5], [0, 3]),
     ],
 )
-def test_chunk_events_max_trailing(
+def test_chunk_events_min_duration(
     tmp_path: Path,
     audio_duration: float,
+    tiling: chunking.Tiling,
+    min_max: tuple[float, float],
     expected_durations: list[float],
     expected_offsets: list[float],
 ) -> None:
     fp = tmp_path / "noise.wav"
-    create_wav(fp, fs=44100, duration=audio_duration)
+    create_wav(fp, fs=2, duration=audio_duration)
     events = pd.DataFrame([dict(type="Audio", start=0, timeline="t", filepath=fp)])
     events = ns.events.standardize_events(events)
     out = _transf.ChunkEvents(
         event_type_to_chunk="Audio",
-        max_duration=10.0,
-        min_duration=3.0,
-        tiling="max",
+        min_duration=min_max[0],
+        max_duration=min_max[1],
+        tiling=tiling,
     )(events)
     chunks = out[out.type == "Audio"].sort_values("start")
     assert list(chunks.duration) == expected_durations

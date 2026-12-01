@@ -4,6 +4,7 @@
 # This source code is licensed under the license found in the
 # LICENSE file in the root directory of this source tree.
 
+import functools
 import json
 import pickle
 import threading
@@ -655,27 +656,42 @@ def test_meg_baseline(
     np.testing.assert_almost_equal(bl_norm_data.numpy(), bl_norm_data2.numpy(), decimal=6)
 
 
+_IEEG_SFREQ = 100.0
+_IEEG_START = 2.0
+_IEEG_DURATION = 1.0
+_IEEG_BASELINE = (-0.2, 0.0)
+_IEEG_HIGH_GAMMA: dict[str, tp.Any] = dict(
+    frequency=_IEEG_SFREQ, filter=(70.0, 150.0), apply_hilbert=True
+)
+
+
+@functools.cache
+def _ieeg_baseline_case(test_data_path: Path) -> tuple[tp.Any, np.ndarray]:
+    """Ieeg event and its extended window (incl. baseline period) without
+    normalization: shared by all modes, as each extraction filters the full run."""
+    events = ns.Study(name="Test2025Ieeg", path=test_data_path).run()
+    event = ns.events.Event.from_dict(events.loc[events.type == "Ieeg"].iloc[0])
+    extractor = ns.extractors.IeegExtractor(**_IEEG_HIGH_GAMMA)
+    full_data = extractor(
+        event,
+        start=_IEEG_START + _IEEG_BASELINE[0],
+        duration=_IEEG_DURATION - _IEEG_BASELINE[0],
+    ).numpy()
+    full_data.flags.writeable = False
+    return event, full_data
+
+
 @pytest.mark.parametrize(
     "mode",
     ["mean", "ratio", "logratio", "percent", "zscore", "zlogratio"],
 )
 def test_ieeg_baseline_mode_matches_mne(mode: BaselineMode, test_data_path: Path) -> None:
-    events = ns.Study(name="Test2025Ieeg", path=test_data_path).run()
-    event = ns.events.Event.from_dict(events.loc[events.type == "Ieeg"].iloc[0])
-
-    sfreq = 100.0
-    start = 2.0
-    duration = 1.0
-    baseline = (-0.2, 0.0)
-    high_gamma: dict[str, tp.Any] = dict(
-        frequency=sfreq, filter=(70.0, 150.0), apply_hilbert=True
-    )
-
-    # Extract extended window (includes baseline period) without normalization
-    full_start = start + baseline[0]
-    full_duration = duration - baseline[0]
-    extractor = ns.extractors.IeegExtractor(**high_gamma)
-    full_data = extractor(event, start=full_start, duration=full_duration).numpy()
+    event, full_data = _ieeg_baseline_case(test_data_path)
+    sfreq = _IEEG_SFREQ
+    start = _IEEG_START
+    duration = _IEEG_DURATION
+    baseline = _IEEG_BASELINE
+    high_gamma = _IEEG_HIGH_GAMMA
 
     # Compute expected using MNE rescale, then crop to the target window
     n_full = full_data.shape[-1]

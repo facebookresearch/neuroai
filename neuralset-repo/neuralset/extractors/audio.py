@@ -156,6 +156,7 @@ class BaseAudio(BaseExtractor, _ContextMixin):
                 else:
                     wav = torch.tensor(audio.to_soundarray(), dtype=torch.float32)
                     sfreq = audio.fps
+                clip.close()
             else:
                 raise ValueError(
                     f"Unsupported event type for Audio extractor: {type(event)}"

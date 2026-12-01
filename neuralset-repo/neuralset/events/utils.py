@@ -389,9 +389,9 @@ def standardize_events(
 
 def _validate_events(events: pd.DataFrame) -> pd.DataFrame:
     lower = {name.lower(): name for name in Event._CLASSES}
-    parts, positions = [], []
-    for name, rows in events.groupby("type", sort=False).indices.items():
-        part = events.iloc[rows]
+    parts = []
+    frame = events.reset_index(drop=True)  # labels may repeat (e.g. after pd.concat)
+    for name, part in frame.groupby("type", sort=False):
         name = str(name)
         if name in Event._CLASSES:
             part = _validate_type(Event._CLASSES[name], part)
@@ -403,9 +403,7 @@ def _validate_events(events: pd.DataFrame) -> pd.DataFrame:
                 "by creating new `Event` classes in `neuralset.events`."
             )
         parts.append(part)
-        positions.append(rows)
-    order = np.argsort(np.concatenate(positions), kind="stable")
-    return pd.concat(parts).iloc[order].infer_objects()  # rows back in input order
+    return pd.concat(parts).sort_index().infer_objects()  # rows back in input order
 
 
 def _validate_type(cls: type[Event], events: pd.DataFrame) -> pd.DataFrame:
