@@ -344,8 +344,7 @@ def test_meg(test_data_path: Path, tmp_path: Path) -> None:
     infra.pop("mode")
     extractor = ns.extractors.MegExtractor(allow_missing=True, frequency=100, infra=infra)
     extractor.prepare(study)
-    assert extractor._missing_default is not None
-    assert extractor._missing_default.shape == (19,)
+    assert extractor._missing_default[""][0].shape == (19,)
     empty = extractor([], start=0.0, duration=1.0)
     assert empty.shape == out.shape
     extractor = ns.extractors.MegExtractor(infra=infra, frequency=50.0)  # type: ignore
@@ -866,7 +865,7 @@ def test_cache(test_data_path: Path, tmp_path: Path) -> None:
         extractor = ns.extractors.base.Pulse(
             aggregation="sum", event_types=cond["device"]
         )
-        data = extractor(events, start=10.0, duration=cond["duration"])
+        data = extractor(events, start=0.0, duration=cond["duration"])
         assert np.array_equal(data.shape, [1])
 
         # no cache, but reader
@@ -1344,9 +1343,13 @@ def test_first_samp() -> None:
     meg_event = ns.events.Event.from_dict(events.loc[events.type == "Meg"].iloc[0])
     assert meg_event.start > 0
     # first samp is ~6k at 150Hz, so start is at about 42s
-    extractor = ns.extractors.MegExtractor(frequency=150)
-    assert not extractor(meg_event, 41, 1).norm()
-    assert extractor(meg_event, 43, 1).norm()
+    freq = 150
+    extractor = ns.extractors.MegExtractor(frequency=freq)
+    out = extractor(meg_event, meg_event.start - 0.5, 1)
+    before = int(0.5 * freq)
+    assert not out[:, : before - 5].norm() and out[:, before + 5 :].norm(), (
+        "zeros before the start"
+    )
 
 
 def test_meg_apply_sss() -> None:

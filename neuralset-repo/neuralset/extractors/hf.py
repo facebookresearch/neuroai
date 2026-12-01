@@ -197,10 +197,14 @@ class HuggingFaceMixin(base.BaseModel):
     @staticmethod
     @contextlib.contextmanager
     def no_snapshot_download() -> tp.Iterator[None]:
-        """Build extractors without prefetching their model snapshot.
+        """Build extractors without prefetching their model snapshot, e.g. to check
+        configs; loading the model then requires the snapshot in the cache. A context
+        manager or a decorator:
 
-        Loading the model still requires its cached snapshot. Use this as a
-        context manager or decorator for configuration checks.
+        .. code-block:: python
+
+            with HuggingFaceMixin.no_snapshot_download():
+                extractor = HuggingFaceImage()  # downloads nothing
         """
         token = _NO_SNAPSHOT_DOWNLOAD.set(True)
         try:

@@ -19,6 +19,7 @@ import neuralset as ns
 
 from . import dataloader as dl
 from . import events
+from .base import TimedArray
 from .extractors import batch_transforms as bt
 from .segments import list_segments
 from .test_segments import _make_segments
@@ -51,9 +52,20 @@ def test_batch_and_collate() -> None:
 
 
 class _CenteredPulse(ns.extractors.Pulse):
-    def collate(self, values: list[torch.Tensor]) -> torch.Tensor:
-        batch = torch.stack(values)
-        return batch - batch.mean(dim=0)
+    def collate(self, outputs: bt.Outputs) -> dict[str, torch.Tensor]:
+        batch = bt.stack(outputs[""])
+        return {"": batch - batch.mean(dim=0)}
+
+
+class _PulseWithSideOutputs(ns.extractors.Pulse):
+    def _get_timed_arrays(
+        self, events: list[ns.events.Event], start: float, duration: float
+    ) -> tp.Iterator[dict[str, tp.Any]]:
+        for event, ta in zip(events, super()._get_timed_arrays(events, start, duration)):
+            assert isinstance(ta, TimedArray)
+            pos = torch.full((3,), event.duration)  # untimed: any array, e.g. cached
+            double = ta.copy(data=2 * ta.data, aggregation="sum")
+            yield {"": ta, "double": double, "pos": pos}
 
 
 def test_dataset() -> None:
@@ -61,7 +73,8 @@ def test_dataset() -> None:
     segments = _make_segments()
     pulse = ns.extractors.Pulse(frequency=100.0, event_types="Word")
     centered = _CenteredPulse(frequency=100.0, event_types="Word")
-    extractors: tp.Any = {"single": pulse, "centered": centered}
+    pair = _PulseWithSideOutputs(frequency=100.0, event_types="Word", allow_missing=True)
+    extractors: tp.Any = {"single": pulse, "centered": centered, "pair": pair}
     ds = dl.SegmentDataset(extractors, segments)
     dataloader = DataLoader(ds, collate_fn=ds.collate_fn, batch_size=2)
     batch = next(iter(dataloader))
@@ -69,9 +82,39 @@ def test_dataset() -> None:
     single = batch.data["single"]
     torch.testing.assert_close(batch.data["centered"], single - single.mean(dim=0))
     assert not ds.load_all(batch_size=1).data["centered"].any(), "centered per batch"
+    torch.testing.assert_close(
+        batch.data["pair"], single, msg="key '' is the plain field"
+    )
+    torch.testing.assert_close(batch.data["pair.double"], 2 * single)
+    assert batch.data["pair.pos"].shape == (2, 3), "untimed: no time axis"
+    # the words of the segments: 0.5 s each, 2 s apart
+    words = [
+        e for s in segments for e in s.ns_events if isinstance(e, events.etypes.Word)
+    ]
+    assert pair.extract(words, start=10.0, duration=3.0)["pos"].tolist() == [0.5] * 3
+    shorter = words[1].model_copy(update={"duration": 0.2})
+    fresh = _PulseWithSideOutputs(frequency=100.0, event_types="Word")
+    copy = fresh.model_copy()
+    with pytest.raises(ValueError, match="untimed 'pos' differing"):
+        fresh.extract([words[0], shorter], start=10.0, duration=3.0)
+    assert fresh.extract(words, start=10.0, duration=3.0), "no partial defaults kept"
+    assert not copy._missing_default, "a model copy keeps its own defaults"
+    static = _PulseWithSideOutputs(event_types="Word", aggregation="trigger")
+    out = static.extract([], start=0.0, duration=1.0, trigger=words[0])  # at 10 s
+    assert out["double"].tolist() == [2.0], "placed trigger, whatever its aggregation"
+    missing = {k: v.shape for k, v in pair.extract([], start=0.0, duration=0.5).items()}
+    assert missing == {"": (1, 50), "double": (1, 50), "pos": (3,)}, "default per output"
+    first_call_main_only = pair.model_copy()
+    first_call_main_only._missing_default = {"": pair._missing_default[""]}
+    seg = segments[0]
+    with pytest.raises(ValueError, match="different keys"):
+        first_call_main_only.extract(seg.ns_events, start=seg.start, duration=0.5)
+    with pytest.raises(ValueError, match="cannot hold '.'"):
+        dl.SegmentDataset({"pair.double": pulse}, segments)
     # as one batch
     full_batch = ds.load_all()
     assert full_batch.data["single"].shape == (2, 1, 100)
+    assert full_batch.data["pair.double"].shape == (2, 1, 100)
     # slicing
     batch = ds[:2]
     assert len(batch) == 2
@@ -95,28 +138,22 @@ def test_load_all_order() -> None:
 
 
 def test_padding() -> None:
-    # -- defaults to the longest tensor on last dim --
-    t1 = torch.ones(2, 30)
-    t2 = torch.ones(2, 50)
-    result = bt.Padding().run([t1, t2])
-    assert result.shape == (2, 2, 50)
-    assert result[0, 0, 29] == 1.0 and result[0, 0, 30] == 0.0
-
-    # -- dim=0 is the first extractor-output dim (batch dim skipped) --
-    t3 = torch.ones(3, 5)
-    t4 = torch.ones(7, 5)
-    result = bt.Padding(dim=0, length="max").run([t3, t4])
-    assert result.shape == (2, 7, 5)
-
-    # fixed length on samples and assembled batches
-    assert bt.Padding(length=100).run([t1, t2]).shape == (2, 2, 100)
-    assert bt.Padding(length=100).run(torch.stack([t1, t1])).shape == (2, 2, 100)
-    assert bt.Padding(dim=0, length=7).run(torch.stack([t3, t3])).shape == (2, 7, 5)
-
-    # -- crops with warning when shorter --
+    t1, t2, t3, t4 = (torch.ones(*shape) for shape in [(2, 30), (2, 50), (3, 5), (7, 5)])
+    cases: list[tuple[dict[str, tp.Any], tp.Any, tuple[int, ...]]] = [
+        ({}, [t1, t2], (2, 2, 50)),  # longest on the last dim
+        ({"dim": 0}, [t3, t4], (2, 7, 5)),  # dim 0: first output dim, not the batch
+        ({"length": 100}, [t1, t2], (2, 2, 100)),
+        ({"dim": 0, "length": 7}, torch.stack([t3, t3]), (2, 7, 5)),  # stacked batch
+    ]
+    for kwargs, samples, shape in cases:
+        out = bt.stack(bt.Padding(**kwargs).run({"": samples})[""])
+        assert out.shape == shape, kwargs
+        assert out.sum() == sum(s.sum() for s in samples), "padded with zeros"
     with pytest.warns(UserWarning, match="cropping"):
-        result = bt.Padding(length=10).run([t1])
-    assert result.shape == (1, 2, 10)
+        assert bt.stack(bt.Padding(length=10).run({"": [t1]})[""]).shape == (1, 2, 10)
+    ieeg = ns.extractors.IeegExtractor(channel_order="per_recording")
+    with pytest.raises(ValueError, match="Cannot stack"):  # padded by their owner
+        ieeg.collate({"": [t1, t1], "pos": [torch.ones(2, 3), torch.ones(3, 3)]})
 
 
 def test_padded_collate_dataset() -> None:
@@ -154,7 +191,12 @@ def test_padded_collate_dataset() -> None:
 
 def test_batch_transforms() -> None:
     torch.manual_seed(0)
-    tensors = [torch.randn(3, n) * 5 + 3 for n in (40, 40, 60)]
+    sizes = (40, 40, 60)
+    outputs: bt.Outputs = {
+        "": [torch.randn(3, n) * 5 + 3 for n in sizes],
+        "mask": [torch.ones(1, n) for n in sizes],
+        "pos": [torch.ones(3, 2)] * 3,
+    }
 
     # a list becomes a chain: pad, then normalize
     for mode in ("sample", "batch"):
@@ -164,8 +206,12 @@ def test_batch_transforms() -> None:
             batch_transform=[bt.Padding(), bt.BatchNormalization(mode=mode)],  # type: ignore[arg-type]
         )
         assert isinstance(ext.batch_transform, ns.Chain)
-        out = ext.collate(tensors)
-        assert isinstance(out, torch.Tensor) and out.shape == (3, 3, 60)
+        collated = ext.collate(outputs)
+        out = collated[""]
+        assert out.shape == (3, 3, 60)
+        msg = "padded with the main output, not normalized"
+        assert collated["mask"].sum((1, 2)).tolist() == [40, 40, 60], msg
+        assert collated["pos"].equal(torch.ones(3, 3, 2)), "other sizes left as is"
         reduce = (-1,) if mode == "sample" else (0, -1)
         torch.testing.assert_close(out.mean(reduce), torch.zeros_like(out.mean(reduce)))
         std = out.std(reduce, unbiased=False)
@@ -182,7 +228,7 @@ def test_braindecode_augmentation() -> None:
         augmentation="GaussianNoise", kwargs={"probability": 1.0, "std": 1.0}
     )
     tensors = [torch.zeros(3, 40, dtype=torch.float64)] * 4
-    out = aug.run(tensors)
+    out = aug.run({"": tensors})[""]
     assert out.shape == (4, 3, 40) and out.dtype == torch.float64
     assert out.abs().sum() > 0
     with pytest.raises(ValueError, match="Unknown braindecode"):

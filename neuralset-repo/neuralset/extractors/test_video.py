@@ -176,7 +176,7 @@ def test_video_huggingface() -> None:
 def _make_video(config: tp.Any, **kwargs: tp.Any) -> vid.HuggingFaceVideo:
     # fake model configs, whose num_frames differ from the checkpoint's
     with (
-        mock.patch.object(vid.HuggingFaceVideo, "_download_huggingface_snapshot"),
+        vid.HuggingFaceVideo.no_snapshot_download(),
         mock.patch.object(vid.HuggingFaceVideo, "_local_model_config", return_value={}),
     ):
         extractor = vid.HuggingFaceVideo(
@@ -308,7 +308,7 @@ def test_huggingface_video_previous_api() -> None:
         vid.HuggingFaceVideo.model_validate(
             dict(frequency=1.0, clip_duration=1.0, **kwargs)
         )
-    with mock.patch.object(vid.HuggingFaceVideo, "_download_huggingface_snapshot"):
+    with vid.HuggingFaceVideo.no_snapshot_download():
         extractor = vid.HuggingFaceVideo(frequency=1.0, **kwargs)
         assert extractor.context == ContextWindow(duration=8.0, overlap=0.5)
         extractor = vid.HuggingFaceVideo.model_validate(

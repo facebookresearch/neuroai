@@ -1321,6 +1321,7 @@ def test_invalid_transform_event_type(
         ("Text", "ExperimentSplit", ("session_a", "session_b", "session_c")),
     ],
 )
+@HuggingFaceText.no_snapshot_download()
 def test_add_aligned_texts_split_by(
     text_type: tp.Literal["Text", "Sentence"],
     event_type: str,

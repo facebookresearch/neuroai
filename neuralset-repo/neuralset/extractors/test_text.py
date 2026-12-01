@@ -243,7 +243,7 @@ def test_layer_aggregation(
 ):
     events = _make_test_events()
     extractor = text.HuggingFaceWord(
-        model_name="gpt2",
+        model_name="openai-community/gpt2",
         layer_aggregation=layer_aggregation,
         layers=[0, 0.5, 1],
         aggregation="sum",

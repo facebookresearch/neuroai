@@ -17,6 +17,7 @@ from exca import MapInfra
 from neuralset import utils
 from neuralset.events import etypes
 
+from . import batch_transforms
 from ._atlases import DKT_ATLAS
 from .base import BaseStatic
 from .neuro import (
@@ -24,7 +25,6 @@ from .neuro import (
     MegExtractor,
     MneRaw,
     MneTimedArray,
-    _pad_first_axis,
 )
 
 logger = logging.getLogger(__name__)
@@ -74,10 +74,12 @@ class _PerChannelStatic(BaseStatic):
         self._neuro.prepare(events)  # Ensure the Raw objects have been precomputed
         super().prepare(events)
 
-    def collate(self, values: list[torch.Tensor]) -> torch.Tensor:
+    def collate(self, outputs: batch_transforms.Outputs) -> dict[str, torch.Tensor]:
         if self._neuro.channel_order == "per_recording":
-            values = _pad_first_axis(values, self.INVALID_VALUE)
-        return super().collate(values)
+            outputs = batch_transforms.Padding(dim=0, value=self.INVALID_VALUE).run(
+                outputs
+            )
+        return super().collate(outputs)
 
     def _exclude_from_cache_uid(self) -> list[str]:
         ex = super()._exclude_from_cache_uid()
@@ -90,7 +92,7 @@ class _PerChannelStatic(BaseStatic):
         raise NotImplementedError
 
     @infra.apply(
-        item_uid=lambda e: str(e.study_relative_path()),
+        item_uid=lambda e: e.study_relative_path(),
         exclude_from_cache_uid="method:_exclude_from_cache_uid",
     )
     def _get_data(self, events: list[etypes.MneRaw]) -> tp.Iterator[torch.Tensor]:
