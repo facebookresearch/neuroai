@@ -29,8 +29,15 @@ from neuralset import quantize
 from neuralset.base import TimedArray
 from neuralset.events import etypes, test_etypes
 from neuralset.events.utils import extract_events
+from neuralset.extractors import batch_transforms as bt
 from neuralset.extractors import neuro
-from neuralset.extractors.neuro import FmriTimedArray, MneTimedArray, Whitening, _overlap
+from neuralset.extractors.neuro import (
+    ChannelOrder,
+    FmriTimedArray,
+    MneTimedArray,
+    Whitening,
+    _overlap,
+)
 
 
 @pytest.mark.parametrize("cls", (ns.extractors.MegExtractor, ns.extractors.FmriExtractor))
@@ -962,133 +969,10 @@ def test_proj_before_scaling() -> None:
     np.testing.assert_allclose(out, expected, atol=1e-6)
 
 
-@pytest.mark.parametrize("n_spatial_dims", [3])
-@pytest.mark.parametrize("normalize", ["min_max", "center_and_scale", None])
-@pytest.mark.parametrize(
-    "factor",
-    [
-        1.0,
-        10.0,
-    ],
-)
-def test_channel_positions_meg(
-    test_data_path: Path, n_spatial_dims, normalize: tp.Any, factor: float
-) -> None:
-    # Create and prepare Meg extractors
-    meg = ns.extractors.MegExtractor(offset=1, picks="all")
-    events = ns.Study(
-        name="Test2023Meg",
-        path=test_data_path,
-        query="timeline_index<1",
-    ).run()
-    meg.prepare(events)
-
-    # Define and prepare channel positions extractor
-    invalid_value = ns.extractors.ChannelPositions.INVALID_VALUE
-    ch_pos = ns.extractors.ChannelPositions(
-        neuro=meg,
-        layout_or_montage_name=None,
-        n_spatial_dims=n_spatial_dims,
-        normalize=normalize,
-    )
-    ch_pos.prepare(events)
-
-    event = ns.events.Event.from_dict(events[events.type == "Meg"].iloc[0])
-    assert isinstance(event, etypes.Meg)
-    ta = next(meg._get_data([event]))
-    assert ta.header is not None
-    ch_names = ta.header["ch_names"].split(",")
-    positions = ch_pos(event, start=0.0, duration=1.0)
-    assert positions.shape == (len(ch_names), n_spatial_dims)
-    assert (positions[ch_names.index("INVALID_CHANNEL")] == invalid_value).all()
-
-
-@pytest.mark.parametrize("n_spatial_dims", [2, 3])
-@pytest.mark.parametrize("normalize", ["min_max", "center_and_scale", None])
-def test_channel_positions_eeg(test_data_path: Path, n_spatial_dims, normalize) -> None:
-    eeg = ns.extractors.EegExtractor()
-    events = ns.Study(
-        name="Test2024Eeg",
-        path=test_data_path,
-        query="timeline_index<1",
-    ).run()
-    eeg.prepare(events)
-
-    # Define and prepare channel positions extractor
-    invalid_value = ns.extractors.ChannelPositions.INVALID_VALUE
-    ch_pos = ns.extractors.ChannelPositions(
-        neuro=eeg,
-        event_types="Eeg",
-        layout_or_montage_name="EEG1005" if n_spatial_dims == 2 else None,
-        n_spatial_dims=n_spatial_dims,
-        normalize=normalize,
-    )
-    ch_pos.prepare(events)
-
-    event = ns.events.Event.from_dict(events[events.type == "Eeg"].iloc[0])
-    assert isinstance(event, etypes.Eeg)
-    ta = next(eeg._get_data([event]))
-    assert ta.header is not None
-    ch_names = ta.header["ch_names"].split(",")
-    positions = ch_pos(event, start=0.0, duration=1.0)
-    assert positions.shape == (len(ch_names), n_spatial_dims)
-    assert (positions[ch_names.index("INVALID_CHANNEL")] == invalid_value).all()
-
-
-def test_channel_positions_wrong_event_type(test_data_path: Path) -> None:
-    eeg = ns.extractors.EegExtractor()
-    events = ns.Study(
-        name="Test2024Eeg",
-        path=test_data_path,
-        query="timeline_index<1",
-    ).run()
-    eeg.prepare(events)
-
-    with pytest.raises(
-        ValueError, match="event_types=Meg must match neuro.event_types=Eeg"
-    ):
-        ns.extractors.ChannelPositions(neuro=eeg, event_types="Meg")
-
-
-def test_channel_positions_build() -> None:
-    eeg = ns.extractors.EegExtractor()
-    original_ch_pos = ns.extractors.ChannelPositions(
-        neuro=eeg,
-        layout_or_montage_name="EEG1005",
-    )
-    ch_pos_config = ns.extractors.ChannelPositions(
-        layout_or_montage_name="EEG1005",
-    )
-    ch_pos = ch_pos_config.build(eeg)
-    assert ch_pos.model_dump() == original_ch_pos.model_dump()
-
-
-def test_channel_positions_original_order_across_channel_sets() -> None:
-    first_ch_names = ["Fp1", "Fp2", "F3", "F4", "C3", "C4"]
-    second_ch_names = ["P3", "P4", "O1", "O2", "F7", "F8", "T7", "T8"]
-    eeg = ns.extractors.EegExtractor(channel_order="original")
-    eeg._update_channels(first_ch_names)
-    eeg._update_channels(second_ch_names)
-
-    info = mne.create_info(second_ch_names, sfreq=100.0, ch_types="eeg")
-    raw = mne.io.RawArray(np.zeros((len(second_ch_names), 10)), info, verbose=False)
-    ch_pos = {name: np.array([i, i + 1, i + 2]) for i, name in enumerate(second_ch_names)}
-    raw.set_montage(mne.channels.make_dig_montage(ch_pos=ch_pos, coord_frame="head"))
-    ta = MneTimedArray.from_native(raw)
-    positions_extractor = ns.extractors.ChannelPositions(
-        neuro=eeg,
-        layout_or_montage_name=None,
-        n_spatial_dims=3,
-        normalize=None,
-    )
-
-    positions = positions_extractor._compute_positions(ta)
-    assert positions.shape == (len(second_ch_names), 3)
-
-
-@pytest.mark.parametrize("channel_order", ["unique", "original"])
+@pytest.mark.parametrize("channel_order", ["unique", "per_recording"])
 def test_unique_channels_ieeg(
-    channel_order: tp.Literal["unique", "original"], test_data_path: Path
+    channel_order: ChannelOrder,
+    test_data_path: Path,
 ) -> None:
     events = ns.Study(
         name="Test2025Ieeg",
@@ -1096,20 +980,17 @@ def test_unique_channels_ieeg(
         query="subject_index<2",
     ).run()
 
-    if channel_order == "unique":
-        max_idx = 100
-    else:
-        max_idx = 50
-
     ieeg = ns.extractors.IeegExtractor(channel_order=channel_order)
     ieeg.prepare(events)
 
-    assert max(ieeg._channels.values()) == max_idx
+    assert len(ieeg._channels) == 61
+    assert ieeg._max_channel_slots() == (61 if channel_order == "unique" else 51)
 
 
-@pytest.mark.parametrize("channel_order", ["unique", "original"])
+@pytest.mark.parametrize("channel_order", ["unique", "per_recording"])
 def test_batch_size_unique_channels_ieeg(
-    channel_order: tp.Literal["unique", "original"], test_data_path: Path
+    channel_order: ChannelOrder,
+    test_data_path: Path,
 ) -> None:
     events = ns.Study(
         name="Test2025Ieeg",
@@ -1135,48 +1016,39 @@ def test_batch_size_unique_channels_ieeg(
 
     batch = dset[0].data["ieeg"]
 
-    output_shape = 101 if channel_order == "unique" else 51
+    output_shape = 61 if channel_order == "unique" else 51
     assert batch.shape[1] == output_shape
 
 
-def test_channel_positions_ieeg(test_data_path: Path) -> None:
-    ieeg = ns.extractors.IeegExtractor()
+def test_channel_order_per_recording(test_data_path: Path) -> None:
     events = ns.Study(
         name="Test2025Ieeg",
         path=test_data_path,
-        query="timeline_index<1",
+        query="subject_index<2",
     ).run()
-    ieeg.prepare(events)
-
-    # Define and prepare channel positions extractor
-    invalid_value = ns.extractors.ChannelPositions.INVALID_VALUE
-    ch_pos = ns.extractors.ChannelPositions(
-        neuro=ieeg,
-        event_types="Ieeg",
-        layout_or_montage_name=None,
-        n_spatial_dims=3,
-        normalize=None,
+    ieeg = ns.extractors.IeegExtractor(
+        channel_order="per_recording", batch_transform=bt.BatchNormalization()
     )
-    ch_pos.prepare(events)
+    ch_pos = ns.extractors.ChannelPositions(
+        neuro=ieeg, event_types="Ieeg", n_spatial_dims=3, normalize=None
+    )
+    segmenter = ns.dataloader.Segmenter(
+        start=0.0,
+        duration=1.0,
+        trigger_query="type=='Ieeg'",
+        extractors=dict(ieeg=ieeg, pos=ch_pos),
+    )
+    dset = segmenter.apply(events)
+    dset.prepare()
 
-    event = ns.events.Event.from_dict(events[events.type == "Ieeg"].iloc[0])
-    assert isinstance(event, etypes.Ieeg)
-    ta = next(ieeg._get_data([event]))
-    assert ta.header is not None
-    ch_names = ta.header["ch_names"].split(",")
-    positions = ch_pos(event, start=0.0, duration=1.0)
-    assert positions.shape == (len(ch_names), 3)
-    assert (positions[ch_names.index("INVALID_CHANNEL")] == invalid_value).all()
-
-
-@pytest.fixture
-def fake_bipolar_eeg() -> mne.io.Raw:
-    ch_names = ["Fp1-Fp2", "Fp2-T8", "This is not a channel name", "Oz"]
-    ch_types = ["eeg"] * len(ch_names)
-    sfreq = 120.0
-    data = np.random.rand(len(ch_names), int(sfreq * 30))
-    info = mne.create_info(ch_names, sfreq=sfreq, ch_types=ch_types)
-    return mne.io.RawArray(data, info)
+    assert [dset[i].data["ieeg"].shape[1] for i in range(len(dset))] == [51, 11]
+    batch = dset.load_all()
+    assert batch.data["ieeg"].shape[1] == 51
+    assert batch.data["ieeg"][1, :11].any(dim=-1).all()
+    assert not batch.data["ieeg"][1, 11:].any()
+    std = batch.data["ieeg"][:, :11].std(dim=-1, unbiased=False)
+    torch.testing.assert_close(std, torch.ones_like(std), msg="batch_transform skipped")
+    assert (batch.data["pos"][1, 11:] == ch_pos.INVALID_VALUE).all()
 
 
 def _assert_raw_equal(raw_out: mne.io.Raw, raw_in: mne.io.Raw) -> None:
@@ -1275,226 +1147,6 @@ def test_mne_timed_array_cache_roundtrip(tmp_path: Path) -> None:
     assert loaded.ch_names == ch_names
     assert loaded.ch_types == ["eeg", "eeg"]
     _assert_raw_equal(loaded.to_native(), raw)
-
-
-def test_channel_positions_include_ref(fake_bipolar_eeg) -> None:
-    from neuralset.extractors.neuro import MneTimedArray
-
-    eeg = ns.extractors.EegExtractor()
-    ch_pos = ns.extractors.ChannelPositions(
-        neuro=eeg,
-        layout_or_montage_name="EEG1005",
-        include_ref_eeg=True,
-    )
-
-    ta = MneTimedArray.from_native(fake_bipolar_eeg)
-    positions = ch_pos._compute_positions(ta)
-    assert positions.shape == (len(fake_bipolar_eeg.ch_names), 4)
-    assert (
-        positions[-1, -2:] == ch_pos.INVALID_VALUE
-    ).all()  # No explicit anode for last channel
-
-
-def test_channel_positions_no_valid_layout(fake_bipolar_eeg) -> None:
-    from neuralset.extractors.neuro import MneTimedArray
-
-    eeg = ns.extractors.EegExtractor()
-    ch_pos = ns.extractors.ChannelPositions(
-        neuro=eeg,
-        layout_or_montage_name=None,
-        include_ref_eeg=True,
-    )
-    ta = MneTimedArray.from_native(fake_bipolar_eeg)
-    with pytest.raises(ValueError, match="No valid layout found."):
-        ch_pos._compute_positions(ta)
-
-
-@pytest.fixture
-def fake_invalid_eeg() -> mne.io.Raw:
-    ch_names = ["Cz-Fz", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]
-    ch_types = ["eeg"] * len(ch_names)
-    sfreq = 120.0
-    data = np.random.rand(len(ch_names), int(sfreq * 30))
-    info = mne.create_info(ch_names, sfreq=sfreq, ch_types=ch_types)
-    return mne.io.RawArray(data, info)
-
-
-def test_channel_positions_too_many_invalid(fake_invalid_eeg, caplog) -> None:
-    from neuralset.extractors.neuro import MneTimedArray
-
-    eeg = ns.extractors.EegExtractor()
-    ch_pos = ns.extractors.ChannelPositions(
-        neuro=eeg,
-        layout_or_montage_name="EEG1005",
-        include_ref_eeg=False,
-    )
-    ta = MneTimedArray.from_native(fake_invalid_eeg)
-    ch_pos._compute_positions(ta)
-    assert "Fewer than 10% of the channels have valid positions" in caplog.text
-
-
-def test_channel_positions_zero_unknown(fake_invalid_eeg) -> None:
-    from neuralset.extractors.neuro import MneTimedArray
-
-    eeg = ns.extractors.EegExtractor()
-    ch_pos = ns.extractors.ChannelPositions(
-        neuro=eeg, layout_or_montage_name="EEG1005", normalize=None, zero_unknown=True
-    )
-    ta = MneTimedArray.from_native(fake_invalid_eeg)
-    eeg._update_channels(ta.ch_names + ["padding"])
-    positions = ch_pos._compute_positions(ta)
-    assert (positions[0] != 0).any()  # Cz
-    assert (positions[1:-1] == 0).all()
-    assert (positions[-1] == ch_pos.INVALID_VALUE).all()
-
-
-def test_channel_positions_require_eeg() -> None:
-    meg = ns.extractors.MegExtractor()
-    with pytest.raises(ValueError):
-        ns.extractors.ChannelPositions(
-            neuro=meg,
-            layout_or_montage_name=None,
-            include_ref_eeg=True,
-        )
-
-
-@pytest.fixture
-def fake_eeg_on_a_line() -> mne.io.Raw:
-    ch_names = ["Fpz", "Cz", "Pz"]
-    ch_types = ["eeg"] * len(ch_names)
-    sfreq = 120.0
-    data = np.random.rand(len(ch_names), int(sfreq * 30))
-    info = mne.create_info(ch_names, sfreq=sfreq, ch_types=ch_types)
-
-    return mne.io.RawArray(data, info)
-
-
-def test_channel_positions_on_a_line(fake_eeg_on_a_line) -> None:
-    from neuralset.extractors.neuro import MneTimedArray
-
-    eeg = ns.extractors.EegExtractor()
-    ch_pos = ns.extractors.ChannelPositions(
-        neuro=eeg,
-        layout_or_montage_name="EEG1005",
-    )
-    ta = MneTimedArray.from_native(fake_eeg_on_a_line)
-    pos = ch_pos._compute_positions(ta)
-    assert (pos[:, 0] == 0.0).all()
-
-
-@pytest.mark.parametrize("montage_name", ["standard_1020", "standard_1005", "biosemi128"])
-def test_channel_positions_head_frame(montage_name: str) -> None:
-    """Both the named-montage and ch_locs paths must return head-frame coordinates."""
-    from neuralset.extractors.neuro import MneTimedArray
-
-    montage = mne.channels.make_standard_montage(montage_name)
-    ch_names = list(montage.get_positions()["ch_pos"].keys())[:8]
-    sfreq = 128.0
-    data = np.zeros((len(ch_names), int(sfreq)))
-    info = mne.create_info(ch_names, sfreq=sfreq, ch_types="eeg")
-    raw = mne.io.RawArray(data, info, verbose=False)
-    raw.set_montage(montage_name, verbose=False)
-
-    ta = MneTimedArray.from_native(raw)
-
-    eeg = ns.extractors.EegExtractor()
-
-    named = ns.extractors.ChannelPositions(
-        neuro=eeg,
-        layout_or_montage_name=montage_name,
-        n_spatial_dims=3,
-        normalize=None,
-    )
-    pos_named = named._get_montage_positions(ta)
-
-    fallback = ns.extractors.ChannelPositions(
-        neuro=eeg,
-        layout_or_montage_name=None,
-        n_spatial_dims=3,
-        normalize=None,
-    )
-    pos_fallback = fallback._get_montage_positions(ta)
-
-    common = sorted(set(pos_named) & set(pos_fallback))
-    assert len(common) == len(ch_names)
-    for name in common:
-        np.testing.assert_allclose(
-            pos_named[name],
-            pos_fallback[name],
-            atol=1e-10,
-            err_msg=f"Head-frame mismatch for {name} with montage {montage_name}",
-        )
-
-
-def _meg_timed_array(dev_head_t: np.ndarray | None) -> tuple[MneTimedArray, np.ndarray]:
-    """Two MEG sensors with a full loc, and a misc channel of unknown position."""
-    ch_types = ["mag", "grad", "misc"]
-    info = mne.create_info(["MEG 0111", "MEG 0112", "MISC 001"], 100.0, ch_types)
-    locs = np.random.RandomState(0).randn(3, 12) * 0.05
-    locs[2] = 0.0
-    for ch, loc in zip(info["chs"], locs):
-        ch["loc"][:] = loc
-    if dev_head_t is not None:
-        info["dev_head_t"] = mne.transforms.Transform("meg", "head", dev_head_t)
-    raw = mne.io.RawArray(np.zeros((3, 10)), info, verbose=False)
-    return MneTimedArray.from_native(raw), locs
-
-
-def test_meg_channel_positions(tmp_path: Path) -> None:
-    """Sensor features follow dev_head_t in the head frame, and dev_head_t survives caching."""
-    from exca.cachedict import DumpContext
-
-    trans = mne.transforms.rotation(x=0.3, y=-0.2, z=0.4) @ mne.transforms.translation(
-        x=0.004, y=0.017, z=0.051
-    )
-    ta, locs = _meg_timed_array(trans)
-    ctx = DumpContext(tmp_path)
-    with ctx:
-        dumped = ctx.dump_entry("meg", ta)
-    ta = ctx.load(dumped["content"])
-    np.testing.assert_allclose(ta.to_info()["dev_head_t"]["trans"], trans)
-
-    from mne._fiff.tag import (  # type: ignore[import-untyped]
-        _coil_trans_to_loc,
-        _loc_to_coil_trans,
-    )
-
-    head_locs = locs.copy()
-    for i in range(2):
-        head_locs[i] = _coil_trans_to_loc(trans @ _loc_to_coil_trans(locs[i]))
-    frames: dict[tp.Literal["device", "head"], np.ndarray] = {
-        "device": locs,
-        "head": head_locs,
-    }
-    for coord_frame, expected in frames.items():
-        kwargs: dict[str, tp.Any] = dict(
-            neuro=ns.extractors.MegExtractor(), normalize=None, coord_frame=coord_frame
-        )
-        positions = ns.extractors.ChannelPositions(n_spatial_dims=3, **kwargs)
-        np.testing.assert_allclose(
-            positions._compute_positions(ta)[:2], expected[:2, :3], rtol=1e-6
-        )
-
-
-def test_channel_positions_without_dev_head_t(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Without dev_head_t, sensors stay in the device frame; caches predating it raise."""
-    monkeypatch.setattr("neuralset.utils.ISSUED_WARNINGS", set())
-    ta, _ = _meg_timed_array(None)
-    neuro = ns.extractors.MegExtractor()
-    device = ns.extractors.ChannelPositions(
-        neuro=neuro, n_spatial_dims=3, coord_frame="device"
-    )
-    head = ns.extractors.ChannelPositions(neuro=neuro, n_spatial_dims=3)
-    expected = device._compute_positions(ta)
-    with pytest.warns(UserWarning, match="without dev_head_t"):
-        torch.testing.assert_close(head._compute_positions(ta), expected)
-
-    del ta.header["dev_head_t"]
-    torch.testing.assert_close(device._compute_positions(ta), expected)
-    with pytest.raises(ValueError, match="no dev_head_t"):
-        head._compute_positions(ta)
 
 
 def test_meg_borders(test_data_path: Path, tmp_path: Path) -> None:
@@ -2368,35 +2020,19 @@ def test_fill_non_finite(tmp_path: Path, fill_non_finite: float | None) -> None:
             assert (tensor == fill_non_finite).any()
 
 
-# ---------------------------------------------------------------------------
-# ChannelPositions.build include_ref_eeg override for non-EEG
-# ---------------------------------------------------------------------------
-
-
-def test_channel_positions_build_include_ref_override() -> None:
-    """build() overrides include_ref_eeg to False for MEG extractors."""
-    meg = ns.extractors.MegExtractor()
-    ch_pos = ns.extractors.ChannelPositions(
-        neuro=meg,
-        include_ref_eeg=False,
-        n_spatial_dims=3,
+def test_fill_non_finite_before_filtering() -> None:
+    """A single NaN must not be spread by filtering/resampling before being filled
+    (which used to zero most of the channel)."""
+    sfreq = 500.0
+    data = np.random.default_rng(0).normal(size=(2, int(120 * sfreq))) * 1e-6
+    data[0, 30000] = np.nan
+    raw = mne.io.RawArray(data, mne.create_info(["E1", "E2"], sfreq, "eeg"))
+    extractor = ns.extractors.EegExtractor(
+        filter=(0.1, 40.0), frequency=100.0, fill_non_finite=0.0, mne_cpus=1
     )
-    built = ch_pos.build(meg)
-    assert built.include_ref_eeg is False
-
-
-# ---------------------------------------------------------------------------
-# MEG + n_spatial_dims=2 is rejected
-# ---------------------------------------------------------------------------
-
-
-def test_channel_positions_meg_2d_rejected() -> None:
-    """ChannelPositions rejects n_spatial_dims=2 for MegExtractor."""
-    meg = ns.extractors.MegExtractor()
-    with pytest.raises(
-        NotImplementedError, match="n_spatial_dims=2 is not supported for MEG"
-    ):
-        ns.extractors.ChannelPositions(neuro=meg, n_spatial_dims=2)
+    ta = extractor._preprocess_raw(raw, SimpleNamespace(frequency=sfreq))  # type: ignore
+    assert np.isfinite(ta.data).all()
+    assert (ta.data[0] == 0).mean() < 0.01  # was 100% before the fix
 
 
 # ---------------------------------------------------------------------------

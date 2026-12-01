@@ -20,6 +20,7 @@ from neuraltrain.optimizers import LightningOptimizer
 from neuraltrain.utils import StandardScaler
 
 from .callbacks import UnfreezeAtEpoch
+from .data import CHANNEL_FEATURES
 from .modules import DownstreamWrapperModel
 
 LOGGER = logging.getLogger(__name__)
@@ -110,6 +111,9 @@ class BrainModule(pl.LightningModule):
             or adapter_needs_positions
         )
         self._requires_ch_names = "ch_names" in forward_sig.parameters
+        self._channel_features = [
+            name for name in CHANNEL_FEATURES if name in forward_sig.parameters
+        ]
 
     @staticmethod
     def _update_metrics(
@@ -131,6 +135,9 @@ class BrainModule(pl.LightningModule):
             inputs["channel_positions"] = batch.data["channel_positions"]
         if self._requires_ch_names and self._ch_names is not None:
             inputs["ch_names"] = self._ch_names
+        for name in self._channel_features:
+            if name in batch.data:
+                inputs[name] = batch.data[name]
         return inputs
 
     def model_forward(self, batch: Batch) -> torch.Tensor:

@@ -6,6 +6,7 @@
 
 """Tests for :mod:`neuralbench.model_factory`."""
 
+import functools
 import typing as tp
 from collections.abc import Callable
 
@@ -98,6 +99,48 @@ def test_build_brain_model_names_channels_for_a_model_that_reads_them(
     # carried by the init pass: a model that asks for names never runs without.
     assert returned == ch_names
     assert tp.cast(_NameReader, model).seen == ch_names
+
+
+class _TypeReader(nn.Module):
+    def __init__(self) -> None:
+        super().__init__()
+        self.seen: torch.Tensor | None = None
+
+    def forward(self, x: torch.Tensor, channel_types: torch.Tensor) -> torch.Tensor:
+        self.seen = channel_types
+        return x
+
+
+class _TypeReaderConfig(BaseBrainModelConfig):
+    def build(self, n_spatial_locations: int, n_outputs: int | None = None) -> nn.Module:
+        return _TypeReader()
+
+
+def test_build_brain_model_feeds_channel_features_to_a_model_that_reads_them(
+    build_data: Callable[..., Data],
+) -> None:
+    loader = build_data(seed=0, channel_types={"name": "ChannelType"}).prepare()["train"]
+    build = functools.partial(
+        build_brain_model,
+        brain_model_config=_TypeReaderConfig(),
+        pretrained_weights_fname=None,
+    )
+
+    model, _, _, _ = build(downstream_model_wrapper=None, train_loader=loader)
+
+    seen = tp.cast(_TypeReader, model).seen
+    assert seen is not None, "the init pass ran without channel_types"
+    torch.testing.assert_close(seen, next(iter(loader)).data["channel_types"][:1])
+
+    adapter = ChannelProjection(n_target_channels=2, max_norm=None)
+    with pytest.raises(ValueError, match="mixes the channels into 2"):
+        build(
+            downstream_model_wrapper=DownstreamWrapper(channel_adapter_config=adapter),
+            train_loader=loader,
+        )
+    no_types = build_data(seed=0).prepare()["train"]
+    with pytest.raises(ValueError, match="set data.channel_types"):
+        build(downstream_model_wrapper=None, train_loader=no_types)
 
 
 def test_build_brain_model_forwards_dataset_channel_names_to_adapter(

@@ -18,6 +18,12 @@ from .audio import (
 from .base import BaseExtractor as BaseExtractor
 from .base import BaseStatic as BaseStatic
 from .base import EventDetector, EventField, LabelEncoder, Pulse
+from .channels import (
+    ChannelPositions,
+    ChannelRegions,
+    ChannelType,
+    MegChannelPositions,
+)
 from .image import (
     HOG,
     LBP,
@@ -36,7 +42,6 @@ from .neuro import (
     DYNAMIC_ROIS,
     AtlasProjector,
     BaseFmriProjector,
-    ChannelPositions,
     CiftiRoiProjector,
     EcgExtractor,
     EegExtractor,

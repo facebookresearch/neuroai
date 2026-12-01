@@ -39,7 +39,7 @@ def fake_meg() -> torch.Tensor:
 
 
 def test_invalid_pos_value_matches_neuralset() -> None:
-    from neuralset.extractors.neuro import ChannelPositions
+    from neuralset.extractors import ChannelPositions
 
     assert INVALID_POS_VALUE == ChannelPositions.INVALID_VALUE
 
@@ -74,6 +74,20 @@ def test_subject_layers(
         assert out.shape == (batch_size, out_channels, n_times)
         out = layer(fake_meg.mean(dim=2), subjects)
         assert out.shape == (batch_size, out_channels)
+
+
+@pytest.mark.parametrize("mode", ["gather", "for_loop"])
+def test_subject_layers_narrow_input_matches_zero_padded(
+    fake_meg: torch.Tensor, mode: tp.Literal["gather", "for_loop"]
+) -> None:
+    batch_size, in_channels, _ = fake_meg.shape
+    layer = SubjectLayersModel(in_channels, 3, n_subjects=batch_size, mode=mode)
+    subjects = torch.arange(batch_size)
+    narrow = fake_meg[:, :5]
+    padded = nn.functional.pad(narrow, (0, 0, 0, in_channels - 5))
+    torch.testing.assert_close(layer(narrow, subjects), layer(padded, subjects))
+    with pytest.raises(ValueError, match="at most 8"):
+        layer(torch.randn(batch_size, in_channels + 1, 10), subjects)
 
 
 def test_subject_layers_invalid_subject(fake_meg: torch.Tensor) -> None:

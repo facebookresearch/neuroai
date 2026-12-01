@@ -38,12 +38,14 @@ from neuralset import base, quantize, utils
 from neuralset.base import TimedArray
 from neuralset.events import etypes, eventquery
 
-from .base import BaseExtractor, BaseStatic
+from . import batch_transforms
+from .base import BaseExtractor
 
 logger = logging.getLogger(__name__)
 DataframeOrEventsOrSegments = (
     pd.DataFrame | tp.Sequence[etypes.Event] | tp.Sequence[ns.segments.Segment]
 )
+ChannelOrder = tp.Literal["unique", "per_recording"]
 
 FSAVERAGE_SIZES = {
     "fsaverage3": 642,
@@ -210,7 +212,70 @@ class FmriTimedArray(TimedArray):
         return nibabel.Nifti1Image(data, affine)
 
 
-class MneRaw(BaseExtractor):
+class _ChannelSlots:
+    """Layout of a recording's channels onto the channel axis of the output tensor.
+
+    Mixed into the extractors that scatter one recording at a time into a
+    study-wide channel axis, so that they cannot drift apart.
+    """
+
+    channel_order: ChannelOrder
+
+    _channels: dict[str, int]
+    _max_recording_channels: int
+
+    def _update_channels(self, ch_names: list[str]) -> None:
+        """Register one recording's channels in the study-wide name map.
+
+        ``_channels`` numbers each distinct name once, e.g. recordings
+        ``[a, b, c]`` then ``[c, d]`` give ``{a: 0, b: 1, c: 2, d: 3}``. It is
+        the channel-axis layout under ``"unique"`` only: ``"per_recording"``
+        slots are positional (see :meth:`_get_channels`).
+        """
+        for ch in ch_names:
+            if ch not in self._channels:
+                self._channels[ch] = len(self._channels)
+        self._max_recording_channels = max(self._max_recording_channels, len(ch_names))
+
+    def _get_channels(self, ch_names: list[str]) -> list[int]:
+        if not self._channels:
+            self._update_channels(ch_names)
+        if self.channel_order == "per_recording":
+            return list(range(len(ch_names)))
+        try:
+            channel_idx = [self._channels[ch] for ch in ch_names]
+        except KeyError as e:
+            msg = f"Channel {e} not found in the channel mapping, likely because "
+            msg += "this dataset contains recordings with different sets of channel "
+            msg += "names. Try calling self.prepare on the whole events dataframe."
+            raise KeyError(msg) from e
+        return channel_idx
+
+    def _n_channel_slots(self, n_recording_channels: int) -> int:
+        """Width of the channel axis for a recording with ``n_recording_channels``."""
+        if self.channel_order == "per_recording":
+            return n_recording_channels
+        return len(self._channels)
+
+    def _max_channel_slots(self) -> int:
+        """Widest first output axis over the recordings passed to ``prepare``."""
+        if self.channel_order == "per_recording":
+            return self._max_recording_channels
+        return len(self._channels)
+
+    def collate(self, values: list[torch.Tensor]) -> torch.Tensor:
+        if self.channel_order == "per_recording":
+            values = _pad_channels(values, 0.0)
+        return super().collate(values)  # type: ignore[misc]
+
+
+def _pad_channels(values: list[torch.Tensor], value: float) -> list[torch.Tensor]:
+    """Pads the first axis of each tensor to the widest one."""
+    width = max(v.shape[0] for v in values)
+    return [batch_transforms._pad_dim(v, 0, width, value) for v in values]
+
+
+class MneRaw(_ChannelSlots, BaseExtractor):
     """
     Feature extractor for raw MNE data files.
 
@@ -220,15 +285,16 @@ class MneRaw(BaseExtractor):
     The steps of preprocessing, if specified, are ordered as follows:
     1. Channel selection
     2. Drop bad channels
-    3. Applying projectors
-    4. Bipolar referencing
-    5. Notch filtering
-    6. Band-pass filtering
-    7. Hilbert transform
-    8. Resampling
-    9. Scaling
-    10. Baseline correction (applied on segments)
-    11. Clamp (applied on segments)
+    3. Replacing non-finite values (``fill_non_finite``)
+    4. Applying projectors
+    5. Bipolar referencing
+    6. Notch filtering
+    7. Band-pass filtering
+    8. Hilbert transform
+    9. Resampling
+    10. Scaling
+    11. Baseline correction (applied on segments)
+    12. Clamp (applied on segments)
 
     Parameters
     ----------
@@ -283,8 +349,10 @@ class MneRaw(BaseExtractor):
     clamp : float, optional
         Maximum absolute value for clamping the data after preprocessing.
     fill_non_finite : float or None, optional
-        If a float, any non-finite values (NaN / +inf / -inf) found after
-        preprocessing are replaced with this value and a warning is logged.
+        If a float, non-finite values (NaN / +inf / -inf) are replaced with this
+        value and a warning is logged, right after channel selection (before
+        filtering or resampling, which would spread each of them over many
+        samples), and again after preprocessing.
         If None (the default), no replacement is performed.
     bipolar_ref : tuple of (list of str, list of str), optional
         Explicit anode/cathode channel name lists for bipolar referencing via
@@ -293,14 +361,21 @@ class MneRaw(BaseExtractor):
         Applied after channel selection and dropping bad channels but before
         filtering. The original monopolar channels consumed by the pairs are
         removed and replaced with the new bipolar channels.
-    channel_order: ["unique", "original"]
-        `if self.channel_order=="original"`
-        Assigns channel indices for each raw file (doesn't match channel names across files).
-        Allows use of a subject layer of fixed dimension across subjects.
-        Prevents building a too large channel dimension when many subjects.
+    channel_order : {"unique", "per_recording"}, default="unique"
+        How each recording's channels are laid out on the channel axis.
 
-        `else`: is default behavior (unique)
-        channels are numbered based on unique names across all subjects.
+        * ``"unique"``: one slot per distinct channel name in the study, so the
+          axis is the union of all recordings. Channels shared across
+          recordings land on the same slot, at the cost of an axis that grows
+          with the number of subjects and is mostly zeros for each of them.
+          Required by fixed-width models.
+        * ``"per_recording"``: slot ``i`` holds the ``i``-th picked channel of
+          the recording being extracted, so the axis is as wide as that
+          recording. :meth:`collate` zero-pads a batch to its widest item, so
+          batches grouped by subject carry no padding. Both the width and the
+          channel identity of a slot vary across recordings: the model must
+          accept a varying channel count and be given ``channel_positions`` (or
+          a per-subject layer) to tell channels apart.
     allow_maxshield : bool, default=False
         If True, allow processing of Elekta/MEGIN MEG data recorded with
         Internal Active Shielding (MaxShield). Such recordings contain
@@ -333,10 +408,11 @@ class MneRaw(BaseExtractor):
     clamp: float | None = None
     fill_non_finite: float | None = None
     bipolar_ref: tuple[list[str], list[str]] | None = None
-    channel_order: tp.Literal["unique", "original"] = "unique"
+    channel_order: ChannelOrder = "unique"
     allow_maxshield: bool = False
 
     _channels: dict[str, int] = {}
+    _max_recording_channels: int = 0
 
     @classmethod
     def _exclude_from_cls_uid(cls) -> list[str]:
@@ -408,6 +484,9 @@ class MneRaw(BaseExtractor):
             raw.load_data()
             raw = raw.drop_channels(raw.info["bads"])
 
+        # before any filter or resampling, which spread each NaN over many samples
+        self._fill_non_finite(raw, event)
+
         if self.apply_proj:
             raw.load_data()
             raw.apply_proj()
@@ -439,24 +518,29 @@ class MneRaw(BaseExtractor):
             scaler = getattr(sklearn.preprocessing, self.scaler)()
             raw._data = scaler.fit_transform(raw._data.T).T
 
-        if self.fill_non_finite is not None:
-            raw.load_data()
-            if not np.all(np.isfinite(raw._data)):
-                n_nonfinite = np.count_nonzero(~np.isfinite(raw._data))
-                val = self.fill_non_finite
-                logger.warning(
-                    "Non-finite values (NaN/inf) detected in %s data for "
-                    "event %s (%d values). Replacing with %s before caching.",
-                    self.event_types,
-                    event,
-                    n_nonfinite,
-                    val,
-                )
-                raw._data = np.nan_to_num(raw._data, nan=val, posinf=val, neginf=val)
+        self._fill_non_finite(raw, event)  # values made non-finite by the steps above
 
         ta = MneTimedArray.from_native(raw)
         ta.header.update(_scaler_header(scaler))
         return ta
+
+    def _fill_non_finite(self, raw: mne.io.Raw, event: etypes.MneRaw) -> None:
+        """Replace non-finite values of ``raw`` with ``fill_non_finite`` (in place)."""
+        if self.fill_non_finite is None:
+            return
+        raw.load_data()
+        if not np.all(np.isfinite(raw._data)):
+            n_nonfinite = np.count_nonzero(~np.isfinite(raw._data))
+            val = self.fill_non_finite
+            logger.warning(
+                "Non-finite values (NaN/inf) detected in %s data for "
+                "event %s (%d values). Replacing with %s before caching.",
+                self.event_types,
+                event,
+                n_nonfinite,
+                val,
+            )
+            raw._data = np.nan_to_num(raw._data, nan=val, posinf=val, neginf=val)
 
     @infra.apply(
         item_uid=lambda e: e._splittable_event_uid(),
@@ -512,7 +596,7 @@ class MneRaw(BaseExtractor):
         # initialize output
         channel_idx = self._get_channels(ch_names)
         timed_out = TimedArray(frequency=freq, start=start, duration=duration)
-        out_shape = (max(self._channels.values()) + 1, timed_out.data.shape[-1])
+        out_shape = (self._n_channel_slots(len(ch_names)), timed_out.data.shape[-1])
         out = np.zeros(out_shape, dtype=np.float32)
         if tdata.start == start and tdata.duration == duration:
             timed_out = tdata  # bypass copy for efficiency
@@ -524,55 +608,6 @@ class MneRaw(BaseExtractor):
         timed_out.start -= self.offset
         timed_out.data = out
         return timed_out
-
-    def _update_channels(self, ch_names: list[str]) -> None:
-        """
-        Update the indices assigned to channels based on unique indices across the dataset
-        or based on original (per raw file) channel order.
-
-        Example::
-
-            `self.channel_order == "original"`
-
-            Stack based on original channel order only:
-            subject1: [a, b, c,]; subject2: [a, d, e]
-            self._channel: {a: 0, b: 1, c: 2}
-            self._channel: {a: 0, b: 1, c: 2, d: 1, e: 2}
-            Allows use of a subject layer of fixed dimension across subjects
-            Prevents building a too large channel dimension when many subjects
-
-        Example::
-
-            `self.channel_order = "unique"` (default behavior)
-
-            Unique channel stacking: we loop across all mne channels.
-            If this channel is not known, we create a new dimension for it:
-            dimension = len(self._channels)
-            subject1: [a, b, c,]; subject2: [a, d, e]
-            self._channel: {a: 0, b: 1, c: 2}
-            self._channel: {a: 0, b: 1, c: 2, d: 3, e: 4}
-        """
-        match self.channel_order:
-            case "original":
-                for i, ch in enumerate(ch_names):
-                    self._channels[ch] = i
-
-            case "unique":
-                for ch in ch_names:
-                    if ch not in self._channels:
-                        self._channels[ch] = len(self._channels)
-
-    def _get_channels(self, ch_names: list[str]) -> list[int]:
-        if not self._channels:
-            self._update_channels(ch_names)
-        try:
-            channel_idx = [self._channels[ch] for ch in ch_names]
-        except KeyError as e:
-            msg = f"Channel {e} not found in the channel mapping, likely because "
-            msg += "this dataset contains recordings with different sets of channel "
-            msg += "names. Try calling self.prepare on the whole events dataframe."
-            raise KeyError(msg) from e
-        return channel_idx
 
     @staticmethod
     def _notch_filter(
@@ -950,7 +985,7 @@ class IeegExtractor(MneRaw):
         return bipol
 
 
-class SpikesExtractor(BaseExtractor):
+class SpikesExtractor(_ChannelSlots, BaseExtractor):
     """Feature extractor for spike data in HDF5/NWB or pre-binned MNE format.
 
     Supports two input formats returned by :meth:`~neuralset.events.etypes.Spikes.read`:
@@ -984,10 +1019,8 @@ class SpikesExtractor(BaseExtractor):
         Multiplicative factor applied to the data after scaling but before clamping.
     clamp : float, optional
         Maximum absolute value for clamping after preprocessing.
-    channel_order : {"unique", "original"}, default="unique"
-        ``"unique"``: channels are numbered based on unique names across all
-        recordings. ``"original"``: channel indices follow per-recording order,
-        enabling a fixed-size channel dimension across subjects.
+    channel_order : {"unique", "per_recording"}, default="unique"
+        Channel-axis layout, see :class:`MneRaw`.
     """
 
     event_types: tp.Literal["Spikes"] = "Spikes"
@@ -998,7 +1031,7 @@ class SpikesExtractor(BaseExtractor):
     store_dtype: tp.Literal["float32", "float16"] = "float32"
     scale_factor: float | None = None
     clamp: float | None = None
-    channel_order: tp.Literal["unique", "original"] = "unique"
+    channel_order: ChannelOrder = "unique"
 
     requirements: tp.ClassVar[tp.Any] = ("h5py",)
 
@@ -1009,6 +1042,7 @@ class SpikesExtractor(BaseExtractor):
     )
 
     _channels: dict[str, int] = {}
+    _max_recording_channels: int = 0
 
     def _exclude_from_cache_uid(self) -> list[str]:
         prev = super()._exclude_from_cache_uid()
@@ -1165,7 +1199,7 @@ class SpikesExtractor(BaseExtractor):
 
         channel_idx = self._get_channels(ch_names)
         timed_out = TimedArray(frequency=freq, start=start, duration=duration)
-        out_shape = (max(self._channels.values()) + 1, timed_out.data.shape[-1])
+        out_shape = (self._n_channel_slots(len(ch_names)), timed_out.data.shape[-1])
         out = np.zeros(out_shape, dtype=np.float32)
         if tdata.start == start and tdata.duration == duration:
             timed_out = tdata
@@ -1177,28 +1211,6 @@ class SpikesExtractor(BaseExtractor):
         timed_out.start -= self.offset
         timed_out.data = out
         return timed_out
-
-    def _update_channels(self, ch_names: list[str]) -> None:
-        match self.channel_order:
-            case "original":
-                for i, ch in enumerate(ch_names):
-                    self._channels[ch] = i
-            case "unique":
-                for ch in ch_names:
-                    if ch not in self._channels:
-                        self._channels[ch] = len(self._channels)
-
-    def _get_channels(self, ch_names: list[str]) -> list[int]:
-        if not self._channels:
-            self._update_channels(ch_names)
-        try:
-            channel_idx = [self._channels[ch] for ch in ch_names]
-        except KeyError as e:
-            msg = f"Channel {e} not found in the channel mapping, likely because "
-            msg += "this dataset contains recordings with different sets of channel "
-            msg += "names. Try calling self.prepare on the whole events dataframe."
-            raise KeyError(msg) from e
-        return channel_idx
 
 
 class FnirsExtractor(MneRaw):
@@ -2583,348 +2595,6 @@ class FmriExtractor(BaseExtractor):
                     raise ValueError(f"Padding to {self._padding} but got {shape=}")
                 out.data = np.pad(out.data, [(0, pad), (0, 0)])
             yield out
-
-
-class ChannelPositions(BaseStatic):
-    """Channel positions in 2D or 3D, extracted from a Raw object's mne.Info.
-
-    3D positions (``n_spatial_dims=3``) are returned by default in MNE's **head coordinate
-    frame**, which is defined by the LPA, RPA, and nasion fiducial landmarks (origin at the
-    midpoint of LPA–RPA, x-axis toward RPA, y-axis toward nasion, z-axis upward). This holds
-    regardless of whether positions come from a named standard montage or from the raw data's
-    channel locations. MNE stores MEG sensor locations in the **device** (helmet) frame; they are
-    mapped to the head frame with the recording's ``dev_head_t`` unless ``coord_frame="device"``.
-    See https://mne.tools/stable/documentation/implementation.html#coordinate-systems for details.
-
-    Note
-    ----
-    Temporary: this standalone extractor will be replaced by per-channel features computed by
-    the neuro extractor itself, so that positions no longer need a separate extractor kept
-    aligned with it.
-
-    Parameters
-    ----------
-    neuro:
-        Extractor that defines the preprocessing steps applied to the Raw objects.
-        This can either be specified in the config, or built with the `build` method.
-    n_spatial_dims: int
-        Number of spatial dimensions (i.e. coordinates) to extract for each channel. For
-        `n_spatial_dims=2`, the 2D projection of the channel positions as obtained through
-        `mne.Layout` will be used. For `n_spatial_dims=3`, the 3D positions are extracted from
-        a standard `mne.Montage` or from the recording's channel locations.
-    layout_or_montage_name:
-        Name of the Layout or Montage to use. See `mne.channels.read_layout()` for a list of valid
-        layouts and `mne.channels.get_builtin_montages()` for standard montages. If not provided,
-        the function will look for a layout in the `Raw.info` object or for a montage in the `Raw`
-        object.
-        **Note**: MNE's standard montages are only for EEG systems; MEG montages must be loaded from
-        the raw data.
-    include_ref_eeg:
-        If True, additionally try to extract the position of the anode of bipolar EEG channel (e.g.
-        for the channel name "P3-Cz", return position of both "P3" and "Cz"), yielding and output
-        of shape (n_channels, n_spatial_dims * 2). If True, `event_types` must be one of
-        Eeg or Ieeg.
-    normalize:
-        Normalization of each recording's channel positions, computed over its valid channels.
-        ``"min_max"`` rescales each dimension separately to [0, 1], which distorts the geometry.
-        ``"center_and_scale"`` subtracts the mean position and divides by
-        ``sqrt(n_spatial_dims * mean squared norm)``, as in BrainOmni (arXiv:2505.18185), which
-        preserves the geometry. ``None`` keeps 2D positions in the arbitrary units of the
-        mne.Layout projection and 3D positions in meters (approximately in [-0.1, 0.1]). Booleans
-        are accepted for backward compatibility: ``True`` is ``"min_max"`` and ``False`` is
-        ``None``.
-    factor:
-        Factor to scale the channel positions by, after ``normalize``. E.g. set it to 10.0 to get
-        3D coordinates in decimeters, which yields values approximately in the range [-1, 1].
-    coord_frame:
-        Frame of 3D MEG sensor positions (``mag``, ``grad`` and ``ref_meg`` channels read from the
-        recording's channel locations); other channels are always in the head frame. ``"head"``
-        maps MEG sensors to the head frame with each recording's ``dev_head_t`` (positions through
-        the full transform, coil orientations through its rotation), so that they follow the head
-        pose and share the frame of EEG electrodes. Recordings without ``dev_head_t`` stay in the
-        device frame, with a warning, and MEG neuro caches written before neuralset stored
-        ``dev_head_t`` raise an error. ``"device"`` keeps the frame of the MEG helmet, in which a
-        sensor has the same coordinates in every recording of a system, wherever the head sits.
-    zero_unknown:
-        If True, channels of the recording without a position are filled with 0 instead of
-        ``INVALID_VALUE``. Padding channels (absent from the recording) keep ``INVALID_VALUE``.
-    """
-
-    event_types: tp.Literal["MneRaw", "Meg", "Eeg", "Ieeg"] = "MneRaw"
-    neuro: MneRaw | None = None
-
-    n_spatial_dims: tp.Literal[2, 3] = 2
-    layout_or_montage_name: str | None = None
-    include_ref_eeg: bool = False
-    normalize: tp.Literal["min_max", "center_and_scale"] | None = "min_max"
-    factor: float = 1.0
-    coord_frame: tp.Literal["head", "device"] = "head"
-    zero_unknown: bool = False
-
-    _neuro: MneRaw = pydantic.PrivateAttr()
-
-    # Value to use for channels that are not found in the layout
-    INVALID_VALUE: tp.ClassVar[float] = -0.1
-
-    infra: MapInfra = MapInfra(version="1")
-
-    @pydantic.field_validator("normalize", mode="before")
-    @classmethod
-    def _normalize_from_bool(cls, value: tp.Any) -> tp.Any:
-        if isinstance(value, bool):
-            return "min_max" if value else None
-        return value
-
-    def model_post_init(self, log__: tp.Any) -> None:
-        super().model_post_init(log__)
-
-        if self.neuro is not None:
-            if self.event_types not in {"MneRaw", self.neuro.event_types}:
-                msg = f"event_types={self.event_types} must match "
-                msg += f"neuro.event_types={self.neuro.event_types}."
-                raise ValueError(msg)
-
-            eegs = {"Eeg", "Ieeg"}
-            if self.include_ref_eeg and self.neuro.event_types not in eegs:
-                msg = "include_ref_eeg=True is only supported for events_types "
-                msg += f"Eeg and Ieeg, got {self.event_types}."
-                raise ValueError(msg)
-            if self.n_spatial_dims == 2 and isinstance(self.neuro, MegExtractor):
-                raise NotImplementedError(
-                    "n_spatial_dims=2 is not supported for MEG data. "
-                )
-            self._neuro = self.neuro
-
-    def build(self, neuro: MneRaw) -> "ChannelPositions":
-        config = self.model_dump()
-        config["neuro"] = neuro
-        if config.get("include_ref_eeg") and neuro.event_types not in {"Eeg", "Ieeg"}:
-            logger.warning(
-                "include_ref_eeg=True is not supported for event_types=%s; "
-                "overriding to False.",
-                neuro.event_types,
-            )
-            config["include_ref_eeg"] = False
-        return self.__class__(**config)
-
-    def prepare(self, obj: DataframeOrEventsOrSegments) -> None:
-        events = self._event_types_helper.extract(obj)
-        if not hasattr(self, "_neuro"):
-            raise ValueError(
-                "The neuro extractor is not set. Either set it in the config or call build."
-            )
-        self._neuro.prepare(events)  # Ensure the Raw objects have been precomputed
-        super().prepare(events)
-
-    def _get_layout_positions(self, ta: MneTimedArray) -> dict[str, list[float]]:
-        if self.layout_or_montage_name is not None:
-            layout = mne.channels.read_layout(self.layout_or_montage_name)
-        else:
-            try:
-                layout = mne.find_layout(ta.to_info())
-            except RuntimeError as err:
-                msg = "No valid layout found. Please specify a layout to load with argument "
-                msg += "`layout_name` or explicitly set a montage in the study class (e.g. with "
-                msg += "`raw.set_montage()`)."
-                raise ValueError(msg) from err
-
-        mapping = {name: pos[:2].tolist() for name, pos in zip(layout.names, layout.pos)}
-        return mapping
-
-    def _get_ch_locs(self, ta: MneTimedArray) -> np.ndarray:
-        """Channel ``loc`` arrays of a cached recording, of shape ``(n_channels, 12)``, with MEG
-        sensors in the frame set by ``coord_frame``."""
-        ch_locs = np.array(ta.header["ch_locs"], dtype=np.float64)
-        if self.coord_frame == "device":
-            return ch_locs
-        # MNE stores the loc of MEG sensors in the device frame, and that of other
-        # channels in the head frame; [0, 0, 0] positions are unknown
-        moved = np.isin(ta.ch_types, ("mag", "grad", "ref_meg"))
-        moved &= ~np.all(ch_locs[:, :3] == 0, axis=1)
-        if not moved.any():
-            return ch_locs
-        if "dev_head_t" not in ta.header:
-            raise ValueError(
-                "The cached header of this MEG recording has no dev_head_t, likely "
-                "because it was written before neuralset stored it, so its sensors "
-                "cannot be mapped to the head frame. Recompute the neuro extractor "
-                "cache (e.g. by changing its infra.version), or set "
-                'coord_frame="device".'
-            )
-        if ta.header["dev_head_t"] is None:
-            utils.warn_once(
-                "MEG recording without dev_head_t: its sensor locations stay in the "
-                "device frame."
-            )
-            return ch_locs
-        trans = np.array(ta.header["dev_head_t"], dtype=np.float64)
-        ch_locs[moved, :3] = mne.transforms.apply_trans(trans, ch_locs[moved, :3])
-        ch_locs[moved, 3:] = mne.transforms.apply_trans(
-            trans, ch_locs[moved, 3:].reshape(-1, 3), move=False
-        ).reshape(-1, 9)
-        return ch_locs
-
-    def _get_positions_from_ch_locs(
-        self, ta: MneTimedArray, ch_locs: np.ndarray | None = None
-    ) -> dict[str, list[float]]:
-        """Extract 3D channel positions from cached ch_locs, filtering out zero positions."""
-        if ch_locs is None:
-            ch_locs = self._get_ch_locs(ta)
-        mapping: dict[str, list[float]] = {}
-        for i, name in enumerate(ta.ch_names):
-            loc = ch_locs[i, :3]
-            # [0, 0, 0] means the position is unknown. This shouldn't happen for
-            # MEG sensors or when ch_locs are properly set, but we filter
-            # defensively for robustness.
-            if not np.all(loc == 0):
-                mapping[name] = loc.tolist()
-        if not mapping:
-            raise RuntimeError(
-                "No valid channel positions found in the cached TimedArray header. "
-                "Please specify a layout_or_montage_name."
-            )
-        return mapping
-
-    def _get_montage_positions(
-        self, ta: MneTimedArray, ch_locs: np.ndarray | None = None
-    ) -> dict[str, list[float]]:
-        if self.layout_or_montage_name is not None:
-            montage = mne.channels.make_standard_montage(self.layout_or_montage_name)
-            native_head_t = mne.channels.compute_native_head_t(montage)
-            ch_pos = montage.get_positions()["ch_pos"]
-            # Standard montages shouldn't contain [0, 0, 0] positions, but we
-            # filter defensively for consistency with _get_positions_from_ch_locs.
-            mapping = {
-                name: mne.transforms.apply_trans(native_head_t["trans"], pos).tolist()
-                for name, pos in ch_pos.items()
-                if not np.all(pos == 0)
-            }
-            if not mapping:
-                raise RuntimeError(
-                    "No valid montage positions found (all positions were zero). "
-                    "Please check the montage name."
-                )
-            return mapping
-        return self._get_positions_from_ch_locs(ta, ch_locs)
-
-    def _compute_positions(
-        self, ta: MneTimedArray, ch_locs: np.ndarray | None = None
-    ) -> torch.Tensor:
-        """Get scaled channel positions from a cached MneTimedArray.
-
-        Parameters
-        ----------
-        ta :
-            Cached recording.
-        ch_locs :
-            Output of ``self._get_ch_locs(ta)``, computed if not provided.
-
-        Returns
-        -------
-        torch.Tensor :
-            Positions for each channel, of shape (n_channels, n_spatial_dims). When including
-            reference channel (self.include_ref_eeg is True), output shape is
-            (n_channels, n_spatial_dims * 2) where each row contains the coordinates of the cathode
-            channel followed by the coordinates of the anode.
-        """
-        pos_mapping: dict[str, list[float]] = {}
-        is_meg = isinstance(self._neuro, MegExtractor)
-        if self.n_spatial_dims == 2:
-            pos_mapping = self._get_layout_positions(ta)
-        elif self.n_spatial_dims == 3:
-            if is_meg:
-                pos_mapping = self._get_positions_from_ch_locs(ta, ch_locs)
-            else:
-                pos_mapping = self._get_montage_positions(ta, ch_locs)
-
-        ta_ch_names = ta.ch_names
-        ch_names: list[str] = []
-        for ch_name in ta_ch_names:
-            if self.include_ref_eeg:
-                parts = ch_name.split("-", 1)
-                ch_names.append(parts[0])
-                ch_names.append(parts[1] if len(parts) == 2 else "")
-            elif ch_name in pos_mapping:
-                ch_names.append(ch_name)
-            else:
-                ch_names.append(ch_name.split("-")[0])
-        valid_inds = [i for i, n in enumerate(ch_names) if n in pos_mapping]
-        invalid_names = [n for n in ch_names if n and n not in pos_mapping]
-
-        if not valid_inds:
-            raise ValueError(
-                f"No channel has valid positions: {ta_ch_names}. Positions come "
-                f"from {self.layout_or_montage_name or 'the recording ch_locs'}; "
-                "set layout_or_montage_name to a montage naming these channels, "
-                "or to None to read them off the recording."
-            )
-
-        if len(valid_inds) < 0.1 * len(ch_names):
-            unique_invalid_names = set(invalid_names)
-            msg = f"Fewer than 10% of the channels have valid positions: {unique_invalid_names}."
-            logger.warning(msg)
-
-        positions = np.array(
-            [
-                (
-                    pos_mapping[name]
-                    if name in pos_mapping
-                    else [np.nan] * self.n_spatial_dims
-                )
-                for name in ch_names
-            ]
-        )
-
-        if self.normalize == "min_max":
-            ptp = np.nanmax(positions, axis=0, keepdims=True) - np.nanmin(
-                positions, axis=0, keepdims=True
-            )
-            if (ptp == 0.0).any():
-                ptp[ptp == 0.0] = 1.0
-            positions = (positions - np.nanmin(positions, axis=0, keepdims=True)) / ptp
-        elif self.normalize == "center_and_scale":
-            valid = ~np.isnan(positions).any(axis=1)
-            positions -= positions[valid].mean(axis=0)
-            sq_norm = (positions[valid] ** 2).sum(axis=1).mean()
-            positions /= np.sqrt(self.n_spatial_dims * sq_norm)
-
-        positions *= self.factor
-        unknown_value = 0.0 if self.zero_unknown else self.INVALID_VALUE
-        positions = np.nan_to_num(positions, nan=unknown_value)
-
-        n_spatial_dims = self.n_spatial_dims
-        if self.include_ref_eeg:
-            n_spatial_dims *= 2  # type: ignore
-            positions = positions.reshape(len(ta_ch_names), n_spatial_dims)
-
-        channel_idx = self._neuro._get_channels(ta_ch_names)
-        n_channels = max(self._neuro._channels.values()) + 1
-        out = torch.full((n_channels, n_spatial_dims), self.INVALID_VALUE)
-        out[channel_idx, :] = torch.from_numpy(positions).float()
-
-        return out
-
-    def _exclude_from_cache_uid(self) -> list[str]:
-        ex = super()._exclude_from_cache_uid()
-        if not hasattr(self, "_neuro"):
-            raise RuntimeError("Should not happen")
-        neuro_ex = self._neuro._exclude_from_cache_uid()
-        return ex + [f"neuro.{n}" for n in neuro_ex]
-
-    @infra.apply(
-        item_uid=lambda e: str(e.study_relative_path()),
-        exclude_from_cache_uid="method:_exclude_from_cache_uid",
-    )
-    def _get_data(self, events: list[etypes.MneRaw]) -> tp.Iterator[torch.Tensor]:
-        if not hasattr(self, "_neuro"):
-            raise ValueError(
-                "The neuro extractor is not set. Either set it in the config or call build."
-            )
-        for ta in self._neuro._get_data(events):
-            yield self._compute_positions(ta)
-
-    def get_static(self, event: etypes.MneRaw) -> torch.Tensor:
-        return next(self._get_data([event]))
 
 
 class HrfConvolve(BaseExtractor):

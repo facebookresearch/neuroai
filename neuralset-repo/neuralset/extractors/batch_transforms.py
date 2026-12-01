@@ -54,8 +54,10 @@ def _batched_dim(dim: int) -> int:
     return dim + 1 if dim >= 0 else dim
 
 
-def _pad_dim(tensor: torch.Tensor, dim: int, target: int) -> torch.Tensor:
-    """Pad or crop *tensor* along *dim* to *target* length."""
+def _pad_dim(
+    tensor: torch.Tensor, dim: int, target: int, value: float = 0.0
+) -> torch.Tensor:
+    """Pad (with *value*) or crop *tensor* along *dim* to *target* length."""
     current = tensor.shape[dim]
     if current == target:
         return tensor
@@ -70,7 +72,7 @@ def _pad_dim(tensor: torch.Tensor, dim: int, target: int) -> torch.Tensor:
     d = dim % ndim
     pad = [0] * (2 * ndim)
     pad[2 * (ndim - 1 - d) + 1] = target - current
-    return torch.nn.functional.pad(tensor, pad)
+    return torch.nn.functional.pad(tensor, pad, value=value)
 
 
 class Padding(Step):
