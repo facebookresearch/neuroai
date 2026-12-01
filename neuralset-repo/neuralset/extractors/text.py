@@ -684,7 +684,7 @@ class HuggingFaceText(BaseExtractor, _HuggingFaceLanguageModel, _ContextMixin):
             list[_ev.etypes.AlignedText], self._event_types_helper.extract(obj)
         )
         # a previous call (e.g. on another split) may have set the output shape
-        if not events and self._missing_default is None:
+        if not events and not self._missing_default:
             # Words left unaligned: AddAlignedTexts is missing from the events chain
             if _ev.etypes.EventTypesHelper("Word").extract(obj):
                 raise ValueError(
@@ -706,7 +706,7 @@ class HuggingFaceText(BaseExtractor, _HuggingFaceLanguageModel, _ContextMixin):
                     duration=event.word_durations[0],
                     timeline=event.timeline,
                 )
-            self(event, start=event.start, duration=0.001, trigger=trigger)
+            self.extract(event, start=event.start, duration=0.001, trigger=trigger)
 
     def _texts(self, events: tp.Sequence[_ev.etypes.AlignedText]) -> list[_AlignedText]:
         timed = self.context.duration is not None

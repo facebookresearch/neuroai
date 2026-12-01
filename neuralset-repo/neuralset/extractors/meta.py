@@ -79,27 +79,23 @@ class TimeAggregatedExtractor(base.BaseExtractor):
             case other:
                 raise ValueError(f"Unknown time_aggregation: {other}")
 
-    def __call__(
+    def extract(
         self,
         events: tp.Any,  # too complex: pd.DataFrame | list | dict | Event,
         start: float,
         duration: float,
         trigger: Event | pd.Series | dict | None = None,
-    ) -> torch.Tensor:
+    ) -> dict[str, torch.Tensor]:
         out = self.extractor(events, start, duration, trigger)
         if self.n_groups_concat is None:
-            return self._aggregate(out)
+            return {"": self._aggregate(out)}
         if self.n_groups_concat > out.shape[-1]:
             raise ValueError(
                 f"n_groups_concat ({self.n_groups_concat}) cannot be greater than "
                 f"the number of time points ({out.shape[-1]})."
             )
-        return torch.cat(
-            [
-                self._aggregate(sub)
-                for sub in torch.tensor_split(out, self.n_groups_concat, dim=-1)
-            ]
-        )
+        subs = torch.tensor_split(out, self.n_groups_concat, dim=-1)
+        return {"": torch.cat([self._aggregate(sub) for sub in subs])}
 
     def get_static(self, *args: tp.Any, **kwargs: tp.Any) -> torch.Tensor:
         msg = f"{type(self).__name__}.get_static should not be called as the extractor is dynamic"
@@ -139,14 +135,14 @@ class AggregatedExtractor(base.BaseExtractor):
         for extractor in self.extractors:
             extractor.prepare(events)
 
-    def __call__(self, *args: tp.Any, **kwargs: tp.Any) -> torch.Tensor:
+    def extract(self, *args: tp.Any, **kwargs: tp.Any) -> dict[str, torch.Tensor]:
         out = [feat(*args, **kwargs) for feat in self.extractors]
         aggreg = self.extractor_aggregation
         if aggreg == "sum":
-            return sum(out)  # type: ignore
+            return {"": sum(out)}  # type: ignore
         if aggreg == "mean":
-            return sum(out) / len(out)  # type: ignore
-        return getattr(torch, aggreg)(out, dim=0)  # type: ignore
+            return {"": sum(out) / len(out)}  # type: ignore
+        return {"": getattr(torch, aggreg)(out, dim=0)}
 
 
 class ContinuousPCA(base.BaseExtractor):
@@ -321,18 +317,18 @@ class ContinuousPCA(base.BaseExtractor):
             return (X - mean.numpy()) @ axes.numpy()
         return (x - mean.to(x)) @ axes.to(x)
 
-    def __call__(
+    def extract(
         self,
         events: tp.Any,
         start: float,
         duration: float,
         trigger: Event | pd.Series | dict | None = None,
-    ) -> torch.Tensor:
+    ) -> dict[str, torch.Tensor]:
         self._fitted_pca()
         values = self.extractor(events, start, duration, trigger)
         if values.ndim != 2:
             raise ValueError("ContinuousPCA expects aggregated (features,time) tensors")
-        return tp.cast(torch.Tensor, self.transform(values.T)).T
+        return {"": tp.cast(torch.Tensor, self.transform(values.T)).T}
 
     def prepare(self, obj: tp.Any) -> None:
         if obj is not None:
@@ -433,12 +429,16 @@ class ExtractorPCA(base.BaseStatic):
         self.extractor.prepare(events)
         start = min(e.start for e in events)
         duration = max(e.start + e.duration for e in events) - start
-        tas = list(
-            self.extractor._get_timed_arrays(events, start=start, duration=duration)
-        )
-        if any(ta.frequency for ta in tas):
-            raise RuntimeError("Dynamic extractors are not currently supported")
-        data = [ta.data.ravel() for ta in tas]
+        data = []
+        for ta in self.extractor._get_timed_arrays(
+            events, start=start, duration=duration
+        ):
+            main = ta[""] if isinstance(ta, dict) else ta
+            if isinstance(main, base.TimedArray):
+                if main.frequency:
+                    raise RuntimeError("Dynamic extractors are not currently supported")
+                main = np.asarray(main.data)
+            data.append(main.ravel())
         pca = PCA(n_components=self.n_components, whiten=self.whiten)
         pca_data = pca.fit_transform(np.array(data))
         if len(events) != len(pca_data):
@@ -631,13 +631,13 @@ class CroppedExtractor(base.BaseExtractor):  # can be static or not
         self.frequency = self.extractor.frequency  # type: ignore
         super().model_post_init(log__)
 
-    def __call__(
+    def extract(
         self,
         events: tp.Any,
         start: float,
         duration: float,
         trigger: Event | pd.Series | dict | None = None,
-    ) -> torch.Tensor:
+    ) -> dict[str, torch.Tensor]:
         if self.duration is not None and (self.duration > duration - self.offset):
             msg = f"Crop duration ({self.duration}) cannot be greater than "
             msg += "segment duration minus offset ({duration} - {self.offset})"
@@ -647,7 +647,7 @@ class CroppedExtractor(base.BaseExtractor):  # can be static or not
             raise ValueError(msg)
 
         duration_ = duration - self.offset if self.duration is None else self.duration
-        return self.extractor(events, start + self.offset, duration_, trigger)
+        return self.extractor.extract(events, start + self.offset, duration_, trigger)
 
     def prepare(self, obj: tp.Any) -> None:
         self.extractor.prepare(obj)
@@ -685,13 +685,13 @@ class ToStatic(base.BaseExtractor):
         self.event_types = self.extractor.event_types
         super().model_post_init(context)
 
-    def __call__(
+    def extract(
         self,
         events: tp.Any,
         start: float,
         duration: float,
-        trigger: Event | pd.Series | dict,
-    ) -> torch.Tensor:
+        trigger: Event | pd.Series | dict | None = None,
+    ) -> dict[str, torch.Tensor]:
         if not isinstance(trigger, Event):
             triggers = extract_events(trigger)
             if len(triggers) != 1:
@@ -709,7 +709,7 @@ class ToStatic(base.BaseExtractor):
         if out.shape[-1] != 1:
             msg = "something went wrong, the extractor output should have 1 time sample"
             raise RuntimeError(msg)
-        return out[..., 0]
+        return {"": out[..., 0]}
 
     def prepare(self, obj: tp.Any) -> None:
         self.extractor.prepare(obj)

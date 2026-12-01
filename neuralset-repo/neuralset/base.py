@@ -310,7 +310,7 @@ class TimedArray:
         start: float,
         data: np.ndarray | None = None,
         duration: float | None = None,
-        aggregation: tp.Literal["sum", "mean", "single"] = "sum",
+        aggregation: tp.Literal["sum", "mean", "single"] | None = None,
         header: dict[str, tp.Any] | None = None,
     ) -> None:
         """
@@ -329,10 +329,12 @@ class TimedArray:
             ``frequency > 0``, the last dimension is checked for
             consistency. If ``data`` is not provided, shape is inferred
             from the first data added.
-        aggregation: "sum", "mean" or "single"
+        aggregation: "sum", "mean", "single" or None
             Aggregation mode on the time domain when adding to the timed
             array. ``"single"`` raises if any output sample receives a
-            second contribution.
+            second contribution. None leaves it to the context: ``"sum"``
+            when adding to this array, the extractor's ``aggregation``
+            when an extractor combines the arrays it yields.
         header: optional dict
             Domain-specific attributes (channel names, electrode
             positions, space info, etc.) persisted alongside the data.
@@ -356,6 +358,9 @@ class TimedArray:
                 exp_size = max(1, self.frequency.to_ind(duration))
                 data = np.zeros((0, exp_size))
         self.data = data
+        if frequency and data.ndim < 2:
+            msg = f"Data with {frequency=} needs feature and time dimensions, "
+            raise ValueError(msg + f"got shape {data.shape}")
         if frequency and duration is not None:
             exp_size = 0 if not duration else max(1, self.frequency.to_ind(duration))
             if duration and not self.data.shape[-1]:
@@ -377,7 +382,7 @@ class TimedArray:
         if aggregation in ("mean", "single"):
             num = self.data.shape[-1] if self.frequency else 1
             self._overlapping_data_count = bool(self.data.size) * np.ones(num, dtype=int)
-        elif aggregation != "sum":
+        elif aggregation not in ("sum", None):
             raise ValueError(f"Unknown {aggregation=}")
 
     def __repr__(self) -> str:
@@ -522,6 +527,7 @@ class TimedArray:
             start=ostart,
             duration=oduration,
             data=self.data[..., sl],
+            aggregation=self.aggregation,
             header=self.header,
         )
 
@@ -536,6 +542,8 @@ class TimedArray:
             "start": self.start,
             "duration": self.duration,
         }
+        if self.aggregation is not None:
+            info["aggregation"] = self.aggregation
         if self.header:
             info["header"] = ctx.dump(self.header)
         return info

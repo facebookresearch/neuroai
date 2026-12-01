@@ -22,6 +22,7 @@ these tests guard the end-to-end wiring:
 from __future__ import annotations
 
 import json
+import typing as tp
 from pathlib import Path
 
 import pandas as pd
@@ -40,6 +41,14 @@ from neuralbench.registry import (
     _resolve_dataset_stem,
     _task_aware_baseline,
 )
+from neuralset.extractors.hf import HuggingFaceMixin
+
+
+@pytest.fixture(autouse=True)
+def _no_hf_snapshot_download() -> tp.Iterator[None]:
+    # configs' HF extractors (e.g. dinov2-giant targets): skip snapshots (GBs per CI run)
+    with HuggingFaceMixin.no_snapshot_download():
+        yield
 
 
 def test_include_resolves_within_a_package(tmp_path: Path) -> None:

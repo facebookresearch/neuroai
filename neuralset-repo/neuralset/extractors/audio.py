@@ -87,27 +87,11 @@ class BaseAudio(BaseExtractor, _ContextMixin):
         # the events are selected before their cached data is read
         return [*super()._exclude_from_cache_uid(), "query"]
 
-    def _select(self, obj: tp.Any) -> list[etypes.Event]:
-        events = self._event_types_helper.extract(obj)
+    def _filter_events(self, events: list[etypes.Event]) -> list[etypes.Event]:
         if self._query_predicate is None:
             return events
         query = self._query_predicate
         return [e for e in events if not isinstance(e, etypes.Audio) or query(e)]
-
-    def prepare(self, obj: tp.Any) -> None:
-        super().prepare(self._select(obj))
-
-    def _get_relevant_events(
-        self,
-        events: tp.Any,
-        trigger: etypes.Event | None,
-        *,
-        start: float,
-        duration: float,
-    ) -> list[etypes.Event]:
-        return super()._get_relevant_events(
-            self._select(events), trigger, start=start, duration=duration
-        )
 
     @abstractmethod
     def _process_wav(self, wav: torch.Tensor) -> torch.Tensor:

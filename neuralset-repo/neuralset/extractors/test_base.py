@@ -57,7 +57,9 @@ def test_features_model() -> None:
 
 def test_dynamic_feature() -> None:
     # word pulse
-    extractor = base.Pulse(frequency=1.0, aggregation="sum", event_types="Word")
+    extractor = base.Pulse(
+        frequency=1.0, aggregation="sum", event_types="Word", allow_missing=True
+    )
 
     event = dict(
         type="Word",
@@ -67,6 +69,7 @@ def test_dynamic_feature() -> None:
         language="english",
         timeline="foo",
     )
+    extractor.prepare([ns.events.Event.from_dict(event)])
 
     # single event and slicing
     out = extractor(event, start=0.0, duration=4.0)
@@ -149,6 +152,14 @@ class Time(base.BaseExtractor):
             )
 
 
+class _TimeAndSum(Time):
+    def _get_timed_arrays(
+        self, events: list[ns.events.Event], start: float, duration: float
+    ) -> tp.Iterable[dict[str, nsbase.TimedArray]]:
+        for ta in super()._get_timed_arrays(events, start, duration):
+            yield {"": ta, "sum": ta.copy(aggregation="sum")}
+
+
 @pytest.mark.parametrize(
     "start,duration,expected",
     [
@@ -163,8 +174,9 @@ class Time(base.BaseExtractor):
     ],
 )
 def test_fill_slice(start: float, duration: float, expected: list[float]) -> None:
-    feat = Time(frequency=6, event_types=("Image", "Text"))
+    feat = Time(frequency=6, event_types=("Image", "Text"), allow_missing=True)
     event = etypes.Image(start=0, duration=1, timeline="stuff", filepath=__file__)
+    feat.prepare([event])
     out = feat(event, start=start, duration=duration)[0]
     np.testing.assert_array_almost_equal(out, expected)
 
@@ -212,14 +224,16 @@ def test_trigger(aggreg: tp.Literal["first", "trigger"], expected: list[float]) 
     ],
 )
 def test_aggreg(aggreg: tp.Literal["first", "trigger"], expected: list[float]) -> None:
-    feat = Time(frequency=3, aggregation=aggreg)
+    feat = _TimeAndSum(frequency=3, aggregation=aggreg)
     events = [
         etypes.Image(start=s, duration=1, timeline="stuff", filepath=__file__)
         for s in [0, 0.4]
     ]
     # [0, 0.5, 1] from 0 to 1 and [0.4, 0.9, 1.4] from 0.4 to 1.4
-    out = feat(events, start=0, duration=1, trigger=None)
-    np.testing.assert_array_almost_equal(out, expected)
+    out = feat.extract(events, start=0, duration=1, trigger=None)
+    np.testing.assert_array_almost_equal(out[""], expected)
+    msg = "the timed arrays' own aggregation"
+    np.testing.assert_array_almost_equal(out["sum"], [[0, 0.9, 1.9]], err_msg=msg)
 
 
 def test_single_aggregation_accepts_disjoint() -> None:
@@ -256,13 +270,14 @@ def test_fill_slice_load_testing() -> None:
         freq = rng.uniform(0, 50)
         if freq > 1 and rng.integers(2):
             freq = int(freq)
-        feat = Time(frequency=freq)
+        feat = Time(frequency=freq, allow_missing=True)
         event = etypes.Image(
             start=rng.uniform(0, 1),
             duration=rng.uniform(0, 1),
             timeline="stuff",
             filepath=__file__,
         )
+        feat.prepare([event])
         start = event.start + rng.uniform(-0.1, 0.1)
         end = event.start + event.duration + rng.uniform(-0.1, 0.1)
         duration = end - start
@@ -280,7 +295,10 @@ def test_meg_border_cases(test_data_path: Path) -> None:
     for k in range(20):
         print(f"Seeding with {seed + k} for reproducibility")
         rng = np.random.default_rng(seed + k)
-        extractor = ns.extractors.MegExtractor(frequency=rng.uniform(10, 50))
+        extractor = ns.extractors.MegExtractor(
+            frequency=rng.uniform(10, 50), allow_missing=True
+        )
+        extractor.prepare([event])
         start = event.start + rng.uniform(-1, 2) * event.duration
         duration = event.duration * rng.uniform(0, 1)
         out = extractor(event, start=start, duration=duration)
@@ -625,7 +643,7 @@ def test_label_encoder_predefined_mapping(allow_missing: bool) -> None:
             {"type": "Keystroke", "text": "c", "start": 0, "timeline": ""},
             {"type": "Keystroke", "text": "c", "start": 0, "timeline": ""},
         ]
-    )
+    ).assign(duration=1.0)
 
     extractor.prepare(events)
     out = [
