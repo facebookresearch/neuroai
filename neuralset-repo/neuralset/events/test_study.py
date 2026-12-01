@@ -18,7 +18,6 @@ import cloudpickle
 import exca
 import numpy as np
 import pandas as pd
-import pydantic
 import pytest
 from exca.steps.conftest import extract_cache_folders
 
@@ -421,7 +420,7 @@ def test_bad_transform(tmp_path: Path):
     # the Chain inherits ValidatedParquet from its steps
     infra: tp.Any = {"backend": "Cached", "folder": tmp_path}
     chain = ns.Chain(steps=steps, infra=infra)
-    with pytest.raises(pydantic.ValidationError):
+    with pytest.raises(ValueError, match="negative durations"):
         _ = chain.run()
 
 
@@ -502,6 +501,11 @@ def test_sub_chain(tmp_path) -> None:
     main_chain = ns.Chain(steps=steps, infra=infra)
     events = main_chain.run()
     assert isinstance(events, pd.DataFrame)
+
+
+def test_scan_skips_dangling_links(tmp_path: Path) -> None:
+    (tmp_path / "removed.py").symlink_to(tmp_path / "missing.py")
+    base._scan_package_for_studies(tmp_path, "nopkg", "")  # importing it would raise
 
 
 def test_no_full_scan_on_unpickle(tmp_path: Path) -> None:

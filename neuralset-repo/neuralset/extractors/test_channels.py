@@ -247,16 +247,22 @@ def test_channel_regions(test_data_path: Path, caplog) -> None:
     event = ns.events.Event.from_dict(events[events.type == "Ieeg"].iloc[0])
     assert isinstance(event, etypes.Ieeg)
     labels = _parse_ch_regions(event.read().info["description"])
-    ieeg = ns.extractors.IeegExtractor(frequency=50.0)
-    regions = ns.extractors.ChannelRegions().build(ieeg)
-    regions.prepare(events)
-    codes = regions(event, start=0.0, duration=1.0)
-    ch_names = next(ieeg._get_data([event])).ch_names
-    expected = [
-        atlas.index(labels[ch]) if ch in labels else regions.INVALID_VALUE
-        for ch in ch_names
-    ]
-    assert codes[ieeg._get_channels(ch_names)].tolist() == expected
+    pair = ("electrode-0-0", "electrode-0-1")
+    bipolar = ns.extractors.BipolarReference(anodes=[pair[0]], cathodes=[pair[1]])
+    anodes = {"-".join(pair): pair[0]}
+    for reference in (None, bipolar):
+        ieeg = ns.extractors.IeegExtractor(frequency=50.0, reference=reference)
+        regions = ns.extractors.ChannelRegions().build(ieeg)
+        regions.prepare(events)
+        codes = regions(event, start=0.0, duration=1.0)
+        ch_names = next(ieeg._get_data([event])).ch_names
+        expected = [
+            atlas.index(labels[anodes.get(ch, ch)])
+            if anodes.get(ch, ch) in labels
+            else regions.INVALID_VALUE
+            for ch in ch_names
+        ]
+        assert codes[ieeg._get_channels(ch_names)].tolist() == expected
 
     with pytest.raises(ValueError, match="missing from the atlas"):
         ns.extractors.ChannelRegions(atlas=["insula"]).build(ieeg).prepare(events)
