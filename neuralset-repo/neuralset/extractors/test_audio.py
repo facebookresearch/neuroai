@@ -141,6 +141,16 @@ def test_wav2vec_layers(
     assert out.shape == (768, 200)
 
 
+def test_event_shorter_than_a_period(tmp_path: Path) -> None:
+    fp = tmp_path / "noise.wav"
+    create_wav(fp, fs=16_000, duration=0.2)
+    event = etypes.Audio(start=0, timeline="whatever", filepath=fp)
+    m = "facebook/wav2vec2-base"
+    feat = audio.HuggingFaceAudio(model_name=m, frequency=2.0, device="cpu")
+    (array,) = feat._get_data([event])
+    assert array.data.shape == (768, 1)
+
+
 def test_wav2vec_cache_n_layers(tmp_path: Path) -> None:
     fp = tmp_path / "noise.wav"
     create_wav(fp, fs=44100, duration=10)

@@ -6,6 +6,7 @@
 
 import contextlib
 import contextvars
+import itertools
 import typing as tp
 
 import numpy as np
@@ -389,7 +390,7 @@ class HuggingFaceMixin(base.BaseModel):
         if self.layer_aggregation == "group_mean":
             groups = []
             layer_indices[-1] += 1
-            for l1, l2 in zip(layer_indices[:-1], layer_indices[1:]):
+            for l1, l2 in itertools.pairwise(layer_indices):
                 groups.append(latents[l1:l2].mean(0))
             return np.stack(groups)
         if self.layer_aggregation is None:

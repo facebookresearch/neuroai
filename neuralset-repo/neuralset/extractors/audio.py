@@ -179,7 +179,8 @@ class BaseAudio(BaseExtractor, _ContextMixin):
                 freq: float = data.shape[-1] / event.duration
             else:
                 freq = float(self.frequency)
-                timepoints = nsbase.Frequency(freq).to_ind(event.duration)
+                # at least one sample, as the image and video extractors
+                timepoints = max(1, nsbase.Frequency(freq).to_ind(event.duration))
                 if abs(timepoints - latents.shape[-1]) > 0:
                     mode = "area" if timepoints < latents.shape[-1] else "nearest"
                     if len(latents.shape) == 2:  # d, t

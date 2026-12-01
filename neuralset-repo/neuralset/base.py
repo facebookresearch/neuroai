@@ -11,6 +11,7 @@ import inspect
 import io
 import logging
 import pprint
+import shlex
 import tokenize
 import typing as tp
 from pathlib import Path
@@ -183,7 +184,7 @@ class _Module(BaseModel):
         if missing:
             raise ModuleNotFoundError(
                 f"{cls.__name__} requires packages that are not installed.\n"
-                f"  pip install {' '.join(missing)}"
+                f"  pip install {' '.join(shlex.quote(m) for m in missing)}"
             )
 
     @classmethod
