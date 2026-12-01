@@ -158,6 +158,12 @@ class AssignWordSplitAndContext(EventsTransform):
         raise ValueError(msg)
 
 
+def _sort_key(col: pd.Series) -> pd.Series:
+    """Total order on (possibly mixed-type) group values: by string, then type."""
+    # not astype(str) + "\0": pandas 2 drops the NUL ("10" < "1")
+    return col.astype(object).map(lambda v: (str(v), type(v).__name__))
+
+
 class SklearnSplit(EventsTransform):
     """Perform train/val/test split using sklearn's ``train_test_split``.
 
@@ -177,6 +183,12 @@ class SklearnSplit(EventsTransform):
         Random state for test split.
     stratify_by : str | None
         Column name to use for stratified splitting. If None, no stratification is applied.
+
+    Note
+    ----
+    Groups are assigned by their (string-sorted) values, so the split does not depend
+    on the order of the events. Adding or removing a group can still change the
+    assignment of the others.
     """
 
     split_by: str = "timeline"
@@ -209,6 +221,10 @@ class SklearnSplit(EventsTransform):
         groups = events[cols].dropna().drop_duplicates()
         if self.stratify_by is not None and groups[self.split_by].duplicated().sum() != 0:
             raise ValueError("Stratified splitting requires unique values in `split_by`.")
+        # assign groups by value, not by order of appearance: otherwise reordering
+        # the events (e.g. a Study.query, which sorts timelines by subject) or
+        # adding a group before others reshuffles every group's split
+        groups = groups.sort_values(self.split_by, key=_sort_key, kind="stable")
 
         inds_train_valid, inds_test = train_test_split(
             groups.index,

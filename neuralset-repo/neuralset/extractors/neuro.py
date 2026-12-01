@@ -2570,8 +2570,12 @@ class FmriExtractor(BaseExtractor):
             raise RuntimeError("Fmri.prepare needs to be called to compute auto padding")
         for event, ta in zip(events, self._get_data(events)):
             out = ta.copy(start=event.start - self.offset)
-            # memmap I/O: time-crop before row-mask projection
-            out = out.overlap(start, duration)
+            # memmap I/O: time-crop before row-mask projection, with a one-volume
+            # margin: overlap() snaps the crop to the volume grid, so cropping to
+            # the exact window could leave the segment tensor (which rounds the
+            # window again) one volume short, zero-filling its last slot
+            margin = 1 / out.frequency
+            out = out.overlap(start - margin, duration + 2 * margin)
             if self.projection is not None:
                 out.data = self.projection.apply_after_cache(out.data)
             if self._padding is not None:

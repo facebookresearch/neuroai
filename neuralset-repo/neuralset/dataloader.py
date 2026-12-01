@@ -513,7 +513,10 @@ class Segmenter(base.Step):
             for extractor in self.extractors.values():
                 event_types.extend(EventTypesHelper(extractor.event_types).names)
             event_types.extend(events.loc[trigger_idx].type.unique())
-            events = events.loc[events.type.isin(event_types)]
+            keep = events.type.isin(event_types)
+            rows = np.flatnonzero(keep)
+            columns = [c for c in events if not events[c].array.take(rows).isna().all()]
+            events = events.loc[keep, columns].copy()
 
         segments = ns.segments.list_segments(
             events=events,
