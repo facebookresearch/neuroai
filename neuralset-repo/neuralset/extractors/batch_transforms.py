@@ -6,12 +6,9 @@
 
 """Transforms applied per extractor at collation time.
 
-A batch transform is a :class:`~neuralset.Step` receiving the tensors of one
-extractor for the collated items, either as a list (one tensor per item, each
-with a leading batch dimension) or as an already concatenated tensor, and
-returning the concatenated batch tensor.  :class:`Padding` is the only
-transform which needs the list, as items can have different shapes: it must
-come first.  Other transforms concatenate their input with :func:`concatenate`.
+Inputs are lists of unbatched samples or assembled batch tensors. Lists are
+stacked along a new batch axis; tensors keep theirs. Pad ragged samples
+before stacking. Steps run uncached.
 
 A list of transforms is automatically converted to a :class:`~neuralset.Chain`.
 ``dim`` parameters index the extractor output, i.e. the batch dimension is not
@@ -33,18 +30,16 @@ from exca import helpers
 from neuralset.base import Step
 
 
-def concatenate(tensors: list[torch.Tensor] | torch.Tensor) -> torch.Tensor:
-    """Concatenate batched tensors along the batch dimension (no-op on a tensor)."""
+def stack(tensors: list[torch.Tensor] | torch.Tensor) -> torch.Tensor:
+    """Stack unbatched samples along a new batch dimension; pass a batch through."""
     if isinstance(tensors, torch.Tensor):
         return tensors
-    if len(tensors) == 1:
-        return tensors[0]
     try:
-        return torch.cat(tensors, dim=0)
+        return torch.stack(tensors, dim=0)
     except RuntimeError as e:
         shapes = [tuple(t.shape) for t in tensors]
         raise ValueError(
-            f"Cannot concatenate tensors with shapes {shapes}. If segment durations "
+            f"Cannot stack tensors with shapes {shapes}. If segment durations "
             "or feature sizes vary, add a Padding() batch transform first."
         ) from e
 
@@ -76,7 +71,7 @@ def _pad_dim(
 
 
 class Padding(Step):
-    """Pad all tensors to a target length along ``dim``, then concatenate them.
+    """Pad all samples to a target length along ``dim``, then stack them.
 
     Parameters
     ----------
@@ -94,12 +89,15 @@ class Padding(Step):
 
     def _run(self, tensors: list[torch.Tensor] | torch.Tensor) -> torch.Tensor:
         if isinstance(tensors, torch.Tensor):
-            tensors = [tensors]
-        dim = _batched_dim(self.dim)
+            dim = _batched_dim(self.dim)
+            target = tensors.shape[dim] if self.length == "max" else self.length
+            return _pad_dim(tensors, dim, target)
         target = (
-            max(t.shape[dim] for t in tensors) if self.length == "max" else self.length
+            max(t.shape[self.dim] for t in tensors)
+            if self.length == "max"
+            else self.length
         )
-        return concatenate([_pad_dim(t, dim, target) for t in tensors])
+        return stack([_pad_dim(t, self.dim, target) for t in tensors])
 
 
 class BatchNormalization(Step):
@@ -125,7 +123,7 @@ class BatchNormalization(Step):
     eps: float = 1e-8
 
     def _run(self, tensors: list[torch.Tensor] | torch.Tensor) -> torch.Tensor:
-        x = concatenate(tensors)
+        x = stack(tensors)
         dims = tuple(_batched_dim(d) for d in self.dims)
         if self.mode == "batch":
             dims = (0,) + dims
@@ -173,7 +171,7 @@ class BraindecodeAugmentation(Step):
         return cls
 
     def _run(self, tensors: list[torch.Tensor] | torch.Tensor) -> torch.Tensor:
-        x = concatenate(tensors)
+        x = stack(tensors)
         if self._module is None:
             self._module = self._augmentation_class()(**self.kwargs)
         return self._module(x).to(x.dtype)  # braindecode casts to float32
@@ -183,5 +181,5 @@ __all__: tp.Sequence[str] = [
     "Padding",
     "BatchNormalization",
     "BraindecodeAugmentation",
-    "concatenate",
+    "stack",
 ]

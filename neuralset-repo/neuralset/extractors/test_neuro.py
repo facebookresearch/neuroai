@@ -1259,6 +1259,22 @@ def test_meg_borders(test_data_path: Path, tmp_path: Path) -> None:
     assert out[0, -1] == 0.0
 
 
+def test_split_recording_extracts_as_whole(tmp_path: Path) -> None:
+    fif = tmp_path / "ramp-raw.fif"
+    info = mne.create_info(["Cz"], 100.0, "eeg")
+    mne.io.RawArray(1.0 + np.arange(2000.0)[None], info).save(fif)
+    whole = etypes.Eeg(start=3.3, filepath=str(fif), timeline="t", subject="s")
+    pieces = whole._split([1.02, 10.01])
+    at = pieces[2].start
+    assert pieces[1].stop > at, "test needs a float overshoot"
+    for agg in ("first", "single", "mean"):
+        eeg = ns.extractors.EegExtractor(aggregation=agg)
+        for start in [at] if agg == "first" else [at, at - 0.5]:  # picker: one piece
+            torch.testing.assert_close(eeg(pieces, start, 1.0), eeg(whole, start, 1.0))
+    with pytest.raises(ValueError, match="too high"):
+        ns.extractors.Pulse(event_types="Eeg", frequency=1e6)(pieces, at, 1e-3)
+
+
 @pytest.mark.parametrize("scaler", ["RobustScaler", "StandardScaler"])
 @pytest.mark.parametrize("clamp", [None, 0.01, 0.1])
 def test_scaled_meg(

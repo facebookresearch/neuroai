@@ -24,6 +24,7 @@ from neuralset.segments import Segment
 from . import batch_transforms
 
 logger = logging.getLogger(__name__)
+_OVERLAP_TOL = 1e-6  # s, float noise on summed event times
 
 
 class BaseExtractor(base.NamedModel, base._Module):
@@ -62,7 +63,10 @@ class BaseExtractor(base.NamedModel, base._Module):
         * ``"first"`` / ``"middle"`` / ``"last"`` — pick one event.
         * ``"cat"`` — concatenate along the first dimension.
         * ``"stack"`` — stack along a new first dimension.
-        * ``"trigger"`` — use only the trigger event passed to ``__call__``.
+        * ``"trigger"`` — the data at the trigger passed to ``__call__``: the
+          trigger itself when it is of ``event_types``, otherwise, where
+          supported, the extractor's events at the trigger (e.g. ``ToStatic``,
+          ``HuggingFaceText``).
     allow_missing : bool
         If True, return a zero tensor when no matching event is found in the
         segment instead of raising.  Requires that
@@ -166,6 +170,12 @@ class BaseExtractor(base.NamedModel, base._Module):
     def model_post_init(self, log__: tp.Any) -> None:
         super().model_post_init(log__)
         self._event_types_helper = EventTypesHelper(self.event_types)
+        batch_steps = xk.utils.find_models(
+            self.batch_transform, base.Step, include_private=False
+        )
+        cached = [name for name, step in batch_steps.items() if step.infra is not None]
+        if cached:
+            raise ValueError(f"batch_transform runs uncached, got infra on {cached}")
         name = self.__class__.__name__
         if self.frequency != "native" and self.frequency < 0.0:
             msg = f"{name}.frequency is neither 'native' nor >= 0 (got {self.frequency})."
@@ -174,15 +184,6 @@ class BaseExtractor(base.NamedModel, base._Module):
             msg = f"{name}.frequency=0 requires a static extractor, whose data has "
             msg += "no time axis (did you mean 'native'?)"
             raise ValueError(msg)
-
-    def apply_batch_transform(
-        self, tensors: list[torch.Tensor] | torch.Tensor
-    ) -> torch.Tensor:
-        """Apply :attr:`batch_transform` to batched tensors (each with a leading
-        batch dimension) and concatenate them."""
-        if self.batch_transform is not None:
-            tensors = self.batch_transform.run(tensors)
-        return batch_transforms.concatenate(tensors)
 
     def _exclude_from_cache_uid(self) -> list[str]:
         # extractor convention from inheriting cache uid exclusion list
@@ -240,6 +241,11 @@ class BaseExtractor(base.NamedModel, base._Module):
         self, events: list[Event], start: float, duration: float
     ) -> tp.Iterable[TimedArray]:
         raise NotImplementedError
+
+    def _get_trigger_timed_arrays(
+        self, events: list[Event], trigger: Event | None, start: float, duration: float
+    ) -> tp.Iterable[TimedArray]:
+        return self._get_timed_arrays(events, start=start, duration=duration)
 
     def __call__(
         self,
@@ -301,14 +307,20 @@ class BaseExtractor(base.NamedModel, base._Module):
             raise ValueError(msg)
 
         # Main part: get data from each event
-        tarrays = list(
-            self._get_timed_arrays(events=ns_events, start=start, duration=duration)
-        )
+        if self.aggregation == "trigger":
+            arrays = self._get_trigger_timed_arrays(ns_events, trigger, start, duration)
+        else:
+            arrays = self._get_timed_arrays(ns_events, start=start, duration=duration)
+        tarrays = list(arrays)
 
         # Store frequency (TimedArray frequency for native, else declared frequency)
         freq = float(
             tarrays[0].frequency if self.frequency == "native" else self.frequency
         )
+        if self.aggregation != "trigger" and freq * _OVERLAP_TOL >= 0.5:
+            msg = f"{freq=} Hz is too high for {self.name}: events overlapping a window "
+            msg += f"by less than {_OVERLAP_TOL}s are dropped, half a sample or more here"
+            raise ValueError(msg)
         if self._effective_frequency is None:
             self._effective_frequency = freq
 
@@ -332,7 +344,10 @@ class BaseExtractor(base.NamedModel, base._Module):
     def collate(self, values: list[torch.Tensor]) -> torch.Tensor:
         """Batches the outputs of several segments along a new first dimension,
         through :attr:`batch_transform` if any."""
-        return self.apply_batch_transform([value[None] for value in values])
+        output: list[torch.Tensor] | torch.Tensor = values
+        if self.batch_transform is not None:
+            output = self.batch_transform.run(values)
+        return batch_transforms.stack(output)
 
     def _get_relevant_events(
         self,
@@ -359,9 +374,9 @@ class BaseExtractor(base.NamedModel, base._Module):
             raise ValueError(msg)
 
         if self.aggregation != "trigger":
-            stop = start + duration
+            lo, hi = start + _OVERLAP_TOL, start + duration - _OVERLAP_TOL
             in_window = [
-                e for e in ns_events if e.start < stop and e.start + e.duration > start
+                e for e in ns_events if e.start < hi and e.start + e.duration > lo
             ]
             # fall back to full list when nothing overlaps, so raw-data events
             # (Meg, Audio, Fmri) called outside their nominal range still reach

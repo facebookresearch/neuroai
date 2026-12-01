@@ -13,6 +13,7 @@ import pydantic
 import pytest
 import torch
 
+import neuralset as ns
 from neuralset.base import TimedArray
 from neuralset.events import etypes
 from neuralset.events.transforms import (
@@ -615,3 +616,59 @@ def test_huggingface_text_previous_api() -> None:
     extractor = text.HuggingFaceText(frequency=1, **GPT2)
     with pytest.raises(ValueError, match="add AddAlignedTexts"):
         extractor.prepare(_text_and_words())
+
+
+@pytest.mark.parametrize("text_type,frequency", [("Text", 0), ("Sentence", 10)])
+def test_huggingface_text_word_trigger(
+    text_type: tp.Literal["Text", "Sentence"], frequency: float, tmp_path: tp.Any
+) -> None:
+    events = AddAlignedTexts(text_type=text_type)(_text_and_words(long_word="cat"))
+    events = standardize_events(events)
+    is_word = events.type == "Word"
+    segments = ns.segments.list_segments(events, is_word, start=-0.5, duration=2)
+    infra: tp.Any = {"folder": tmp_path}
+    config = dict(aggregation="trigger", frequency=frequency, infra=infra, **GPT2)
+    extractor = text.HuggingFaceText.model_validate(config)
+    dataset = ns.SegmentDataset({"text": extractor}, segments)
+    dataset.prepare()
+    aligned = tp.cast(
+        list[etypes.AlignedText], extract_events(events, types="AlignedText")
+    )
+    expected = np.concatenate(list(extractor._get_data(extractor._texts(aligned))))
+    if frequency:  # each word fills its own span: from 0.5 s, 5 samples (cat: 15)
+        durations = events.loc[is_word, "duration"].to_numpy()
+        stops = np.minimum(20, np.round((0.5 + durations) * frequency)).astype(int)
+        mask = (np.arange(20) >= 5) & (np.arange(20)[None] < stops[:, None])
+        expected = expected[:, :, None] * mask[:, None, :]
+    msg = "the trigger Word's vector only, though 'cat' overlaps the next windows"
+    np.testing.assert_allclose(
+        dataset.load_all().data["text"].numpy(), expected, rtol=1e-5, err_msg=msg
+    )
+    late = ns.segments.list_segments(events, is_word, start=30, duration=2)
+    with pytest.raises(ValueError, match="missing events of type AlignedText"):
+        ns.SegmentDataset({"text": extractor}, late)
+    kept = ns.SegmentDataset(
+        {"text": extractor}, late + segments, remove_incomplete_segments=True
+    )
+    assert len(kept) == len(segments), "segments without the AlignedText are dropped"
+
+
+def test_huggingface_text_word_trigger_same_onset(tmp_path: tp.Any) -> None:
+    aligned = etypes.AlignedText(
+        text="New York is",
+        start=1.0,
+        duration=2.0,
+        timeline="tl",
+        word_starts=np.array([0.0, 0.0, 1.0]),
+        word_durations=np.full(3, 0.3),
+        word_char_starts=np.array([0, 4, 9]),
+        word_char_stops=np.array([3, 8, 11]),
+    )
+    infra: tp.Any = {"folder": tmp_path}
+    config = dict(aggregation="trigger", frequency=0, infra=infra, **GPT2)
+    extractor = text.HuggingFaceText.model_validate(config)
+    (latents,) = extractor._get_data(extractor._texts([aligned]))
+    for i, word in enumerate(["New", "York"]):
+        trigger = etypes.Word(text=word, start=1.0, duration=0.3, timeline="tl")
+        out = extractor(aligned, 0.5, 2.0, trigger=trigger)
+        np.testing.assert_allclose(out.numpy(), latents[i], rtol=1e-5)

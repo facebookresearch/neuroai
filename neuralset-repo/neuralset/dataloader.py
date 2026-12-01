@@ -548,41 +548,37 @@ def _remove_incomplete_segments(
 ) -> list[ns.segments.Segment]:
     """Check that each segment has a least the events that correspond to each extractor"""
 
-    # List event types required across extractors
-    event_types = collections.defaultdict(list)
-    for extractor in extractors.values():
-        if extractor.aggregation == "trigger":
-            continue
-        for event_type in extractor._event_types_helper.classes:
-            event_types[event_type].append(extractor)
+    # Find segments missing each event type (scanned once per type, lazily)
+    missing: dict[type, set[int]] = {}
 
-    # Identify problematic segments
+    def _missing(event_type: type) -> set[int]:
+        if event_type not in missing:
+            found = find_incomplete_segments(segments, [event_type])
+            missing[event_type] = set(found)
+        return missing[event_type]
+
+    # Identify problematic segments, per extractor
     invalid_indices: set[int] = set()
-    for event_type, extracts in event_types.items():
-        required = any(not f.allow_missing for f in extracts)
+    for extractor in extractors.values():
         # safe to skip slow scan
-        if not drop_incomplete and not required:
+        if not drop_incomplete and extractor.allow_missing:
             continue
-
-        # Find segments that don't have this event type
-        invalids = find_incomplete_segments(segments, [event_type])
+        classes = extractor._event_types_helper.classes
+        invalids = set[int]().union(*(_missing(c) for c in classes))
+        if extractor.aggregation == "trigger":
+            # a trigger of event_types is read itself
+            invalids = {
+                i for i in invalids if not isinstance(segments[i].trigger, classes)
+            }
 
         if invalids:
-            # Raise error if extractor requires this event type
-            msg = f"{len(invalids)} segments are missing events of type {event_type.__name__}."
-            if not drop_incomplete and required:
+            # Raise error if extractor requires these event types
+            names = "/".join(c.__name__ for c in classes)
+            msg = f"{len(invalids)} segments are missing events of type {names}."
+            if not drop_incomplete:
                 msg += " Use `drop_incomplete=True` to remove them,"
-                msg += f" or set {extracts} with `allow_missing=True`."
+                msg += f" or set {extractor} with `allow_missing=True`."
                 raise ValueError(msg)
-            if not drop_incomplete and set(range(len(segments))):
-                msg = f" . {extracts} allow_missing, however there are"
-                msg += f"no segments with {event_type.__name__}. Missing values cannot be guessed."
-            else:
-                msg += (
-                    " They will be populated with default missing values through prepare."
-                )
-                logger.info(msg)
-
             invalid_indices.update(invalids)
 
     # Drop invalid segments

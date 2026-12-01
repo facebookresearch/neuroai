@@ -13,7 +13,6 @@ import numpy as np
 import pandas as pd
 import pytest
 import torch
-import torch.nn.functional as F
 from torch.utils.data import DataLoader
 
 import neuralset as ns
@@ -97,21 +96,22 @@ def test_load_all_order() -> None:
 
 def test_padding() -> None:
     # -- defaults to the longest tensor on last dim --
-    t1 = torch.ones(1, 2, 30)
-    t2 = torch.ones(1, 2, 50)
+    t1 = torch.ones(2, 30)
+    t2 = torch.ones(2, 50)
     result = bt.Padding().run([t1, t2])
     assert result.shape == (2, 2, 50)
     assert result[0, 0, 29] == 1.0 and result[0, 0, 30] == 0.0
 
     # -- dim=0 is the first extractor-output dim (batch dim skipped) --
-    t3 = torch.ones(1, 3, 5)
-    t4 = torch.ones(1, 7, 5)
+    t3 = torch.ones(3, 5)
+    t4 = torch.ones(7, 5)
     result = bt.Padding(dim=0, length="max").run([t3, t4])
     assert result.shape == (2, 7, 5)
 
-    # -- fixed length, also on an already concatenated tensor --
+    # fixed length on samples and assembled batches
     assert bt.Padding(length=100).run([t1, t2]).shape == (2, 2, 100)
-    assert bt.Padding(length=100).run(torch.cat([t1, t1])).shape == (2, 2, 100)
+    assert bt.Padding(length=100).run(torch.stack([t1, t1])).shape == (2, 2, 100)
+    assert bt.Padding(dim=0, length=7).run(torch.stack([t3, t3])).shape == (2, 7, 5)
 
     # -- crops with warning when shorter --
     with pytest.warns(UserWarning, match="cropping"):
@@ -119,18 +119,9 @@ def test_padding() -> None:
     assert result.shape == (1, 2, 10)
 
 
-class _PaddingPulse(ns.extractors.Pulse):
-    def collate(self, values: list[torch.Tensor]) -> torch.Tensor:
-        n = max(value.shape[-1] for value in values)
-        return torch.stack([F.pad(value, (0, n - value.shape[-1])) for value in values])
-
-
 def test_padded_collate_dataset() -> None:
     segments = _make_segments()
     segments[1].duration = 2.0
-    padding = _PaddingPulse(frequency=100.0, event_types="Word")
-    batch = dl.SegmentDataset({"Pulse": padding}, segments).load_all()
-    assert batch.data["Pulse"].shape == (2, 1, 200)
 
     # Padding(length="max"): pads to the longest segment in the batch
     ext_max = ns.extractors.Pulse(
@@ -140,6 +131,7 @@ def test_padded_collate_dataset() -> None:
     dataloader = DataLoader(ds, collate_fn=ds.collate_fn, batch_size=2)
     batch = next(iter(dataloader))
     assert batch.data["Pulse"].shape == (2, 1, 200)
+    torch.testing.assert_close(ds.load_all().data["Pulse"], batch.data["Pulse"])
 
     # fixed length, also applied to a single-segment batch
     ext_len = ns.extractors.Pulse(
@@ -160,7 +152,7 @@ def test_padded_collate_dataset() -> None:
 
 def test_batch_transforms() -> None:
     torch.manual_seed(0)
-    tensors = [torch.randn(2, 3, 40) * 5 + 3, torch.randn(1, 3, 60) * 5 + 3]
+    tensors = [torch.randn(3, n) * 5 + 3 for n in (40, 40, 60)]
 
     # a list becomes a chain: pad, then normalize
     for mode in ("sample", "batch"):
@@ -170,12 +162,16 @@ def test_batch_transforms() -> None:
             batch_transform=[bt.Padding(), bt.BatchNormalization(mode=mode)],  # type: ignore[arg-type]
         )
         assert isinstance(ext.batch_transform, ns.Chain)
-        out = ext.apply_batch_transform(tensors)
+        out = ext.collate(tensors)
         assert isinstance(out, torch.Tensor) and out.shape == (3, 3, 60)
         reduce = (-1,) if mode == "sample" else (0, -1)
         torch.testing.assert_close(out.mean(reduce), torch.zeros_like(out.mean(reduce)))
         std = out.std(reduce, unbiased=False)
         torch.testing.assert_close(std, torch.ones_like(std))
+    with pytest.raises(ValueError, match="batch_transform runs uncached"):
+        ns.extractors.Pulse.model_validate(
+            {"batch_transform": [{"name": "Padding", "infra": {"backend": "Cached"}}]}
+        )
 
 
 def test_braindecode_augmentation() -> None:
@@ -183,7 +179,7 @@ def test_braindecode_augmentation() -> None:
     aug = bt.BraindecodeAugmentation(
         augmentation="GaussianNoise", kwargs={"probability": 1.0, "std": 1.0}
     )
-    tensors = [torch.zeros(2, 3, 40, dtype=torch.float64)] * 2
+    tensors = [torch.zeros(3, 40, dtype=torch.float64)] * 4
     out = aug.run(tensors)
     assert out.shape == (4, 3, 40) and out.dtype == torch.float64
     assert out.abs().sum() > 0
@@ -251,6 +247,25 @@ def test_select() -> None:
         assert len(segment_like) == 1
 
         assert not any(segment_like.triggers.index.isin(segment_like.events.index))
+
+
+def test_remove_incomplete_segments_per_extractor() -> None:
+    segments = _make_segments(start=2.0)  # Word triggers outside, 1 Word inside
+    trig = ns.extractors.Pulse(event_types=("Word", "Image"), aggregation="trigger")
+    ds = dl.SegmentDataset({"trig": trig}, segments)
+    assert len(ds) == 2
+    assert ds.load_all().data["trig"].shape == (2, 1)
+    # an optional extractor does not make the trigger extractor require Words
+    opt = ns.extractors.Pulse(event_types="Word", aggregation="sum", allow_missing=True)
+    assert len(dl.SegmentDataset({"trig": trig, "opt": opt}, segments)) == 2
+    ds = dl.SegmentDataset(
+        {"trig": trig, "opt": opt}, segments, remove_incomplete_segments=True
+    )
+    assert len(ds) == 1
+    # a required extractor not aggregating on the trigger still needs the events
+    req = ns.extractors.Pulse(event_types="Word", aggregation="sum")
+    with pytest.raises(ValueError, match="1 segments are missing events of type Word"):
+        dl.SegmentDataset({"trig": trig, "req": req}, segments)
 
 
 # # # # # EXAMPLE # # # # #
