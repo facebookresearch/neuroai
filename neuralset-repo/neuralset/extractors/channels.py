@@ -4,9 +4,11 @@
 # This source code is licensed under the license found in the
 # LICENSE file in the root directory of this source tree.
 
+import functools
 import json
 import logging
 import typing as tp
+from pathlib import Path
 
 import mne
 import numpy as np
@@ -28,6 +30,15 @@ from .neuro import (
 )
 
 logger = logging.getLogger(__name__)
+
+
+@functools.lru_cache(maxsize=1)
+def fsaverage_head_to_mni() -> np.ndarray:
+    """4 x 4 transform (meters) from MNE's head frame to MNI305, the surface RAS
+    coordinates of fsaverage: MNE's ``fsaverage-trans.fif``, which places the head
+    frame's nasion and preauricular points on fsaverage's."""
+    path = Path(mne.__file__).parent / "data" / "fsaverage" / "fsaverage-trans.fif"
+    return np.array(mne.read_trans(path)["trans"], dtype=np.float64)
 
 
 class _PerChannelStatic(BaseStatic):
@@ -165,14 +176,23 @@ class ChannelPositions(_PerChannelStatic):
         Factor to scale the channel positions by, after ``normalize``. E.g. set it to 10.0 to get
         3D coordinates in decimeters, which yields values approximately in the range [-1, 1].
     coord_frame:
-        Frame of 3D MEG sensor positions (``mag``, ``grad`` and ``ref_meg`` channels read from the
-        recording's channel locations); other channels are always in the head frame. ``"head"``
-        maps MEG sensors to the head frame with each recording's ``dev_head_t`` (positions through
-        the full transform, coil orientations through its rotation), so that they follow the head
-        pose and share the frame of EEG electrodes. Recordings without ``dev_head_t`` stay in the
-        device frame, with a warning, and MEG neuro caches written before neuralset stored
-        ``dev_head_t`` raise an error. ``"device"`` keeps the frame of the MEG helmet, in which a
-        sensor has the same coordinates in every recording of a system, wherever the head sits.
+        Frame of 3D positions. ``"head"`` maps MEG sensors (``mag``, ``grad`` and ``ref_meg``
+        channels read from the recording's channel locations) to the head frame with each
+        recording's ``dev_head_t`` (positions through the full transform, coil orientations
+        through its rotation), so that they follow the head pose and share the frame of EEG
+        electrodes; other channels are always in the head frame. Recordings without
+        ``dev_head_t`` stay in the device frame, with a warning, and MEG neuro caches written
+        before neuralset stored ``dev_head_t`` raise an error. ``"device"`` keeps the frame of
+        the MEG helmet, in which a sensor has the same coordinates in every recording of a
+        system, wherever the head sits. ``"mni"`` maps the head-frame positions of every
+        channel (and the coil orientations of MEG sensors) to MNI305, the coordinates of
+        fsaverage, in meters (:func:`fsaverage_head_to_mni`), so that positions compare across
+        devices, montages and MNI-placed channels (e.g. intracranial contacts). It is exact for
+        MNE's ``colin27_*`` (formerly ``standard_*``) and ``fsaverage_*`` montages, whose
+        fiducials are fsaverage's, and a rigid approximation (head size ignored) for digitized
+        positions and spherical templates (e.g. ``biosemi64``: about 2 cm off). It requires
+        ``n_spatial_dims=3`` and ``normalize=None``. The MEG sensors of a recording without
+        ``dev_head_t`` have no position in it.
     zero_unknown:
         If True, channels of the recording without a position are filled with 0 instead of
         ``INVALID_VALUE``. Padding channels (absent from the recording) keep ``INVALID_VALUE``.
@@ -183,7 +203,7 @@ class ChannelPositions(_PerChannelStatic):
     include_ref_eeg: bool = False
     normalize: tp.Literal["min_max", "center_and_scale"] | None = "min_max"
     factor: float = 1.0
-    coord_frame: tp.Literal["head", "device"] = "head"
+    coord_frame: tp.Literal["head", "device", "mni"] = "head"
     zero_unknown: bool = False
 
     # Value to use for channels that are not found in the layout
@@ -198,6 +218,14 @@ class ChannelPositions(_PerChannelStatic):
 
     def model_post_init(self, log__: tp.Any) -> None:
         super().model_post_init(log__)
+        if self.coord_frame == "mni" and (
+            self.n_spatial_dims != 3 or self.normalize is not None
+        ):
+            raise ValueError(
+                'coord_frame="mni" places 3D positions in an absolute frame: it requires '
+                f"n_spatial_dims=3 and normalize=None, got {self.n_spatial_dims} and "
+                f"{self.normalize!r}."
+            )
 
         if self.neuro is not None:
             eegs = {"Eeg", "Ieeg"}
@@ -245,29 +273,41 @@ class ChannelPositions(_PerChannelStatic):
             return ch_locs
         # MNE stores the loc of MEG sensors in the device frame, and that of other
         # channels in the head frame; [0, 0, 0] positions are unknown
-        moved = np.isin(ta.ch_types, ("mag", "grad", "ref_meg"))
-        moved &= ~np.all(ch_locs[:, :3] == 0, axis=1)
-        if not moved.any():
-            return ch_locs
-        if "dev_head_t" not in ta.header:
-            raise ValueError(
-                "The cached header of this MEG recording has no dev_head_t, likely "
-                "because it was written before neuralset stored it, so its sensors "
-                "cannot be mapped to the head frame. Recompute the neuro extractor "
-                "cache (e.g. by changing its infra.version), or set "
-                'coord_frame="device".'
-            )
-        if ta.header["dev_head_t"] is None:
-            utils.warn_once(
-                "MEG recording without dev_head_t: its sensor locations stay in the "
-                "device frame."
-            )
-            return ch_locs
-        trans = np.array(ta.header["dev_head_t"], dtype=np.float64)
-        ch_locs[moved, :3] = mne.transforms.apply_trans(trans, ch_locs[moved, :3])
-        ch_locs[moved, 3:] = mne.transforms.apply_trans(
-            trans, ch_locs[moved, 3:].reshape(-1, 3), move=False
-        ).reshape(-1, 9)
+        known = ~np.all(ch_locs[:, :3] == 0, axis=1)
+        moved = np.isin(ta.ch_types, ("mag", "grad", "ref_meg")) & known
+        if moved.any():
+            if "dev_head_t" not in ta.header:
+                raise ValueError(
+                    "The cached header of this MEG recording has no dev_head_t, likely "
+                    "because it was written before neuralset stored it, so its sensors "
+                    "cannot be mapped to the head frame. Recompute the neuro extractor "
+                    "cache (e.g. by changing its infra.version), or set "
+                    'coord_frame="device".'
+                )
+            if ta.header["dev_head_t"] is None and self.coord_frame == "mni":
+                utils.warn_once(
+                    "MEG recording without dev_head_t: its sensors have no position in "
+                    "the MNI frame."
+                )
+                ch_locs[moved] = np.nan
+            elif ta.header["dev_head_t"] is None:
+                utils.warn_once(
+                    "MEG recording without dev_head_t: its sensor locations stay in the "
+                    "device frame."
+                )
+            else:
+                trans = np.array(ta.header["dev_head_t"], dtype=np.float64)
+                ch_locs[moved, :3] = mne.transforms.apply_trans(trans, ch_locs[moved, :3])
+                ch_locs[moved, 3:] = mne.transforms.apply_trans(
+                    trans, ch_locs[moved, 3:].reshape(-1, 3), move=False
+                ).reshape(-1, 9)
+        if self.coord_frame == "mni":
+            to_mni = fsaverage_head_to_mni()
+            ch_locs[known, :3] = mne.transforms.apply_trans(to_mni, ch_locs[known, :3])
+            # coil orientations of MEG sensors turn with the frame
+            ch_locs[moved, 3:] = mne.transforms.apply_trans(
+                to_mni, ch_locs[moved, 3:].reshape(-1, 3), move=False
+            ).reshape(-1, 9)
         return ch_locs
 
     def _get_positions_from_ch_locs(
@@ -296,12 +336,14 @@ class ChannelPositions(_PerChannelStatic):
     ) -> dict[str, list[float]]:
         if self.layout_or_montage_name is not None:
             montage = mne.channels.make_standard_montage(self.layout_or_montage_name)
-            native_head_t = mne.channels.compute_native_head_t(montage)
+            trans = mne.channels.compute_native_head_t(montage)["trans"]
+            if self.coord_frame == "mni":
+                trans = fsaverage_head_to_mni() @ trans
             ch_pos = montage.get_positions()["ch_pos"]
             # Standard montages shouldn't contain [0, 0, 0] positions, but we
             # filter defensively for consistency with _get_positions_from_ch_locs.
             mapping = {
-                name: mne.transforms.apply_trans(native_head_t["trans"], pos).tolist()
+                name: mne.transforms.apply_trans(trans, pos).tolist()
                 for name, pos in ch_pos.items()
                 if not np.all(pos == 0)
             }
