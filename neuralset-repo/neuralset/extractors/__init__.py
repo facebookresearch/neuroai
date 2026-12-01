@@ -28,6 +28,7 @@ from .image import (
 )
 from .meta import (
     AggregatedExtractor,
+    ContinuousPCA,
     CroppedExtractor,
     ExtractorPCA,
     TimeAggregatedExtractor,

@@ -4,6 +4,7 @@
 # This source code is licensed under the license found in the
 # LICENSE file in the root directory of this source tree.
 
+import pickle
 import typing as tp
 from pathlib import Path
 from unittest import mock
@@ -168,6 +169,31 @@ def test_extractor_pca(tmp_path: Path) -> None:
     assert len(feat.infra.cache_dict) in (6, 7)  # depends if "world" was repeated
     out = feat(events[0], 0, 1)
     assert out.shape == (2,)
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"n_components": 3, "whiten": False},
+        {"n_components": 3, "whiten": True},
+        {"n_components": 4, "whiten": False, "blocks": [2, 4], "balance_blocks": True},
+    ],
+)
+def test_continuous_pca(kwargs: dict[str, tp.Any]) -> None:
+    train = np.random.default_rng(31).normal(size=(31, 6)).astype(np.float32)
+    train[:, 2:] *= 30  # second block on a much larger scale
+    raw = ns.extractors.Pulse(frequency=10)
+    pca = meta.ContinuousPCA(extractor=raw, **kwargs).fit(train)
+    projected = np.asarray(pca.transform(train))
+    assert projected.shape == (31, kwargs["n_components"])
+    if kwargs["whiten"]:
+        np.testing.assert_allclose(projected.var(0, ddof=1), 1, rtol=1e-5)
+    if kwargs.get("balance_blocks"):  # 2 components per block, each balanced
+        for block in np.split(projected, 2, axis=1):
+            np.testing.assert_allclose(block.var(0, ddof=1).mean(), 1, rtol=1e-5)
+    restored = pickle.loads(pickle.dumps(pca))
+    test = train[:7] + 10
+    np.testing.assert_array_equal(restored.transform(test), pca.transform(test))
 
 
 def test_hf_pca(tmp_path: Path) -> None:
