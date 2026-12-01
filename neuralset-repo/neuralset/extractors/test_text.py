@@ -122,12 +122,18 @@ def test_spacy_prepare_installs_each_model_once_before_dispatch(
     words = [
         dict(type="Word", text=t, start=i, duration=1, language=lang, timeline="t")
         for i, (t, lang) in enumerate(
-            [("hello", "en"), ("bonjour", "fr"), ("hi", "en"), ("γεια", "el")]
+            [("hello", "en"), ("hola", "ca"), ("hi", "en"), ("γεια", "el")]
         )
     ]
     events = standardize_events(pd.DataFrame(words))
     text.SpacyEmbedding(aggregation="sum").prepare(events)
-    assert calls == ["el_core_news_lg", "en_core_web_lg", "fr_core_news_lg", "dispatch"]
+    msg = "install each model before dispatch, so workers do not pip-install concurrently"
+    assert calls == [
+        "ca_core_news_lg",
+        "el_core_news_lg",
+        "en_core_web_lg",
+        "dispatch",
+    ], msg
     dispatch.assert_called_once()
     # An unsupported language fails here, before anything is dispatched.
     calls.clear()

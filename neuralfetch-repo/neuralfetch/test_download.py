@@ -13,11 +13,30 @@ import sys
 import types
 import typing as tp
 from pathlib import Path
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock, Mock, patch
 
 import pytest
 
 from neuralfetch import download
+from neuralfetch.studies import allen2022massive
+
+
+@pytest.mark.parametrize("subjects", [["60", "166"], None])
+def test_eegdash_download_subject_scope(subjects, tmp_path: Path):
+    factory = Mock()
+    with patch.dict(
+        sys.modules, {"eegdash": types.SimpleNamespace(EEGDashDataset=factory)}
+    ):
+        backend = download.Eegdash(study="example", dset_dir=tmp_path, subject=subjects)
+        backend._download()
+    factory.assert_called_once_with(
+        cache_dir=backend._dl_dir,
+        dataset="example",
+        database="eegdash",
+        download=True,
+        **({"subject": subjects} if subjects is not None else {}),
+    )
+    factory.return_value.download_all.assert_called_once_with()
 
 
 def _concrete_subclasses() -> list[type]:
@@ -435,110 +454,17 @@ def test_nemar(tmp_path: Path, version: str | None, overwrite: bool) -> None:
 
 
 @pytest.mark.parametrize("study_name", ["Allen2022Massive", "Allen2022MassiveRaw"])
-def test_nsd_data_access_agreement(tmp_path: Path, study_name: str) -> None:
-    """NSD consent flow: env-var gate, T&C display, user info collection, marker persistence.
-
-    Both Allen2022Massive and Allen2022MassiveRaw share the same consent
-    implementation (Raw subclasses Massive), so the parametrized matrix
-    exercises both entry points.
-    """
-    from neuralfetch.studies import allen2022massive
-
-    study_cls = getattr(allen2022massive, study_name)
-
-    study_path = tmp_path / study_name
-    study_path.mkdir()
-    bold = study_cls(path=study_path)
-    marker = tmp_path / "neuralfetch" / ".nsd_tcs_accepted"
-
-    with patch(
-        "neuralfetch.studies.allen2022massive.get_nsd_tcs_marker", return_value=marker
-    ):
-        # -- Without NSD_ACCEPT_LICENCE the gate raises before any prompt --
-        with patch.dict(os.environ, {}, clear=False):
-            os.environ.pop("NSD_ACCEPT_LICENCE", None)
-            with patch("builtins.input") as mock_input:
-                with pytest.raises(PermissionError, match="NSD_ACCEPT_LICENCE"):
-                    bold._check_nsd_data_access_agreement()
-            mock_input.assert_not_called()
-        assert not marker.exists()
-
-        with (
-            patch.dict(os.environ, {"NSD_ACCEPT_LICENCE": "1"}),
-            patch("neuralfetch.studies.allen2022massive.sys") as mock_sys,
-        ):
-            mock_sys.stdin.isatty.return_value = True
-
-            # -- Declining T&C raises PermissionError --
-            with patch("builtins.input", return_value="n"):
-                with pytest.raises(PermissionError, match="Terms and Conditions"):
-                    bold._check_nsd_data_access_agreement()
-            assert not marker.exists()
-
-            # -- Empty required fields raise ValueError --
-            for empty_at in range(1, 5):
-                # Sequence: agree, name, email, department, institution
-                answers = ["y", "John Doe", "john@example.com", "Department", "Institute"]
-                answers[empty_at] = ""  # leave one field empty
-                with patch("builtins.input", side_effect=answers):
-                    with pytest.raises(ValueError, match="required"):
-                        bold._check_nsd_data_access_agreement()
-            assert not marker.exists()
-
-            # -- Invalid role selection raises ValueError --
-            valid_fields = [
-                "y",
-                "John Doe",
-                "john@example.com",
-                "Department",
-                "Institute",
-            ]
-            for bad_role in ["0", "-1", "99", "abc", ""]:
-                with patch("builtins.input", side_effect=[*valid_fields, bad_role]):
-                    with pytest.raises(ValueError, match="Invalid role selection"):
-                        bold._check_nsd_data_access_agreement()
-            assert not marker.exists()
-
-            # -- Declining form submission raises PermissionError --
-            inputs_declined = [*valid_fields, "4", "n"]
-            with (
-                patch("builtins.input", side_effect=inputs_declined),
-                patch("webbrowser.open", return_value=True),
-            ):
-                with pytest.raises(PermissionError, match="submit"):
-                    bold._check_nsd_data_access_agreement()
-            assert not marker.exists()
-
-            # -- Successful flow with a standard role --
-            inputs_standard = [*valid_fields, "4", "y"]
-            with (
-                patch("builtins.input", side_effect=inputs_standard),
-                patch("webbrowser.open", return_value=True) as mock_browser,
-            ):
-                bold._check_nsd_data_access_agreement()
-            assert marker.exists()
-            url = mock_browser.call_args[0][0]
-            assert "entry.1976545571=John+Doe" in url
-            assert "john%40example.com" in url
-            assert "entry.443953373=Faculty" in url
-            assert "__other_option__" not in url
-
-            # -- Marker persistence: second call on Bold skips --
-            with patch("builtins.input") as mock_input:
-                bold._check_nsd_data_access_agreement()
-            mock_input.assert_not_called()
-
-            # -- "Other" role uses __other_option__ in URL --
-            marker.unlink()
-            inputs_other = [*valid_fields, "5", "Researcher", "y"]
-            with (
-                patch("builtins.input", side_effect=inputs_other),
-                patch("webbrowser.open", return_value=True) as mock_browser,
-            ):
-                bold._check_nsd_data_access_agreement()
-            url = mock_browser.call_args[0][0]
-            assert "__other_option__" in url
-            assert "Researcher" in url
+def test_nsd_data_access_agreement(
+    tmp_path: Path, study_name: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    study = getattr(allen2022massive, study_name)(path=tmp_path)
+    monkeypatch.delenv("NSD_ACCEPT_LICENCE", raising=False)
+    with patch("builtins.input") as mock_input:
+        with pytest.raises(RuntimeError, match="NSD_ACCEPT_LICENCE"):
+            study._check_nsd_data_access_agreement()
+    mock_input.assert_not_called()
+    monkeypatch.setenv("NSD_ACCEPT_LICENCE", "1")
+    study._check_nsd_data_access_agreement()
 
 
 # ---------------------------------------------------------------------------

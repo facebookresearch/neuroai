@@ -76,6 +76,10 @@ class Albrecht2019Increased(study.Study):
         frequency=1000,
     )
 
+    def model_post_init(self, log__: tp.Any) -> None:
+        super().model_post_init(log__)
+        self.version = "v1"  # v1: Eeg rows read through _load_eeg (volts)
+
     def _download(self, overwrite: bool = False) -> None:
         # https://predict.cs.unm.edu/downloads.php d004
         # Unable to use original dataset on PRED+ct.
@@ -149,12 +153,13 @@ class Albrecht2019Increased(study.Study):
         # Convert trigger to str for easier parsing
         events_df["description"] = events_df["trigger"].transform(trigger_to_description)
 
-        info = study.SpecialLoader(method=self._load_raw, timeline=timeline).to_json()
+        # own loader name: neuro caches key on this JSON, not on the version
+        info = study.SpecialLoader(method=self._load_eeg, timeline=timeline).to_json()
         eeg = dict(type="Eeg", filepath=info, start=0)
         events = pd.concat([pd.DataFrame([eeg]), events_df], ignore_index=True)
         return events
 
-    def _load_raw(self, timeline: dict[str, tp.Any]) -> mne.io.RawArray:
+    def _load_eeg(self, timeline: dict[str, tp.Any]) -> mne.io.RawArray:
         basename = self.path / "download" / "data" / timeline["subject"]
 
         chs_df = pd.read_csv(
@@ -164,6 +169,7 @@ class Albrecht2019Increased(study.Study):
             basename.with_suffix(".mat"), simplify_cells=True, variable_names=["EEG"]
         )["EEG"]
         data = mat["data"]
+        data *= 1e-6  # EEGLAB's microvolts to MNE's volts, in place
         sfreq = mat["srate"]
         info = mne.create_info(
             ch_names=list(chs_df["labels"]), sfreq=sfreq, ch_types="eeg"

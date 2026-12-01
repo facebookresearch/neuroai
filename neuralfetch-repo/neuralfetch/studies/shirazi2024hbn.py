@@ -15,6 +15,7 @@ import pandas as pd
 from pandas.api.types import CategoricalDtype
 
 from neuralfetch import download
+from neuralfetch.utils import data
 from neuralset.events import study
 
 logger = logging.getLogger(__name__)
@@ -427,12 +428,9 @@ class Shirazi2024Hbn(study.Study):
         # press at or after the target onset: presses with a negative reaction time
         # preceded the contrast change and are premature. This matches the trial
         # table of the EEG Foundation Challenge (`eegdash.hbn.build_trial_table`).
-        responses = (
-            button_df[button_df["reaction_time"] >= 0]
-            .sort_values("start", kind="mergesort")
-            .drop_duplicates("trial_num", keep="first")
-            .set_index("trial_num")[["reaction_time", "is_correct"]]
-        )
+        responses = data.first_valid_response_per_group(button_df, "trial_num").set_index(
+            "trial_num"
+        )[["reaction_time", "is_correct"]]
         target_df = pd.merge(
             left=target_df,
             right=responses,

@@ -57,6 +57,9 @@ class Sivakumar2024Emg2qwerty(study.Study):
     Experimental Design:
         - Paradigm: touch typing of prompted text
             * Stimulus language: English
+
+    Notes:
+        - Downloads NEMAR release ``2.0.0`` through ``download.Nemar``.
     """
 
     bibtex: tp.ClassVar[str] = """
@@ -83,23 +86,24 @@ class Sivakumar2024Emg2qwerty(study.Study):
     aliases: tp.ClassVar[tuple[str, ...]] = ("emg2qwerty", "nm000104")
 
     NEMAR_DATASET_ID: tp.ClassVar[str] = "nm000104"
+    NEMAR_VERSION: tp.ClassVar[str] = "2.0.0"
 
     _bids_root_cache: Path | None = pydantic.PrivateAttr(default=None)
 
     def _download(self, overwrite: bool = False) -> None:
-        download.Eegdash(study=self.NEMAR_DATASET_ID, dset_dir=self.path).download(
-            overwrite=overwrite
-        )
+        download.Nemar(
+            study=self.NEMAR_DATASET_ID,
+            dset_dir=self.path,
+            version=self.NEMAR_VERSION,
+        ).download(overwrite=overwrite)
 
     @property
     def bids_root(self) -> Path:
         """Path to the BIDS-formatted dataset root.
 
-        eegdash caches a dataset's BIDS tree under
-        ``cache_dir / <dataset_id>`` (see ``EEGDashBaseDataset``).  With
-        ``cache_dir`` set to ``self.path / "download"``, the ``sub-*``
-        tree therefore lives at ``self.path / "download" / <dataset_id>``.
-        Users with an existing NM000104 BIDS tree should symlink it there.
+        ``download.Nemar`` writes the BIDS tree under
+        ``self.path / "download" / <dataset_id>``. Users with an existing
+        NM000104 BIDS tree should symlink it there.
         """
         if self._bids_root_cache is not None:
             return self._bids_root_cache

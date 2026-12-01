@@ -17,7 +17,11 @@ from scipy.io import loadmat
 
 import neuralset as ns
 from neuralfetch import utils
-from neuralfetch.studies import moabb2025
+from neuralfetch.studies import (
+    albrecht2019increased,
+    hollenstein2018zuco,
+    moabb2025,
+)
 from neuralfetch.studies.brennan2019hierarchical import Brennan2019Hierarchical
 from neuralfetch.studies.grootswagers2022human import Grootswagers2022Human
 from neuralfetch.studies.hinss2023open import Hinss2023Open
@@ -412,3 +416,27 @@ def test_eeglab_eeg_positions_come_from_template(
     monkeypatch.setattr(mne.io, "read_raw_eeglab", lambda *_, **__: raw)
     loaded = study_cls(path=tmp_path)._load_raw(timeline)  # noqa: SLF001
     _assert_template_positions(loaded, {"FP1": "Fp1", "Cz": "Cz", "T5": "T5", "O9": None})
+
+
+@pytest.mark.parametrize("module", [albrecht2019increased, hollenstein2018zuco])
+def test_eeglab_mat_microvolts_load_as_volts(
+    module: tp.Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    names = ["E1", "E2"] if module is hollenstein2018zuco else ["Fz", "Cz"]
+    data = np.array([[10.0, -20.0, 30.0], [-5.0, 0.0, 5.0]])
+    eeg = {"data": data.copy(), "srate": 100, "chanlocs": [{"labels": n} for n in names]}
+    loadmat = lambda *args, **kwargs: {"EEG": eeg}  # noqa: E731
+    if module is albrecht2019increased:
+        monkeypatch.setattr(module, "loadmat", loadmat)
+        loader = module.Albrecht2019Increased(path=tmp_path)
+        ced = loader.path / "download" / "MMN_ElectrodeCoords_MA2.ced"
+        ced.parent.mkdir(parents=True)
+        ced.write_text("labels\n" + "\n".join(names) + "\n", encoding="utf8")
+        timeline = {"subject": "CC_EEG_s101_P"}
+    else:
+        monkeypatch.setattr(module.sio, "loadmat", loadmat)
+        loader = module.Hollenstein2018Zuco(path=tmp_path)
+        timeline = {"subject": "ZAB", "task": "task2-NR", "run": "NR1"}
+    raw = loader._load_eeg(timeline)
+    msg = "EEGLAB microvolts loaded as volts"
+    np.testing.assert_allclose(raw.get_data(), data * 1e-6, err_msg=msg)
