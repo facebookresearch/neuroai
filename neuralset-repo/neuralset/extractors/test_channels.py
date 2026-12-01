@@ -15,7 +15,7 @@ import torch
 
 import neuralset as ns
 from neuralset.events import etypes
-from neuralset.extractors.channels import _parse_ch_regions
+from neuralset.extractors.channels import _parse_ch_regions, fsaverage_head_to_mni
 from neuralset.extractors.neuro import (
     ChannelOrder,
     MneTimedArray,
@@ -469,9 +469,15 @@ def test_meg_channel_positions(tmp_path: Path) -> None:
     head_locs = locs.copy()
     for i in range(2):
         head_locs[i] = _coil_trans_to_loc(trans @ _loc_to_coil_trans(locs[i]))
-    frames: dict[tp.Literal["device", "head"], np.ndarray] = {
+    mni_locs = head_locs.copy()  # head frame through fsaverage's head-to-MRI transform
+    for i in range(2):
+        mni_locs[i] = _coil_trans_to_loc(
+            fsaverage_head_to_mni() @ _loc_to_coil_trans(head_locs[i])
+        )
+    frames: dict[tp.Literal["device", "head", "mni"], np.ndarray] = {
         "device": locs,
         "head": head_locs,
+        "mni": mni_locs,
     }
     for coord_frame, expected in frames.items():
         kwargs: dict[str, tp.Any] = dict(
@@ -497,6 +503,32 @@ def test_meg_channel_positions(tmp_path: Path) -> None:
         ns.extractors.MegChannelPositions(normalize="min_max")
 
 
+@pytest.mark.parametrize("montage_name", ["colin27_1020", "colin27_1005"])
+@pytest.mark.parametrize("named", [True, False])
+def test_channel_positions_mni_frame(montage_name: str, named: bool) -> None:
+    montage = mne.channels.make_standard_montage(montage_name)
+    assert montage.get_positions()["coord_frame"] == "mri"
+    ch_pos = montage.get_positions()["ch_pos"]
+    ch_names = ["Fpz", "Cz", "Oz", "T7", "T8"]
+    info = mne.create_info(ch_names, sfreq=128.0, ch_types="eeg")
+    raw = mne.io.RawArray(np.zeros((len(ch_names), 128)), info, verbose=False)
+    raw.set_montage(montage_name, verbose=False)
+    positions = ns.extractors.ChannelPositions(
+        neuro=ns.extractors.EegExtractor(),
+        layout_or_montage_name=montage_name if named else None,
+        n_spatial_dims=3,
+        normalize=None,
+        coord_frame="mni",
+    )._compute_positions(MneTimedArray.from_native(raw))
+    np.testing.assert_allclose(positions, [ch_pos[n] for n in ch_names], atol=1e-6)
+    with pytest.raises(ValueError, match="normalize=None"):
+        ns.extractors.ChannelPositions(n_spatial_dims=3, coord_frame="mni")
+    with pytest.raises(ValueError, match="n_spatial_dims=3"):
+        ns.extractors.ChannelPositions(
+            n_spatial_dims=2, normalize=None, coord_frame="mni"
+        )
+
+
 def test_meg_channel_positions_without_dev_head_t(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -509,6 +541,14 @@ def test_meg_channel_positions_without_dev_head_t(
     expected = device._compute_positions(ta)
     with pytest.warns(UserWarning, match="without dev_head_t"):
         torch.testing.assert_close(head._compute_positions(ta), expected)
+
+    mni = ns.extractors.MegChannelPositions(
+        neuro=neuro, normalize=None, coord_frame="mni"
+    )
+    monkeypatch.setattr("neuralset.utils.ISSUED_WARNINGS", set())
+    with pytest.warns(UserWarning, match="without dev_head_t"):
+        features = mni._compute_positions(ta)
+    assert (features == mni.INVALID_VALUE).all(), "no MNI position without dev_head_t"
 
     del ta.header["dev_head_t"]
     torch.testing.assert_close(device._compute_positions(ta), expected)

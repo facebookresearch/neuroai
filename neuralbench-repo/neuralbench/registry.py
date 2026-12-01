@@ -414,17 +414,12 @@ BASELINE_MODELS: list[str] = [
 # ECG reuses the EEG architectures -- a lead is just a time series -- minus the
 # ones a *single* channel breaks, verified by building each on ``n_chans=1``:
 #
-# - ``deep4net`` / ``shallow_fbcsp_net`` wrap braindecode's ``CombinedConv``,
-#   which cannot be built on one channel at all and dies in
-#   ``.mm(time_bias.unsqueeze(-1))`` with "self must be a matrix".
 # - the position-aware models (``simpleconv_time_agg``, ``luna``, ``reve``) need
 #   channel geometry, and no montage names an ECG lead, so its positions degrade
 #   to ``INVALID_VALUE``; ``labram`` likewise keys its patch embedding off 10-20
 #   channel names.  ``bendr`` builds but goes degenerate / NaN.
 ECG_INCOMPATIBLE_MODELS: frozenset[str] = frozenset(
     {
-        "deep4net",
-        "shallow_fbcsp_net",
         "simpleconv_time_agg",
         "labram",
         "luna",

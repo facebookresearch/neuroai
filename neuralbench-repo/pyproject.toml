@@ -15,7 +15,7 @@ dependencies = [
   "adjustText",
   # [hub]: braindecode stubs out from_pretrained unless huggingface_hub is
   # installed, which every pretrained foundation model goes through
-  "braindecode[hub]>=1.8.1",
+  "braindecode[hub]>=2.1.0",
   "cloudpickle",
   # Siblings release in lockstep; stay within the release line.
   # Study catalog: registered through an entry point, never imported directly
