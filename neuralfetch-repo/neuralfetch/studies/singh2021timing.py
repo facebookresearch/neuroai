@@ -6,11 +6,14 @@
 
 import logging
 import typing as tp
+from pathlib import Path
 
 import mne
 import pandas as pd
 
 from neuralfetch import download
+from neuralfetch.utils.montage import set_template_montage
+from neuralset import utils as nutils
 from neuralset.events import study
 
 logger = logging.getLogger(__name__)
@@ -37,6 +40,9 @@ class Singh2021Timing(study.Study):
         - Population includes Parkinson's disease patients and healthy controls.
         - 9 PD participants have two sessions (ON/OFF medication) recorded under
           different subject IDs (see _SUBJECT_ALIASES).
+        - Electrode positions come from MNE's 10-05 template, as the ``.vhdr``
+          headers hold brainproducts-RNP-BA-128's native coordinates without
+          fiducials
     """
 
     bibtex: tp.ClassVar[str] = """
@@ -121,14 +127,24 @@ class Singh2021Timing(study.Study):
                 for session in sessions:
                     yield dict(subject=sub_id, session=session, diagnosis=diagnosis)
 
-    def _load_timeline_events(self, timeline: dict[str, tp.Any]) -> pd.DataFrame:
+    def _get_basename(self, timeline: dict[str, tp.Any]) -> Path:
         tl = timeline
         subject = (
             self._SUBJECT_ALIASES.get(tl["subject"], tl["subject"])
             if tl["session"] == 2
             else tl["subject"]
         )
-        basename = self.path / "download" / "data" / subject
+        return self.path / "download" / "data" / subject
+
+    def _load_raw(self, timeline: dict[str, tp.Any]) -> mne.io.BaseRaw:
+        vhdr = self._get_basename(timeline).with_suffix(".vhdr")
+        with nutils.ignore_all():
+            raw = mne.io.read_raw_brainvision(vhdr, verbose="ERROR")
+        set_template_montage(raw)
+        return raw
+
+    def _load_timeline_events(self, timeline: dict[str, tp.Any]) -> pd.DataFrame:
+        basename = self._get_basename(timeline)
 
         # extract annotations
         events = mne.read_annotations(basename.with_suffix(".vmrk")).to_data_frame(
@@ -175,6 +191,7 @@ class Singh2021Timing(study.Study):
             "duration",
         ] = 1.0
 
-        eeg = dict(type="Eeg", filepath=basename.with_suffix(".vhdr"), start=0)
+        loader = study.SpecialLoader(method=self._load_raw, timeline=timeline)
+        eeg = dict(type="Eeg", filepath=loader.to_json(), start=0)
         events = pd.concat([pd.DataFrame([eeg]), events], ignore_index=True)
         return events

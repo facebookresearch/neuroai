@@ -39,7 +39,6 @@ logger = logging.getLogger(__name__)
 
 
 class Nieuwland2018Large(study.Study):
-    url = "https://osf.io/eyzaq/"
     """Nieuwland2018Large: EEG responses to predictable and unpredictable words in sentences.
 
     This dataset is a large-scale multi-site replication study investigating
@@ -62,6 +61,7 @@ class Nieuwland2018Large(study.Study):
           script processes 295 participants from 8 sites (STIR site is excluded).
     """
 
+    url: tp.ClassVar[str] = "https://osf.io/eyzaq/"
     bibtex: tp.ClassVar[str] = """@article{nieuwland2018large,
         title={Large-scale replication study reveals a limit on probabilistic prediction in language comprehension},
         author={Nieuwland, Mante S and Politzer-Ahles, Stephen and Heyselaar, Evelien and Segaert, Katrien and Darley, Emily and Kazanina, Nina and Von Grebmer Zu Wolfsthurn, Sarah and Bartolozzi, Federica and Kogan, Vita and Ito, Aine and others},
