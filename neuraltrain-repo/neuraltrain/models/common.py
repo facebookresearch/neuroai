@@ -232,7 +232,8 @@ class SubjectLayersModel(nn.Module):
     Parameters
     ----------
     in_channels :
-        Number of input channels.
+        Maximum number of input channels. A narrower input is projected with
+        the weights of its first channels, e.g. per-recording channel slots.
     out_channels :
         Number of output channels.
     n_subjects :
@@ -312,12 +313,18 @@ class SubjectLayersModel(nn.Module):
         else:
             has_time_dimension = True
         B, C, T = x.shape
-        N, C, D = self.weights.shape
+        N, max_channels, D = self.weights.shape
+        if C > max_channels:
+            raise ValueError(
+                f"Input has {C} channels but the layer was built for at most "
+                f"{max_channels}; build it with the widest input's channel count."
+            )
+        subject_weights = self.weights[:, :C]
 
         if self.average_subjects:
             if not self.subject_dropout:
                 raise ValueError("subject_dropout must be set to average subjects.")
-            weights = self.weights[self.n_subjects]
+            weights = subject_weights[self.n_subjects]
             out = torch.einsum("bct,cd->bdt", x, weights)
             if self.bias is not None:
                 out += self.bias[self.n_subjects].view(1, D, 1)
@@ -333,7 +340,7 @@ class SubjectLayersModel(nn.Module):
                 f"Subject index {subjects.max()} out of range for {N} weight slots"
             )
         if self.mode == "gather":
-            weights = self.weights.index_select(0, subjects.flatten())
+            weights = subject_weights.index_select(0, subjects.flatten())
             out = torch.einsum("bct,bcd->bdt", x, weights)
             if self.bias is not None:
                 out += self.bias.index_select(0, subjects.flatten()).view(B, D, 1)
@@ -341,7 +348,7 @@ class SubjectLayersModel(nn.Module):
             out = torch.empty((B, D, T), device=x.device)
             for subject in subjects.unique():
                 mask = subjects.reshape(-1) == subject
-                out[mask] = torch.einsum("bct,cd->bdt", x[mask], self.weights[subject])
+                out[mask] = torch.einsum("bct,cd->bdt", x[mask], subject_weights[subject])
                 if self.bias is not None:
                     out[mask] += self.bias[subject].view(1, D, 1)
         return out if has_time_dimension else out.squeeze(2)

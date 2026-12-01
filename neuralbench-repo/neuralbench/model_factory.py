@@ -30,6 +30,7 @@ from neuraltrain.models.base import (
 from neuraltrain.models.common import ChannelMerger
 
 from .baselines import BaseFitOnceModelConfig, FitOnceBuildContext
+from .data import CHANNEL_FEATURES
 from .modules import DownstreamWrapper
 from .utils import (
     get_neuro_and_targets_from_dataset,
@@ -80,6 +81,29 @@ def build_dummy_batch(
         dummy_batch["channel_positions"] = batch.data["channel_positions"][:1].to("cpu")
     if ch_names is not None and "ch_names" in forward_sig.parameters:
         dummy_batch["ch_names"] = ch_names
+    for name in CHANNEL_FEATURES:
+        param = forward_sig.parameters.get(name)
+        if param is None:
+            continue
+        if name not in batch.data:
+            if param.default is inspect.Parameter.empty:
+                raise ValueError(
+                    f"forward() of {type(brain_model).__name__} requires {name}, "
+                    f"but the task extracts none; set data.{name}"
+                )
+            continue
+        n_adapted = (
+            downstream_model_wrapper.n_adapter_target_channels
+            if downstream_model_wrapper is not None
+            else None
+        )
+        if n_adapted is not None:
+            raise ValueError(
+                f"forward() of {type(brain_model).__name__} reads {name}, one entry "
+                f"per dataset channel, but the channel adapter mixes the channels "
+                f"into {n_adapted} virtual ones; unset data.{name} or the adapter"
+            )
+        dummy_batch[name] = batch.data[name][:1].to("cpu")
 
     # ChannelMerger-based adapters need channel_positions and subject_ids
     # even if the inner model doesn't require them.
@@ -216,7 +240,10 @@ def build_brain_model(
         freq = getattr(neuro_extractor, "frequency", None)
         if isinstance(freq, (int, float)) and not isinstance(freq, bool):
             frequency = float(freq)
-        if hasattr(neuro_extractor, "_channels"):
+        # per_recording: batch width varies and slots carry no channel name
+        if getattr(neuro_extractor, "channel_order", None) == "per_recording":
+            n_spatial_locations = neuro_extractor._max_channel_slots()
+        elif hasattr(neuro_extractor, "_channels"):
             ch_names = list(neuro_extractor._channels.keys())
             # Some extractors may fold a second axis into the spatial one (e.g.
             # channel x frequency flattening for spectrogram extractors

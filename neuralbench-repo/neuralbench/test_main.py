@@ -125,6 +125,30 @@ def test_fit_after_validate_updates_metrics_on_cpu(monkeypatch) -> None:
     assert "val/exact_match" in trainer.callback_metrics
 
 
+class _TypeEcho(nn.Module):
+    def forward(
+        self, x: torch.Tensor, channel_types: torch.Tensor | None = None
+    ) -> torch.Tensor:
+        return x if channel_types is None else channel_types
+
+
+@pytest.mark.parametrize("with_types", [True, False])
+def test_channel_features_reach_a_model_that_reads_them(with_types: bool) -> None:
+    module = BrainModule(
+        model=_TypeEcho(),
+        loss=nn.L1Loss(),
+        metrics={},
+        lightning_optimizer_config=tp.cast(LightningOptimizer, object()),
+    )
+    data = {"neuro": torch.zeros(1, 2, 1)}
+    if with_types:
+        data["channel_types"] = torch.tensor([[2, 1]])
+
+    out = module.model_forward(tp.cast(tp.Any, SimpleNamespace(data=data)))
+
+    assert out is data.get("channel_types", data["neuro"])
+
+
 @pytest.mark.parametrize("global_rank", [0, 1])
 def test_only_rank_zero_deletes_the_checkpoint(tmp_path, global_rank: int) -> None:
     checkpoint = tmp_path / "best.ckpt"

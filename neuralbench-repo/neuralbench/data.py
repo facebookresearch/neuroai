@@ -166,6 +166,10 @@ class RegressionBinSampler(BaseSampler):
         )
 
 
+#: Per-channel fields of :class:`Data`, passed to models whose ``forward`` names them
+CHANNEL_FEATURES = ("channel_types", "channel_regions")
+
+
 class Data(ns.BaseModel):
     """Create dataloaders for brain-modeling experiments."""
 
@@ -173,6 +177,8 @@ class Data(ns.BaseModel):
     neuro: ns.extractors.BaseExtractor
     target: ns.extractors.BaseExtractor
     channel_positions: ns.extractors.ChannelPositions | None = None
+    channel_types: ns.extractors.ChannelType | None = None
+    channel_regions: ns.extractors.ChannelRegions | None = None
     # Segments
     trigger_event_type: str | list[str]
     start: float = -0.5
@@ -270,8 +276,10 @@ class Data(ns.BaseModel):
             LOGGER.info(
                 f"Found {len(channels)} different channels: {list(channels.keys())}"
             )
-            if self.channel_positions is not None:
-                extractors["channel_positions"] = self.channel_positions.build(self.neuro)
+            for name in ("channel_positions", *CHANNEL_FEATURES):
+                per_channel = getattr(self, name)
+                if per_channel is not None:
+                    extractors[name] = per_channel.build(self.neuro)
 
         trigger_event_type = (
             [self.trigger_event_type]
