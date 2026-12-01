@@ -29,6 +29,8 @@ import pydantic
 import neuralset.events as ev
 from neuralset.events import study as base
 
+__all__ = ["BidsExporter", "study_to_bids"]
+
 logger = logging.getLogger(__name__)
 
 # Fnirs is excluded: mne_bids can only write NIRS by copying a source SNIRF file,
