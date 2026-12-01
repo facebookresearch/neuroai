@@ -35,7 +35,7 @@ def _huggingface_video_event_uid(event: evts.Image | evts.Video) -> str:
     if event.type == "Video":
         return event._splittable_event_uid()  # type: ignore[union-attr]
     if event.type == "Image":
-        return str(event.study_relative_path())
+        return event.study_relative_path()
     raise ValueError(f"Incorrect event type for video extractor: {event.type}")
 
 

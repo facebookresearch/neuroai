@@ -26,7 +26,7 @@ from exca.cachedict.handlers import ParquetPandasDataFrame
 
 from neuralset import utils
 
-from .etypes import Event, EventTypesHelper
+from .base import Event, EventTypesHelper
 
 logger = logging.getLogger(__name__)
 TypesParam = str | tp.Sequence[str] | type[Event] | EventTypesHelper

@@ -77,7 +77,7 @@ def _media_tokens(
 def _event_uid(event: evts.Video | evts.Audio | evts.Image) -> str:
     """Cache key of an event: images are keyed by file, as they are static."""
     if isinstance(event, evts.Image):
-        return str(event.study_relative_path())
+        return event.study_relative_path()
     return event._splittable_event_uid()
 
 

@@ -1324,7 +1324,7 @@ class SpikesExtractor(_ChannelSlots, BaseExtractor):
         return TimedArray(data=data, frequency=sfreq, start=event.start, header=header)
 
     @infra.apply(
-        item_uid=lambda e: str(e.study_relative_path()),
+        item_uid=lambda e: e.study_relative_path(),
         exclude_from_cache_uid="method:_exclude_from_cache_uid",
     )
     def _get_data(self, events: tp.Sequence[etypes.Spikes]) -> tp.Iterator[TimedArray]:
