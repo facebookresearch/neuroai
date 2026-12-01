@@ -239,6 +239,23 @@ def test_nilearn_download_lock(tmp_path: Path, monkeypatch) -> None:
         pass
 
 
+def test_mask_projector_unmask(monkeypatch: pytest.MonkeyPatch) -> None:
+    is_masked = np.zeros((4, 5, 6), dtype=bool)
+    is_masked[1:-1, 1:-1, 1:-1] = True
+    mask = nib.Nifti1Image(is_masked.astype(np.uint8), np.diag([2.0, 2.0, 2.0, 1.0]))
+    monkeypatch.setattr(ns.extractors.MaskProjector, "get_mask", lambda self: mask)
+    data = np.random.default_rng(0).random((*is_masked.shape, 3), dtype=np.float32)
+    projector = ns.extractors.MaskProjector()
+
+    volume = projector.unmask(
+        projector.apply(nib.Nifti1Image(data, mask.affine)), fill=-1.0
+    )
+
+    np.testing.assert_allclose(
+        volume, np.where(is_masked[..., None], data, -1.0), atol=1e-5
+    )
+
+
 @pytest.mark.parametrize("kind", ["Fmri", "Meg"])
 def test_extractor_cached_start(test_data_path: Path, tmp_path: Path, kind: str) -> None:
     infra: tp.Any = {"folder": tmp_path / "cache", "cluster": None}

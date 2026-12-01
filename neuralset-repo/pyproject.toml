@@ -52,6 +52,7 @@ neuralset = "neuralset.events.testing"
         "opencv-python",
         "wordfreq",
         "pybids",
+        "templateflow",
         "braindecode",
     ]
     dev = [
@@ -114,7 +115,7 @@ namespaces = false  # to disable scanning PEP 420 namespaces (true by default)
   'julius', 'spacy', 'spacy.cli',
   'wordfreq', 'transformers', 'moviepy', 'moviepy.*', 'torchvision.*',
   'torchaudio', 'cloudpickle', 'sklearn.*',
-  'scipy.*', 'skimage.*', 'nilearn.*', 'bids',
+  'scipy.*', 'skimage.*', 'nilearn.*', 'bids', 'templateflow', 'templateflow.*',
   'bs4', 'mne_nirs',
   'soundfile', 'matplotlib.*', 'plotly', 'plotly.*',
   'cv2', 'h5py', 'huggingface_hub', 'hcp_utils',
