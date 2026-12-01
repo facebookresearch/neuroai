@@ -274,6 +274,17 @@ def test_standard_scaler_partial_fit():
     assert torch.allclose(scaled_X.std(dim=(0, 2)), torch.tensor(1.0), atol=1e-4)
 
 
+def test_standard_scaler_partial_fit_one_example_batch():
+    X = torch.rand(9, 4)
+    scaler = StandardScaler(dim=1)
+    scaler.partial_fit(X[:8])
+    scaler.partial_fit(X[8:])  # e.g. the last batch of 8 * n + 1 training examples
+    scaled_X = scaler.transform(X)
+
+    assert torch.isfinite(scaled_X).all()
+    assert torch.allclose(scaled_X.mean(dim=0), torch.tensor(0.0), atol=1e-6)
+
+
 def test_standard_scaler_near_constant():
     batch_size, n_latent_dims = 8, 4
     X = torch.rand(batch_size, n_latent_dims)
