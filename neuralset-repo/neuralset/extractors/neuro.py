@@ -435,6 +435,14 @@ class _ChannelSlots:
             return n_recording_channels
         return len(self._channels)
 
+    def _slot_channels(self, tdata: TimedArray, ch_names: list[str]) -> TimedArray:
+        """``tdata`` with its channels scattered onto the output channel axis."""
+        channel_idx = self._get_channels(ch_names)  # before slots: registers channels
+        shape = (self._n_channel_slots(len(ch_names)),) + tdata.data.shape[1:]
+        out = np.zeros(shape, dtype=np.float32)
+        out[channel_idx, ...] = tdata.data
+        return TimedArray(frequency=tdata.frequency, start=tdata.start, data=out)
+
     def _max_channel_slots(self) -> int:
         """Widest first output axis over the recordings passed to ``prepare``."""
         if self.channel_order == "per_recording":
@@ -443,11 +451,11 @@ class _ChannelSlots:
 
     def collate(self, values: list[torch.Tensor]) -> torch.Tensor:
         if self.channel_order == "per_recording":
-            values = _pad_channels(values, 0.0)
+            values = _pad_first_axis(values, 0.0)
         return super().collate(values)  # type: ignore[misc]
 
 
-def _pad_channels(values: list[torch.Tensor], value: float) -> list[torch.Tensor]:
+def _pad_first_axis(values: list[torch.Tensor], value: float) -> list[torch.Tensor]:
     """Pads the first axis of each tensor to the widest one."""
     width = max(v.shape[0] for v in values)
     return [batch_transforms._pad_dim(v, 0, width, value) for v in values]
@@ -785,7 +793,6 @@ class MneRaw(_ChannelSlots, BaseExtractor):
             window_stop = max(window_stop, start + self.baseline[1])
 
         ta = next(self._get_data([event]))
-        freq = ta.frequency
         ch_names = ta.ch_names
 
         ta = ta.copy(start=event.start)
@@ -810,21 +817,10 @@ class MneRaw(_ChannelSlots, BaseExtractor):
                     verbose=False,
                 )
         tdata = tdata.overlap(start=start, duration=duration)
-
-        # initialize output
-        channel_idx = self._get_channels(ch_names)
-        timed_out = TimedArray(frequency=freq, start=start, duration=duration)
-        out_shape = (self._n_channel_slots(len(ch_names)), timed_out.data.shape[-1])
-        out = np.zeros(out_shape, dtype=np.float32)
-        if tdata.start == start and tdata.duration == duration:
-            timed_out = tdata  # bypass copy for efficiency
-        else:
-            timed_out += tdata
         if self.clamp is not None:
-            timed_out.data = np.clip(timed_out.data, a_min=-self.clamp, a_max=self.clamp)
-        out[channel_idx, :] = timed_out.data
+            tdata.data = np.clip(tdata.data, a_min=-self.clamp, a_max=self.clamp)
+        timed_out = self._slot_channels(tdata, ch_names)
         timed_out.start -= self.offset
-        timed_out.data = out
         return timed_out
 
     @staticmethod
@@ -1357,7 +1353,6 @@ class SpikesExtractor(_ChannelSlots, BaseExtractor):
             window_stop = max(window_stop, start + self.baseline[1])
 
         ta = next(self._get_data([event]))
-        freq = ta.frequency
         assert ta.header is not None
         ch_names = ta.header["ch_names"].split(",")
 
@@ -1373,20 +1368,10 @@ class SpikesExtractor(_ChannelSlots, BaseExtractor):
             if base.size:
                 tdata.data = tdata.data - base.mean(1, keepdims=True)
         tdata = tdata.overlap(start=start, duration=duration)
-
-        channel_idx = self._get_channels(ch_names)
-        timed_out = TimedArray(frequency=freq, start=start, duration=duration)
-        out_shape = (self._n_channel_slots(len(ch_names)), timed_out.data.shape[-1])
-        out = np.zeros(out_shape, dtype=np.float32)
-        if tdata.start == start and tdata.duration == duration:
-            timed_out = tdata
-        else:
-            timed_out += tdata
         if self.clamp is not None:
-            timed_out.data = np.clip(timed_out.data, a_min=-self.clamp, a_max=self.clamp)
-        out[channel_idx, :] = timed_out.data
+            tdata.data = np.clip(tdata.data, a_min=-self.clamp, a_max=self.clamp)
+        timed_out = self._slot_channels(tdata, ch_names)
         timed_out.start -= self.offset
-        timed_out.data = out
         return timed_out
 
 

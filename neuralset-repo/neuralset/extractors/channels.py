@@ -24,7 +24,7 @@ from .neuro import (
     MegExtractor,
     MneRaw,
     MneTimedArray,
-    _pad_channels,
+    _pad_first_axis,
 )
 
 logger = logging.getLogger(__name__)
@@ -76,7 +76,7 @@ class _PerChannelStatic(BaseStatic):
 
     def collate(self, values: list[torch.Tensor]) -> torch.Tensor:
         if self._neuro.channel_order == "per_recording":
-            values = _pad_channels(values, self.INVALID_VALUE)
+            values = _pad_first_axis(values, self.INVALID_VALUE)
         return super().collate(values)
 
     def _exclude_from_cache_uid(self) -> list[str]:

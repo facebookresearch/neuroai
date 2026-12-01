@@ -24,6 +24,7 @@ from neuralset import events as _ev  # avoid circular import
 from neuralset import utils
 from neuralset.base import TimedArray
 from neuralset.extractors.base import (
+    _OVERLAP_TOL,
     BaseExtractor,
     BaseStatic,
     ContextWindow,
@@ -597,6 +598,9 @@ class HuggingFaceText(BaseExtractor, _HuggingFaceLanguageModel, _ContextMixin):
         Output sampling rate in Hz (required). With 0, the output is static: the
         vectors of the words overlapping the segment are aggregated into one
         (``aggregation``).
+    aggregation: str
+        ``"trigger"`` reads only the word starting at the onset of the Word
+        trigger, whose AlignedText must overlap the segment.
     context: WordContextWindow
         Windows of words, 1024 words sharing half of them by default. The first
         window of each text must fit in the model's token limit. With
@@ -616,7 +620,7 @@ class HuggingFaceText(BaseExtractor, _HuggingFaceLanguageModel, _ContextMixin):
 
     model_name: str = "Qwen/Qwen3-0.6B"
     event_types: tp.Literal["AlignedText"] = "AlignedText"
-    aggregation: tp.Literal["single", "sum", "mean"] = "sum"
+    aggregation: tp.Literal["single", "sum", "mean", "trigger"] = "sum"
     frequency: pydantic.NonNegativeFloat
     # one vector per word, so the token dimension must be reduced
     token_aggregation: tp.Literal["first", "last", "mean", "sum", "max"] = "mean"
@@ -693,7 +697,16 @@ class HuggingFaceText(BaseExtractor, _HuggingFaceLanguageModel, _ContextMixin):
         self._get_data(self._texts(events))
         if events:  # populates the output shape
             event = events[0]
-            self(event, start=event.start, duration=0.001, trigger=event)
+            trigger: _ev.etypes.Event = event
+            if self.aggregation == "trigger":
+                chars = slice(event.word_char_starts[0], event.word_char_stops[0])
+                trigger = _ev.etypes.Word(
+                    text=event.text[chars],
+                    start=event.start + event.word_starts[0],
+                    duration=event.word_durations[0],
+                    timeline=event.timeline,
+                )
+            self(event, start=event.start, duration=0.001, trigger=trigger)
 
     def _texts(self, events: tp.Sequence[_ev.etypes.AlignedText]) -> list[_AlignedText]:
         timed = self.context.duration is not None
@@ -723,6 +736,65 @@ class HuggingFaceText(BaseExtractor, _HuggingFaceLanguageModel, _ContextMixin):
         if self.cache_n_layers is not None:
             out = self._aggregate_word_layers(out)
         return out
+
+    def _trigger_word(
+        self, events: tp.Any, trigger: _ev.etypes.Event | None
+    ) -> tuple[_ev.etypes.AlignedText, int] | None:
+        if not isinstance(trigger, _ev.etypes.Word):
+            msg = f"{self.name} with aggregation='trigger' needs a Word trigger, "
+            raise ValueError(msg + f"got {trigger!r}")
+        texts = self._event_types_helper.extract(events)
+        matches = [
+            (text, int(i))
+            for text in texts
+            if isinstance(text, _ev.etypes.AlignedText)
+            and text.timeline == trigger.timeline
+            for i in np.flatnonzero(
+                np.abs(text.start + text.word_starts - trigger.start) < _OVERLAP_TOL
+            )
+        ]
+        if len(matches) > 1:
+            same_text = [
+                (event, i)
+                for event, i in matches
+                if event.text[event.word_char_starts[i] : event.word_char_stops[i]]
+                == trigger.text
+            ]
+            matches = same_text or matches
+        if len(matches) > 1:
+            raise ValueError(f"{len(matches)} AlignedText words start at {trigger!r}")
+        return matches[0] if matches else None
+
+    def _get_relevant_events(
+        self,
+        events: tp.Any,
+        trigger: _ev.etypes.Event | None,
+        *,
+        start: float,
+        duration: float,
+    ) -> list[_ev.etypes.Event]:
+        if self.aggregation != "trigger":
+            return super()._get_relevant_events(
+                events, trigger, start=start, duration=duration
+            )
+        match = self._trigger_word(events, trigger)
+        return [] if match is None else [match[0]]
+
+    def _get_trigger_timed_arrays(
+        self,
+        events: list[_ev.etypes.AlignedText],  # type: ignore[override]
+        trigger: _ev.etypes.Event | None,
+        start: float,
+        duration: float,
+    ) -> tp.Iterable[TimedArray]:
+        match = self._trigger_word(events, trigger)
+        assert match is not None and trigger is not None
+        event, index = match
+        (latents,) = self._get_data(self._texts([event]))
+        latent = self._read_words(latents, np.array([index]))[0]
+        yield TimedArray(
+            frequency=0, start=trigger.start, duration=trigger.duration, data=latent
+        )
 
     def _get_timed_arrays(
         self,
