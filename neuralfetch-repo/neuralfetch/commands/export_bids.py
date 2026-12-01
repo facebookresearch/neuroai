@@ -29,8 +29,6 @@ Usage:
 
 # The export logic lives in neuralfetch.utils.bids.export; this module is argparse glue.
 
-from __future__ import annotations
-
 import argparse
 import typing as tp
 

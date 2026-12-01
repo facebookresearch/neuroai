@@ -264,7 +264,6 @@ def finite_target_fraction(
     probe = SegmentDataset(
         extractors={"target": target},
         segments=dataset.segments,
-        pad_duration=dataset.pad_duration,
     )
     loader = DataLoader(
         probe,
@@ -536,6 +535,7 @@ class TrainerConfig(ns.BaseModel):
     # Hardware
     strategy: str = "auto"
     precision: str = "32-true"
+    float32_matmul_precision: tp.Literal["highest", "high", "medium"] | None = None
     accelerator: str = "auto"
     devices: int = 1
     num_nodes: int = 1
@@ -552,9 +552,20 @@ class TrainerConfig(ns.BaseModel):
         accelerator: str | None = None,
         devices: int | None = None,
         num_nodes: int | None = None,
+        single_process: bool = False,
     ) -> pl.Trainer:
+        """``single_process``: one device in this process alone, e.g. rank 0's test
+        after a DDP fit launched by srun, whose ``--ntasks-per-node`` Lightning's
+        SLURM environment would otherwise check against ``devices``."""
+        if self.float32_matmul_precision is not None:
+            torch.set_float32_matmul_precision(self.float32_matmul_precision)
+        extra: dict = {}
+        if single_process:
+            from lightning.fabric.plugins.environments import LightningEnvironment
+
+            extra["plugins"] = [LightningEnvironment()]
         return pl.Trainer(
-            strategy=self.strategy,
+            strategy="auto" if single_process else self.strategy,
             precision=self.precision,  # type: ignore[arg-type]
             accelerator=self.accelerator if accelerator is None else accelerator,
             devices=self.devices if devices is None else devices,
@@ -571,6 +582,7 @@ class TrainerConfig(ns.BaseModel):
             logger=logger,
             callbacks=callbacks,
             enable_model_summary=False,
+            **extra,
         )
 
 

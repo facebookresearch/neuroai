@@ -5,12 +5,15 @@
 # LICENSE file in the root directory of this source tree.
 
 import typing as tp
+import warnings
 
 import numpy as np
 import pandas as pd
+import pydantic
 
 from .. import etypes as ev
 from ..study import EventsTransform
+from .utils import validate_event_types, validate_split_labels
 
 Tiling = tp.Literal["equal", "max"]
 
@@ -102,7 +105,7 @@ def _build_sections(
         return [_Section(e_start, e_stop)]
     freq = float(event.frequency)
     min_gap = 1.0 / freq if freq > 0 else 0.0
-    splits = rows.split.astype(str)
+    splits = validate_split_labels(rows).astype(str)
     boundaries = [e_start]
     for i in range(1, len(rows)):
         if splits.iloc[i] == splits.iloc[i - 1]:
@@ -127,8 +130,12 @@ def _build_sections(
 class ChunkEvents(EventsTransform):
     """Chunk long events into shorter events.
 
-    Typical use: keep long recordings under a deep-learning model's memory
-    budget (e.g. Wav2Vec).
+    Typical use: split long recordings at train/val/test boundaries
+    (``event_type_to_split_by``). To keep long Audio or Video events under an
+    extractor's memory budget, use its context windows instead (``context`` of
+    audio extractors), which cache features per whole event and keep context at
+    the window edges: chunking these event types without
+    ``event_type_to_split_by`` emits a ``FutureWarning``.
 
     Parameters
     ----------
@@ -220,6 +227,10 @@ class ChunkEvents(EventsTransform):
     tiling: Tiling = "max"
     allow_sample_leakage: bool = False
 
+    _check_event_types = pydantic.field_validator(
+        "event_type_to_chunk", "event_type_to_split_by"
+    )(validate_event_types)
+
     # Slack for sample-aligned float compares; absorbs float noise without
     # masking real mismatches so long as ``event.frequency << 1 / tol``
     # (i.e. tol << one sample period). Enforced per-event in ``_chunk_timeline``.
@@ -246,6 +257,20 @@ class ChunkEvents(EventsTransform):
                 f"min_duration={self.min_duration} must be <= "
                 f"max_duration/2={self.max_duration / 2} for tiling='equal' "
                 f"so chunks always land in [min_duration, max_duration]"
+            )
+        if self.event_type_to_split_by is None and self.event_type_to_chunk in (
+            "Audio",
+            "Video",
+        ):
+            warnings.warn(
+                f"ChunkEvents should only be used on {self.event_type_to_chunk} "
+                "events to split them at train/test boundaries "
+                "(event_type_to_split_by). To bound the memory of an extractor on "
+                "long events, use its context windows instead (context of audio "
+                "extractors): whole events are embedded in overlapping windows, so "
+                "their features are cached per event and keep context at the window "
+                "edges.",
+                FutureWarning,
             )
 
     def _run(self, events: pd.DataFrame) -> pd.DataFrame:

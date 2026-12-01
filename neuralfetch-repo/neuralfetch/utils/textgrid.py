@@ -39,8 +39,6 @@ re-exported from :mod:`neuralfetch.utils` (same rationale as ``bids`` /
 ``textgrid.read_tiers_lenient(...)``.
 """
 
-from __future__ import annotations
-
 from pathlib import Path
 
 _CHRONOLOGICAL_HEADER = '"Praat chronological TextGrid text file"'

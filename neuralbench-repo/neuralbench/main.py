@@ -32,7 +32,6 @@ from torch.utils.data import DataLoader
 from tqdm import tqdm
 
 import neuralset as ns
-from neuraltrain.augmentations import BandRotationConfig
 from neuraltrain.losses import BaseLoss
 from neuraltrain.metrics import BaseMetric
 from neuraltrain.models.base import BaseModelConfig
@@ -90,7 +89,6 @@ class Experiment(BaseExperiment):
     max_neuro_hours_per_epoch: float | None = None
     loss: BaseLoss
     lightning_optimizer_config: LightningOptimizer
-    augmentation: BandRotationConfig | None = None
 
     # Evaluation
     eval_only: bool = False
@@ -98,6 +96,8 @@ class Experiment(BaseExperiment):
     validate_before_training: bool = True
     test_full_metrics: list[BaseMetric] = []
     test_full_retrieval_metrics: list[BaseMetric] = []
+    retrieval_item: tp.Literal["trigger", "window"] = "trigger"
+    retrieval_window_decimals: int = 0
     # When True, raw per-window test predictions/targets are folded into the
     # cached ``run`` result (see ``WindowPredictionCollector``).
     save_test_predictions: bool = False
@@ -203,7 +203,6 @@ class Experiment(BaseExperiment):
             model=brain_model,
             ch_names=ch_names,
             target_scaler=self.target_scaler,
-            augmentation=None if self.augmentation is None else self.augmentation.build(),
             loss=self.loss.build(**loss_kwargs),
             lightning_optimizer_config=self.lightning_optimizer_config,
             metrics={metric.log_name: metric.build() for metric in self.metrics},
@@ -265,7 +264,7 @@ class Experiment(BaseExperiment):
         # Save full config as yaml
         if not savedir.exists():
             savedir.mkdir(parents=True, exist_ok=False)
-            with open(savedir / "config.yaml", "w") as outfile:
+            with (savedir / "config.yaml").open("w", encoding="utf8") as outfile:
                 yaml.dump(self.model_dump(), outfile, indent=4, default_flow_style=False)
 
         if self.wandb_config is not None:
@@ -319,6 +318,8 @@ class Experiment(BaseExperiment):
                 callbacks.append(
                     TestFullRetrievalMetrics(
                         event_type=self.data.target.event_types,  # type: ignore[arg-type]
+                        retrieval_item=self.retrieval_item,
+                        window_decimals=self.retrieval_window_decimals,
                         retrieval_set_sizes=(None, 250),
                         logger=LOGGER,
                         eval_val=False,
@@ -391,6 +392,7 @@ class Experiment(BaseExperiment):
             accelerator="cpu" if self.infra.gpus_per_node == 0 else "auto",
             devices=1 if is_test else self.infra.gpus_per_node,
             num_nodes=1,
+            single_process=is_test,
         )
 
     def _train_batch_limit(self, train_loader: DataLoader) -> int | None:

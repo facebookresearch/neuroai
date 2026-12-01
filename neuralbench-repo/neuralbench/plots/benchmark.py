@@ -13,8 +13,6 @@ modules (``bar_charts``, ``rank_chart``, ``ranking``,
 thin orchestrator on top.
 """
 
-from __future__ import annotations
-
 import typing as tp
 from dataclasses import dataclass
 from pathlib import Path

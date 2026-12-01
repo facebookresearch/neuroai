@@ -10,6 +10,8 @@ The class `Event` and its children (e.g. `Audio`, `Word`, etc.) define the
 expected fields for each event type.
 """
 
+import builtins
+import hashlib
 import inspect
 import itertools
 import logging
@@ -66,7 +68,7 @@ class Event(_Module):
     duration: pydantic.NonNegativeFloat = 0.0
     extra: dict[str, tp.Any] = {}
     type: tp.ClassVar[str] = "Event"
-    _CLASSES: tp.ClassVar[dict[str, tp.Type["Event"]]] = {}
+    _CLASSES: tp.ClassVar[dict[str, builtins.type["Event"]]] = {}
     _index: int | None = None  # records index in dataframe for debugging
 
     def __init_subclass__(cls) -> None:
@@ -81,7 +83,7 @@ class Event(_Module):
             raise ValueError(f"Start time needs to be provided for {self!r}")
 
     @classmethod
-    def from_dict(cls: tp.Type[E], row: tp.Any) -> E:
+    def from_dict(cls: builtins.type[E], row: tp.Any) -> E:
         """Create event from dictionary/row/named-tuple while grouping non-specified fields.
 
         Fields not defined in the event class schema are automatically grouped under the
@@ -121,7 +123,8 @@ class Event(_Module):
         kwargs: dict[str, tp.Any] = {}
         extra = {}
         for k, v in row.items():
-            if pd.isna(v):
+            # pd.isna is elementwise on sequences (e.g. ndarray cells from parquet)
+            if not isinstance(v, (list, tuple, np.ndarray)) and pd.isna(v):
                 continue
             if k in fs:
                 kwargs[k] = v
@@ -234,10 +237,10 @@ class EventTypesHelper:
         print(helper.classes)  # (Word, Sentence)
     """
 
-    def __init__(self, event_types: str | tp.Type[Event] | tp.Sequence[str]) -> None:
+    def __init__(self, event_types: str | type[Event] | tp.Sequence[str]) -> None:
         self.specified = event_types
         if inspect.isclass(event_types):
-            self.classes: tuple[tp.Type[Event], ...] = (event_types,)
+            self.classes: tuple[type[Event], ...] = (event_types,)
         else:
             if isinstance(event_types, str):
                 event_types = (event_types,)
@@ -420,6 +423,29 @@ class BaseSplittableEvent(BaseDataEvent):
         """
         return f"{self.study_relative_path()}_{self.offset:.3f}_{self.duration:.3f}"
 
+    def _fill_from_file(self, frequency: float, file_duration: float) -> None:
+        """Fill whichever of ``frequency`` and ``duration`` is missing from the file
+        metadata. A provided duration is kept (only capped at the part of the file
+        after ``offset``), and a missing one spans the file from ``offset``.
+        """
+        if not self.frequency or pd.isna(self.frequency):
+            self.frequency = Frequency(frequency)
+        remaining = max(file_duration - self.offset, 0.0)
+        if not self.duration or pd.isna(self.duration):
+            self.duration = remaining
+        elif self.duration > remaining:
+            if self.duration > remaining + 1 / self.frequency:
+                logger.warning(
+                    "%s event duration %.3fs (offset %.3fs) exceeds the %.3fs of %s, "
+                    "capping it to the end of the file",
+                    self.__class__.__name__,
+                    self.duration,
+                    self.offset,
+                    file_duration,
+                    self.filepath,
+                )
+            self.duration = remaining
+
     def _split(self, timepoints: list[float]) -> tp.Sequence["BaseSplittableEvent"]:
         """Given n ordered timepoints, returns n + 1 corresponding events for each section.
         Timepoints are relative to the event start, not the absolute timeline time.
@@ -529,6 +555,12 @@ class Audio(BaseSplittableEvent):
     Requires :code:`soundfile` to be installed. Duration and frequency are auto-detected
     from the file if not provided.
 
+    Parameters
+    ----------
+    modality : Literal["heard", "spoken"], optional
+        Whether the participant heard the sound, or produced it (e.g. a
+        recording of their own voice). Default: None
+
     Returns
     -------
     torch.Tensor
@@ -552,6 +584,7 @@ class Audio(BaseSplittableEvent):
     requirements: tp.ClassVar[tuple[str, ...]] = ("soundfile",)
     # soundfile (or PySoundFile?) or sox or sox_io may be needed as a backend
     # https://pytorch.org/audio/0.7.0/backend.html
+    modality: tp.Literal["heard", "spoken"] | None = None
 
     def model_post_init(self, log__: tp.Any) -> None:
         if self._missing_duration_or_frequency():
@@ -559,8 +592,7 @@ class Audio(BaseSplittableEvent):
 
             self._check_filepath(error=True)
             info = soundfile.info(str(self.filepath))
-            self.frequency = Frequency(info.samplerate)
-            self.duration = info.duration
+            self._fill_from_file(info.samplerate, info.duration)
         super().model_post_init(log__)
 
     def _read(self) -> tp.Any:
@@ -573,6 +605,11 @@ class Audio(BaseSplittableEvent):
         num = sr.to_ind(self.duration)
         fp = str(self.filepath)
         wav = soundfile.read(fp, start=offset, frames=num)[0]
+        if len(wav) < num:
+            utils.warn_once(
+                f"Audio event reads past the end of {fp} (offset={self.offset}s, "
+                f"duration={self.duration}s): got {len(wav)} of {num} samples"
+            )
         out = torch.Tensor(wav)
         if out.ndim == 1:
             out = out[:, None]
@@ -608,8 +645,7 @@ class Video(BaseSplittableEvent):
 
             self._check_filepath(error=True)
             video = VideoFileClip(str(self.filepath))
-            self.frequency = Frequency(video.fps)
-            self.duration = video.duration
+            self._fill_from_file(video.fps, video.duration)
             video.close()
         super().model_post_init(log__)
 
@@ -620,11 +656,12 @@ class Video(BaseSplittableEvent):
         with utils.ignore_all():
             clip = VideoFileClip(str(self.filepath))
             start, end = self.offset, self.offset + self.duration
-            if end > clip.duration:
+            if end > clip.duration + 1e-6:
                 raise ValueError(
                     f"Requested end {end} exceeds video duration {clip.duration}"
                 )
-            clip = clip.subclipped(start, end)
+            # offset + (file duration - offset) can overshoot by one ulp
+            clip = clip.subclipped(start, min(end, clip.duration))
         return clip
 
 
@@ -639,8 +676,9 @@ class BaseText(Event):
         The text content (must be non-empty)
     context : str, optional
         Contextual information (e.g., preceding words). Default: ""
-    modality : Literal["heard", "read", "imagined", "typed", "written", "caption"], optional
-        Modality of the text event. Default: None
+    modality : Literal["heard", "read", "spoken", "imagined", "typed", "written", "caption"], optional
+        Modality of the text event, "spoken" for the participant's own speech.
+        Default: None
 
     Raises
     ------
@@ -652,7 +690,8 @@ class BaseText(Event):
     language: str = ""
     context: str = ""
     modality: (
-        tp.Literal["heard", "read", "imagined", "typed", "written", "caption"] | None
+        tp.Literal["heard", "read", "spoken", "imagined", "typed", "written", "caption"]
+        | None
     ) = None
 
 
@@ -690,6 +729,116 @@ class Keystroke(BaseText):
     """Keystroke event with associated text."""
 
     sentence: str = ""
+
+
+def _read_only_array(dtype: type) -> tp.Callable[[tp.Any], np.ndarray]:
+    def validate(value: tp.Any) -> np.ndarray:
+        out: np.ndarray = np.array(value, dtype=dtype)
+        if out.ndim != 1:
+            raise ValueError(f"Expected a 1D array, got shape {out.shape}")
+        out.flags.writeable = False  # values derived from it are cached
+        return out
+
+    return validate
+
+
+# 1D, so that parquet can store them
+_Floats = tp.Annotated[np.ndarray, pydantic.PlainValidator(_read_only_array(np.float64))]
+_Ints = tp.Annotated[np.ndarray, pydantic.PlainValidator(_read_only_array(np.int32))]
+
+
+class AlignedText(BaseText):
+    """Text aligned with its words, for word-level features without Word events.
+
+    Word ``i`` spans ``text[word_char_starts[i]:word_char_stops[i]]`` and times
+    ``[start + word_starts[i], start + word_starts[i] + word_durations[i])``.
+    A sibling of ``Text``, so that ``"Text"`` transforms and extractors ignore it.
+    Build these events with
+    :class:`~neuralset.events.transforms.text.AddAlignedTexts`.
+    """
+
+    word_starts: _Floats  # seconds, relative to start
+    word_durations: _Floats
+    word_char_starts: _Ints  # offsets in text
+    word_char_stops: _Ints
+    #: time step (s) of the word onsets setting windows of a duration (see
+    #: :meth:`onset_ticks`), so that windows and cache uids are robust to float noise
+    ONSET_TICK: tp.ClassVar[float] = 1e-3
+    _max_word_duration: float = 0.0
+    _time_sorted: bool = True
+    _content_uid: str = ""
+    _onsets_uid: str = ""
+
+    def model_post_init(self, log__: tp.Any) -> None:
+        super().model_post_init(log__)
+        arrays = [
+            self.word_starts,
+            self.word_durations,
+            self.word_char_starts,
+            self.word_char_stops,
+        ]
+        lengths = {len(a) for a in arrays}
+        if len(lengths) != 1 or not len(self.word_starts):
+            msg = "AlignedText word arrays must have the same non-zero length, "
+            msg += f"got lengths {[len(a) for a in arrays]}"
+            raise ValueError(msg)
+        if np.any(self.word_durations < 0):
+            raise ValueError("AlignedText word_durations must be >= 0")
+        char_starts, char_stops = self.word_char_starts, self.word_char_stops
+        if char_starts.min() < 0 or char_stops.max() > len(self.text):
+            raise ValueError("AlignedText word characters must fall within text")
+        if np.any(char_stops <= char_starts):
+            raise ValueError("AlignedText words must span at least one character")
+        if np.any(np.diff(char_starts) < 0):
+            raise ValueError("AlignedText word_char_starts must be non-decreasing")
+        self._max_word_duration = float(self.word_durations.max())
+        self._time_sorted = not np.any(np.diff(self.word_starts) < 0)
+
+    def __eq__(self, other: object) -> bool:
+        # the default comparison is ambiguous for array fields
+        if not isinstance(other, AlignedText):
+            return NotImplemented
+        return all(
+            np.array_equal(value, other_value)
+            if isinstance(value, np.ndarray)
+            else value == other_value
+            for (_, value), (_, other_value) in zip(self, other)
+        )
+
+    def overlapping_words(self, start: float, stop: float) -> np.ndarray:
+        """Indices of the words overlapping [start, stop)."""
+        first, last = 0, len(self.word_starts)
+        if self._time_sorted:  # binary search, as in the segments' event store
+            # slightly widened, the exact test below being in absolute time
+            bounds = [start - self._max_word_duration - 1e-6, stop + 1e-6]
+            first, last = np.searchsorted(self.word_starts, np.array(bounds) - self.start)
+        starts = self.start + self.word_starts[first:last]
+        overlapping = starts < stop
+        overlapping &= starts + self.word_durations[first:last] > start
+        return first + np.flatnonzero(overlapping)
+
+    def onset_ticks(self) -> np.ndarray:
+        """Word onsets in ticks of ``ONSET_TICK`` after the first one, made
+        non-decreasing (alignments may slightly overlap words) so that windows
+        of a duration are ranges of words."""
+        onsets = np.maximum.accumulate(self.word_starts)
+        return np.round((onsets - onsets[0]) / self.ONSET_TICK).astype(np.int64)
+
+    def content_uid(self) -> str:
+        """Identifier of the text and its word spans, so not of word timings:
+        identical stimuli share it."""
+        if not self._content_uid:  # needed at each extraction, but O(n_words)
+            spans = np.stack([self.word_char_starts, self.word_char_stops])
+            digest = hashlib.md5(self.text.encode() + spans.tobytes()).hexdigest()
+            self._content_uid = f"{self.text[:40]}_{digest[:16]}"
+        return self._content_uid
+
+    def onsets_uid(self) -> str:
+        """Identifier of the word onsets relative to the first one (at the
+        ``ONSET_TICK`` resolution), which set the windows of a duration."""
+        if not self._onsets_uid:  # as content_uid
+            self._onsets_uid = hashlib.md5(self.onset_ticks().tobytes()).hexdigest()[:16]
+        return self._onsets_uid
 
 
 class CategoricalEvent(Event):
@@ -975,7 +1124,7 @@ class Ecg(MneRaw):
     """Electrocardiography (ECG) recording event.
 
     For a dedicated cardiac recording. When the lead is an auxiliary channel of
-    an EEG/PSG recording, the study emits its usual event instead, and
+    an EEG/PSG or iEEG recording, the study emits its usual event instead, and
     :class:`~neuralset.extractors.EcgExtractor` reads the lead out of that.
     """
 
@@ -1094,7 +1243,7 @@ class Fmri(BaseSplittableEvent):
     subject: StrCast
     space: str = "custom"
     preproc: str = "custom"
-    mask_filepath: tp.Optional[str] = None
+    mask_filepath: str | None = None
     spec: FmriSpec | None = None
 
     def model_post_init(self, log__: tp.Any) -> None:

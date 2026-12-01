@@ -34,12 +34,13 @@ from neuralset.extractors.neuro import (
     BaselineMode,
     FmriTimedArray,
     MneTimedArray,
+    Whitening,
     _overlap,
 )
 
 
 @pytest.mark.parametrize("cls", (ns.extractors.MegExtractor, ns.extractors.FmriExtractor))
-def test_neuro_pkl(cls: tp.Type[ns.extractors.BaseExtractor]) -> None:
+def test_neuro_pkl(cls: type[ns.extractors.BaseExtractor]) -> None:
     inst = cls()
     string = pickle.dumps(inst)
     _ = pickle.loads(string)
@@ -66,7 +67,8 @@ def test_store_dtype_cached_read(
     for dtype in ("float32", "float16"):
         infra: tp.Any = {"folder": tmp_path / dtype, "cluster": None}
         extractor = cls(store_dtype=dtype, infra=infra)
-        out.append(extractor(event, start=event.start, duration=2.0).numpy())
+        # whole recording: the float16 error is bounded relative to each channel's peak
+        out.append(extractor(event, start=event.start, duration=event.duration).numpy())
         stored = next(iter(extractor.infra.cache_dict.values())).data
         cached16 = isinstance(stored, quantize.Float16StoredArray)
         assert cached16 == (dtype == "float16"), f"{dtype} cached as {stored!r}"
@@ -139,7 +141,7 @@ def test_fmri(test_data_path: Path, tmp_path: Path) -> None:
     stds = np.unique(np.std(data, axis=1))
     np.testing.assert_array_almost_equal(stds, [0] + [0.948] * (len(stds) - 1), decimal=3)
     # check that cached value is an FmriTimedArray with projected space:
-    val = next(iter((feature2.infra.cache_dict._ram_data.values())))
+    val = next(iter(feature2.infra.cache_dict._ram_data.values()))
     assert isinstance(val, FmriTimedArray)
     assert val.header["space"] == "fsaverage5"
     assert val.header["preproc"] == "custom"
@@ -203,60 +205,61 @@ def test_fmri(test_data_path: Path, tmp_path: Path) -> None:
     assert nifti.shape == cached_val.data.shape
 
 
-def test_nilearn_download_lock_serializes(tmp_path: Path, monkeypatch) -> None:
-    """Concurrent fetches must not overlap: the lock serializes downloads so
-    nilearn's shared temp dir can't be removed out from under another fetch."""
+def test_nilearn_download_lock(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setattr(neuro, "_nilearn_data_dir", lambda: tmp_path)
-    inside = 0
-    max_concurrent = 0
-    lock = threading.Lock()
+    inside = max_inside = 0
+    counter = threading.Lock()
     barrier = threading.Barrier(5)
 
-    def worker() -> None:
-        nonlocal inside, max_concurrent
+    def fetch() -> None:
+        nonlocal inside, max_inside
         barrier.wait()
         with neuro._nilearn_download_lock():
-            with lock:
+            with counter:
                 inside += 1
-                max_concurrent = max(max_concurrent, inside)
+                max_inside = max(max_inside, inside)
             time.sleep(0.05)  # emulate a download
-            with lock:
+            with counter:
                 inside -= 1
 
-    threads = [threading.Thread(target=worker) for _ in range(5)]
+    threads = [threading.Thread(target=fetch) for _ in range(5)]
     for t in threads:
         t.start()
     for t in threads:
         t.join()
+    assert max_inside == 1
+    lock = tmp_path / ".neuralset_fetch.lock"
+    assert not lock.exists(), "lock not released"
 
-    assert max_concurrent == 1
-    # the lock file is released on exit
-    assert not (tmp_path / ".neuralset_fetch.lock").exists()
-
-
-def test_nilearn_download_lock_reclaims_stale(tmp_path: Path, monkeypatch) -> None:
-    """A stale lock from a crashed holder is reclaimed, not waited on forever."""
-    monkeypatch.setattr(neuro, "_nilearn_data_dir", lambda: tmp_path)
     monkeypatch.setattr(neuro, "_DOWNLOAD_LOCK_STALE_S", 0.0)
-    stale = tmp_path / ".neuralset_fetch.lock"
-    stale.write_bytes(b"dead holder")
-
+    lock.write_bytes(b"crashed holder")
     start = time.monotonic()
     with neuro._nilearn_download_lock():
         pass
-    # reclaimed immediately rather than blocking for the full timeout
-    assert time.monotonic() - start < 5.0
+    assert time.monotonic() - start < 5.0, "stale lock waited on"
+
+    blocker = tmp_path / "file"
+    blocker.touch()
+    monkeypatch.setattr(neuro, "_nilearn_data_dir", lambda: blocker / "nilearn")
+    with neuro._nilearn_download_lock():  # no data dir: no lock, no error
+        pass
 
 
-def test_nilearn_download_lock_degrades_without_data_dir(monkeypatch) -> None:
-    """If the data dir cannot be resolved, fetching still proceeds (no-op lock)."""
+def test_mask_projector_unmask(monkeypatch: pytest.MonkeyPatch) -> None:
+    is_masked = np.zeros((4, 5, 6), dtype=bool)
+    is_masked[1:-1, 1:-1, 1:-1] = True
+    mask = nib.Nifti1Image(is_masked.astype(np.uint8), np.diag([2.0, 2.0, 2.0, 1.0]))
+    monkeypatch.setattr(ns.extractors.MaskProjector, "get_mask", lambda self: mask)
+    data = np.random.default_rng(0).random((*is_masked.shape, 3), dtype=np.float32)
+    projector = ns.extractors.MaskProjector()
 
-    def boom() -> Path:
-        raise RuntimeError("no nilearn")
+    volume = projector.unmask(
+        projector.apply(nib.Nifti1Image(data, mask.affine)), fill=-1.0
+    )
 
-    monkeypatch.setattr(neuro, "_nilearn_data_dir", boom)
-    with neuro._nilearn_download_lock():
-        pass  # must not raise
+    np.testing.assert_allclose(
+        volume, np.where(is_masked[..., None], data, -1.0), atol=1e-5
+    )
 
 
 @pytest.mark.parametrize("kind", ["Fmri", "Meg"])
@@ -531,6 +534,31 @@ def test_ecg_extractor_reads_and_filters_lead_in_eeg_recording(tmp_path: Path) -
     assert filtered.data.std() < 0.1 * unfiltered.data.std(), (
         "ecg is outside MNE's 'data' picks, so an implicit pick leaves the drift in"
     )
+
+
+def test_emg_extractor_takes_the_envelope_of_emg_channels(tmp_path: Path) -> None:
+    sfreq = 1000.0
+    times = np.arange(0, 4, 1 / sfreq)
+    burst = (times >= 2.0) * 1e-3 * np.sin(2 * np.pi * 100.0 * times)
+    info = mne.create_info(["deltoid"], sfreq=sfreq, ch_types="emg")
+    fif = tmp_path / "emg-raw.fif"
+    mne.io.RawArray(burst[None], info).save(fif)
+    event = etypes.Emg.from_dict(
+        dict(
+            start=0.0,
+            duration=4.0,
+            timeline="foo",
+            filepath=str(fif),
+            type="Emg",
+            subject="janedoe",
+        )
+    )
+    extractor = ns.extractors.EmgExtractor(apply_hilbert=True, scaler=None)
+    envelope = next(iter(extractor._get_data([event]))).data[0]
+    # emg is outside MNE's 'data' picks, which apply_hilbert defaults to
+    assert envelope.min() >= 0.0
+    assert envelope[2500:3500].mean() == pytest.approx(1e-3, rel=0.05)
+    assert envelope[500:1500].max() < 1e-5
 
 
 @pytest.mark.parametrize(
@@ -916,6 +944,7 @@ def test_base_meg(tmp_path: Path) -> None:
         "offset",
         "scaler",
         "aggregation",
+        "batch_transform",
         "clamp",
         "channel_order",
         "apply_hilbert",
@@ -927,6 +956,9 @@ def test_base_meg(tmp_path: Path) -> None:
         "infra",  # for version
         "fill_non_finite",
         "store_dtype",
+        "apply_sss",
+        "compensation_grade",
+        "whitening",
     }
 
 
@@ -979,8 +1011,50 @@ def test_epoch_correct(apply_proj: bool) -> None:
     np.testing.assert_almost_equal(meg / data[:, :, :-1], np.ones(meg.shape), decimal=3)
 
 
+@pytest.mark.parametrize("duration,stop", ((0.001, 0), (0.01, 1)))
+def test_meg_whitening_short_duration(duration: float, stop: int) -> None:
+    raw = mne.io.RawArray(
+        np.ones((2, 10)), mne.create_info(["MEG 0111", "MEG 0121"], 100.0, "mag")
+    )
+    event = tp.cast(etypes.MneRaw, SimpleNamespace(frequency=100.0))
+    extractor = ns.extractors.MegExtractor(whitening=Whitening(duration=duration))
+    with pytest.raises(
+        ValueError,
+        match=f"whitening.duration={duration}s gives {stop} samples at 100.0 Hz; need at least 2",
+    ):
+        extractor._preprocess_raw(raw, event)
+
+
+@pytest.mark.parametrize("duration,stop", (("all", 1000), (5.0, 500)))
+def test_meg_whitening(duration: tp.Literal["all"] | float, stop: int) -> None:
+    rng = np.random.default_rng(0)
+    data = rng.normal(size=(4, 1000)) + 3 * rng.normal(size=(1, 1000))  # a shared field
+    names = [f"MEG 01{k}1" for k in range(1, 5)]
+    raw = mne.io.RawArray(data, mne.create_info(names, 100.0, "mag"))
+    event = tp.cast(etypes.MneRaw, SimpleNamespace(frequency=100.0))
+    whitening = Whitening(shrinkage=1e-6, duration=duration)
+    extractor = ns.extractors.MegExtractor(whitening=whitening)
+    out = extractor._preprocess_raw(raw, event).data
+    np.testing.assert_allclose(np.cov(out[:, :stop]), np.eye(4), atol=1e-4)
+
+
+def test_proj_before_scaling() -> None:
+    names = ["MEG 0111", "MEG 0121"]
+    # sensors of different sizes, so that scaling before projecting changes the result
+    data = np.random.default_rng(0).normal(size=(2, 100)) * [[1.0], [5.0]]
+    raw = mne.io.RawArray(data, mne.create_info(names, sfreq=100.0, ch_types="mag"))
+    proj = dict(nrow=1, ncol=2, row_names=None, col_names=names, data=np.ones((1, 2)))
+    raw.add_proj(mne.Projection(data=proj))  # removes the signal common to both sensors
+    projected = raw.copy().apply_proj().get_data()
+    expected = sklearn.preprocessing.StandardScaler().fit_transform(projected.T).T
+    extractor = ns.extractors.MegExtractor(apply_proj=True, scaler="StandardScaler")
+    fake_event = SimpleNamespace(frequency=100.0)
+    out = extractor._preprocess_raw(raw, fake_event).data  # type: ignore[arg-type]
+    np.testing.assert_allclose(out, expected, atol=1e-6)
+
+
 @pytest.mark.parametrize("n_spatial_dims", [3])
-@pytest.mark.parametrize("normalize", [True, False])
+@pytest.mark.parametrize("normalize", ["min_max", "center_and_scale", None])
 @pytest.mark.parametrize(
     "factor",
     [
@@ -989,7 +1063,7 @@ def test_epoch_correct(apply_proj: bool) -> None:
     ],
 )
 def test_channel_positions_meg(
-    test_data_path: Path, n_spatial_dims, normalize: bool, factor: float
+    test_data_path: Path, n_spatial_dims, normalize: tp.Any, factor: float
 ) -> None:
     # Create and prepare Meg extractors
     meg = ns.extractors.MegExtractor(offset=1, picks="all")
@@ -1021,7 +1095,7 @@ def test_channel_positions_meg(
 
 
 @pytest.mark.parametrize("n_spatial_dims", [2, 3])
-@pytest.mark.parametrize("normalize", [True, False])
+@pytest.mark.parametrize("normalize", ["min_max", "center_and_scale", None])
 def test_channel_positions_eeg(test_data_path: Path, n_spatial_dims, normalize) -> None:
     eeg = ns.extractors.EegExtractor()
     events = ns.Study(
@@ -1096,7 +1170,7 @@ def test_channel_positions_original_order_across_channel_sets() -> None:
         neuro=eeg,
         layout_or_montage_name=None,
         n_spatial_dims=3,
-        normalize=False,
+        normalize=None,
     )
 
     positions = positions_extractor._compute_positions(ta)
@@ -1172,7 +1246,7 @@ def test_channel_positions_ieeg(test_data_path: Path) -> None:
         event_types="Ieeg",
         layout_or_montage_name=None,
         n_spatial_dims=3,
-        normalize=False,
+        normalize=None,
     )
     ch_pos.prepare(events)
 
@@ -1204,11 +1278,11 @@ def _assert_raw_equal(raw_out: mne.io.Raw, raw_in: mne.io.Raw) -> None:
     np.testing.assert_array_equal(raw_out.get_data(), raw_in.get_data())
     locs = lambda r: np.array([ch["loc"] for ch in r.info["chs"]])
     np.testing.assert_array_equal(locs(raw_out), locs(raw_in))
+    coils = lambda r: [ch["coil_type"] for ch in r.info["chs"]]
+    assert coils(raw_out) == coils(raw_in)
 
 
 def test_mne_timed_array_roundtrip() -> None:
-    from neuralset.extractors.neuro import MneTimedArray
-
     ch_names = ["EEG 001", "EEG 002", "EEG 003"]
     sfreq = 256.0
     data = (
@@ -1220,6 +1294,18 @@ def test_mne_timed_array_roundtrip() -> None:
     ta = MneTimedArray.from_native(raw_in)
     _assert_raw_equal(ta.to_native(), raw_in)
 
+    opm = mne.io.constants.FIFF.FIFFV_COIL_QUSPIN_ZFOPM_MAG2
+    info = mne.create_info(ch_names, sfreq=sfreq, ch_types="mag")
+    with info._unlock():
+        for ch in info["chs"]:
+            ch["coil_type"] = opm
+    raw_in = mne.io.RawArray(data, info, first_samp=512, verbose=False)
+    ta = MneTimedArray.from_native(raw_in)
+    _assert_raw_equal(ta.to_native(), raw_in)
+    del ta.header["ch_coil_types"]  # as in an older cache
+    default = mne.create_info(["X1"], sfreq=sfreq, ch_types="mag")["chs"][0]["coil_type"]
+    assert [ch["coil_type"] for ch in ta.to_info()["chs"]] == [default] * 3
+
 
 def test_mne_timed_array_cache_roundtrip(tmp_path: Path) -> None:
     """MneTimedArray must survive DumpContext serialization as MneTimedArray,
@@ -1227,8 +1313,6 @@ def test_mne_timed_array_cache_roundtrip(tmp_path: Path) -> None:
     Also enforces the on-disk jsonl structure so format changes are caught.
     """
     from exca.cachedict import DumpContext
-
-    from neuralset.extractors.neuro import MneTimedArray
 
     ch_names = ["EEG 001", "EEG 002"]
     sfreq = 128.0
@@ -1264,12 +1348,14 @@ def test_mne_timed_array_cache_roundtrip(tmp_path: Path) -> None:
             content:
                 ch_names: "EEG 001,EEG 002"
                 ch_types: "eeg,eeg"
+                ch_coil_types: "1,1"
                 highpass: 0.0
                 lowpass: 64.0
                 ch_locs:
                     shape: [2, 12]
                     dtype: float64
                     "#type": MemmapArray
+                dev_head_t: null
     """
     )
     assert entry == expected, f"Structure mismatch:\n{json.dumps(entry, indent=2)}"
@@ -1338,6 +1424,21 @@ def test_channel_positions_too_many_invalid(fake_invalid_eeg, caplog) -> None:
     assert "Fewer than 10% of the channels have valid positions" in caplog.text
 
 
+def test_channel_positions_zero_unknown(fake_invalid_eeg) -> None:
+    from neuralset.extractors.neuro import MneTimedArray
+
+    eeg = ns.extractors.EegExtractor()
+    ch_pos = ns.extractors.ChannelPositions(
+        neuro=eeg, layout_or_montage_name="EEG1005", normalize=None, zero_unknown=True
+    )
+    ta = MneTimedArray.from_native(fake_invalid_eeg)
+    eeg._update_channels(ta.ch_names + ["padding"])
+    positions = ch_pos._compute_positions(ta)
+    assert (positions[0] != 0).any()  # Cz
+    assert (positions[1:-1] == 0).all()
+    assert (positions[-1] == ch_pos.INVALID_VALUE).all()
+
+
 def test_channel_positions_require_eeg() -> None:
     meg = ns.extractors.MegExtractor()
     with pytest.raises(ValueError):
@@ -1393,7 +1494,7 @@ def test_channel_positions_head_frame(montage_name: str) -> None:
         neuro=eeg,
         layout_or_montage_name=montage_name,
         n_spatial_dims=3,
-        normalize=False,
+        normalize=None,
     )
     pos_named = named._get_montage_positions(ta)
 
@@ -1401,7 +1502,7 @@ def test_channel_positions_head_frame(montage_name: str) -> None:
         neuro=eeg,
         layout_or_montage_name=None,
         n_spatial_dims=3,
-        normalize=False,
+        normalize=None,
     )
     pos_fallback = fallback._get_montage_positions(ta)
 
@@ -1414,6 +1515,77 @@ def test_channel_positions_head_frame(montage_name: str) -> None:
             atol=1e-10,
             err_msg=f"Head-frame mismatch for {name} with montage {montage_name}",
         )
+
+
+def _meg_timed_array(dev_head_t: np.ndarray | None) -> tuple[MneTimedArray, np.ndarray]:
+    """Two MEG sensors with a full loc, and a misc channel of unknown position."""
+    ch_types = ["mag", "grad", "misc"]
+    info = mne.create_info(["MEG 0111", "MEG 0112", "MISC 001"], 100.0, ch_types)
+    locs = np.random.RandomState(0).randn(3, 12) * 0.05
+    locs[2] = 0.0
+    for ch, loc in zip(info["chs"], locs):
+        ch["loc"][:] = loc
+    if dev_head_t is not None:
+        info["dev_head_t"] = mne.transforms.Transform("meg", "head", dev_head_t)
+    raw = mne.io.RawArray(np.zeros((3, 10)), info, verbose=False)
+    return MneTimedArray.from_native(raw), locs
+
+
+def test_meg_channel_positions(tmp_path: Path) -> None:
+    """Sensor features follow dev_head_t in the head frame, and dev_head_t survives caching."""
+    from exca.cachedict import DumpContext
+
+    trans = mne.transforms.rotation(x=0.3, y=-0.2, z=0.4) @ mne.transforms.translation(
+        x=0.004, y=0.017, z=0.051
+    )
+    ta, locs = _meg_timed_array(trans)
+    ctx = DumpContext(tmp_path)
+    with ctx:
+        dumped = ctx.dump_entry("meg", ta)
+    ta = ctx.load(dumped["content"])
+    np.testing.assert_allclose(ta.to_info()["dev_head_t"]["trans"], trans)
+
+    from mne._fiff.tag import (  # type: ignore[import-untyped]
+        _coil_trans_to_loc,
+        _loc_to_coil_trans,
+    )
+
+    head_locs = locs.copy()
+    for i in range(2):
+        head_locs[i] = _coil_trans_to_loc(trans @ _loc_to_coil_trans(locs[i]))
+    frames: dict[tp.Literal["device", "head"], np.ndarray] = {
+        "device": locs,
+        "head": head_locs,
+    }
+    for coord_frame, expected in frames.items():
+        kwargs: dict[str, tp.Any] = dict(
+            neuro=ns.extractors.MegExtractor(), normalize=None, coord_frame=coord_frame
+        )
+        positions = ns.extractors.ChannelPositions(n_spatial_dims=3, **kwargs)
+        np.testing.assert_allclose(
+            positions._compute_positions(ta)[:2], expected[:2, :3], rtol=1e-6
+        )
+
+
+def test_channel_positions_without_dev_head_t(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Without dev_head_t, sensors stay in the device frame; caches predating it raise."""
+    monkeypatch.setattr("neuralset.utils.ISSUED_WARNINGS", set())
+    ta, _ = _meg_timed_array(None)
+    neuro = ns.extractors.MegExtractor()
+    device = ns.extractors.ChannelPositions(
+        neuro=neuro, n_spatial_dims=3, coord_frame="device"
+    )
+    head = ns.extractors.ChannelPositions(neuro=neuro, n_spatial_dims=3)
+    expected = device._compute_positions(ta)
+    with pytest.warns(UserWarning, match="without dev_head_t"):
+        torch.testing.assert_close(head._compute_positions(ta), expected)
+
+    del ta.header["dev_head_t"]
+    torch.testing.assert_close(device._compute_positions(ta), expected)
+    with pytest.raises(ValueError, match="no dev_head_t"):
+        head._compute_positions(ta)
 
 
 def test_meg_borders(test_data_path: Path, tmp_path: Path) -> None:
@@ -1481,6 +1653,29 @@ def test_scaled_meg(
     assert torch.allclose(scaled_X1, scaled_X2, atol=1e-12)
 
 
+def test_scaler_stats_in_header(test_data_path: Path, tmp_path: Path) -> None:
+    events = ns.Study(name="Test2023Meg", path=test_data_path, query="timeline_index<1")
+    event = etypes.Meg.from_dict(events.run().query('type=="Meg"').iloc[0])
+    tas = {}
+    for scaler in (None, "RobustScaler"):
+        infra: tp.Any = {"folder": tmp_path / str(scaler), "cluster": None}
+        extractor = ns.extractors.MegExtractor(
+            frequency=100.0, scaler=scaler, infra=infra
+        )
+        next(extractor._get_data([event]))  # writes the cache
+        tas[scaler] = next(extractor._get_data([event]))  # reads it back
+    assert tas[None].header["scaler_scale"] is None
+    assert tas[None].header["scaler_center"] is None
+    header = tas["RobustScaler"].header
+    scale = np.asarray(header["scaler_scale"])[:, None]
+    center = np.asarray(header["scaler_center"])[:, None]
+    unscaled = np.asarray(tas["RobustScaler"].data) * scale + center
+    expected = np.asarray(tas[None].data)
+    np.testing.assert_allclose(
+        unscaled, expected, rtol=1e-4, atol=np.abs(expected).max() * 1e-5
+    )
+
+
 def test_first_samp() -> None:
     events = ns.Study(name="Mne2013Sample", path=ns.CACHE_FOLDER).run()
     meg_event = ns.events.Event.from_dict(events.loc[events.type == "Meg"].iloc[0])
@@ -1489,6 +1684,62 @@ def test_first_samp() -> None:
     extractor = ns.extractors.MegExtractor(frequency=150)
     assert not extractor(meg_event, 41, 1).norm()
     assert extractor(meg_event, 43, 1).norm()
+
+
+def test_meg_apply_sss() -> None:
+    assert "apply_sss" not in ns.extractors.MegExtractor().infra.uid()
+    events = ns.Study(name="Mne2013Sample", path=ns.CACHE_FOLDER).run()
+    meg_event = etypes.Meg.from_dict(events.loc[events.type == "Meg"].iloc[0])
+    extractor = ns.extractors.MegExtractor(apply_sss=True, picks=("mag", "grad"))
+    raw = meg_event.read().crop(0, 20).load_data()
+    assert extractor._needs_sss(raw)
+    data = extractor._preprocess_raw(raw, meg_event).data
+    sv = np.linalg.svd(data - data.mean(1, keepdims=True), compute_uv=False)
+    assert (sv > sv[0] * 1e-6).sum() < 100 < data.shape[0]
+    filtered = mne.io.RawArray(data, raw.copy().pick(("mag", "grad")).info)
+    assert not extractor._needs_sss(filtered)
+
+
+def test_meg_compensation_grade(tmp_path: Path) -> None:
+    # CTF-like recording stored at grade 0, with a grade-3 compensation matrix
+    rng = np.random.default_rng(0)
+    n_meg, n_ref, sfreq = 4, 2, 100.0
+    names = [f"M{i}" for i in range(n_meg)] + [f"R{i}" for i in range(n_ref)]
+    info = mne.create_info(names, sfreq, ["mag"] * n_meg + ["ref_meg"] * n_ref)
+    weights = rng.normal(size=(n_meg, n_ref))
+    with info._unlock():
+        for ch in info["chs"]:
+            ch["coil_type"] = (
+                mne.io.constants.FIFF.FIFFV_COIL_CTF_GRAD
+                if ch["kind"] == mne.io.constants.FIFF.FIFFV_MEG_CH
+                else mne.io.constants.FIFF.FIFFV_COIL_CTF_REF_GRAD
+            )
+        comp_data = dict(nrow=n_meg, ncol=n_ref, data=weights)
+        comp_data.update(row_names=names[:n_meg], col_names=names[n_meg:])
+        info["comps"] = [
+            dict(
+                ctfkind=3,
+                kind=3,
+                save_calibrated=False,
+                rowcals=np.ones(n_meg),
+                colcals=np.ones(n_ref),
+                data=comp_data,
+            )
+        ]
+    data = rng.normal(size=(n_meg + n_ref, 1000))
+    fname = tmp_path / "ctf_raw.fif"
+    mne.io.RawArray(data, info).save(fname)
+    event = tp.cast(etypes.MneRaw, SimpleNamespace(frequency=sfreq))
+
+    def preprocess(**kwargs: tp.Any) -> np.ndarray:
+        extractor = ns.extractors.MegExtractor(picks=("mag", "grad"), **kwargs)
+        # not preloaded: picks would drop a lazily applied compensation
+        raw = mne.io.read_raw_fif(fname, verbose=False)
+        return extractor._preprocess_raw(raw, event).data
+
+    compensated = data[:n_meg] - weights @ data[n_meg:]
+    np.testing.assert_allclose(preprocess(compensation_grade=3), compensated, rtol=1e-4)
+    np.testing.assert_allclose(preprocess(), data[:n_meg], rtol=1e-4)
 
 
 def test_fast_event() -> None:
@@ -1652,9 +1903,7 @@ def test_glasser_projector(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_atlas_projector_resampling_target(
     monkeypatch: pytest.MonkeyPatch, target: tp.Literal["data", "labels"]
 ) -> None:
-    # resampling_target must reach the nilearn masker: "labels" resamples each
-    # scan onto the fixed atlas grid so parcel count is stable across scans
-    # (required to stack ROI features across subjects); "data" is the default.
+    # "labels" (default: "data") snaps to the atlas grid: stable parcels to stack subjects
     AP = ns.extractors.neuro.AtlasProjector
     labels = np.zeros((4, 4, 4), dtype=np.int16)
     labels[0], labels[1], labels[2] = 1, 2, 3  # 3 parcels; row 3 is background
@@ -1662,7 +1911,7 @@ def test_atlas_projector_resampling_target(
     proj = AP(atlas="schaefer_2018", resampling_target=target)
     monkeypatch.setattr(AP, "get_atlas", lambda self: SimpleNamespace(maps=atlas_img))
 
-    assert proj._get_masker().resampling_target == target
+    assert proj._get_masker().resampling_target == target, "reaches the nilearn masker"
     bold = nib.Nifti1Image(np.random.randn(4, 4, 4, 5).astype("float32"), np.eye(4))
     out = proj.apply(bold)
     assert out.shape == (3, 5)  # (n_parcels, time)
@@ -1732,6 +1981,27 @@ def test_fmri_mesh_from_2d() -> None:
     assert out.shape == (10242 * 2, 5)  # fsaverage5 size
 
 
+def test_cell_average() -> None:
+    target = np.eye(3)
+    source = np.vstack([target, [[0.9, 0.1, 0.0], [0.0, 0.2, 0.9]]])
+    source /= np.linalg.norm(source, axis=1, keepdims=True)
+    averaged = ns.extractors.neuro._cell_average(source, target) @ [1.0, 2, 3, 5, 7]
+    np.testing.assert_allclose(averaged, [3.0, 2.0, 5.0])  # (1 + 5) / 2, 2, (3 + 7) / 2
+
+
+def test_surface_projector_mean(monkeypatch: pytest.MonkeyPatch) -> None:
+    from scipy import sparse
+
+    neuro = ns.extractors.neuro
+    n6, n5 = neuro.FSAVERAGE_SIZES["fsaverage6"], neuro.FSAVERAGE_SIZES["fsaverage5"]
+    fake_average = sparse.eye(n5, n6, format="csr")
+    monkeypatch.setattr(neuro, "_voronoi_matrix", lambda *_: fake_average)
+    data = np.random.default_rng(0).normal(size=(2 * n6, 3))
+    projector = neuro.SurfaceProjector(mesh="fsaverage5", spatial_downsampling="mean")
+    expected = np.vstack([data[:n5], data[n6 : n6 + n5]])
+    np.testing.assert_allclose(projector.apply(_PseudoNifti(data)), expected)
+
+
 def test_ieeg(test_data_path: Path) -> None:
     ns.Study(
         name="Test2025Ieeg",
@@ -1775,6 +2045,28 @@ def test_ieeg(test_data_path: Path) -> None:
     preproc_data = extractor(event, start=start, duration=duration)
     # n_chans -1 due to bipolar filter:
     assert preproc_data.shape == (24, sfreq * duration)
+
+
+def test_ieeg_default_picks_dbs(tmp_path: Path) -> None:
+    info = mne.create_info(["L1-L2", "R1-R2", "ACC"], 100.0, ["dbs", "dbs", "misc"])
+    fif = tmp_path / "dbs_raw.fif"
+    mne.io.RawArray(np.zeros((3, 500)), info).save(fif)
+    event = dict(
+        type="Ieeg", start=0.0, duration=5.0, timeline="t", filepath=str(fif), subject="s"
+    )
+    data = ns.extractors.IeegExtractor(frequency=100.0, baseline=None)(event, 0.0, 5.0)
+    assert data.shape == (2, 500), "DBS-lead LFP must be picked by default"
+
+
+def test_ecg_from_ieeg_event(tmp_path: Path) -> None:
+    info = mne.create_info(["A1", "A2", "EKG"], 100.0, ["seeg", "seeg", "ecg"])
+    fif = tmp_path / "ieeg_raw.fif"
+    mne.io.RawArray(np.zeros((3, 500)), info).save(fif)
+    event = dict(
+        type="Ieeg", start=0.0, duration=5.0, timeline="t", filepath=str(fif), subject="s"
+    )
+    ecg = ns.extractors.EcgExtractor(event_types="Ieeg", frequency=100.0, baseline=None)
+    assert ecg(event, 0.0, 5.0).shape == (1, 500), "ECG lead of an iEEG recording"
 
 
 def test_bipolar_ieeg(tmp_path: Path) -> None:
@@ -1885,7 +2177,7 @@ def test_pick_channel_names(test_data_path: Path, tmp_path: Path) -> None:
     events_ = extract_events(events, types=extractor.event_types)
     ta = next(iter(extractor._get_data(events_)))  # type: ignore
     assert ta.header is not None
-    assert set(["Fp1", "Fpz", "Fp2"]) == set(ta.header["ch_names"].split(","))
+    assert {"Fp1", "Fpz", "Fp2"} == set(ta.header["ch_names"].split(","))
     # Check that it works with drop_bads
     extractor = ns.extractors.EegExtractor(
         frequency=100.0,
@@ -1897,7 +2189,7 @@ def test_pick_channel_names(test_data_path: Path, tmp_path: Path) -> None:
     events_ = extract_events(events, types=extractor.event_types)
     ta = next(iter(extractor._get_data(events_)))  # type: ignore
     assert ta.header is not None
-    assert set(["Fp2"]) == set(ta.header["ch_names"].split(","))
+    assert {"Fp2"} == set(ta.header["ch_names"].split(","))
 
 
 def test_fake_meg_study() -> None:
@@ -2026,6 +2318,54 @@ def test_fmri_space_selection(tmp_path: Path) -> None:
     feat = ns.extractors.FmriExtractor(query='space == "nonexistent"')
     with pytest.raises(ValueError, match="Available spaces:.*available preprocs:"):
         feat.prepare(events)
+
+
+@pytest.mark.parametrize(
+    "start,duration",
+    [(26.0037, 7.0), (25.9978, 7.0), (28.717, 7.0), (7.0, 6.0), (9.0, 6.0)],
+)
+def test_fmri_window_keeps_last_volume(
+    tmp_path: Path, start: float, duration: float
+) -> None:
+    """Windows must not zero-fill their last slot: half-integer number of volumes
+    (7 s at TR 2 s, onsets from BOLD5000), and starts on a half-TR tie (which an
+    end-only crop margin would still truncate)."""
+    tr, n_vols = 2.0, 60
+    data = np.broadcast_to(
+        np.arange(n_vols, dtype=np.float32) * tr + 1000.0, (2, 2, 2, n_vols)
+    ).copy()
+    fp = tmp_path / "bold.nii.gz"
+    nib.save(nib.Nifti1Image(data, np.eye(4)), fp)
+    fmri = etypes.Fmri(
+        start=0.0, timeline="tl", filepath=str(fp), frequency=1 / tr, subject="s1"
+    )
+    feat = ns.extractors.FmriExtractor(cleaning=None)
+    feat.prepare([fmri])
+    out = feat([fmri], start=start, duration=duration).numpy()[0, 0, 0]
+    assert out.shape == (round(duration / tr),)
+    assert (out > 0).all(), out
+    np.testing.assert_array_equal(np.diff(out), tr)
+
+
+def test_mask_projector_subcortical_excludes_ventricles(monkeypatch: tp.Any) -> None:
+    from nilearn import datasets
+
+    labels = [
+        "Background",
+        "Left Cerebral White Matter",
+        "Left Cerebral Cortex ",
+        "Left Lateral Ventricle",
+        "Left Thalamus",
+        "Brain-Stem",
+        "Right Lateral Ventricle",
+        "Right Putamen",
+    ]
+    maps = nib.Nifti1Image(np.arange(8, dtype=float).reshape(2, 2, 2), np.eye(4))
+    atlas = SimpleNamespace(labels=labels, maps=maps)
+    monkeypatch.setattr(datasets, "fetch_atlas_harvard_oxford", lambda *_: atlas)
+    mask = ns.extractors.neuro.MaskProjector(mask="subcortical").get_mask().get_fdata()
+    kept = sorted(labels[int(v)] for v in np.unique(mask) if v)
+    assert kept == ["Left Thalamus", "Right Putamen"]
 
 
 def test_fmri_smoothing(test_data_path: Path) -> None:

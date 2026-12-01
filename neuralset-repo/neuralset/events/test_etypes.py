@@ -4,6 +4,7 @@
 # This source code is licensed under the license found in the
 # LICENSE file in the root directory of this source tree.
 
+import logging
 import tempfile
 import typing as tp
 from pathlib import Path
@@ -52,6 +53,15 @@ def test_event_from_dict_with_nan() -> None:
     assert out["category"] == "verb"
 
 
+def test_event_from_dict_with_sequences() -> None:
+    # parquet loads list columns back as ndarray cells
+    row: dict[str, tp.Any] = {"type": "Word", "start": 0, "timeline": "t"}
+    row.update(text="hello", a=[1, 2], b=np.array([0.5, 1.5]))
+    word = ns.events.Event.from_dict(row)
+    assert word.extra["a"] == [1, 2]
+    np.testing.assert_array_equal(word.extra["b"], [0.5, 1.5])
+
+
 def test_sound(tmp_path: Path) -> None:
     fp = tmp_path / "Sub1" / "Sub2" / "Sub3" / "noise.wav"
     fp.parent.mkdir(parents=True)
@@ -70,6 +80,29 @@ def test_sound(tmp_path: Path) -> None:
     json_fp = '{"cls": "Fake", "method": "_load", "timeline": {"subject": "s1"}}'
     event.filepath = json_fp
     assert str(event.study_relative_path()) == json_fp
+
+
+def test_sound_keeps_provided_duration(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A provided duration / offset must survive the frequency auto-fill."""
+    fp = tmp_path / "noise.wav"
+    Fs = 120
+    scipy.io.wavfile.write(fp, Fs, np.random.randn(10 * Fs))  # 10 s
+    base = dict(type="Audio", start=100, timeline="t", filepath=fp)
+    # duration and offset given, frequency missing (e.g. durations from triggers)
+    event = etypes.Audio.from_dict(dict(base, duration=2.0, offset=3.0))
+    assert (event.frequency, event.duration, event.offset) == (Fs, 2.0, 3.0)
+    assert event.read().shape[0] == 2 * Fs
+    # missing duration: the rest of the file after offset
+    event = etypes.Audio.from_dict(dict(base, offset=3.0))
+    assert event.duration == 7.0
+    assert event.read().shape[0] == 7 * Fs
+    # duration past the end of the file: capped, with a warning
+    with caplog.at_level(logging.WARNING):
+        event = etypes.Audio.from_dict(dict(base, duration=9.0, offset=3.0))
+    assert event.duration == 7.0
+    assert "capping it to the end of the file" in caplog.text
 
 
 def test_meg(tmp_path: Path) -> None:
@@ -279,6 +312,7 @@ def test_event_type_list() -> None:
         # text
         "BaseText",
         "Text",
+        "AlignedText",
         "Sentence",
         "Word",
         "Phoneme",

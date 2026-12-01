@@ -95,10 +95,6 @@ def _apply_prepare_overlay(config: ConfDict) -> None:
     config["infra.gpus_per_node"] = 1
     config["infra.tasks_per_node"] = 1
     config["infra.slurm_use_srun"] = False
-    config["data.neuro.infra.min_samples_per_job"] = 8
-    target_cfg = config.get("data", {}).get("target", {})
-    if isinstance(target_cfg, dict) and "infra" in target_cfg:
-        config["data.target.infra.min_samples_per_job"] = 8
     if "trainer_config" in config:
         config["trainer_config"] = {
             "n_epochs": 1,
@@ -244,9 +240,7 @@ def _expand_grid(
     flat_grid = grid.flat()
     if not quiet:
         LOGGER.info("Grid:\n%s", yaml.dump(flat_grid, default_flow_style=None).rstrip())
-    grid_product = list(
-        dict(zip(flat_grid.keys(), v)) for v in product(*flat_grid.values())
-    )
+    grid_product = [dict(zip(flat_grid.keys(), v)) for v in product(*flat_grid.values())]
 
     configs = []
     for params in grid_product:

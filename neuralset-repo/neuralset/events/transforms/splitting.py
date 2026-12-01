@@ -146,54 +146,22 @@ class AssignKSplits(EventsTransform):
 
 
 class AssignWordSplitAndContext(EventsTransform):
-    """Sequence of 3 standard operations: add sentences, assign split, add context.
+    """Removed: raises with the replacement, ``AddSentenceToWords`` +
+    :class:`AssignSentenceSplit` for the sentences and splits, and
+    ``AddAlignedTexts`` + ``HuggingFaceText`` for contextual word embeddings (see
+    :class:`~neuralset.events.transforms.text.AddContextToWords`)."""
 
-    .. warning::
-       **Unstable API** — the context step will change in a future release.
-    """
-
-    min_duration: float | None = None
-    min_words: int | None = None
-    ratios: tuple[float, float, float] = (0.8, 0.1, 0.1)
-    seed: int = 0
-    max_unmatched_ratio: float = 0.0
-    tolerance: float = 0.0
-    sentence_only: bool = True
-    max_context_len: int | None = None
-    override_sentences: bool = False
-    split_field: str = "split"
-
+    @pydantic.model_validator(mode="before")
     @classmethod
-    def _exclude_from_cls_uid(cls) -> list[str]:
-        return super()._exclude_from_cls_uid() + ["max_unmatched_ratio"]
+    def _removed(cls, data: tp.Any) -> tp.Any:
+        msg = _text._removed_context_message(cls.__name__, data, splits=True)
+        raise ValueError(msg)
 
-    def _run(self, events: pd.DataFrame) -> pd.DataFrame:
-        params = [(x, getattr(self, x)) for x in type(self).model_fields]
-        names = ["sentence", "split", "context"]
-        transforms = [self.transform(name) for name in names]  # type: ignore
-        add_sentence, assign_split, add_context = transforms
-        expected = {name for e in transforms for name in type(e).model_fields}
-        diff = expected.symmetric_difference({p[0] for p in params})
-        if diff:
-            raise RuntimeError(
-                f"Mismatch between proposed parameters and transforms parameters: {diff}"
-            )
-        df = add_sentence._run(events)
-        df = assign_split._run(df)
-        df = add_context._run(df)
-        return df
 
-    def transform(
-        self, name: tp.Literal["sentence", "split", "context"]
-    ) -> EventsTransform:
-        params = [(x, getattr(self, x)) for x in type(self).model_fields if x != "type"]
-        transforms: dict[str, tp.Type[EventsTransform]] = {
-            "sentence": _text.AddSentenceToWords,
-            "split": AssignSentenceSplit,
-            "context": _text.AddContextToWords,
-        }
-        cls = transforms[name]
-        return cls(**{x: y for x, y in params if x in cls.model_fields})  # type: ignore
+def _sort_key(col: pd.Series) -> pd.Series:
+    """Total order on (possibly mixed-type) group values: by string, then type."""
+    # not astype(str) + "\0": pandas 2 drops the NUL ("10" < "1")
+    return col.astype(object).map(lambda v: (str(v), type(v).__name__))
 
 
 class SklearnSplit(EventsTransform):
@@ -215,6 +183,12 @@ class SklearnSplit(EventsTransform):
         Random state for test split.
     stratify_by : str | None
         Column name to use for stratified splitting. If None, no stratification is applied.
+
+    Note
+    ----
+    Groups are assigned by their (string-sorted) values, so the split does not depend
+    on the order of the events. Adding or removing a group can still change the
+    assignment of the others.
     """
 
     split_by: str = "timeline"
@@ -247,6 +221,10 @@ class SklearnSplit(EventsTransform):
         groups = events[cols].dropna().drop_duplicates()
         if self.stratify_by is not None and groups[self.split_by].duplicated().sum() != 0:
             raise ValueError("Stratified splitting requires unique values in `split_by`.")
+        # assign groups by value, not by order of appearance: otherwise reordering
+        # the events (e.g. a Study.query, which sorts timelines by subject) or
+        # adding a group before others reshuffles every group's split
+        groups = groups.sort_values(self.split_by, key=_sort_key, kind="stable")
 
         inds_train_valid, inds_test = train_test_split(
             groups.index,
@@ -273,9 +251,9 @@ class SklearnSplit(EventsTransform):
         )
 
         split_mapping = {
-            **{k: "train" for k in events.loc[inds_train, self.split_by].unique()},
-            **{k: "val" for k in events.loc[inds_valid, self.split_by].unique()},
-            **{k: "test" for k in events.loc[inds_test, self.split_by].unique()},
+            **dict.fromkeys(events.loc[inds_train, self.split_by].unique(), "train"),
+            **dict.fromkeys(events.loc[inds_valid, self.split_by].unique(), "val"),
+            **dict.fromkeys(events.loc[inds_test, self.split_by].unique(), "test"),
         }
         events["split"] = events[self.split_by].map(split_mapping)
         return events

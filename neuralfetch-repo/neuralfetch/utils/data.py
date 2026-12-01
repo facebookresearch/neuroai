@@ -247,5 +247,5 @@ def download_things_images(
         if tmp_path.exists():
             tmp_path.unlink()
         if fail_on_error:
-            raise RuntimeError(f"Failed to download THINGS-images: {e}")
+            raise RuntimeError(f"Failed to download THINGS-images: {e}") from e
         return things_images_path

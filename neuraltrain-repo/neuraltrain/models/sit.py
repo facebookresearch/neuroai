@@ -286,14 +286,13 @@ class Tokenizer(nn.Module):
 
         if self.config.hemi == "left":
             return self._gather_hemi(x[:, :, :n_verts_hemi])
-        elif self.config.hemi == "right":
+        if self.config.hemi == "right":
             return self._gather_hemi(x[:, :, n_verts_hemi:])
-        elif self.config.hemi == "both":
+        if self.config.hemi == "both":
             left = self._gather_hemi(x[:, :, :n_verts_hemi])
             right = self._gather_hemi(x[:, :, n_verts_hemi:])
             return torch.cat([left, right], dim=2)
-        else:
-            raise ValueError(f"hemi value {self.config.hemi} not recognized")
+        raise ValueError(f"hemi value {self.config.hemi} not recognized")
 
 
 class SiTConfig(BaseBrainModelConfig):
@@ -501,6 +500,6 @@ class SiT(nn.Module):
 
         if isinstance(self.output_head, MLP):
             return self.output_head(x)
-        elif isinstance(self.output_head, nn.ModuleDict):
+        if isinstance(self.output_head, nn.ModuleDict):
             return {name: head(x) for name, head in self.output_head.items()}
         return x

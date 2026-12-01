@@ -10,10 +10,12 @@ import json
 import logging
 import os
 import shutil
+import stat
 import subprocess
 import tempfile
 import typing as tp
 import urllib.request
+import uuid
 import zipfile
 from abc import abstractmethod
 from pathlib import Path, PurePosixPath
@@ -96,7 +98,7 @@ def success_writer(
         success_fname.unlink(missing_ok=True)
     yield already_done
     if not already_done:
-        with open(success_fname, "w") as f:
+        with Path(success_fname).open("w", encoding="utf8") as f:
             f.write(success_msg)
 
 
@@ -114,11 +116,8 @@ def temp_mne_data(path: Path, *, clear_dataset_configs: bool = False):
     path : Path
         Directory to use as ``MNE_DATA``.  Must already exist.
     clear_dataset_configs : bool
-        If True, temporarily clears all ``MNE_DATASETS_*_PATH`` entries
-        (via env-vars) so that MNE/MOABB re-derives paths from
-        ``MNE_DATA`` instead of using stale cached paths.  Recommended
-        during *download*; leave False during *load* so that existing
-        per-dataset configs stay intact.
+        If True, temporarily override dataset-specific MNE paths with ``path``.
+        Used during MOABB download and load to ignore stale per-user settings.
     """
     if not path.exists():
         raise FileNotFoundError(f"MNE data path does not exist: {path}")
@@ -147,6 +146,33 @@ def temp_mne_data(path: Path, *, clear_dataset_configs: bool = False):
                 os.environ[k] = v
 
 
+def _apply_download_permissions(path: Path, identity: tuple[int, int]) -> None:
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode):
+            raise ValueError("Downloaded output must be a regular file")
+        if (info.st_dev, info.st_ino) != identity:
+            raise ValueError("Downloaded output was replaced before applying permissions")
+        probe = path.with_name(f".neuralfetch-permissions-{uuid.uuid4().hex}")
+        probe_fd = os.open(
+            probe, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o666
+        )
+        try:
+            mode = stat.S_IMODE(os.fstat(probe_fd).st_mode) & 0o777
+        finally:
+            os.close(probe_fd)
+            try:
+                probe.unlink()
+            except OSError:
+                logger.warning(
+                    "Could not remove permission probe %s", probe, exc_info=True
+                )
+        os.fchmod(fd, mode)
+    finally:
+        os.close(fd)
+
+
 def download_file(
     url: str,
     destination: PathLike,
@@ -170,9 +196,16 @@ def download_file(
         Expected checksum of the downloaded file in the format ``"algorithm:hexdigest"``
         (e.g. ``"md5:abc123"`` or ``"sha256:def456"``). When provided, pooch verifies
         the file after download and raises an error on mismatch.
+    On POSIX systems, newly transferred files receive normal creation permissions
+    from the inherited umask and destination directory policy after the transfer
+    and any requested checksum verification succeed. Incomplete temporary files
+    remain private; cached files and failed transfers are unchanged. Other
+    platforms retain Pooch's permission behavior.
+
     """
     import pooch
 
+    permissions_supported = hasattr(os, "O_NOFOLLOW") and hasattr(os, "fchmod")
     destination = Path(destination)
     destination.parent.mkdir(parents=True, exist_ok=True)
 
@@ -182,13 +215,29 @@ def download_file(
         headers=headers or {},
         progressbar=show_progress,
     )
-    pooch.retrieve(
+    transferred = False
+    downloaded_identity: tuple[int, int] | None = None
+
+    def tracked_download(url: str, output_file: tp.Any, pooch: tp.Any) -> None:
+        nonlocal transferred, downloaded_identity
+        if destination.is_symlink():
+            raise ValueError("Download destination must not be a symlink")
+        downloader(url, output_file, pooch)
+        info = os.stat(output_file, follow_symlinks=False)
+        downloaded_identity = (info.st_dev, info.st_ino)
+        transferred = True
+
+    result = pooch.retrieve(
         url=url,
         known_hash=file_hash,
         fname=destination.name,
         path=destination.parent,
-        downloader=downloader,
+        downloader=tracked_download if permissions_supported else downloader,
     )
+    if transferred:
+        if downloaded_identity is None:
+            raise RuntimeError("Downloaded file identity was not recorded")
+        _apply_download_permissions(Path(result), downloaded_identity)
 
     logger.debug(f"Download complete: {destination}")
 
@@ -244,11 +293,7 @@ def extract_zip(
             if len(top_entries) == 1:
                 root_prefix = top_entries.pop() + "/"
                 for info in zip_ref.infolist():
-                    stripped = (
-                        info.filename[len(root_prefix) :]
-                        if info.filename.startswith(root_prefix)
-                        else info.filename
-                    )
+                    stripped = info.filename.removeprefix(root_prefix)
                     if not stripped:
                         continue
                     target = destination / stripped
@@ -383,8 +428,10 @@ class BaseDownload(_Module):
 
     Subclasses must implement :meth:`_download`.  The public :meth:`download`
     method wraps ``_download`` with idempotency checks via a *success file*:
-    once a dataset has been downloaded successfully, subsequent calls are
-    no-ops unless ``overwrite=True`` is passed.
+    subsequent calls with the same include/exclude selection are no-ops unless
+    ``overwrite=True`` is passed. Changed selections reuse existing files via
+    the backend's normal download behavior. Old markers without selection
+    information are rechecked unless the backend guarantees a full download.
 
     Selective downloading is unified across backends via the ``include`` and
     ``exclude`` glob fields (dataset-relative POSIX globs). ``include`` empty
@@ -414,6 +461,7 @@ class BaseDownload(_Module):
     include: list[str] = []
     exclude: list[str] = []
 
+    _accept_legacy_success: tp.ClassVar[bool] = False
     _dl_dir: Path = pydantic.PrivateAttr()
 
     def _selects(self, relpath: PathLike | str) -> bool:
@@ -454,15 +502,27 @@ class BaseDownload(_Module):
 
     @tp.final
     def download(self, overwrite: bool = False) -> None:
-        if self.get_success_file().exists() and not overwrite:
-            return
+        success_file = self.get_success_file()
+        selection = json.dumps(
+            {"exclude": sorted(set(self.exclude)), "include": sorted(set(self.include))}
+        )
+        if not overwrite and success_file.exists():
+            marker = success_file.read_text()
+            legacy_complete = (
+                marker == "success"
+                and self._accept_legacy_success
+                and not self.include
+                and not self.exclude
+            )
+            if marker == selection or legacy_complete:
+                return
+        success_file.unlink(missing_ok=True)
         self._check_requirements()
         print(f"Downloading {Path(self.dset_dir).name} to {self._dl_dir}...")
 
         self._download(overwrite=overwrite)
-        self.get_success_file().write_text("success")
-        print("Done! Consider running giving read/write permissions to everyone:")
-        print(f"chmod -R 777 {self._dl_dir}")  # we should do this on FAIR cluster
+        success_file.write_text(selection)
+        print("Done!")
 
     @abstractmethod
     def _download(self, overwrite: bool = False) -> None:
@@ -645,7 +705,9 @@ class Datalad(BaseDownload):
     Clones a git-annex repository into ``download/<repo_name>/`` and fetches
     its content with the ``datalad`` Python API. Selective downloading uses the
     inherited ``include``/``exclude`` globs; with no filters the whole dataset
-    is fetched. A password-free SSH key is required for git operations.
+    is fetched recursively. Subdataset metadata is installed before filtering,
+    so even unselected subdatasets may be cloned, but their annexed content is
+    not fetched. Authentication follows the repository URL's transport.
 
     Parameters
     ----------
@@ -658,7 +720,7 @@ class Datalad(BaseDownload):
         :class:`BaseDownload`.
     """
 
-    requirements: tp.ClassVar[tuple[str, ...]] = ("datalad", "datalad-installer")
+    requirements: tp.ClassVar[tuple[str, ...]] = ("datalad>=1.8", "datalad-installer")
     # url of the datalad repo to clone
     repo_url: str
     # number of threads used for the datalad operations
@@ -673,36 +735,32 @@ class Datalad(BaseDownload):
             repo_name = repo_name[:-4]
         return repo_name
 
-    def _selected_paths(self, repo_root: Path) -> list[str]:
-        """Resolve include/exclude into concrete paths for ``datalad get``.
-
-        With no filters, returns ``["."]`` (fetch the whole dataset). Otherwise
-        walk the cloned working tree -- ``datalad clone`` populates the
-        directory structure and git-annex pointer files even before content is
-        fetched -- and return the files passing :meth:`_selects`. Broken annex
-        pointer symlinks (content not yet fetched) are treated as files.
-        """
+    def _selected_paths(self, dataset: tp.Any) -> list[str]:
+        """Select tracked files after subdataset metadata has been installed."""
         if not self.include and not self.exclude:
             return ["."]
+        repo_root = Path(dataset.path)
         selected: list[str] = []
-        for path in sorted(repo_root.rglob("*")):
-            if path.is_dir():  # real directories only; broken symlinks are files
+        for record in dataset.status(
+            recursive=True,
+            untracked="no",
+            return_type="generator",
+            result_renderer="disabled",
+        ):
+            if record["type"] not in {"file", "symlink"}:
                 continue
+            path = Path(record["path"])
             rel = path.relative_to(repo_root)
-            if rel.parts and rel.parts[0] in {".git", ".datalad"}:
-                continue
-            if self._selects(rel.as_posix()):
+            if ".datalad" not in rel.parts and self._selects(rel.as_posix()):
                 selected.append(str(path))
-        return selected
+        return sorted(selected)
 
     def _download(self, overwrite: bool = False) -> None:
-        """Clone the repo and fetch the selected content via ``datalad.api``.
+        """Clone the repository, discover subdatasets, and fetch selected content.
 
-        ``datalad get`` is idempotent and self-repairing, so ``overwrite`` needs
-        no special handling: re-running fetches any missing/broken content.
-        Requires a password-free git SSH key. If ``datalad`` is not installed
-        the import raises here (and ``_check_requirements`` earlier), so no
-        success marker is written over an empty folder.
+        DataLad reuses available annex content and retrieves missing files,
+        including when ``overwrite=True``. Transfer failures propagate to the
+        caller, so a failed download cannot be marked successful.
         """
         import datalad.api as dlad
 
@@ -710,10 +768,14 @@ class Datalad(BaseDownload):
         repo_root = self._dl_dir / self.repo_name
         dataset = dlad.clone(source=self.repo_url, path=repo_root)
 
-        paths = self._selected_paths(repo_root)
-        logging.debug("datalad get %d path(s) under %s", len(paths), repo_root)
-        dataset.get(paths, jobs=self.threads)
-        logging.info("Downloaded dataset in %s", repo_root)
+        dataset.get(".", recursive=True, get_data=False, jobs=self.threads)
+        paths = self._selected_paths(dataset)
+        if not paths:
+            logger.warning("No files matched the selection under %s", repo_root)
+            return
+        logger.debug("datalad get %d path(s) under %s", len(paths), repo_root)
+        dataset.get(paths, recursive=True, jobs=self.threads, data="anything")
+        logger.info("Downloaded dataset in %s", repo_root)
 
 
 class Gin(Datalad):
@@ -767,8 +829,7 @@ class Gin(Datalad):
     def _https_base(self) -> str:
         """``https://...<repo>.git`` -> ``https://...<repo>/raw/<branch>``."""
         base = self.repo_url
-        if base.endswith(".git"):
-            base = base[:-4]
+        base = base.removesuffix(".git")
         return f"{base}/raw/{self.branch}"
 
     @staticmethod
@@ -894,6 +955,9 @@ class Donders(BaseDownload):
         Parent collection path (default: ``"dccn"``).
     """
 
+    # Full-collection markers remain valid; repeating the directory move is unsafe.
+    _accept_legacy_success: tp.ClassVar[bool] = True
+
     parent: str = "dccn"
     study_id: str
 
@@ -1009,9 +1073,13 @@ class Dryad(BaseDownload):
         if not all_versions:
             raise RuntimeError(f"No versions found for DOI {self.doi}")
         latest = all_versions[-1]
-        files_href = latest["_links"]["stash:files"]["href"]
-        files_resp = self._api_get(files_href)
-        return files_resp.get("_embedded", {}).get("stash:files", [])
+        files: list[dict[str, tp.Any]] = []
+        href: str | None = latest["_links"]["stash:files"]["href"]
+        while href is not None:  # paginated, 20 files per page
+            page = self._api_get(href)
+            files += page.get("_embedded", {}).get("stash:files", [])
+            href = page.get("_links", {}).get("next", {}).get("href")
+        return files
 
     def _download(self, overwrite: bool = False) -> None:
         from urllib.parse import quote
@@ -1163,7 +1231,7 @@ class Figshare(BaseDownload):
         import hashlib
 
         h = hashlib.md5()
-        with open(path, "rb") as fh:
+        with Path(path).open("rb") as fh:
             for chunk in iter(lambda: fh.read(1 << 20), b""):
                 h.update(chunk)
         return h.hexdigest()
@@ -1195,7 +1263,7 @@ class Figshare(BaseDownload):
                 )
 
             last_err: str | None = None
-            for attempt in range(1, self.max_retries + 1):
+            for _attempt in range(1, self.max_retries + 1):
                 response = requests.get(f"{BASE_URL}/file/download/{k['id']}")
                 # A failed/expired download often returns a small XML/HTML error
                 # page with a 2xx-on-redirect body; validate before trusting it.
@@ -1487,15 +1555,13 @@ class Openneuro(BaseDownload):
     def _download(self, overwrite: bool = False) -> None:
         import openneuro as on
 
-        # openneuro-py re-verifies the size/hash of every file already on disk
-        # on each run and repairs any mismatch IN PLACE. That in-place mutation
-        # is only wanted for a forced re-download: on a plain resume
-        # (overwrite=False) we must never touch files that are already present.
-        # So once the target holds data, skip the download entirely; only let
-        # openneuro-py write for a fresh (empty) target or when overwrite forces
-        # a re-verify/repair.
+        # Rechecking a nonempty target can modify existing files in place.
         if not overwrite and self._has_local_data():
-            return
+            raise RuntimeError(
+                "Openneuro cannot safely resume or change a selection in a nonempty "
+                "download directory without rechecking existing files. Use a new "
+                "dset_dir, or overwrite=True only if you intend to recheck those files."
+            )
 
         on.download(
             dataset=self.study,
@@ -1547,8 +1613,7 @@ class Osf(BaseDownload):
         for ind in self.storage_inds:
             for source in store[ind].files:
                 path = source.path
-                if path.startswith("/"):
-                    path = path[1:]
+                path = path.removeprefix("/")
 
                 if not self._selects(path):
                     continue

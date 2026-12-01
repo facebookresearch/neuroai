@@ -4,8 +4,6 @@
 # This source code is licensed under the license found in the
 # LICENSE file in the root directory of this source tree.
 
-"""Tests for the output layout of :func:`neuralbench.plots.benchmark.plot_all_results`."""
-
 from __future__ import annotations
 
 import typing as tp

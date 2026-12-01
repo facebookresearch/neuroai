@@ -4,6 +4,7 @@
 # This source code is licensed under the license found in the
 # LICENSE file in the root directory of this source tree.
 
+import pickle
 import typing as tp
 from pathlib import Path
 
@@ -50,7 +51,7 @@ def test_features_model() -> None:
 """
     )
     string = repr(model.extractors[0])
-    assert model.extractors[0].name == "Pulse"  # compatibility
+    assert model.extractors[0].name == "Pulse", "the name field is kept (compatibility)"
     assert "\n  'name': 'Pulse'" in string, "Wrong custom repr"
 
 
@@ -168,6 +169,11 @@ def test_fill_slice(start: float, duration: float, expected: list[float]) -> Non
     np.testing.assert_array_almost_equal(out, expected)
 
 
+def test_event_types_sorted() -> None:
+    feat = Time(event_types=("Text", "Image", "Text"))
+    assert feat.event_types == ("Image", "Text")
+
+
 def test_fill_small_event() -> None:
     feat = Time(frequency=6)
     event = etypes.Image(start=0.5, duration=0.01, timeline="stuff", filepath=__file__)
@@ -227,15 +233,8 @@ def test_single_aggregation_accepts_disjoint() -> None:
         feat(events, start=0.0, duration=2.0)
 
 
-def test_trigger_outside_window() -> None:
-    feat = ns.extractors.WordFrequency(aggregation="trigger")
-    trigger = etypes.Word(text="Hello", start=0, duration=1, timeline="stuff")
-    out = feat([], start=2, duration=1, trigger=trigger).item()
-    assert out > 0
-
-
 def test_series_input() -> None:
-    """Passing a pd.Series (e.g. events.iloc[0]) as events or trigger."""
+    # a pd.Series, e.g. events.iloc[0]
     word = etypes.Word(text="Hello", start=0, duration=1, timeline="stuff")
     row = pd.Series(word.to_dict())
     # as events
@@ -245,6 +244,7 @@ def test_series_input() -> None:
     # as trigger
     feat_trig = ns.extractors.WordFrequency(aggregation="trigger")
     ref_trig = feat_trig([], start=2, duration=1, trigger=word).item()
+    assert ref_trig > 0, "a trigger outside the window must still be read"
     assert feat_trig([], start=2, duration=1, trigger=row).item() == ref_trig
 
 
@@ -272,8 +272,7 @@ def test_fill_slice_load_testing() -> None:
 
 
 def test_meg_border_cases(test_data_path: Path) -> None:
-    # neuro has its own fill slice to deal with mne, so
-    # we need a similar check
+    # neuro fills its own slice to handle mne: check it too
     query = "timeline_index < 1"
     events = ns.Study(name="Test2023Meg", path=test_data_path, query=query).run()
     event = etypes.Meg.from_dict(events.query('type=="Meg"').iloc[0])
@@ -355,6 +354,19 @@ def test_huggingface_model_exists(monkeypatch: pytest.MonkeyPatch) -> None:
     hf.HuggingFaceMixin(model_name="gpt2")
     with pytest.raises(RepositoryNotFoundError):
         hf.HuggingFaceMixin(model_name="not_a_model")
+
+
+def test_huggingface_auto_device_resolved_on_worker(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("huggingface_hub.snapshot_download", lambda **kw: None)
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: False)
+    built_on_cpu_node = hf.HuggingFaceMixin(model_name="gpt2")
+    on_gpu_worker = pickle.loads(pickle.dumps(built_on_cpu_node))
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
+    assert on_gpu_worker.device == "auto"
+    assert on_gpu_worker._torch_device() == "cuda"
+    assert hf.HuggingFaceMixin(model_name="gpt2", device="cpu")._torch_device() == "cpu"
 
 
 def test_huggingface_config_resolves_class_defaults() -> None:
@@ -499,7 +511,6 @@ def test_label_encoder_allow_missing(
 
 
 def test_label_encoder_reprepare() -> None:
-    """prepare() on a subset is a no-op; on new labels it raises (#2507)."""
     words = ["cat", "dog", "bird"]
     events = pd.DataFrame(
         [
@@ -518,9 +529,9 @@ def test_label_encoder_reprepare() -> None:
     assert enc._n_classes == 3
 
     enc.prepare(events[events.text == "cat"])
-    assert enc._n_classes == 3
+    assert enc._n_classes == 3, "prepare() on a subset must be a no-op"
     ev_dog = etypes.Word.from_dict(events.iloc[1].to_dict())
-    assert enc.get_static(ev_dog).item() == 2  # {'bird': 0, 'cat': 1, 'dog': 2}
+    assert enc.get_static(ev_dog).item() == 2, "{'bird': 0, 'cat': 1, 'dog': 2}"
 
     unknown = pd.DataFrame(
         [
@@ -717,3 +728,25 @@ def test_mixed_timelines() -> None:
     extractor = base.Pulse(frequency=1.0, aggregation="sum", event_types="Word")
     with pytest.raises(ValueError):
         extractor([event, event2], start=0, duration=2)
+
+
+@pytest.mark.parametrize("causal", [True, False])
+def test_context_window(causal: bool) -> None:
+    default = base.ContextWindow(duration=30.0, overlap=0.5, causal=causal)
+    window = base.ContextWindow(**default.complete({"min_context_duration": 6.0}))
+    raw = default.complete({"min_context_duration": "6", "causal": str(causal)})
+    assert base.ContextWindow.model_validate(raw) == window
+    assert window.overlap == pytest.approx(0.2 if causal else 0.4)
+    assert window.min_context == pytest.approx(6.0)
+    longer = base.ContextWindow(**default.complete({"duration": 60.0}))
+    assert longer == base.ContextWindow(duration=60.0, overlap=0.5, causal=causal)
+    completed = default.complete(base.ContextWindow(overlap=0.1))
+    assert completed == {"duration": 30.0, "overlap": 0.1, "causal": causal}
+    assert base.ContextWindow().windows(10, rate=1.0) == [(0, 10, 0, 10)]
+    window_input = {"duration": 30.0, "causal": causal, "min_context_duration": 6.0}
+    with pytest.raises(ValueError, match="Set only one"):
+        base.ContextWindow.model_validate(window_input | {"overlap": 0.5})
+    with pytest.raises(ValueError, match="must be in"):
+        base.ContextWindow.model_validate(window_input | {"min_context_duration": 30.0})
+    with pytest.raises(ValueError, match="requires duration and causal"):
+        base.ContextWindow.model_validate({"duration": 30.0, "min_context_duration": 6.0})

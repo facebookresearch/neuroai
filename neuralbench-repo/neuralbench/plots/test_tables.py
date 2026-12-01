@@ -4,8 +4,6 @@
 # This source code is licensed under the license found in the
 # LICENSE file in the root directory of this source tree.
 
-"""Tests for :mod:`neuralbench.plots.tables`."""
-
 from __future__ import annotations
 
 from pathlib import Path
@@ -296,8 +294,7 @@ def test_results_table_reports_spread_only_when_seeds_define_one(
 
 
 def test_rank_table_average_covers_only_tasks_every_model_ranked(tmp_path: Path):
-    # Chance alone scores "age", so averaging it in would rank models on
-    # different task sets.
+    # chance alone scores "age": averaging it in would rank models on different task sets
     results = [
         _row(loss_name="MultiLoss", brain_model_name=model, task_name=task)
         | {"test/bmae": value}

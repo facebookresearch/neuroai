@@ -4,6 +4,7 @@
 # This source code is licensed under the license found in the
 # LICENSE file in the root directory of this source tree.
 
+import braindecode.models
 import pytest
 import torch
 
@@ -12,21 +13,6 @@ from .bendr import (
     NtBendr,
     _BendrAllTokensWrapper,
 )
-
-try:
-    import braindecode.models
-
-    braindecode.models.BENDR  # noqa: B018
-    _HAS_BENDR = True
-except AttributeError:
-    _HAS_BENDR = False
-
-requires_bendr = pytest.mark.skipif(
-    not _HAS_BENDR,
-    reason="braindecode.models.BENDR not available in this environment",
-)
-
-pytestmark = requires_bendr
 
 _N_CHANS = BENDR_N_EEG_CHANNELS + 1  # 19 EEG + 1 amplitude = 20
 _N_OUTPUTS = 3
@@ -45,7 +31,6 @@ _TINY_BENDR_KWARGS = dict(
 
 @pytest.fixture()
 def tiny_model():
-    """A small braindecode BENDR for testing (eval mode, no grad)."""
     model = braindecode.models.BENDR(
         n_chans=_N_CHANS, n_times=256, n_outputs=1, **_TINY_BENDR_KWARGS
     )
@@ -64,95 +49,34 @@ def _encoder_output_length(n_chans: int, n_times: int) -> int:
     return encoded.shape[2]
 
 
-# ---------------------------------------------------------------------------
-# Wrapper _prepare_input tests
-# ---------------------------------------------------------------------------
-
-
-def test_prepare_input_shape_and_range(tiny_model):
-    """_prepare_input produces (B, 20, T) with EEG channels in [-1, 1]."""
+def test_prepare_input(tiny_model):
     wrapper = _BendrAllTokensWrapper(tiny_model)
-
-    x = torch.randn(2, BENDR_N_EEG_CHANNELS, 256) * 100.0
-    out = wrapper._prepare_input(x)
-
-    assert out.shape == (2, _N_CHANS, 256)
-    eeg_part = out[:, :BENDR_N_EEG_CHANNELS, :]
-    assert eeg_part.min() >= -1.0 - 1e-5
-    assert eeg_part.max() <= 1.0 + 1e-5
-
-
-def test_prepare_input_global_minmax(tiny_model):
-    """MinMax is global across channels+time, preserving inter-channel ratios."""
-    wrapper = _BendrAllTokensWrapper(tiny_model)
-
     x = torch.zeros(1, BENDR_N_EEG_CHANNELS, 128)
-    x[0, 0, 0] = -1.0  # global min
-    x[0, 1, 0] = 1.0  # global max
-    x[0, 2, 0] = 0.5  # halfway between -> should scale to 0.5 too
-
+    x[0, :3, 0] = torch.tensor([-1.0, 1.0, 0.5])
     out = wrapper._prepare_input(x)
-    torch.testing.assert_close(out[0, 0, 0], torch.tensor(-1.0))
-    torch.testing.assert_close(out[0, 1, 0], torch.tensor(1.0))
-    torch.testing.assert_close(out[0, 2, 0], torch.tensor(0.5))
-    # Unset entries (original 0.0) scale to 0 as well (since midpoint of [-1, 1]).
-    torch.testing.assert_close(out[0, 3, 0], torch.tensor(0.0))
+    assert out.shape == (1, _N_CHANS, 128)
+    expected = torch.tensor([-1.0, 1.0, 0.5, 0.0])
+    torch.testing.assert_close(out[0, :4, 0], expected, msg="min-max must be global")
+    out = wrapper._prepare_input(torch.zeros(1, BENDR_N_EEG_CHANNELS, 64))
+    assert torch.isfinite(out).all(), "a constant window gives NaNs"
 
 
-def test_prepare_input_amplitude_channel_unclamped(tiny_model):
-    """Amplitude channel: 2*(clamp(window_range/R, 1.0) - 0.5) when range<R."""
-    R_ds = 1000.0
-    wrapper = _BendrAllTokensWrapper(tiny_model, amplitude_range=R_ds)
-
+@pytest.mark.parametrize(
+    "amplitude_range, low, high, expected",
+    [(1000.0, -50.0, 150.0, -0.6), (100.0, -500.0, 500.0, 1.0)],
+)
+def test_prepare_input_amplitude_channel(
+    tiny_model, amplitude_range, low, high, expected
+):
+    wrapper = _BendrAllTokensWrapper(tiny_model, amplitude_range=amplitude_range)
     x = torch.zeros(1, BENDR_N_EEG_CHANNELS, 128)
-    x[0, 0, 0] = -50.0
-    x[0, 0, 1] = 150.0  # window_range = 200, rel_amp = 0.2
-    out = wrapper._prepare_input(x)
-
-    expected = 2.0 * (0.2 - 0.5)  # -0.6
-    torch.testing.assert_close(
-        out[0, BENDR_N_EEG_CHANNELS, :],
-        torch.full((128,), expected),
-        atol=1e-5,
-        rtol=1e-5,
-    )
-
-
-def test_prepare_input_amplitude_channel_clamped(tiny_model):
-    """Amplitude channel clamps to 1.0 when window_range exceeds R_ds."""
-    R_ds = 100.0
-    wrapper = _BendrAllTokensWrapper(tiny_model, amplitude_range=R_ds)
-
-    x = torch.zeros(1, BENDR_N_EEG_CHANNELS, 128)
-    x[0, 0, 0] = -500.0  # window_range = 1000 >> R_ds
-    x[0, 0, 1] = 500.0
-    out = wrapper._prepare_input(x)
-
-    expected = 2.0 * (1.0 - 0.5)  # 1.0 after clamp
-    torch.testing.assert_close(
-        out[0, BENDR_N_EEG_CHANNELS, :],
-        torch.full((128,), expected),
-        atol=1e-5,
-        rtol=1e-5,
-    )
-
-
-def test_prepare_input_constant_input_no_nan(tiny_model):
-    """A constant window (range=0) must not produce NaNs."""
-    wrapper = _BendrAllTokensWrapper(tiny_model)
-    x = torch.zeros(1, BENDR_N_EEG_CHANNELS, 64)
-    out = wrapper._prepare_input(x)
-    assert torch.isfinite(out).all()
-
-
-# ---------------------------------------------------------------------------
-# Wrapper forward / build tests
-# ---------------------------------------------------------------------------
+    x[0, 0, :2] = torch.tensor([low, high])
+    amplitude = wrapper._prepare_input(x)[0, BENDR_N_EEG_CHANNELS]
+    msg = "2 * (range / R - .5), clamped at 1"
+    torch.testing.assert_close(amplitude, torch.full((128,), expected), msg=msg)
 
 
 def test_wrapper_cls_matches_original(tiny_model):
-    """CLS token (position 0) from the wrapper matches BENDR.forward() on
-    identical preprocessed input."""
     x = torch.randn(1, BENDR_N_EEG_CHANNELS, 512)
 
     wrapper = _BendrAllTokensWrapper(tiny_model)
@@ -167,11 +91,8 @@ def test_wrapper_cls_matches_original(tiny_model):
 
 @pytest.mark.parametrize("n_times", [256, 512])
 def test_build_from_scratch(n_times):
-    """NtBendr.build() wraps and returns all tokens with correct shape."""
     cfg = NtBendr(kwargs=_TINY_BENDR_KWARGS)
-    # n_chans passed here is for the *adapter output*, not the inner BENDR,
-    # which is fixed at 20.  The test bypasses the adapter so we feed 19
-    # channels directly.
+    # the 19 EEG channels; the inner BENDR adds the amplitude one
     model = cfg.build(
         n_spatial_locations=BENDR_N_EEG_CHANNELS,
         n_temporal_samples=n_times,
@@ -209,7 +130,6 @@ requires_pretrained = pytest.mark.skipif(
 
 @requires_pretrained
 def test_build_pretrained():
-    """Pretrained build returns _BendrAllTokensWrapper with correct output shape."""
     cfg = NtBendr(
         from_pretrained_name=PRETRAINED_NAME,
         kwargs={"final_layer": False},
