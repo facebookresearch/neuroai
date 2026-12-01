@@ -658,7 +658,7 @@ def test_event_aligner(
     out = ns.events.standardize_events(out)
     assert all(x in ["tl1", "tl2"] for x in out.origin_timeline)
     segments = {
-        seg.trigger.text: seg  # type: ignore[union-attr]
+        seg.trigger.text: seg  # type: ignore[attr-defined]
         for seg in ns.segments.list_segments(out, out.type == "Word")
     }
     assert len(segments) == 2

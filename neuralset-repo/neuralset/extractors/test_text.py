@@ -644,11 +644,13 @@ def test_huggingface_text_word_trigger(
     np.testing.assert_allclose(
         dataset.load_all().data["text"].numpy(), expected, rtol=1e-5, err_msg=msg
     )
-    late = ns.segments.list_segments(events, is_word, start=30, duration=2)
+    late = segments.copy(offset=30.5)
     with pytest.raises(ValueError, match="missing events of type AlignedText"):
         ns.SegmentDataset({"text": extractor}, late)
     kept = ns.SegmentDataset(
-        {"text": extractor}, late + segments, remove_incomplete_segments=True
+        {"text": extractor},
+        ns.segments.SegmentList.concatenate([late, segments]),
+        remove_incomplete_segments=True,
     )
     assert len(kept) == len(segments), "segments without the AlignedText are dropped"
 

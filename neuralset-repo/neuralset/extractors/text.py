@@ -37,7 +37,7 @@ logger = logging.getLogger(__name__)
 # pylint: disable=attribute-defined-outside-init
 # pylint: disable=unused-variable
 DataframeOrEventsOrSegments = (
-    pd.DataFrame | tp.Sequence[_ev.Event] | tp.Sequence[ns.segments.Segment]
+    pd.DataFrame | tp.Sequence[_ev.Event] | ns.segments.SegmentList
 )
 
 

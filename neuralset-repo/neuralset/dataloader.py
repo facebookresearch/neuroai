@@ -9,6 +9,7 @@
 import collections
 import concurrent.futures
 import dataclasses
+import functools
 import logging
 import typing as tp
 import warnings
@@ -25,13 +26,8 @@ from . import base
 from .events import EventTypesHelper
 from .extractors import BaseExtractor
 from .extractors import BaseExtractor as Feat
-from .segments import find_incomplete_segments
 
 logger = logging.getLogger(__name__)
-
-
-def _hashable(value: tp.Any) -> tp.Any:
-    return tuple(value) if isinstance(value, (list, np.ndarray)) else value
 
 
 T = tp.TypeVar("T", bound="SegmentsMixin")
@@ -44,20 +40,23 @@ class SegmentsMixin:
     Subclasses must implement ``_subselect`` so that ``.select()`` works.
     """
 
-    segments: tp.Sequence[ns.segments.Segment]
+    segments: ns.segments.SegmentList
 
     def _duration_str(self) -> str:
-        durs = {s.duration for s in self.segments}
-        if len(durs) == 1:
-            return f"{next(iter(durs)):.2f}s"
-        return f"{min(durs):.2f}-{max(durs):.2f}s"
+        durations = self.segments.durations
+        if not len(durations):
+            return "no duration"
+        low, high = durations.min(), durations.max()
+        if low == high:
+            return f"{low:.2f}s"
+        return f"{low:.2f}-{high:.2f}s"
 
     def __post_init__(self):
-        if not isinstance(self.segments, list):
-            raise TypeError("segments must be a list of Segment instances")
+        if not isinstance(self.segments, ns.segments.SegmentList):
+            raise TypeError(f"segments must be a SegmentList, got {type(self.segments)}")
 
-    def _subselect(self: T, idx: list[int]) -> T:
-        """To be defined by subclass: how to subselect from a list of indices"""
+    def _subselect(self: T, idx: np.ndarray) -> T:
+        """To be defined by subclass: how to subselect from an array of indices"""
         raise NotImplementedError
 
     def select(
@@ -91,29 +90,20 @@ class SegmentsMixin:
             raise ValueError(f"select indices must be int or bool, got {indices.dtype}")
         if not len(indices):
             raise ValueError("Empty subselection")
-        return self._subselect(indices.tolist())
+        return self._subselect(indices.astype(np.int64))  # torch: uint8 would be a mask
 
     @property
     def triggers(self) -> pd.DataFrame:
-        triggers = [s.trigger for s in self.segments]
-        if any(t is None for t in triggers):
-            raise RuntimeError(f"Segments did not all have a trigger: {triggers}")
-        df = pd.DataFrame([t.to_dict() for t in triggers])  # type: ignore
+        triggers, inverse = self.segments.unique_triggers()
+        df = pd.DataFrame([t.to_dict() for t in triggers]).iloc[inverse]
         df.index = df.pop("Index")  # type: ignore
         return df
 
     @property
     def events(self) -> pd.DataFrame:
         """All of the events spanned by all the segments"""
-        # TODO FIXME why are segments events with both an index AND and Index column
         # TODO discuss should the trigger event be in events? Probably not
-        events = pd.concat([seg.events for seg in self.segments])
-        # same as drop_duplicates, which fails on unhashable (e.g. list) cells;
-        # indices alone can collide across event stores
-        rows = events.apply(
-            lambda col: col.map(_hashable) if col.dtype == object else col
-        )
-        return events[~rows.duplicated().to_numpy()]
+        return ns.segments._events_frame(self.segments.ns_events)
 
     def __len__(self) -> int:
         return len(self.segments)
@@ -131,8 +121,8 @@ class Batch(SegmentsMixin):
     data : dict of str to torch.Tensor
         The extracted feature tensors. Keys match the names of the extractors
         passed to the Segmenter. Tensors are always batched along the first dimension.
-    segments : list of Segment
-        The :class:`~neuralset.segments.Segment` instances corresponding to this batch. Useful for debugging or custom logic.
+    segments : SegmentList
+        The segments corresponding to this batch. Useful for debugging or custom logic.
     """
 
     data: dict[str, torch.Tensor]
@@ -166,11 +156,10 @@ class Batch(SegmentsMixin):
         n = len(self.segments)
         return f"Batch({n} segments, {self._duration_str()}, shapes: {shapes})"
 
-    def _subselect(self, idx: list[int]):
+    def _subselect(self, idx: np.ndarray):
         """subselect the dataset through index or query"""
-        segments = [self.segments[i] for i in idx]
         data = {key: d[idx] for key, d in self.data.items()}
-        return self.__class__(data=data, segments=segments)
+        return self.__class__(data=data, segments=self.segments[idx])
 
 
 def validate_extractors(extractors: tp.Mapping[str, Feat]) -> tp.Mapping[str, Feat]:
@@ -258,8 +247,8 @@ class SegmentDataset(torch.utils.data.Dataset[Batch], SegmentsMixin):
     ----------
     extractors: dict of :class:`~neuralset.extractors.BaseExtractor`
         extractors to be computed, returned in the Batch.data dictionary items
-    segments: list of :class:`~neuralset.segments.Segment`
-        the list of segment instances defining the dataset
+    segments: :class:`~neuralset.segments.SegmentList`
+        the segments defining the dataset
     remove_incomplete_segments: bool
         remove segments which do not contain events for one of the extractors
 
@@ -283,7 +272,7 @@ class SegmentDataset(torch.utils.data.Dataset[Batch], SegmentsMixin):
     def __init__(
         self,
         extractors: tp.Mapping[str, Feat],
-        segments: tp.Sequence[ns.segments.Segment],
+        segments: ns.segments.SegmentList,
         *,
         remove_incomplete_segments: bool = False,
     ) -> None:
@@ -291,19 +280,12 @@ class SegmentDataset(torch.utils.data.Dataset[Batch], SegmentsMixin):
         self.extractors = validate_extractors(extractors)
         self.remove_incomplete_segments = remove_incomplete_segments
         self.segments = _remove_incomplete_segments(
-            list(segments), extractors, remove_incomplete_segments
+            segments, extractors, remove_incomplete_segments
         )
-        # Hold strong refs to _EventStore instances so they survive pickling
-        # to spawn workers (store.__setstate__ self-registers in the worker).
-        estores = {seg._store_id: seg._store_ref for seg in self.segments}
-        self._event_stores = list(estores.values())
 
     def __getstate__(self) -> dict[str, tp.Any]:
-        state = self.__dict__.copy()
-        # Lightweight segments for spawn-worker pickle: copy() produces
-        # cache-free clones so we don't serialize per-segment event lists.
-        state["segments"] = [seg.copy() for seg in self.segments]
-        return state
+        # store first: registered (spawn workers) before the segments look it up
+        return {"_store": self.segments.store, **self.__dict__}
 
     def prepare(self) -> None:
         prepare_extractors(self.extractors, self.segments)
@@ -314,7 +296,7 @@ class SegmentDataset(torch.utils.data.Dataset[Batch], SegmentsMixin):
         before concatenation.
         """
         if not batches:
-            return Batch(data={}, segments=[])
+            return Batch(data={}, segments=self.segments[:0])
         if not batches[0].data:
             raise ValueError(f"No extractor in first batch: {batches[0]}")
         extractors = {}
@@ -324,7 +306,7 @@ class SegmentDataset(torch.utils.data.Dataset[Batch], SegmentsMixin):
                 extractors[name] = self.extractors[name].collate(rows)
             except ValueError as e:
                 raise ValueError(f"Failed to collate {name!r}: {e}") from e
-        segments = [s for b in batches for s in b.segments]
+        segments = ns.segments.SegmentList.concatenate([b.segments for b in batches])
         return Batch(data=extractors, segments=segments)
 
     def __len__(self) -> int:
@@ -334,8 +316,8 @@ class SegmentDataset(torch.utils.data.Dataset[Batch], SegmentsMixin):
         if not isinstance(idx, (int, slice)):
             raise ValueError(f"idx must be int or slice, got {type(idx)}")
         if isinstance(idx, slice):
-            indices = list(range(len(self))[idx])
-            if not indices:
+            indices = np.arange(len(self))[idx]
+            if not len(indices):
                 return self.collate_fn([])
             return self._subselect(indices).load_all()
 
@@ -350,7 +332,7 @@ class SegmentDataset(torch.utils.data.Dataset[Batch], SegmentsMixin):
                 trigger=seg.trigger,
             )
             out[name] = data[None, ...]
-        return Batch(data=out, segments=[seg])
+        return Batch(data=out, segments=self.segments[[idx]])
 
     def build_dataloader(self, **kwargs: tp.Any) -> torch.utils.data.DataLoader:
         """Returns a dataloader for this dataset"""
@@ -395,7 +377,8 @@ class SegmentDataset(torch.utils.data.Dataset[Batch], SegmentsMixin):
                 msg += "Padding length)"
                 raise ValueError(msg)
             data[name] = torch.cat(tensors)
-        return Batch(data=data, segments=[s for b in batches for s in b.segments])
+        segments = ns.segments.SegmentList.concatenate([b.segments for b in batches])
+        return Batch(data=data, segments=segments)
 
     def as_one_batch(self, num_workers: int = 0) -> Batch:
         """Deprecated: use :meth:`load_all` instead."""
@@ -411,12 +394,11 @@ class SegmentDataset(torch.utils.data.Dataset[Batch], SegmentsMixin):
         n = len(self.segments)
         return f"SegmentDataset({n} segments, {self._duration_str()}, extractors: {ext})"
 
-    def _subselect(self, idx: list[int]):
+    def _subselect(self, idx: np.ndarray):
         """Subselect the dataset through trigger index or query"""
-        segments = [self.segments[i] for i in idx]
         return self.__class__(
             extractors=self.extractors,
-            segments=segments,
+            segments=self.segments[idx],
             # TODO this should be done in the dataset builder
             remove_incomplete_segments=self.remove_incomplete_segments,
         )
@@ -504,9 +486,6 @@ class Segmenter(base.Step):
         else:
             trigger_idx = pd.Series(dtype=int)
 
-        # TODO fixme class typing: self.duration cannot be trigger
-        duration = None if self.duration == "trigger" else self.duration
-
         # Drop events not used by extractors or triggers
         if self.drop_unused_events:
             event_types = []
@@ -518,15 +497,8 @@ class Segmenter(base.Step):
             columns = [c for c in events if not events[c].array.take(rows).isna().all()]
             events = events.loc[keep, columns].copy()
 
-        segments = ns.segments.list_segments(
-            events=events,
-            triggers=trigger_idx,
-            start=self.start,
-            duration=duration,
-            stride=self.stride,
-            stride_drop_incomplete=self.stride_drop_incomplete,
-        )
-
+        store = ns.segments._EventStore.from_dataframe(events)
+        segments = self._windows(store, events.loc[trigger_idx])
         segments = _remove_incomplete_segments(
             segments, self.extractors, self.drop_incomplete
         )
@@ -540,50 +512,49 @@ class Segmenter(base.Step):
             remove_incomplete_segments=False,
         )
 
+    def _windows(
+        self, store: ns.segments._EventStore, triggers: pd.DataFrame
+    ) -> ns.segments.SegmentList:
+        """Windows of the ``triggers`` events of ``store``."""
+        return store.windows(
+            triggers,
+            start=self.start,
+            duration=self.duration,
+            stride=self.stride,
+            stride_drop_incomplete=self.stride_drop_incomplete,
+        )
+
 
 def _remove_incomplete_segments(
-    segments: list[ns.segments.Segment],
+    segments: ns.segments.SegmentList,
     extractors: tp.Mapping[str, Feat],
     drop_incomplete: bool,
-) -> list[ns.segments.Segment]:
+) -> ns.segments.SegmentList:
     """Check that each segment has a least the events that correspond to each extractor"""
-
-    # Find segments missing each event type (scanned once per type, lazily)
-    missing: dict[type, set[int]] = {}
-
-    def _missing(event_type: type) -> set[int]:
-        if event_type not in missing:
-            found = find_incomplete_segments(segments, [event_type])
-            missing[event_type] = set(found)
-        return missing[event_type]
-
-    # Identify problematic segments, per extractor
-    invalid_indices: set[int] = set()
+    missing = functools.cache(lambda event_type: ~segments.has_events(event_type))
+    invalid = np.zeros(len(segments), dtype=bool)
     for extractor in extractors.values():
         # safe to skip slow scan
         if not drop_incomplete and extractor.allow_missing:
             continue
         classes = extractor._event_types_helper.classes
-        invalids = set[int]().union(*(_missing(c) for c in classes))
-        if extractor.aggregation == "trigger":
-            # a trigger of event_types is read itself
-            invalids = {
-                i for i in invalids if not isinstance(segments[i].trigger, classes)
-            }
-
-        if invalids:
+        invalids = np.zeros(len(segments), dtype=bool)
+        for event_type in classes:
+            invalids |= missing(event_type)
+        if extractor.aggregation == "trigger":  # a trigger of event_types is read itself
+            triggers, inverse = segments.unique_triggers()
+            invalids &= ~np.array([isinstance(t, classes) for t in triggers])[inverse]
+        if invalids.any():
             # Raise error if extractor requires these event types
             names = "/".join(c.__name__ for c in classes)
-            msg = f"{len(invalids)} segments are missing events of type {names}."
+            msg = f"{invalids.sum()} segments are missing events of type {names}."
             if not drop_incomplete:
                 msg += " Use `drop_incomplete=True` to remove them,"
                 msg += f" or set {extractor} with `allow_missing=True`."
                 raise ValueError(msg)
-            invalid_indices.update(invalids)
+            invalid |= invalids
 
-    # Drop invalid segments
-    if drop_incomplete and invalid_indices:
-        msg = f"Removing {len(invalid_indices)} segments out of {len(segments)}"
-        logger.info(msg)
-        segments = [s for i, s in enumerate(segments) if i not in invalid_indices]
+    if invalid.any():  # only reached with drop_incomplete
+        logger.info(f"Removing {invalid.sum()} segments out of {len(segments)}")
+        segments = segments[~invalid]
     return segments

@@ -19,6 +19,7 @@ from lightning.pytorch.loggers.logger import DummyLogger
 from torch import nn
 
 from neuralset.dataloader import Batch
+from neuralset.test_segments import _make_segments
 
 from .callbacks import (
     PlotRegressionScatter,
@@ -72,7 +73,7 @@ def test_reset_per_stream_in_lightning():
     observed: list[float] = []
     batches = [
         Batch(
-            segments=[SimpleNamespace(timeline=s) for s in streams],
+            segments=_make_segments()[[0] * len(streams)],
             data={
                 "neuro": torch.full((len(streams), 1, 4), 2.0**i),
                 "target": torch.zeros(len(streams), 1),
