@@ -44,7 +44,7 @@ from .base import BaseExtractor
 
 logger = logging.getLogger(__name__)
 DataframeOrEventsOrSegments = (
-    pd.DataFrame | tp.Sequence[etypes.Event] | tp.Sequence[ns.segments.Segment]
+    pd.DataFrame | tp.Sequence[etypes.Event] | ns.segments.SegmentList
 )
 BaselineMode = tp.Literal["mean", "ratio", "logratio", "percent", "zscore", "zlogratio"]
 ChannelOrder = tp.Literal["unique", "per_recording"]
@@ -2108,7 +2108,7 @@ class _RoiSubsetProjector(BaseFmriProjector):
             )
         mask = self._get_mask(data.shape[0])
         if self.mode == "drop":
-            return data[mask, :]
+            return data if mask.all() else data[mask, :]
         out = data.copy()
         out[~mask, :] = 0
         return out

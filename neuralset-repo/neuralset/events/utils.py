@@ -44,9 +44,9 @@ def extract_events(obj: tp.Any, types: TypesParam | None = None) -> list[Event]:
 
     Parameters
     ----------
-    obj: dataframe, event, or list of events/segments
-        the object to extract the list of events from, generally a dataframe or a list of
-        segments
+    obj: dataframe, event, list of events, segment or SegmentList
+        the object to extract the list of events from, generally a dataframe or a
+        SegmentList
     types: optional str/list of str/ Event type/EventTypesHelper
         filters only the provided type(s)
 
@@ -90,18 +90,15 @@ def extract_events(obj: tp.Any, types: TypesParam | None = None) -> list[Event]:
     elif isinstance(obj, (dict, pd.Series)):
         obj = [Event.from_dict(obj)]
     if isinstance(obj, segments.Segment):
-        obj = [obj]
+        obj = obj.ns_events + [obj.trigger]
+    if isinstance(obj, segments.SegmentList):
+        obj = obj.ns_events + obj.unique_triggers()[0]
+    if isinstance(obj, list):  # the triggers may be among the events
+        obj = list({id(e): e for e in obj}.values())
     if not isinstance(obj, (list, tuple)):
         raise NotImplementedError(f"Conversion of {type(obj)} is not supported")
     if not obj:
         return []
-    if isinstance(obj[0], segments.Segment):
-        event_dict = {}
-        for segment in obj:
-            event_dict.update({id(e): e for e in segment.ns_events})
-            if segment.trigger is not None:
-                event_dict[id(segment.trigger)] = segment.trigger
-        obj = list(event_dict.values())
     if not isinstance(obj[0], Event):
         raise NotImplementedError(f"Unexpected list of {type(obj[0])} is not supported")
     return extract_events(obj, types=helper)

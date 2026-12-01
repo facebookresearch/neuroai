@@ -31,11 +31,13 @@ from neuralset.base import Step
 
 
 def stack(tensors: list[torch.Tensor] | torch.Tensor) -> torch.Tensor:
-    """Stack unbatched samples along a new batch dimension; pass a batch through."""
+    """Stack unbatched samples along a new batch dimension; pass a batch through.
+    Stacks with torch's ``default_collate``: in a DataLoader worker, straight into
+    shared memory, so that the batch reaches the main process without another copy."""
     if isinstance(tensors, torch.Tensor):
         return tensors
     try:
-        return torch.stack(tensors, dim=0)
+        return torch.utils.data.default_collate(tensors)
     except RuntimeError as e:
         shapes = [tuple(t.shape) for t in tensors]
         raise ValueError(

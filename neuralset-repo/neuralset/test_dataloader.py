@@ -29,13 +29,13 @@ def test_batch_and_collate() -> None:
     batches = []
     for k in range(3):
         b = dl.Batch(
-            data={"feat": 10 * torch.Tensor([[k, k, k, k]])}, segments=[segments[0]]
+            data={"feat": 10 * torch.Tensor([[k, k, k, k]])}, segments=segments[:1]
         )
         batches.append(b)
     assert batches[0].data["feat"].shape == (1, 4)
     assert len(batches[0].segments) == 1
     pulse = ns.extractors.Pulse(frequency=100.0, event_types="Word")
-    empty = dl.SegmentDataset({"feat": pulse}, [])
+    empty = dl.SegmentDataset({"feat": pulse}, segments[:0])
     with pytest.raises(ValueError, match="empty dataset"):
         empty.load_all()
     collate_fn = empty.collate_fn
@@ -121,7 +121,9 @@ def test_padding() -> None:
 
 def test_padded_collate_dataset() -> None:
     segments = _make_segments()
-    segments[1].duration = 2.0
+    segments = ns.segments.SegmentList.concatenate(
+        [segments[:1], segments[1:2].copy(duration=2.0), segments[2:]]
+    )
 
     # Padding(length="max"): pads to the longest segment in the batch
     ext_max = ns.extractors.Pulse(
@@ -221,9 +223,9 @@ def test_select() -> None:
         assert all(segment_like_.triggers.start > 11.0)
         np.testing.assert_array_equal(segment_like_.triggers.index, [2])
 
-        # select by np.ndarray[int]
-        segment_like_ = segment_like.select(np.array([1]))
-        assert len(segment_like_) == 1
+        # select by np.ndarray[uint8]: positions, not a torch mask
+        segment_like_ = segment_like.select(np.array([1], dtype=np.uint8))
+        np.testing.assert_array_equal(segment_like_.triggers.index, [2])
 
         # select by np.ndarray[bool]
         mask = np.array([False, True])
@@ -414,10 +416,12 @@ def test_repr(tmp_path: Path):
 
 def test_repr_segments() -> None:
     segments = _make_segments()
-    sd = dl.Batch(data={"meg": torch.randn(1, 3, 100)}, segments=[segments[0]])
+    sd = dl.Batch(data={"meg": torch.randn(1, 3, 100)}, segments=segments[:1])
     assert repr(sd) == "Batch(1 segments, 1.00s, shapes: meg: 1, 3, 100)"
-    ds = dl.SegmentDataset(extractors={}, segments=_make_segments())
+    ds = dl.SegmentDataset(extractors={}, segments=segments)
     assert repr(ds) == "SegmentDataset(2 segments, 1.00s, extractors: none)"
+    empty = dl.SegmentDataset(extractors={}, segments=segments[:0])
+    assert repr(empty) == "SegmentDataset(0 segments, no duration, extractors: none)"
 
 
 def test_segment_data_no_leak(tmp_path: Path) -> None:

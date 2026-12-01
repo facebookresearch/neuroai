@@ -19,7 +19,7 @@ from neuralset import base, utils
 from neuralset.base import Frequency as Frequency
 from neuralset.base import TimedArray as TimedArray
 from neuralset.events import Event, EventTypesHelper, etypes
-from neuralset.segments import Segment
+from neuralset.segments import SegmentList
 
 from . import batch_transforms
 
@@ -189,9 +189,7 @@ class BaseExtractor(base.NamedModel, base._Module):
         # extractor convention from inheriting cache uid exclusion list
         return ["aggregation", "allow_missing", "batch_transform"]
 
-    def prepare(
-        self, obj: pd.DataFrame | tp.Sequence[Event] | tp.Sequence[Segment]
-    ) -> None:
+    def prepare(self, obj: pd.DataFrame | tp.Sequence[Event] | SegmentList) -> None:
         """Pre-compute and cache extractor data for a collection of events.
 
         This method triggers ``_get_data`` on every matching event so that
@@ -203,10 +201,10 @@ class BaseExtractor(base.NamedModel, base._Module):
 
         Parameters
         ----------
-        obj : DataFrame or sequence of Event or sequence of Segment
+        obj : DataFrame or sequence of Event or SegmentList
             The structure containing the events.  When calling ``prepare`` on
-            several objects, prefer passing a list of events or segments over
-            a DataFrame to avoid redundant conversion overhead.
+            several objects, prefer passing a list of events or a SegmentList
+            over a DataFrame to avoid redundant conversion overhead.
         """
         events = self._event_types_helper.extract(obj)
         if self.frequency == "native" and events and hasattr(events[0], "frequency"):
@@ -286,8 +284,9 @@ class BaseExtractor(base.NamedModel, base._Module):
                     ef = Frequency(self._effective_frequency)
                     if ef:
                         n_times = max(1, ef.to_ind(duration))
-                        reps = [1 for _ in range(default.ndim)] + [n_times]
-                        default = default.unsqueeze(-1).repeat(reps)
+                        default = (
+                            default.clone().unsqueeze(-1).expand(*default.shape, n_times)
+                        )
                     return default
                 msg = f"_missing_default was set for {self.name} but _effective_frequency is missing"
                 raise RuntimeError(msg)
@@ -523,16 +522,14 @@ class EventField(BaseStatic):
 
     def _get_field_values(
         self,
-        obj: pd.DataFrame | tp.Sequence[Event] | tp.Sequence[Segment],
+        obj: pd.DataFrame | tp.Sequence[Event] | SegmentList,
     ) -> set[tp.Any]:
         events = self._event_types_helper.extract(obj)
         if not events:
             raise ValueError(f"No events found for {self.name}")
         return {e._get_field_or_extra(self.event_field) for e in events}
 
-    def prepare(
-        self, obj: pd.DataFrame | tp.Sequence[Event] | tp.Sequence[Segment]
-    ) -> None:
+    def prepare(self, obj: pd.DataFrame | tp.Sequence[Event] | SegmentList) -> None:
         values = self._get_field_values(obj)
 
         types = [type(v) for v in values]
@@ -626,9 +623,7 @@ class LabelEncoder(EventField):
                 msg = "Key '__missing__' is reserved when treat_missing_as_separate_class is True."
                 raise ValueError(msg)
 
-    def prepare(
-        self, obj: pd.DataFrame | tp.Sequence[Event] | tp.Sequence[Segment]
-    ) -> None:
+    def prepare(self, obj: pd.DataFrame | tp.Sequence[Event] | SegmentList) -> None:
         labels = self._get_field_values(obj)
         # Build mapping on first call; subsequent calls are no-ops if labels are known
         mapping = self._label_to_ind or self.predefined_mapping

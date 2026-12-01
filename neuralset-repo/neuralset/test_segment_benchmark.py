@@ -172,7 +172,7 @@ def _build_allen() -> tuple[pd.DataFrame, pd.Series, float, tp.Any]:
 
 
 _DATA: dict[str, tuple] = {}
-_SEGS: dict[str, list] = {}
+_SEGS: dict[str, seg.SegmentList] = {}
 
 
 def _data(scenario: str) -> tuple[pd.DataFrame, pd.Series, float, tp.Any]:
@@ -181,7 +181,7 @@ def _data(scenario: str) -> tuple[pd.DataFrame, pd.Series, float, tp.Any]:
     return _DATA[scenario]
 
 
-def _segments(scenario: str) -> list:
+def _segments(scenario: str) -> seg.SegmentList:
     if scenario not in _SEGS:
         df, triggers, dur, _ = _data(scenario)
         _SEGS[scenario] = seg.list_segments(df, triggers=triggers, duration=dur)

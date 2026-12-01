@@ -6,7 +6,6 @@
 
 import gc
 import pickle
-import typing as tp
 from pathlib import Path
 
 import numpy as np
@@ -20,7 +19,6 @@ from neuralset.events import etypes
 from neuralset.extractors import batch_transforms as bt
 from neuralset.segments import list_segments
 
-from . import utils
 from .events import standardize_events
 from .events.transforms.test_transforms import create_wav
 
@@ -31,7 +29,7 @@ _ROWS = [
 ]
 
 
-def _make_segments(start=0.0) -> list[ns.segments.Segment]:
+def _make_segments(start=0.0) -> seg.SegmentList:
     events = standardize_events(pd.DataFrame(_ROWS))
     return list_segments(
         events, triggers=events.type == "Word", start=start, duration=1.0
@@ -47,88 +45,42 @@ def test_list_segments() -> None:
     events = standardize_events(pd.DataFrame([_ROWS[0], {**_ROWS[1], "start": 10.0}]))
     with pytest.raises(ValueError, match="same time"):
         list_segments(events, triggers=events.type == "Word", duration=1.0)
+    events = standardize_events(pd.DataFrame(_ROWS)).set_axis([0, 1, 1])
+    with pytest.raises(pd.errors.InvalidIndexError):  # triggers would be ambiguous
+        list_segments(events, triggers=events.type == "Word", duration=1.0)
 
 
 @pytest.mark.parametrize("reloaded", (True, False))
-def test_find_intersect(reloaded: bool, tmp_path: Path, validated: bool = True) -> None:
+def test_list_segments_overlap(reloaded: bool, tmp_path: Path) -> None:
     #  |-----A----|
     #     |--B--|
     #     |-----C-----|
     # |----D----|
     #                |---E---]
-
-    for event_type in "abcdef":
-        type(event_type, (ns.events.Event,), {})
-    try:
-        events = pd.DataFrame(
+    events = standardize_events(
+        pd.DataFrame(
             {
-                "type": ["a", "b", "c", "d", "e"],
-                "start": [-0.5, 0.0, 0.0, -1.0, 10.0],
-                "duration": [2.0, 1.0, 2.0, 2.0, 2.0],
-                "timeline": ["x", "x", "x", "x", "x"],
+                "type": ["Word"] * 6,
+                "text": ["a", "b", "c", "d", "e", "f"],
+                "start": [-0.5, 0, 0, -1, 10, 0],
+                "duration": [2, 1, 2, 2, 2, 3],
+                "timeline": [str(k) for k in [1, 1, 1, 1, 1, 2]],
             }
         )
-        if validated:
-            with utils.ignore_all():
-                events = standardize_events(events)
+    )
+    if reloaded:  # changed column dtypes
+        fp = tmp_path / "data.parquet"
+        events.to_parquet(fp)
+        events = pd.read_parquet(fp, dtype_backend="numpy_nullable")
 
-        sel = events.type == "a"
-
-        found = seg.find_overlap(
-            events=events, triggers=sel, duration=events.loc[sel].duration.item()
-        )
-        expected = "dacb" if validated else "abcd"
-        assert "".join(events.loc[found].type) == expected
-
-        sel = events.type == "e"
-        found = seg.find_overlap(
-            events=events, triggers=sel, duration=events.loc[sel].duration.item()
-        )
-        assert "".join(events.loc[found].type) == "e"
-
-        events = standardize_events(
-            pd.DataFrame(
-                {
-                    "type": ["Word"] * 6,
-                    "text": ["a", "b", "c", "d", "e", "f"],
-                    "start": [-0.5, 0, 0, -1, 10, 0],
-                    "duration": [2, 1, 2, 2, 2, 3],
-                    "timeline": [str(k) for k in [1, 1, 1, 1, 1, 2]],
-                }
-            )
-        )
-        if reloaded:  # changed column dtypes
-            fp = tmp_path / "data.parquet"
-            events.to_parquet(fp)
-            events = pd.read_parquet(fp, dtype_backend="numpy_nullable")
-
-        actual = seg.find_overlap(events, events.text == "a")
-        assert "".join(events.loc[actual].text) == "dacb"
-        with pytest.raises(AssertionError):  # a time, but several timelines
-            actual = seg.find_overlap(events, start=0.0, duration=1.0)
-
-        actual = seg.find_overlap(events.query("timeline=='1'"), start=0.0, duration=1.0)
-        assert "".join(events.loc[actual].text) == "dacb"
-
-        actual = seg.find_overlap(events, events.text == "f")
-        assert "".join(events.loc[actual].text) == "f"
-
-        expected_list = "d", "da", "dacb", "e", "f"
-        # not "c": same type, start and timeline as "b"
-        actual_segments = seg.list_segments(
-            events,
-            events.text != "c",
-            duration=0.1,
-        )
-        for act, exp in zip(actual_segments, expected_list):
-            sub = events.loc[[e._index for e in act.ns_events]]
-            assert sub.timeline.nunique() == 1
-            assert "".join(sub.text) == exp
-
-        assert isinstance(actual_segments[0].trigger, ns.events.Event)
-    finally:
-        for event_type in "abcdef":
-            ns.events.Event._CLASSES.pop(event_type, None)
+    expected_list = "d", "da", "dacb", "e", "f"
+    # not "c": same type, start and timeline as "b"
+    actual_segments = seg.list_segments(events, events.text != "c", duration=0.1)
+    for act, exp in zip(actual_segments, expected_list):
+        sub = events.loc[[e._index for e in act.ns_events]]
+        assert sub.timeline.nunique() == 1
+        assert "".join(sub.text) == exp
+    assert isinstance(actual_segments[0].trigger, ns.events.Event)
 
 
 @pytest.mark.parametrize("index_offset", (0, 12))
@@ -247,23 +199,27 @@ def test_standardize_events() -> None:
         standardize_events(pd.DataFrame([event.to_dict()]))
 
 
-def test_prepare_strided_window() -> None:
-    params: dict[str, tp.Any] = dict(start=0, stop=1, stride=0.6, duration=2)
-    out = seg._prepare_strided_windows(**params, drop_incomplete=False)
-    assert len(out) == 2
+def test_strided_windows() -> None:
+    def starts(length: float, stride: float, duration: float, drop: bool) -> np.ndarray:
+        row = dict(type="Word", start=0.0, duration=length, text="w", timeline="t")
+        events = standardize_events(pd.DataFrame([row]))
+        triggers = events.type == "Word"
+        return list_segments(
+            events,
+            triggers,
+            stride=stride,
+            duration=duration,
+            stride_drop_incomplete=drop,
+        ).starts
+
+    assert len(starts(1, stride=0.6, duration=2, drop=False)) == 2
     with pytest.raises(RuntimeError):
-        _ = seg._prepare_strided_windows(**params, drop_incomplete=True)
+        starts(1, stride=0.6, duration=2, drop=True)
     # exact boundaries, against FP overshoot
-    starts, _ = seg._prepare_strided_windows(
-        0, 300, stride=10, duration=10, drop_incomplete=False
-    )
-    assert len(starts) == 30
-    assert starts[-1] < 300
-    starts, _ = seg._prepare_strided_windows(
-        0, 300, stride=0.1, duration=0.1, drop_incomplete=True
-    )
-    assert len(starts) == 3000, "the last fitting window dropped"
-    np.testing.assert_allclose(starts[-1], 299.9, atol=1e-10)
+    assert (len(out := starts(300, 10, 10, False)), out[-1] < 300) == (30, True)
+    out = starts(300, stride=0.1, duration=0.1, drop=True)
+    assert len(out) == 3000, "the last fitting window dropped"
+    np.testing.assert_allclose(out[-1], 299.9, atol=1e-10)
 
 
 def _store_and_seg(
@@ -272,7 +228,7 @@ def _store_and_seg(
     spacing: float = 1.0,
     seg_start: float = 0.0,
     seg_dur: float = 2.0,
-    trigger_idx: int | None = None,
+    trigger_idx: int = 0,
 ) -> tuple[seg._EventStore, seg.Segment]:
     rows = [
         dict(
@@ -286,14 +242,7 @@ def _store_and_seg(
     ]
     df = standardize_events(pd.DataFrame(rows))
     store = seg._EventStore.from_dataframe(df)
-    return store, seg.Segment(
-        start=seg_start,
-        duration=seg_dur,
-        timeline="tl0",
-        _trigger_idx=trigger_idx,
-        _store_id=store._id,
-        _store_ref=store,
-    )
+    return store, seg.Segment(seg_start, seg_dur, trigger_idx, store)
 
 
 def test_segment_ns_events_live() -> None:
@@ -306,7 +255,7 @@ def test_segment_ns_events_live() -> None:
         trigger_idx=2,
     )
     assert len(s.ns_events) == 3
-    s.start = 2.0
+    s = s.copy(offset=2.0)
     assert len(s.ns_events) == 3
 
     assert s.trigger is not None
@@ -316,10 +265,8 @@ def test_segment_ns_events_live() -> None:
     assert len(s.events) == len(s.ns_events)
 
     # zero-duration segment: one event when inside, nothing in a gap
-    s.start, s.duration = 0.25, 0.0
-    assert len(s.ns_events) == 1
-    s.start = 0.75
-    assert len(s.ns_events) == 0
+    assert len(s.copy(offset=0.25 - s.start, duration=0.0).ns_events) == 1
+    assert len(s.copy(offset=0.75 - s.start, duration=0.0).ns_events) == 0
 
 
 def test_pickle_roundtrip_and_registry() -> None:
@@ -332,7 +279,7 @@ def test_pickle_roundtrip_and_registry() -> None:
     )
     original = s.ns_events
     loaded = pickle.loads(pickle.dumps(s))
-    assert loaded._store_ref is store, "__setstate__ re-establishes ref"
+    assert loaded._store is store, "unpickling resolves the store"
     assert loaded.ns_events == original
 
     big, s = _store_and_seg(n_events=100, spacing=0.1, seg_dur=5.0)
@@ -398,19 +345,56 @@ def test_segment_copy() -> None:
     _ = s.ns_events  # populate cache
     c = s.copy(offset=0.5, duration=1.0)
     assert (c.start, c.duration, c.timeline) == (1.5, 1.0, s.timeline)
-    assert c._store_ref is s._store_ref
-    assert c._cached_events == []
+    assert c._store is s._store
     assert c.ns_events == s._store.overlapping(1.5, 1.0, s.timeline)
 
 
 def test_pickle_gc_resilience() -> None:
     store, s = _store_and_seg(n_events=5, seg_start=0.0, seg_dur=2.0)
-    expected = s.ns_events  # populate cache
     blob = pickle.dumps(s)
     c = pickle.loads(blob).copy(offset=0, duration=3.0)
     del store, s
     gc.collect()
     assert len(c.ns_events) > 0, "an unpickled copy must keep its store alive"
-    seg._EventStore._REGISTRY.pop(c._store_id, None)
-    loaded = pickle.loads(blob)
-    assert loaded.ns_events == expected, "cached events lost without the store"
+    seg._EventStore._REGISTRY.pop(c._store._id, None)
+    with pytest.raises(RuntimeError, match="not found"):
+        pickle.loads(blob)
+
+
+# boundaries on a 0.25 s grid; 60 Stimulus: a bucket of their own (>= 50 events)
+_QUERY_ROWS = [
+    dict(type="Word", start=0.0, duration=4.0, text="w", timeline="a"),
+    dict(type="Word", start=2.0, duration=3.0, text="w", timeline="b"),
+    dict(type="Phoneme", start=1.0, duration=0.0, text="p", timeline="a"),
+    dict(type="Phoneme", start=1.6, duration=0.1, text="p", timeline="a"),
+    dict(type="Phoneme", start=3.75, duration=1.25, text="p", timeline="a"),
+    dict(type="Phoneme", start=0.7, duration=0.1, text="p", timeline="b"),
+    *(dict(type="Stimulus", start=k / 8, duration=0.0, timeline="a") for k in range(60)),
+]
+
+
+def test_segment_list_queries_match_segments() -> None:
+    events = standardize_events(pd.DataFrame(_QUERY_ROWS))
+    cut = list_segments(events, events.type == "Word", duration=0.5, stride=0.25)
+    rng = np.random.default_rng(0)
+    n = 500  # unsorted, overlapping, touching and zero-duration windows
+    triggers = cut.trigger_positions[rng.integers(len(cut), size=n)]
+    starts, durations = rng.integers(-4, 28, n) / 4, rng.integers(0, 5, n) / 4
+    shuffled = seg.SegmentList(cut.store, starts, durations, triggers)
+    types = (etypes.Word, etypes.Phoneme, etypes.Stimulus, etypes.Event)
+    for segments in (cut, shuffled, shuffled[:20]):  # the last with gaps
+        distinct, inverse = segments.unique_triggers()
+        bulk = {
+            "events": {e._index for e in segments.ns_events},
+            "triggers": [distinct[k]._index for k in inverse],
+            **{t.__name__: segments.has_events(t).tolist() for t in types},
+        }
+        per_window = {
+            "events": {e._index for s in segments for e in s.ns_events},
+            "triggers": [s.trigger._index for s in segments],
+            **{
+                t.__name__: [any(isinstance(e, t) for e in s.ns_events) for s in segments]
+                for t in types
+            },
+        }
+        assert bulk == per_window
