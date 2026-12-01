@@ -55,7 +55,7 @@ runs:
         uv pip install \
           --config-settings editable_mode=strict \
           -e neuralset-repo/.[dev,all] \
-          -e neuralfetch-repo/.[dev] \
+          -e neuralfetch-repo/.[dev,bids] \
           -e neuraltrain-repo/.[lightning,dev,models,metrics] \
           -e neuralbench-repo/.[dev,wandb,models]
 
