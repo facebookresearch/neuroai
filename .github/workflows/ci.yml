@@ -5,10 +5,7 @@ permissions:
 
 env:
   IN_GITHUB_ACTION: 1
-  # Uncapped OpenBLAS threads make MNE's SVD-heavy code ~15x slower on these
-  # runners (test_meg_apply_sss: 24-30 s, vs 1.7 s with 1 thread); MNE's own
-  # BLAS-thread cap does not kick in here. torch does not use OpenBLAS.
-  OPENBLAS_NUM_THREADS: 1
+  OPENBLAS_NUM_THREADS: 1  # uncapped: MNE's SVDs ~15x slower on these runners
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
@@ -129,8 +126,7 @@ jobs:
           assert n >= 60, f'expected >= 60 registered studies, got {n}'
           "
 
-      # Shrink the data cache before saving it: the repo's cache budget is 10 GB, and an
-      # oversized entry takes minutes to restore in each job
+      # repo cache budget: 10 GB
       - name: Prune data cache
         if: steps.setup.outputs.data-cache-hit != 'true' && github.ref == 'refs/heads/main'
         run: |
@@ -142,8 +138,7 @@ jobs:
 
           home = Path.home()
 
-          # HuggingFace: neuralset's extractors download whole repos, i.e. every weight
-          # format; keep the files transformers loads (gpt2: 5.3 GB -> 0.5 GB)
+          # HF repos hold every weight format: keep transformers' (gpt2: 5.3 -> 0.5 GB)
           hub = home / ".cache/huggingface/hub"
           unused = ["*.h5", "*.msgpack", "*.onnx", "*.onnx_data", "*.tflite"]
           unused += ["rust_model*", "onnx/*", "coreml/*", "openvino/*", "*.mlpackage/*"]
@@ -160,12 +155,10 @@ jobs:
               for blob in repo.glob("blobs/*"):
                   if blob.resolve() not in kept:
                       blob.unlink()
-              # with its tree listing cached, huggingface_hub deems a pruned snapshot
-              # incomplete and downloads the whole repo again
+              # else huggingface_hub deems the pruned snapshot incomplete, refetches it
               shutil.rmtree(repo / "trees", ignore_errors=True)
 
-          # neuralset: Mne2013Sample reads one recording of the MNE sample data (2.8 GB);
-          # MNE only checks the folder and its version.txt
+          # MNE sample: the one recording Mne2013Sample reads (2.8 -> 0.15 GB)
           keep = ("version.txt", "MEG/sample/sample_audvis_filt-0-40_raw.fif")
           for sample in home.glob(".cache/neuralset/*/download/MNE-sample-data"):
               for path in sorted(sample.rglob("*"), reverse=True):  # files before dirs
@@ -180,7 +173,7 @@ jobs:
           EOF
           du -sh ~/.cache/huggingface/hub/models--* ~/.cache/neuralset/* || true
 
-      # Saved by neuralset (most of the downloads) on main only: a PR's cache serves that PR alone
+      # main only: a PR's cache would serve that PR alone
       - name: Save data cache
         if: steps.setup.outputs.data-cache-hit != 'true' && github.ref == 'refs/heads/main'
         uses: actions/cache/save@v4
@@ -265,7 +258,6 @@ jobs:
         with:
           restore-data-caches: 'false'
 
-      # Reuse main's mypy cache (saved from main only)
       - name: Restore mypy cache
         uses: actions/cache/restore@v4
         with:
@@ -274,7 +266,7 @@ jobs:
           restore-keys: |
             mypy-v1-${{ env.MONTH }}-
 
-      # Check changed packages in parallel (one cache dir per package)
+      # packages in parallel: one .mypy_cache each, no race
       - name: mypy
         env:
           CHANGED_NEURALSET: ${{ needs.changes.outputs.neuralset }}
