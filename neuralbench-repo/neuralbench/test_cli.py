@@ -18,6 +18,8 @@ import neuralset as ns
 from . import transforms as _transforms  # noqa: F401  — registers Step subclasses
 from .cli import run_benchmark
 from .experiment_config import (
+    _apply_debug_overlay,
+    _apply_mode_cluster,
     _apply_prepare_overlay,
     _warn_slurm_partition,
     _warn_unsupported_gpu,
@@ -169,10 +171,24 @@ def test_prepare_overlay_respects_cluster(
     patch_config(CLUSTER=cluster)
     config = ConfDict(load_yaml_config(DEFAULTS_DIR / "config.yaml"))
     _apply_prepare_overlay(config)
+    _apply_mode_cluster(config, debug=False, prepare=True)
     flat = config.flat()
     assert flat["infra.cluster"] == cluster
     assert flat["data.neuro.infra.cluster"] == cluster
     assert flat["data.target.infra.cluster"] == cluster
+
+
+def test_debug_prepare_swaps_step_backend_once(patch_config: Callable[..., None]) -> None:
+    patch_config(CLUSTER="auto")
+    config = ConfDict(load_yaml_config(DEFAULTS_DIR / "config.yaml"))
+    config["data.study.source.name"] = "Study"  # the debug overlay looks up its subset
+    infra = {"backend": "Slurm", "folder": "/cache", "timeout_min": 60}
+    config["data.neuro.infra"] = {ConfDict.ops.REPLACE: True, **infra}
+    _apply_debug_overlay(config)
+    _apply_prepare_overlay(config)
+    _apply_mode_cluster(config, debug=True, prepare=True)
+    expected = {**infra, "backend": "Auto"}
+    assert dict(config["data.neuro.infra"]) == expected
 
 
 def _capture_assembled_experiments(

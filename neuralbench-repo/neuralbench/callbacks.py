@@ -841,9 +841,12 @@ class PlotConfusionMatrix(Callback):
             metric_name = step_name + "/confusion_matrix"
             metric = getattr(pl_module.metrics, metric_name, None)
             if metric is not None:
+                # on every rank: compute() gathers the matrix across DDP processes
                 cm = metric.compute().detach().cpu().numpy()
-                cm_fig = plot_confusion_matrix(cm, labels=self.labels)
                 metric.reset()
+                if not trainer.is_global_zero:
+                    return
+                cm_fig = plot_confusion_matrix(cm, labels=self.labels)
                 try:
                     wandb.log({metric_name: wandb.Image(cm_fig)})
                 except wandb.errors.Error as e:
@@ -851,12 +854,10 @@ class PlotConfusionMatrix(Callback):
                 plt.close("all")
 
     def on_validation_epoch_end(self, trainer, pl_module):
-        if trainer.is_global_zero:
-            self._plot_and_log("val", trainer, pl_module)
+        self._plot_and_log("val", trainer, pl_module)
 
     def on_test_epoch_end(self, trainer, pl_module):
-        if trainer.is_global_zero:
-            self._plot_and_log("test", trainer, pl_module)
+        self._plot_and_log("test", trainer, pl_module)
 
 
 class PlotRegressionVectors(Callback):

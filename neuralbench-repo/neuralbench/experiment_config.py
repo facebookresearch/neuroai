@@ -16,11 +16,13 @@ import shutil
 import typing as tp
 from itertools import product
 from pathlib import Path
+from types import EllipsisType
 from warnings import warn
 
 import torch
 import yaml
 from exca import ConfDict
+from exca.steps import backends
 
 from neuralbench.config_manager import get_config
 from neuralbench.registry import (
@@ -45,6 +47,35 @@ ModelSpec = str | dict[str, tp.Any] | None
 # Mode overlays
 # ---------------------------------------------------------------------------
 
+#: The exca steps backend that runs like each ``MapInfra.cluster`` value.
+_STEP_BACKENDS: dict[str | None, str] = {
+    None: "Cached",
+    "auto": "Auto",
+    "local": "LocalProcess",
+    "slurm": "Slurm",
+    "debug": "SubmititDebug",
+    "threadpool": "ThreadPool",
+    "processpool": "ProcessPool",
+}
+
+
+def _set_infra_cluster(config: ConfDict, key: str, cluster: str | None) -> None:
+    """Point the infra at *key* at *cluster*.
+
+    A steps backend has no ``cluster`` field: its class is the cluster, so it is
+    swapped for the matching class, keeping the fields that class accepts. The
+    others are lost, so a backend is swapped once, for the final cluster.
+    """
+    infra = config.get(key, {})
+    if infra is None:  # an uncached extractor
+        return
+    if "backend" not in infra:  # deprecated: MapInfra extractors
+        config[f"{key}.cluster"] = cluster
+        return
+    backend = backends.Backend(**infra).derive(backend=_STEP_BACKENDS[cluster])
+    dump = backend.model_dump(mode="json", exclude_defaults=True)
+    config[key] = {ConfDict.ops.REPLACE: True, **dump}
+
 
 def apply_cluster(config: ConfDict, cluster: str | None) -> None:
     """Point every infra in *config* at *cluster*.
@@ -59,17 +90,16 @@ def apply_cluster(config: ConfDict, cluster: str | None) -> None:
     """
     config["infra.cluster"] = cluster
     if "data" in config:
-        config["data.neuro.infra.cluster"] = cluster
+        _set_infra_cluster(config, "data.neuro.infra", cluster)
     target_cfg = config.get("data", {}).get("target", {})
     if isinstance(target_cfg, dict) and "infra" in target_cfg:
-        config["data.target.infra.cluster"] = cluster
+        _set_infra_cluster(config, "data.target.infra", cluster)
 
 
 def _apply_debug_overlay(config: ConfDict) -> None:
     """Apply debug-mode overrides: disable SLURM/W&B, reduce epochs and batches."""
     LOGGER.info("--- RUNNING IN DEBUG MODE ---")
     config["wandb_config"] = None
-    apply_cluster(config, None)
     config["infra.gpus_per_node"] = 1
     config["infra.tasks_per_node"] = 1
     config["infra.slurm_use_srun"] = False
@@ -91,7 +121,6 @@ def _apply_debug_overlay(config: ConfDict) -> None:
 def _apply_prepare_overlay(config: ConfDict) -> None:
     """Apply prepare-mode overrides: single run to warm the preprocessing cache."""
     LOGGER.info("--- RUNNING SINGLE EXPERIMENT TO PREPARE CACHE ---")
-    apply_cluster(config, get_config().get("CLUSTER", "auto"))
     config["infra.gpus_per_node"] = 1
     config["infra.tasks_per_node"] = 1
     config["infra.slurm_use_srun"] = False
@@ -103,6 +132,25 @@ def _apply_prepare_overlay(config: ConfDict) -> None:
         }
     if config["wandb_config"] is not None:
         config["wandb_config.name"] = "prepare"
+
+
+def _apply_mode_cluster(
+    config: ConfDict,
+    *,
+    debug: bool,
+    prepare: bool,
+    cluster: str | None | EllipsisType = ...,
+) -> None:
+    """Point *config* at its final cluster, once, after the mode overlays.
+
+    *cluster* defaults to ``CLUSTER`` with *prepare*, to in-process with *debug*,
+    and otherwise leaves *config* as it is.
+    """
+    if cluster is ...:
+        if not (debug or prepare):
+            return
+        cluster = get_config().get("CLUSTER", "auto") if prepare else None
+    apply_cluster(config, cluster)
 
 
 def _download_dataset(config: ConfDict) -> None:
@@ -277,6 +325,7 @@ def _prepare_single_task_config(
     quiet: bool = False,
     retry: bool = False,
     max_neuro_hours_per_epoch: float | None = None,
+    cluster: str | None | EllipsisType = ...,
 ) -> list[ConfDict]:
     """Assemble experiment configs for a single task, applying mode overlays and grid expansion."""
     config["task_name"] = task_name
@@ -297,6 +346,7 @@ def _prepare_single_task_config(
         config["infra.mode"] = "retry"
     if prepare:
         _apply_prepare_overlay(config)
+    _apply_mode_cluster(config, debug=debug, prepare=prepare, cluster=cluster)
     if download:
         _download_dataset(config)
         return [config]
@@ -322,6 +372,7 @@ def prepare_task_configs(
     quiet: bool = False,
     retry: bool = False,
     max_neuro_hours_per_epoch: float | None = None,
+    cluster: str | None | EllipsisType = ...,
 ) -> list[ConfDict]:
     """Run a specific neuralbench task with given configuration."""
     if not quiet:
@@ -381,6 +432,7 @@ def prepare_task_configs(
                         quiet=quiet,
                         retry=retry,
                         max_neuro_hours_per_epoch=max_neuro_hours_per_epoch,
+                        cluster=cluster,
                     )
                 )
 
@@ -412,6 +464,7 @@ def build_experiment_configs(
     prepare: bool = False,
     download: bool = False,
     quiet: bool = False,
+    cluster: str | None | EllipsisType = ...,
 ) -> list[ConfDict]:
     """Assemble one experiment config per (task, dataset, space, model, grid point).
 
@@ -422,6 +475,8 @@ def build_experiment_configs(
     with no ``models/*.yaml`` -- see :mod:`neuralbench.evaluate`.
 
     Arguments mirror :func:`neuralbench.cli.run_benchmark`; see its docstring.
+    *cluster*, when given, is where every config runs, instead of the mode's
+    default (``CLUSTER`` with *prepare*, in-process with *debug*).
     """
     from neuralbench.config_manager import _ensure_initialized
     from neuralbench.registry import (
@@ -530,6 +585,7 @@ def build_experiment_configs(
                     quiet=quiet,
                     retry=retry,
                     max_neuro_hours_per_epoch=max_neuro_hours_per_epoch,
+                    cluster=cluster,
                 )
             )
     if tasks and not configs:
