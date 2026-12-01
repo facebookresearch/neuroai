@@ -422,6 +422,7 @@ def spacy_model_name(*, model: str = "", language: str = "") -> str:
     if language:
         # Map ISO 639-1 codes to full language names
         _iso_to_lang = {
+            "ca": "catalan",
             "en": "english",
             "fr": "french",
             "es": "spanish",
@@ -434,10 +435,9 @@ def spacy_model_name(*, model: str = "", language: str = "") -> str:
             "el": "greek",
         }
         language = _iso_to_lang.get(language.lower(), language.lower())
-        # Large ("_lg") models are used because only they ship static word
-        # vectors (``.vector``); the "_sm" models do not.  This set matches the
-        # languages handled by ``neuralset.extractors.text.WordFrequency``.
+        # _lg: the only models with static word vectors (.vector)
         defaults = dict(
+            catalan="ca_core_news_lg",
             english="en_core_web_lg",
             french="fr_core_news_lg",
             spanish="es_core_news_lg",

@@ -12,12 +12,52 @@ import tempfile
 import typing as tp
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 from tqdm import tqdm
 
 from neuralfetch.download import download_file, extract_zip
 
 logger = logging.getLogger(__name__)
+
+
+def first_event_in_windows(
+    starts: np.ndarray,
+    stops: np.ndarray,
+    event_times: np.ndarray,
+    *,
+    closed: tp.Literal["left", "right"] = "left",
+) -> np.ndarray:
+    """Indices of the first sorted ``event_times`` in each window, or -1 if absent.
+
+    ``closed="left"`` selects [start, stop); ``closed="right"`` selects (start, stop].
+    Inputs share a time axis; ``event_times`` must be sorted ascending.
+    """
+    indices = np.searchsorted(
+        event_times, starts, side="left" if closed == "left" else "right"
+    )
+    paired = indices < len(event_times)
+    times = event_times[indices[paired]]
+    paired[paired] &= (
+        times < stops[paired] if closed == "left" else times <= stops[paired]
+    )
+    return np.where(paired, indices, -1)
+
+
+def first_valid_response_per_group(
+    responses: pd.DataFrame, group_column: str
+) -> pd.DataFrame:
+    """First nonpremature response per group, retaining its reaction time and metadata."""
+    return (
+        responses[responses["reaction_time"] >= 0]
+        .sort_values("start", kind="mergesort")
+        .drop_duplicates(group_column, keep="first")
+    )
+
+
+def latest_existing_file(paths: tp.Iterable[Path]) -> Path | None:
+    """Last file in lexical path order, ignoring directories and broken links."""
+    return max((p for p in paths if p.is_file()), default=None)
 
 
 def add_sentences(

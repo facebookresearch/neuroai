@@ -126,6 +126,8 @@ def test_event_types_helper() -> None:
     "kwargs,expected",
     [
         ({}, "en_core_web_lg"),  # default -> English
+        ({"language": "ca"}, "ca_core_news_lg"),
+        ({"language": "Catalan"}, "ca_core_news_lg"),
         ({"language": "dutch"}, "nl_core_news_lg"),
         ({"language": "nl"}, "nl_core_news_lg"),  # ISO code
         ({"language": "Dutch"}, "nl_core_news_lg"),  # case-insensitive
