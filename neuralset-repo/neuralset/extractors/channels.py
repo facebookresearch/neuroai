@@ -90,7 +90,7 @@ class _PerChannelStatic(BaseStatic):
         raise NotImplementedError
 
     @infra.apply(
-        item_uid=lambda e: str(e.study_relative_path()),
+        item_uid=lambda e: e.study_relative_path(),
         exclude_from_cache_uid="method:_exclude_from_cache_uid",
     )
     def _get_data(self, events: list[etypes.MneRaw]) -> tp.Iterator[torch.Tensor]:

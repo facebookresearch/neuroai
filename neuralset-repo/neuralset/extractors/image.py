@@ -97,7 +97,7 @@ class _VideoImage(etypes.Image):
 def _huggingface_image_event_uid(event: etypes.Image | etypes.Video) -> str:
     if isinstance(event, etypes.Video):
         return event._splittable_event_uid()
-    return str(event.study_relative_path())
+    return event.study_relative_path()
 
 
 class HuggingFaceImageConfig(hf.HuggingFaceConfig):
@@ -387,7 +387,7 @@ class BaseClassicImageExtractor(extractor_base.BaseStatic):
     infra: MapInfra = MapInfra(version="v5", **CLUSTER_DEFAULTS)
 
     @infra.apply(
-        item_uid=lambda event: str(event.study_relative_path()),
+        item_uid=lambda event: event.study_relative_path(),
         cache_type="MemmapArray",
     )
     def _get_data(self, events: list[etypes.Image]) -> tp.Iterator[np.ndarray]:

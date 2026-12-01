@@ -73,13 +73,42 @@ def test_sound(tmp_path: Path) -> None:
     )
     assert event.duration == 2.0
     # short path
-    assert event.study_relative_path() == fp
+    assert event.study_relative_path() == str(fp)
     event.extra["study"] = "SUB2"
     assert str(event.study_relative_path()) == "Sub2/Sub3/noise.wav"
     # SpecialLoader JSON filepath should pass through unchanged
     json_fp = '{"cls": "Fake", "method": "_load", "timeline": {"subject": "s1"}}'
     event.filepath = json_fp
     assert str(event.study_relative_path()) == json_fp
+
+
+@pytest.mark.parametrize(
+    "freq,offset,duration,suffix",
+    [
+        (2048, 0.0, 5.0, ""),
+        (2048, 1 / 2048, 5.0, "_+1+0"),  # 0.000488 s rounds to 0.000
+        (2048, 2 / 2048, 5.0, ""),  # 0.000977 s rounds to 0.001 = sample 2
+        (2048, 0.0, 5 + 1 / 2048, "_+0+1"),
+        (500, 0.0012, 5.0, "_+1+0"),  # sample 1, but 0.001 s is sample 0
+        (500, 0.0009, 5.0, ""),
+    ],
+)
+def test_splittable_event_uid(
+    tmp_path: Path, freq: float, offset: float, duration: float, suffix: str
+) -> None:
+    fp = tmp_path / "noise.wav"
+    fp.touch()
+    event = etypes.Audio(
+        start=0,
+        timeline="t",
+        filepath=fp,
+        frequency=freq,
+        offset=offset,
+        duration=duration,
+    )
+    expected = f"{fp}_{offset:.3f}_{duration:.3f}{suffix}"
+    msg = "distinct crops need distinct UIDs, without changing exact ones"
+    assert event._splittable_event_uid() == expected, msg
 
 
 def test_sound_keeps_provided_duration(
