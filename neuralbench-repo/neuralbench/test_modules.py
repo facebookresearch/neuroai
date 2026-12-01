@@ -357,7 +357,6 @@ def test_downstream_wrapper_with_channel_merger():
     wrapped = DownstreamWrapper(
         channel_adapter_config=ChannelMerger(
             n_virtual_channels=C_virtual,
-            per_subject=False,
             fourier_emb_config=FourierEmb(n_dims=3),
         ),
         aggregation="flatten",
