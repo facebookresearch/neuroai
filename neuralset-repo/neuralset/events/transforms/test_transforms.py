@@ -394,6 +394,48 @@ def test_gap_punctuated_word_offset() -> None:
     assert info[2].get("text_char") == 11
 
 
+@pytest.mark.parametrize("apostrophe", ["'", "\u2019"])
+def test_contraction_before_homograph(apostrophe: str) -> None:
+    dont = f"don{apostrophe}t"
+    text = f"take my advice: examine him carefully. {dont} do it before us, {dont} worry."
+    words = ["take", "my", "advice", "examine", "him", "carefully", dont, "do", "it"]
+    words += ["before", "us", dont, "wory"]
+    info = _tutils.TextWordMatcher(
+        text, language="english", merge_contractions=True
+    ).match(words)
+    assert info[6]["text_char"] == text.index(dont)
+    assert info[6]["sentence"] == f"{dont} do it before us, {dont} worry."
+    assert info[6]["sentence_char"] == 0
+    assert info[7]["text_char"] == text.index("do", text.index(dont) + 1)
+    assert info[7]["sentence_char"] == 6
+    assert info[12]["text_char"] == text.index("worry")  # gap right of a merged token
+    assert all(i for i in info)
+
+
+@pytest.mark.parametrize(
+    "text,language,tokens",
+    [
+        (
+            "I'd've gone, you wouldn't've; IT\u2019S what it 's for.",
+            "english",
+            ["I'd've", "gone", ",", "you", "wouldn't've", ";", "IT\u2019S", "what"]
+            + ["it", "'s", "for", "."],
+        ),
+        (
+            "Lorsqu'il vient, puisqu'elle part, quoiqu'on dise, quelqu'un attend "
+            "jusqu'au soir sur la presqu\u2019\u00eele.",
+            "french",
+            ["Lorsqu'il", "vient", ",", "puisqu'elle", "part", ",", "quoiqu'on"]
+            + ["dise", ",", "quelqu'un", "attend", "jusqu'au", "soir", "sur", "la"]
+            + ["presqu\u2019\u00eele", "."],
+        ),
+    ],
+)
+def test_contraction_tokens(text: str, language: str, tokens: list[str]) -> None:
+    matcher = _tutils.TextWordMatcher(text, language=language, merge_contractions=True)
+    assert [tok.text for tok in matcher.tokens] == tokens
+
+
 def test_duplicate_full_pipeline(recwarn: pytest.WarningsRecorder) -> None:
     df = _make_test_dataframe(duplicate=2)
     df = _transf.AddSentenceToWords(max_unmatched_ratio=0.02)(df)
@@ -434,6 +476,101 @@ def test_remove_missing_na_treated_as_missing(use_string_dtype: bool) -> None:
     remaining_words = (out.type == "Word").sum()
     assert remaining_words == n_words - 3
     assert (out.type == "Text").sum() == 1
+
+
+def test_ensure_texts_concatenates_unspaced_languages() -> None:
+    rows = [
+        dict(
+            type="Word", text=w, start=float(k), duration=0.5, timeline="t", language=lang
+        )
+        for lang, words in [("zh", "我喜欢猫"), ("en", ["I", "like", "cats"])]
+        for k, w in enumerate(words)
+    ]
+    for lang, expected in [("zh", "我喜欢猫"), ("en", "I like cats")]:
+        df = pd.DataFrame([r for r in rows if r["language"] == lang])
+        df = ns.events.standardize_events(df)
+        out = _transf.EnsureTexts(punctuation=None)(df)
+        (text,) = ns.events.utils.extract_events(out, types="Text")
+        assert isinstance(text, etypes.Text)
+        assert text.text == expected
+
+
+@pytest.fixture
+def blank_chinese(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Parse texts with a blank Chinese spaCy pipeline (character tokens, a
+    sentencizer), so that the tests run without zh_core_web_lg."""
+    spacy = pytest.importorskip("spacy")
+    nlp = spacy.blank("zh")
+    nlp.add_pipe("sentencizer")
+    for module in (_tutils, _transf.text):
+        monkeypatch.setattr(module, "parse_text", lambda text, language="": nlp(text))
+
+
+@pytest.mark.parametrize("language", ["zh", "ZH", "Chinese"])
+def test_ensure_texts_ends_unspaced_sentences_with_their_full_stop(
+    blank_chinese: None, language: str
+) -> None:
+    rows = [
+        dict(type="Word", text=w, start=float(k), duration=0.5, timeline="t")
+        for k, w in enumerate(["我", "喜欢", "猫"])
+    ]
+    df = ns.events.standardize_events(pd.DataFrame(rows).assign(language=language))
+    (text,) = ns.events.utils.extract_events(_transf.EnsureTexts()(df), types="Text")
+    assert isinstance(text, etypes.Text)
+    assert text.text == "我喜欢猫。"
+
+
+@pytest.mark.parametrize(
+    "sentences",
+    [
+        # single-character words, and a two-character one spaCy may tokenize otherwise
+        [
+            ["我", "喜", "欢", "这", "个", "样", "子"],
+            ["一下", "这", "些", "草", "房", "子"],
+        ],
+        # a one-character word between repeats of the same character
+        [["哈哈", "哈", "哈哈哈"]],
+        # a punctuation-only word
+        [["我", "喜欢", "猫", "，", "你", "呢"], ["我", "也", "是"]],
+    ],
+)
+def test_text_word_matcher_aligns_unspaced_text_on_characters(
+    blank_chinese: None, sentences: list[list[str]]
+) -> None:
+    text = "".join("".join(sent) + "。" for sent in sentences)
+    words = [w for sent in sentences for w in sent]
+    matches = _tutils.TextWordMatcher(text, language="zh").match(words)
+    expected, pos = [], 0
+    for sent in sentences:
+        for w in sent:
+            expected.append(pos)
+            pos += len(w)
+        pos += 1  # the full stop
+    assert [m.get("text_char") for m in matches] == expected
+    assert [m["sentence"] for m in matches] == [
+        "".join(sent) + "。" for sent in sentences for _ in sent
+    ]
+
+
+def test_aligned_texts_keep_the_last_word_of_an_ensured_text() -> None:
+    # the Text ends at 1.3 + (3.4 - 1.3), 4e-16 s before "sat" does
+    rows = [
+        dict(type="Word", text=w, start=start, duration=duration, timeline="t")
+        for w, start, duration in [
+            ("the", 1.3, 0.4),
+            ("cat", 2.3, 0.4),
+            ("sat", 3.3, 0.1),
+        ]
+    ]
+    df = ns.events.standardize_events(pd.DataFrame(rows))
+    texts = _transf.EnsureTexts(punctuation=None)(df)
+    (text,) = ns.events.utils.extract_events(texts, types="Text")
+    assert text.start + text.duration < 3.3 + 0.1, "the rounding this test is about"
+    (aligned,) = ns.events.utils.extract_events(
+        _transf.AddAlignedTexts()(texts), types="AlignedText"
+    )
+    assert isinstance(aligned, etypes.AlignedText)
+    assert len(aligned.word_starts) == 3
 
 
 def test_ensure_texts() -> None:
