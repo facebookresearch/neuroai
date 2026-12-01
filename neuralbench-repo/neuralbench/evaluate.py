@@ -30,7 +30,6 @@ from torch import nn
 from neuralbench.config_manager import get_config
 from neuralbench.experiment_config import (
     _download_dataset,
-    apply_cluster,
     build_experiment_configs,
     merge_task_config,
 )
@@ -66,13 +65,14 @@ def _experiment_configs(
     cluster: str | None,
     **selection: tp.Any,
 ) -> list[ConfDict]:
-    configs = build_experiment_configs(model=model_overlay, quiet=True, **selection)
+    configs = build_experiment_configs(
+        model=model_overlay, quiet=True, cluster=cluster, **selection
+    )
     for config in configs:
         # Last, because the debug and prepare overlays run after a model config
         # is merged and would otherwise silently revert an override.
         if overrides:
             config.update(dict(overrides))
-        apply_cluster(config, cluster)
     return configs
 
 

@@ -134,6 +134,7 @@ class BenchmarkAggregator(ns.BaseModel):
         "L1Loss": "test/mae",  # currently emg/pose only
         "MultiLoss": "test/bmae",  # currently sleep-onset only
         "ClipLoss": "test/full_retrieval/inv_norm_rank_mean",
+        "DistributedClipLoss": "test/full_retrieval/inv_norm_rank_mean",  # multi-GPU
         "CTCLoss": "test/CER",  # currently emg/typing only
     }
 
