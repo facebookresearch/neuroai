@@ -420,8 +420,9 @@ class _ChannelSlots:
             self._update_channels(ch_names)
         if self.channel_order == "per_recording":
             return list(range(len(ch_names)))
+        channels = self._channels  # one pydantic private-attribute read
         try:
-            channel_idx = [self._channels[ch] for ch in ch_names]
+            channel_idx = [channels[ch] for ch in ch_names]
         except KeyError as e:
             msg = f"Channel {e} not found in the channel mapping, likely because "
             msg += "this dataset contains recordings with different sets of channel "
@@ -449,16 +450,10 @@ class _ChannelSlots:
             return self._max_recording_channels
         return len(self._channels)
 
-    def collate(self, values: list[torch.Tensor]) -> torch.Tensor:
-        if self.channel_order == "per_recording":
-            values = _pad_first_axis(values, 0.0)
-        return super().collate(values)  # type: ignore[misc]
-
-
-def _pad_first_axis(values: list[torch.Tensor], value: float) -> list[torch.Tensor]:
-    """Pads the first axis of each tensor to the widest one."""
-    width = max(v.shape[0] for v in values)
-    return [batch_transforms._pad_dim(v, 0, width, value) for v in values]
+    def collate(self, outputs: batch_transforms.Outputs) -> dict[str, torch.Tensor]:
+        if self.channel_order == "per_recording":  # side outputs: by subclasses
+            outputs = outputs | batch_transforms.Padding(dim=0).run({"": outputs[""]})
+        return super().collate(outputs)  # type: ignore[misc]
 
 
 class MneRaw(_ChannelSlots, BaseExtractor):
@@ -669,7 +664,9 @@ class MneRaw(_ChannelSlots, BaseExtractor):
         for ta in self._get_data(events):
             self._update_channels(ta.ch_names)
         if events:
-            self(events[0], start=events[0].start, duration=0.001, trigger=events[0])
+            self.extract(
+                events[0], start=events[0].start, duration=0.001, trigger=events[0]
+            )
 
     @staticmethod
     def _pick_channels(
@@ -1238,7 +1235,9 @@ class SpikesExtractor(_ChannelSlots, BaseExtractor):
             assert ta.header is not None
             self._update_channels(ta.header["ch_names"].split(","))
         if events:
-            self(events[0], start=events[0].start, duration=0.001, trigger=events[0])
+            self.extract(
+                events[0], start=events[0].start, duration=0.001, trigger=events[0]
+            )
 
     @staticmethod
     def _bin_spikes(nwb_file: tp.Any, sfreq: float) -> tuple[np.ndarray, list[str]]:
@@ -2689,21 +2688,8 @@ class FmriExtractor(BaseExtractor):
 
         return resamp_data, new_trs
 
-    def _get_relevant_events(
-        self,
-        events: tp.Any,
-        trigger: etypes.Event | None,
-        *,
-        start: float,
-        duration: float,
-    ) -> list[etypes.Event]:
-        """Filter Fmri events by query/space, then delegate aggregation to base."""
-        fmri_events = self._filter_fmri_events(
-            self._event_types_helper.extract(events),  # type: ignore[arg-type]
-        )
-        return super()._get_relevant_events(
-            fmri_events, trigger, start=start, duration=duration
-        )
+    def _filter_events(self, events: list[etypes.Event]) -> list[etypes.Event]:
+        return self._filter_fmri_events(events)  # type: ignore[arg-type,return-value]
 
     def _preprocess_event(self, event: etypes.Fmri) -> FmriTimedArray:
         rec = event.read()
@@ -2846,7 +2832,7 @@ class HrfConvolve(BaseExtractor):
         self._get_data(timelines)
 
         # Populate shape
-        self(timelines[0], 0, duration=0.001, trigger=timelines[0][0])
+        self.extract(timelines[0], 0, duration=0.001, trigger=timelines[0][0])
 
         # TODO store somewhere a hash of the timeline events to avoid
         # silent bugs, e.g. on subset of the timeline events?

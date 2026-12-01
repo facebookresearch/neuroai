@@ -271,7 +271,6 @@ class BaseDataEvent(Event):
 
     Notes
     -----
-    - File existence is checked unless the path contains a colon (e.g., method URIs)
     - Method URIs allow loading data through registered timeline methods
     - Subclasses must implement :code:`_read()` for actual file reading logic
 
@@ -296,7 +295,7 @@ class BaseDataEvent(Event):
         if not self.filepath:
             raise ValueError("A filepath must be provided")
         self._resolve_special_loader()
-        self._check_filepath()
+        self.filepath = str(self.filepath)
 
     def _resolve_special_loader(self) -> None:
         """Resolve SpecialLoader eagerly so the Study reference survives pickling.

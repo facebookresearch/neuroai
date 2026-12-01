@@ -24,7 +24,7 @@ import neuralset as ns
 
 from . import base
 from .events import EventTypesHelper
-from .extractors import BaseExtractor
+from .extractors import BaseExtractor, batch_transforms
 from .extractors import BaseExtractor as Feat
 
 logger = logging.getLogger(__name__)
@@ -162,6 +162,12 @@ class Batch(SegmentsMixin):
         return self.__class__(data=data, segments=self.segments[idx])
 
 
+def _flatten_output(
+    name: str, output: dict[str, torch.Tensor]
+) -> dict[str, torch.Tensor]:
+    return {f"{name}.{k}" if k else name: v for k, v in output.items()}
+
+
 def validate_extractors(extractors: tp.Mapping[str, Feat]) -> tp.Mapping[str, Feat]:
     """Validate the extractor container provided as input
     and map all cases to the more general a dict of list of sequences of extractors
@@ -171,6 +177,9 @@ def validate_extractors(extractors: tp.Mapping[str, Feat]) -> tp.Mapping[str, Fe
     # use extractor names for list
     if not isinstance(extractors, collections.abc.Mapping):
         raise ValueError(f"Only dict of extractors are supported, got {type(extractors)}")
+    if dotted := [name for name in extractors if "." in name]:
+        msg = f"Extractor names cannot hold '.', which separates output keys: {dotted}"
+        raise ValueError(msg)
     # single extractors are mapped to list to unify all cases
     return extractors
 
@@ -247,6 +256,7 @@ class SegmentDataset(torch.utils.data.Dataset[Batch], SegmentsMixin):
     ----------
     extractors: dict of :class:`~neuralset.extractors.BaseExtractor`
         extractors to be computed, returned in the Batch.data dictionary items
+        (``name.key`` per output key, ``name`` for key ``""``)
     segments: :class:`~neuralset.segments.SegmentList`
         the segments defining the dataset
     remove_incomplete_segments: bool
@@ -299,15 +309,19 @@ class SegmentDataset(torch.utils.data.Dataset[Batch], SegmentsMixin):
             return Batch(data={}, segments=self.segments[:0])
         if not batches[0].data:
             raise ValueError(f"No extractor in first batch: {batches[0]}")
-        extractors = {}
-        for name in batches[0].data:
-            rows = [row for b in batches for row in b.data[name]]
+        outputs: dict[str, batch_transforms.Outputs] = {n: {} for n in self.extractors}
+        for field in batches[0].data:
+            name, _, key = field.partition(".")
+            outputs[name][key] = [row for b in batches for row in b.data[field]]
+        data: dict[str, torch.Tensor] = {}
+        for name, extractor in self.extractors.items():
             try:
-                extractors[name] = self.extractors[name].collate(rows)
+                collated = extractor.collate(outputs[name])
             except ValueError as e:
                 raise ValueError(f"Failed to collate {name!r}: {e}") from e
+            data.update(_flatten_output(name, collated))
         segments = ns.segments.SegmentList.concatenate([b.segments for b in batches])
-        return Batch(data=extractors, segments=segments)
+        return Batch(data=data, segments=segments)
 
     def __len__(self) -> int:
         return len(self.segments)
@@ -325,13 +339,15 @@ class SegmentDataset(torch.utils.data.Dataset[Batch], SegmentsMixin):
         events = seg.ns_events
         out: dict[str, torch.Tensor] = {}
         for name, extractor in self.extractors.items():
-            data = extractor(
+            output = extractor.extract(
                 events,
                 start=seg.start,
-                duration=seg.duration,
+                duration=self._duration(name, seg),
                 trigger=seg.trigger,
             )
-            out[name] = data[None, ...]
+            out.update(
+                {k: v[None, ...] for k, v in _flatten_output(name, output).items()}
+            )
         return Batch(data=out, segments=self.segments[[idx]])
 
     def build_dataloader(self, **kwargs: tp.Any) -> torch.utils.data.DataLoader:
@@ -393,6 +409,10 @@ class SegmentDataset(torch.utils.data.Dataset[Batch], SegmentsMixin):
         ext = ", ".join(self.extractors) or "none"
         n = len(self.segments)
         return f"SegmentDataset({n} segments, {self._duration_str()}, extractors: {ext})"
+
+    def _duration(self, name: str, segment: ns.segments.Segment) -> float:
+        """Duration that extractor ``name`` reads from the start of ``segment``."""
+        return segment.duration
 
     def _subselect(self, idx: np.ndarray):
         """Subselect the dataset through trigger index or query"""

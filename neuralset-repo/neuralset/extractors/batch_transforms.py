@@ -6,7 +6,9 @@
 
 """Transforms applied per extractor at collation time.
 
-Inputs are lists of unbatched samples or assembled batch tensors. Lists are
+Each transform receives and returns the extractor's outputs by key
+(:data:`Outputs`, ``""`` for the main output) and updates those it is about.
+Outputs are lists of unbatched samples or assembled batch tensors. Lists are
 stacked along a new batch axis; tensors keep theirs. Pad ragged samples
 before stacking. Steps run uncached.
 
@@ -28,6 +30,8 @@ import torch
 from exca import helpers
 
 from neuralset.base import Step
+
+Outputs = dict[str, list[torch.Tensor] | torch.Tensor]
 
 
 def stack(tensors: list[torch.Tensor] | torch.Tensor) -> torch.Tensor:
@@ -73,7 +77,8 @@ def _pad_dim(
 
 
 class Padding(Step):
-    """Pad all samples to a target length along ``dim``, then stack them.
+    """Pad all samples to a target length along ``dim``, for the main output and
+    every output of its ndim and size along ``dim`` in each sample.
 
     Parameters
     ----------
@@ -84,26 +89,31 @@ class Padding(Step):
         Target size (in samples) along the padded dimension, or ``"max"``
         to use the longest tensor in the batch.  Note that ``"max"`` is
         computed per batch, so the padded size can vary across batches.
+    value
+        Value of the padded entries.
     """
 
     dim: int = -1
     length: int | tp.Literal["max"] = "max"
+    value: float = 0.0
 
-    def _run(self, tensors: list[torch.Tensor] | torch.Tensor) -> torch.Tensor:
-        if isinstance(tensors, torch.Tensor):
-            dim = _batched_dim(self.dim)
-            target = tensors.shape[dim] if self.length == "max" else self.length
-            return _pad_dim(tensors, dim, target)
+    def _run(self, outputs: Outputs) -> Outputs:
+        main = outputs[""]
         target = (
-            max(t.shape[self.dim] for t in tensors)
-            if self.length == "max"
-            else self.length
+            max(t.shape[self.dim] for t in main) if self.length == "max" else self.length
         )
-        return stack([_pad_dim(t, self.dim, target) for t in tensors])
+        return outputs | {
+            key: [_pad_dim(t, self.dim, target, self.value) for t in rows]
+            for key, rows in outputs.items()
+            if all(
+                t.ndim == m.ndim and t.shape[self.dim] == m.shape[self.dim]
+                for t, m in zip(rows, main, strict=True)
+            )
+        }
 
 
 class BatchNormalization(Step):
-    """Z-score the batch using its own statistics.
+    """Z-score the main output of the batch using its own statistics.
 
     Values added by a preceding :class:`Padding` are included in the
     statistics.
@@ -124,18 +134,18 @@ class BatchNormalization(Step):
     dims: tuple[int, ...] = (-1,)
     eps: float = 1e-8
 
-    def _run(self, tensors: list[torch.Tensor] | torch.Tensor) -> torch.Tensor:
-        x = stack(tensors)
+    def _run(self, outputs: Outputs) -> Outputs:
+        x = stack(outputs[""])
         dims = tuple(_batched_dim(d) for d in self.dims)
         if self.mode == "batch":
             dims = (0,) + dims
         mean = x.mean(dim=dims, keepdim=True)
         std = x.std(dim=dims, keepdim=True, unbiased=False)
-        return (x - mean) / (std + self.eps)
+        return outputs | {"": (x - mean) / (std + self.eps)}
 
 
 class BraindecodeAugmentation(Step):
-    """Apply a braindecode augmentation to the batch.
+    """Apply a braindecode augmentation to the main output of the batch.
 
     The augmentation runs on every batch it receives, so it should only be
     set on the extractors of the training dataset.  Requires ``braindecode``,
@@ -172,14 +182,15 @@ class BraindecodeAugmentation(Step):
             raise ValueError(f"Unknown braindecode augmentation {self.augmentation!r}")
         return cls
 
-    def _run(self, tensors: list[torch.Tensor] | torch.Tensor) -> torch.Tensor:
-        x = stack(tensors)
+    def _run(self, outputs: Outputs) -> Outputs:
+        x = stack(outputs[""])
         if self._module is None:
             self._module = self._augmentation_class()(**self.kwargs)
-        return self._module(x).to(x.dtype)  # braindecode casts to float32
+        return outputs | {"": self._module(x).to(x.dtype)}  # braindecode casts to float32
 
 
 __all__: tp.Sequence[str] = [
+    "Outputs",
     "Padding",
     "BatchNormalization",
     "BraindecodeAugmentation",

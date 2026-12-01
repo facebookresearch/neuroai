@@ -214,12 +214,11 @@ def test_channel_type_pads_to_channel_map(
     ch_type.prepare(events)
     seeg, ecog = (ch_type.CH_TYPES.index(name) for name in ("seeg", "ecog"))
 
-    batch = ch_type.collate(
-        [
-            ch_type(ns.events.Event.from_dict(row), start=0.0, duration=1.0)
-            for _, row in events[events.type == "Ieeg"].iterrows()
-        ]
-    )
+    rows = events[events.type == "Ieeg"].iterrows()
+    samples = [
+        ch_type(ns.events.Event.from_dict(r), start=0.0, duration=1.0) for _, r in rows
+    ]
+    batch = ch_type.collate({"": samples})[""]
     counts = sorted(
         (int((types == seeg).sum()), int((types == ecog).sum())) for types in batch
     )

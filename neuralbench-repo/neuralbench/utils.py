@@ -639,7 +639,7 @@ class SequenceLabelEncoder(LabelEncoder):
         super(LabelEncoder, self).prepare(obj)
         events = self._event_types_helper.extract(obj)
         if events:
-            self(events[0], events[0].start, duration=0.001, trigger=events[0])
+            self.extract(events[0], events[0].start, duration=0.001, trigger=events[0])
 
     def get_static(self, event: etypes.Event) -> torch.Tensor:  # type: ignore[override]
         return torch.tensor(
@@ -647,13 +647,13 @@ class SequenceLabelEncoder(LabelEncoder):
             dtype=torch.long,
         )
 
-    def __call__(  # type: ignore[override]
+    def extract(
         self,
         events: tp.Any,
         start: float,
         duration: float,
         trigger: tp.Any = None,
-    ) -> torch.Tensor:
+    ) -> dict[str, torch.Tensor]:
         # CTC accepts length-0 targets; short-circuit empty segments
         # instead of letting ``BaseExtractor`` synthesize a 1-label
         # ``_missing_default`` fallback (which would land in the
@@ -662,12 +662,14 @@ class SequenceLabelEncoder(LabelEncoder):
             start <= e.start < start + duration
             for e in self._event_types_helper.extract(events)
         ):
-            return torch.full((self.max_length,), self.pad_value, dtype=torch.long)
-        seq = super().__call__(events, start, duration, trigger=trigger)
+            return {"": torch.full((self.max_length,), self.pad_value, dtype=torch.long)}
+        seq = super().extract(events, start, duration, trigger=trigger)[""]
         n = int(seq.numel())
         if n > self.max_length:
             warn_once(f"{self.name}: truncating labels to max_length={self.max_length}")
             seq, n = seq[: self.max_length], self.max_length
-        return torch.nn.functional.pad(
-            seq, (0, self.max_length - n), value=self.pad_value
-        )
+        return {
+            "": torch.nn.functional.pad(
+                seq, (0, self.max_length - n), value=self.pad_value
+            )
+        }

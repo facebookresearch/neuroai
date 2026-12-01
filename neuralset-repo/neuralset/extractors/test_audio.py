@@ -176,7 +176,9 @@ def test_mel_spectrum_size_issue(tmp_path: Path) -> None:
         hop_length=10,
         frequency=1024,
         infra={"folder": tmp_path / "cache"},  # type: ignore
+        allow_missing=True,
     )
+    melspec.prepare([event])
     # this one is a edge case because of last rounding to a sample that does not exist
     out = melspec(event, start=1.310228937325665, duration=0.05000000000001137)
     assert out.shape == (23, 51)

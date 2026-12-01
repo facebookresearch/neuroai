@@ -231,10 +231,11 @@ def test_clip_versatile_diffusion(cat_event: etypes.Image, normalize: bool) -> N
     extractor = ns.extractors.ClipVersatileDiffusion(
         device="cpu",
         normalize=normalize,
+        model_name="openai/clip-vit-base-patch32",
     )
     latent = next(iter(extractor._get_data([cat_event])))
-    # CLS + 256 patches, ViT-L/14 projection dim
-    assert latent.shape == (257, 768)
+    # CLS + 49 patches, ViT-B/32 projection dim
+    assert latent.shape == (50, 512)
     cls_norm = np.linalg.norm(latent[0])
     if normalize:
         np.testing.assert_allclose(cls_norm, 1.0, rtol=1e-5, atol=1e-5)
