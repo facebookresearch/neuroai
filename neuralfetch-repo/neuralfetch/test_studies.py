@@ -6,8 +6,10 @@
 
 import importlib.util
 import sys
+import typing as tp
 from pathlib import Path
 
+import mne
 import numpy as np
 import pytest
 import requests
@@ -15,11 +17,19 @@ from scipy.io import loadmat
 
 import neuralset as ns
 from neuralfetch import utils
+from neuralfetch.studies import moabb2025
 from neuralfetch.studies.brennan2019hierarchical import Brennan2019Hierarchical
+from neuralfetch.studies.grootswagers2022human import Grootswagers2022Human
+from neuralfetch.studies.hinss2023open import Hinss2023Open
+from neuralfetch.studies.kueper2024eeg import Kueper2024Eeg
+from neuralfetch.studies.liu2024eeg2video import Liu2024Eeg2video
+from neuralfetch.studies.miltiadous2023dice import Miltiadous2023Dice
 from neuralfetch.studies.moabb2025 import Reichert2020Impact
+from neuralfetch.studies.singh2021timing import Singh2021Timing
 from neuralfetch.studies.zyma2019electroencephalograms import (
     Zyma2019Electroencephalograms,
 )
+from neuralfetch.utils.montage import set_template_montage
 from neuralset.events import study as _study_mod
 
 INFO_STUDIES = [n for n, c in ns.Study.catalog().items() if c._info is not None]
@@ -52,6 +62,29 @@ def test_physionet_study_download_root(tmp_path: Path) -> None:
     assert study._get_eeg_filename(  # noqa: SLF001
         {"subject": "Subject01", "run": "1"}
     ) == (expected_root / "Subject01_1.edf")
+
+
+#: Studies of this repository with Word, Sentence or Phoneme events.
+LANGUAGE_STUDIES = [
+    name
+    for name in INFO_STUDIES
+    if _study_mod.STUDIES[name].__module__.startswith("neuralfetch.")
+    and {"Word", "Sentence", "Phoneme"}
+    & set(_study_mod.STUDIES[name]._info.event_types_in_query)  # type: ignore[union-attr]
+]
+
+
+@pytest.mark.parametrize("name", LANGUAGE_STUDIES)
+def test_language_study_documents_its_stimulus_language(name: str) -> None:
+    # the line can sit in a parent's docstring, or in its module's
+    docs = [
+        doc
+        for cls in _study_mod.STUDIES[name].__mro__
+        for doc in (cls.__dict__.get("__doc__"), sys.modules[cls.__module__].__doc__)
+    ]
+    assert any("Stimulus language:" in (doc or "") for doc in docs), (
+        f"{name} has text events but no 'Stimulus language:' line in its docstring"
+    )
 
 
 @pytest.mark.parametrize("name", INFO_STUDIES)
@@ -196,3 +229,186 @@ def test_brennan2019_timeline_count(tmp_path: Path) -> None:
     subjects = {t["subject"] for t in timelines}
     no_proc = {"S28", "S29", "S31", "S33", "S46", "S47", "S49"}
     assert subjects.isdisjoint(no_proc), "subjects without a timelock .mat file"
+
+
+def _write_brainvision(vhdr: Path, names: list[str]) -> None:
+    """A BrainVision recording with an idealized cap layout (no fiducials)."""
+    vhdr.parent.mkdir(parents=True)
+    stem = vhdr.stem
+    channels = "".join(f"Ch{i}={n},,0.1,µV\n" for i, n in enumerate(names, 1))
+    coords = "".join(f"Ch{i}=1,{20 * i},{-10 * i}\n" for i in range(1, len(names) + 1))
+    vhdr.write_text(
+        "Brain Vision Data Exchange Header File Version 1.0\n"
+        f"[Common Infos]\nCodepage=UTF-8\nDataFile={stem}.eeg\n"
+        f"MarkerFile={stem}.vmrk\nDataFormat=BINARY\nDataOrientation=MULTIPLEXED\n"
+        f"NumberOfChannels={len(names)}\nSamplingInterval=1000\n"
+        "[Binary Infos]\nBinaryFormat=IEEE_FLOAT_32\n"
+        f"[Channel Infos]\n{channels}[Coordinates]\n{coords}",
+        encoding="utf8",
+    )
+    vhdr.with_suffix(".vmrk").write_text(
+        "Brain Vision Data Exchange Marker File, Version 1.0\n"
+        f"[Common Infos]\nCodepage=UTF-8\nDataFile={stem}.eeg\n"
+        "[Marker Infos]\nMk1=New Segment,,1,1,0\n",
+        encoding="utf8",
+    )
+    np.zeros((10, len(names)), np.float32).tofile(vhdr.with_suffix(".eeg"))
+
+
+def _write_seed_dv(folder: Path, names: list[str]) -> None:
+    """SEED-DV's EEGLAB .locs cap layout (no fiducials) and one participant's blocks."""
+    (folder / "EEG").mkdir(parents=True)
+    locs = "".join(f"{i}\t{20 * i}\t0.4\t{n}\n" for i, n in enumerate(names, 1))
+    (folder / "channel_62_pos.locs").write_text(locs, encoding="utf8")
+    np.save(folder / "EEG" / "sub1.npy", np.zeros((7, len(names), 10)))
+
+
+@pytest.mark.parametrize(
+    "study_cls,timeline,vhdr",
+    [
+        (
+            Grootswagers2022Human,
+            {"subject": "1"},
+            "download/sub-01/eeg/sub-01_task-rsvp_eeg.vhdr",
+        ),
+        (Liu2024Eeg2video, {"subject": "sub1", "session": None, "block": 0}, None),
+        (
+            Singh2021Timing,
+            {"subject": "PD1005", "session": 1, "diagnosis": "PD"},
+            "download/data/PD1005.vhdr",
+        ),
+        (
+            Kueper2024Eeg,
+            {"subject": "AA56D", "run": "1", "task": "orthosisError"},
+            "download/EEG/AA56D/data/20230427_AA56D_orthosisErrorIjcai_multi_set1.vhdr",
+        ),
+    ],
+)
+def test_cap_layout_eeg_positions_come_from_template(
+    study_cls: tp.Any, timeline: dict[str, tp.Any], vhdr: str | None, tmp_path: Path
+) -> None:
+    study = study_cls(path=tmp_path)
+    names = ["Fp1", "Cz", "Oz", "O9"]  # O9: not in the template
+    if vhdr is None:
+        _write_seed_dv(study.path / "SEED-DV", names)
+    else:
+        _write_brainvision(study.path / vhdr, names)
+    raw = study._load_raw(timeline)  # noqa: SLF001
+    expected = mne.io.RawArray(
+        np.zeros((len(names), 1)), mne.create_info(names, 1000.0, "eeg"), verbose=False
+    )
+    set_template_montage(expected)
+    np.testing.assert_allclose(
+        [ch["loc"][:3] for ch in raw.info["chs"]],
+        [ch["loc"][:3] for ch in expected.info["chs"]],
+        err_msg="positions from the file's cap layout, not the 10-05 template",
+    )
+
+
+def _layout_raw(names: list[str], types: str | list[str] = "eeg") -> mne.io.RawArray:
+    """A recording whose EEG positions are a sphere read as the head frame."""
+    info = mne.create_info(names, 100.0, types)
+    raw = mne.io.RawArray(np.zeros((len(names), 10)), info, verbose=False)
+    eeg = [n for n, t in zip(names, raw.get_channel_types()) if t == "eeg"]
+    sphere = {n: 0.095 * np.eye(3)[i % 3] for i, n in enumerate(eeg)}
+    raw.set_montage(mne.channels.make_dig_montage(ch_pos=sphere, coord_frame="head"))
+    return raw
+
+
+def _assert_template_positions(
+    raw: mne.io.BaseRaw,
+    electrodes: tp.Mapping[str, str | None],
+    montage: str = "colin27_1005",
+) -> None:
+    """Channel -> its template electrode in the head frame (None: no position)."""
+    template = mne.channels.make_standard_montage(montage)
+    to_head = mne.channels.compute_native_head_t(template)
+    positions = template.get_positions()["ch_pos"]
+    locs = {ch["ch_name"]: ch["loc"][:3] for ch in raw.info["chs"]}
+    for name, electrode in electrodes.items():
+        if electrode is None:
+            assert np.isnan(locs[name]).all(), f"{name} is not in the template"
+        else:
+            head = mne.transforms.apply_trans(to_head, positions[electrode])
+            np.testing.assert_allclose(locs[name], head, atol=1e-9, err_msg=name)
+
+
+@pytest.mark.parametrize(
+    "study_cls,ffc5",
+    [
+        (moabb2025.Barachant2012Robust, "FFC5"),
+        (moabb2025.Dornhege2004Boosting, "FFC5h"),  # Berlin label
+        (moabb2025.Hoffmann2008Efficient, "FFC5"),
+        (moabb2025.Jao2023Eeg, "FFC5"),
+        (moabb2025.Kalunga2016Online, "FFC5"),
+        (moabb2025.Liu2024Eeg, "FFC5"),
+        (moabb2025.Thielen2015Broad, "FFC5"),
+        (moabb2025.Thielen2021From, "FFC5"),
+        (moabb2025.Oikonomou2016ComparativeA, None),  # EGI names: MOABB's positions
+    ],
+)
+def test_moabb_eeg_positions_come_from_template(
+    study_cls: tp.Any, ffc5: str | None, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    raw = _layout_raw(["Fp1", "cz", "FFC5", "O9"])
+    layout = np.array([ch["loc"][:3] for ch in raw.info["chs"]])
+    data = {1: {"0": {"0": raw}}}
+    monkeypatch.setattr(moabb2025, "_get_cached_moabb_data", lambda *_: data)
+    study = study_cls(path=tmp_path)
+    (study.path / "download").mkdir()
+    loaded = study._load_raw({"subject": 1, "session": "0", "run": "0"})  # noqa: SLF001
+    if ffc5 is None:
+        locs = [ch["loc"][:3] for ch in loaded.info["chs"]]
+        np.testing.assert_allclose(locs, layout, err_msg="MOABB's positions replaced")
+    else:
+        electrodes = {"Fp1": "Fp1", "cz": "Cz", "FFC5": ffc5, "O9": None}
+        _assert_template_positions(loaded, electrodes)
+
+
+def test_grossewentrup2009_digitization_moves_to_fsaverage_head_frame(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # a whole-scalp digitization without fiducials, 3 cm above a head-frame layout
+    template = mne.channels.make_standard_montage("colin27_1020")
+    to_head = mne.channels.compute_native_head_t(template)
+    positions = template.get_positions()["ch_pos"]
+    names = list(positions)
+    head = mne.transforms.apply_trans(to_head, np.array(list(positions.values())))
+    raw = mne.io.RawArray(
+        np.zeros((len(names), 10)), mne.create_info(names, 100.0, "eeg"), verbose=False
+    )
+    shifted = dict(zip(names, head + [0.0, 0.0, 0.03]))
+    raw.set_montage(mne.channels.make_dig_montage(ch_pos=shifted, coord_frame="head"))
+    data = {1: {"0": {"0": raw}}}
+    monkeypatch.setattr(moabb2025, "_get_cached_moabb_data", lambda *_: data)
+    study = moabb2025.GrosseWentrup2009Beamforming(path=tmp_path)
+    (study.path / "download").mkdir()
+    loaded = study._load_raw({"subject": 1, "session": "0", "run": "0"})  # noqa: SLF001
+    locs = np.array([ch["loc"][:3] for ch in loaded.info["chs"]])
+    # translated only, back to within a few mm of the head-frame layout
+    shift = locs - np.array(list(shifted.values()))
+    np.testing.assert_allclose(shift, np.broadcast_to(shift[0], shift.shape), atol=1e-9)
+    assert np.abs(shift[0] - [0.0, 0.0, -0.03]).max() < 0.008, shift[0]
+    fiducials = {d["ident"]: d["r"] for d in loaded.info["dig"] if d["kind"] == 1}
+    np.testing.assert_allclose(fiducials[2][[0, 2]], 0.0, atol=1e-6)  # nasion on +y
+    assert fiducials[2][1] > 0.1
+
+
+@pytest.mark.parametrize(
+    "study_cls,timeline",
+    [
+        (Hinss2023Open, {"subject": "sub-01", "session": "ses-S1", "task": "PVT"}),
+        (Miltiadous2023Dice, {"subject": "001", "task": "eyesclosed"}),
+    ],
+)
+def test_eeglab_eeg_positions_come_from_template(
+    study_cls: tp.Any,
+    timeline: dict[str, tp.Any],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    names = ["FP1", "Cz", "T5", "O9", "ECG1"]
+    raw = _layout_raw(names, ["eeg"] * 4 + ["ecg"])
+    monkeypatch.setattr(mne.io, "read_raw_eeglab", lambda *_, **__: raw)
+    loaded = study_cls(path=tmp_path)._load_raw(timeline)  # noqa: SLF001
+    _assert_template_positions(loaded, {"FP1": "Fp1", "Cz": "Cz", "T5": "T5", "O9": None})

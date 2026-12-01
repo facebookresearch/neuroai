@@ -636,6 +636,7 @@ class _Levy2026Noninvasive(study.Study):
                 [
                     "Word",
                     "Sentence",
+                    "Keystroke",
                 ]
             ),
             "language",
