@@ -171,7 +171,6 @@ Extractors — Neuro
    :toctree: generated/
    :nosignatures:
 
-   ChannelPositions
    EegExtractor
    EmgExtractor
    FmriExtractor
@@ -181,6 +180,20 @@ Extractors — Neuro
    MegExtractor
    MneRaw
    SpikesExtractor
+
+Extractors — Channels
+---------------------
+
+.. currentmodule:: neuralset.extractors.channels
+
+.. autosummary::
+   :toctree: generated/
+   :nosignatures:
+
+   ChannelPositions
+   ChannelRegions
+   ChannelType
+   MegChannelPositions
 
 Extractors — Audio
 ------------------
@@ -292,7 +305,6 @@ Splitting
    :nosignatures:
 
    DeterministicSplitter
-   chunk_events
 
 .. currentmodule:: neuralset.events.transforms.splitting
 
