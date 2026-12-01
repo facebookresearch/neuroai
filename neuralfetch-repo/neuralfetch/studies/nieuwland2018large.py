@@ -99,6 +99,10 @@ class Nieuwland2018Large(study.Study):
         frequency=500,
     )
 
+    def model_post_init(self, log__: tp.Any) -> None:
+        super().model_post_init(log__)
+        self.version = "v2"  # v2: Word events keep sequence_item
+
     def _download(self, overwrite: bool = False) -> None:
         with download.success_writer(self.path / "download_all") as already_done:
             if already_done and not overwrite:
@@ -176,6 +180,7 @@ class Nieuwland2018Large(study.Study):
             "text",
             "word_index",
             "sequence_id",
+            "sequence_item",
             "language",
             "filepath",
         ]

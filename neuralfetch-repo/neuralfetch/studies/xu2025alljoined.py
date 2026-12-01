@@ -73,6 +73,10 @@ class Xu2025Alljoined(study.Study):
         frequency=256.0,
     )
 
+    def model_post_init(self, log__: tp.Any) -> None:
+        super().model_post_init(log__)
+        self.version = "v2"  # v2: NEMAR events; older caches: Hugging Face layout
+
     def _download(self, overwrite: bool = False) -> None:
         accept = os.environ.get("ALLJOINED_ACCEPT_LICENCE", "").lower() in (
             "1",
