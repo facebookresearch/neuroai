@@ -60,38 +60,6 @@ class LoraConfig(pydantic.BaseModel):
         )
 
 
-# TODO: delete through route_bypassed_qkv_lora once the braindecode floor is > 1.8.1 (braindecode#1194)
-class _AddDelta(nn.Module):
-    def __init__(self, delta: torch.Tensor) -> None:
-        super().__init__()
-        self.delta = delta
-
-    def forward(self, weight: torch.Tensor) -> torch.Tensor:
-        return weight + self.delta
-
-
-def _merge_qkv_lora(attn: nn.Module, args: tp.Any) -> None:
-    qkv: tp.Any = attn.qkv  # a peft LoraLayer
-    if qkv.disable_adapters or qkv.merged:
-        return
-    delta = sum(
-        qkv.get_delta_weight(name) for name in qkv.active_adapters if name in qkv.lora_A
-    )
-    if isinstance(delta, torch.Tensor):
-        nn.utils.parametrize.register_parametrization(
-            qkv.base_layer, "weight", _AddDelta(delta)
-        )
-
-
-def _unmerge_qkv_lora(attn: nn.Module, args: tp.Any, output: tp.Any) -> None:
-    qkv: tp.Any = attn.qkv
-    base = qkv.base_layer
-    if nn.utils.parametrize.is_parametrized(base, "weight"):
-        nn.utils.parametrize.remove_parametrizations(
-            base, "weight", leave_parametrized=False
-        )
-
-
 _MHA_FASTPATH_STATES: list[bool] = []
 
 
@@ -102,30 +70,6 @@ def _disable_mha_fastpath(module: nn.Module, args: tp.Any) -> None:
 
 def _restore_mha_fastpath(module: nn.Module, args: tp.Any, output: tp.Any) -> None:
     torch.backends.mha.set_fastpath_enabled(_MHA_FASTPATH_STATES.pop())
-
-
-def route_bypassed_qkv_lora(model: nn.Module) -> int:
-    """Make LoRA on ``qkv`` reach BEiT-style attention; return the modules patched.
-
-    BEiT-style attention (LaBraM, EEG-DINO) reads ``qkv.weight`` through
-    ``F.linear`` and never calls ``qkv``; each forward sees ``W + delta`` instead.
-    No-op on braindecode > 1.8.1, whose LaBraM calls ``self.qkv(x)`` so peft
-    already applies the delta (patching would apply it twice).
-    """
-    import braindecode
-    from packaging.version import Version
-    from peft.tuners.lora import Linear as LoraLinear
-
-    if Version(braindecode.__version__) > Version("1.8.1"):
-        return 0
-
-    patched = 0
-    for attn in model.modules():
-        if isinstance(getattr(attn, "qkv", None), LoraLinear) and hasattr(attn, "q_bias"):
-            attn.register_forward_pre_hook(_merge_qkv_lora)
-            attn.register_forward_hook(_unmerge_qkv_lora, always_call=True)
-            patched += 1
-    return patched
 
 
 class IndexSelect(nn.Module):
@@ -406,7 +350,7 @@ class ChannelProjection(pydantic.BaseModel):
             "(missing: %s); %d/%d input channels contribute.",
             len(covered),
             self.n_target_channels,
-            missing if missing else "none",
+            missing or "none",
             sum(1 for canon in canon_inputs if canon in target_upper_to_idx),
             n_in,
         )
@@ -494,9 +438,9 @@ class ChannelProjection(pydantic.BaseModel):
             self.n_target_channels,
             len(partial),
             len(missing),
-            fully_covered if fully_covered else "none",
-            partial if partial else "none",
-            missing if missing else "none",
+            fully_covered or "none",
+            partial or "none",
+            missing or "none",
         )
 
         with torch.no_grad():
@@ -778,10 +722,6 @@ class DownstreamWrapper(pydantic.BaseModel):
             wrapper_model.wrapped_model.register_forward_hook(
                 _restore_mha_fastpath, always_call=True
             )
-            if route_bypassed_qkv_lora(wrapper_model.wrapped_model) and (
-                self.lora_config.lora_dropout
-            ):
-                LOGGER.warning("lora_dropout is not applied to BEiT-style qkv adapters.")
 
         # Sanity check (wrapper handles preprocessing internally)
         wrapper_output = wrapper_model(**dummy_batch)
@@ -961,7 +901,7 @@ class DownstreamWrapperModel(nn.Module):
         if aggregation is None:
             self.aggregation = nn.Identity()
             return brain_model_output_size.numel()
-        elif aggregation == "flatten":
+        if aggregation == "flatten":
             self.aggregation = nn.Flatten(start_dim=1)
             return brain_model_output_size.numel()
 
@@ -981,7 +921,7 @@ class DownstreamWrapperModel(nn.Module):
             _require_rank(aggregation, brain_model_output_size, (2,))
             self.aggregation = IndexSelect(dim=1, index=torch.LongTensor([0]))
             return brain_model_output_size[1]
-        elif aggregation == "mean":
+        if aggregation == "mean":
             _require_rank(aggregation, brain_model_output_size, (2, 3))
             # (n_patches, emb_dim) or (n_chans, n_patches, emb_dim)
             dim: int | tuple[int, ...] = (
@@ -989,15 +929,14 @@ class DownstreamWrapperModel(nn.Module):
             )
             self.aggregation = Mean(dim=dim)
             return brain_model_output_size[-1]
-        elif isinstance(aggregation, int):
+        if isinstance(aggregation, int):
             _require_rank(aggregation, brain_model_output_size, (2,))
             self.aggregation = ConcatGroupedMean(dim=1, n_splits=aggregation)
             return aggregation * brain_model_output_size[1]
-        else:
-            raise ValueError(
-                f"unsupported aggregation={aggregation!r}; expected 'flatten', "
-                f"'mean', 'first', an int number of splits, or null."
-            )
+        raise ValueError(
+            f"unsupported aggregation={aggregation!r}; expected 'flatten', "
+            f"'mean', 'first', an int number of splits, or null."
+        )
 
     def _build_probe(
         self,

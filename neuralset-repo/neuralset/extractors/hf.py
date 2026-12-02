@@ -4,6 +4,9 @@
 # This source code is licensed under the license found in the
 # LICENSE file in the root directory of this source tree.
 
+import contextlib
+import contextvars
+import itertools
 import typing as tp
 
 import numpy as np
@@ -101,6 +104,9 @@ class HuggingFaceConfig(base.BaseModel):
         )
 
 
+_NO_SNAPSHOT_DOWNLOAD = contextvars.ContextVar("_NO_SNAPSHOT_DOWNLOAD", default=False)
+
+
 class HuggingFaceMixin(base.BaseModel):
     """Mixin for extractors that use a HuggingFace model.
     These extractors all return a tensor of shape (n_layers, n_tokens, *embedding_shape).
@@ -186,7 +192,26 @@ class HuggingFaceMixin(base.BaseModel):
         if self.cache_n_layers == 1:
             msg = f"Set {name}.cache_n_layers=None instead of 1"
             raise ValueError(msg)
-        self._download_huggingface_snapshot()
+        if not _NO_SNAPSHOT_DOWNLOAD.get():
+            self._download_huggingface_snapshot()
+
+    @staticmethod
+    @contextlib.contextmanager
+    def no_snapshot_download() -> tp.Iterator[None]:
+        """Build extractors without prefetching their model snapshot, e.g. to check
+        configs; loading the model then requires the snapshot in the cache. A context
+        manager or a decorator:
+
+        .. code-block:: python
+
+            with HuggingFaceMixin.no_snapshot_download():
+                extractor = HuggingFaceImage()  # downloads nothing
+        """
+        token = _NO_SNAPSHOT_DOWNLOAD.set(True)
+        try:
+            yield
+        finally:
+            _NO_SNAPSHOT_DOWNLOAD.reset(token)
 
     def _download_huggingface_snapshot(self) -> None:
         from huggingface_hub import snapshot_download
@@ -200,17 +225,33 @@ class HuggingFaceMixin(base.BaseModel):
             revision = None if load_kwargs is None else load_kwargs.get("revision")
             if revision not in revisions:
                 revisions.append(revision)
+        # TF, Flax, Rust, TFLite and ONNX weights: never loaded, often most of a repo
+        ignore = [
+            "*.h5",
+            "*.msgpack",
+            "*.ot",  # codespell:ignore ot
+            "*.tflite",
+            "*.onnx",
+            "*.onnx_data",
+        ]
+        model_kwargs = self.hf_config.model_kwargs or {}
+        if model_kwargs.get("from_tf"):
+            ignore.remove("*.h5")
+        if model_kwargs.get("from_flax"):
+            ignore.remove("*.msgpack")
         for revision in revisions:
             kwargs = {} if revision is None else {"revision": revision}
             try:  # fast path once the snapshot is already cached
                 snapshot_download(
                     repo_id=self.model_name,
                     local_files_only=True,
+                    ignore_patterns=ignore,
                     **kwargs,
                 )
             except LocalEntryNotFoundError:  # first instantiation populates the cache
                 snapshot_download(
                     repo_id=self.model_name,
+                    ignore_patterns=ignore,
                     **kwargs,
                 )
 
@@ -296,7 +337,10 @@ class HuggingFaceMixin(base.BaseModel):
                 self.model_name,
                 **config_kwargs,
             )
-            constructor = getattr(Model, "from_config", Model._from_config)  # type: ignore[attr-defined]
+            if hasattr(Model, "from_config"):
+                constructor = Model.from_config
+            else:
+                constructor = Model._from_config  # type: ignore[attr-defined]
             model = constructor(config, **(hf_config.model_kwargs or {}))
             if isinstance(self.dtype, str) and self.dtype != "auto":
                 model.to(dtype=getattr(torch, self.dtype))
@@ -336,24 +380,22 @@ class HuggingFaceMixin(base.BaseModel):
         if len(layer_indices) == 1:
             if self.layer_aggregation is None:
                 return latents[layer_indices[0]][None, :]
-            else:
-                return latents[layer_indices[0]]
-        else:  # aggregate
-            latents = np.asarray(latents)  # ContiguousMemmap must be loaded first
-            if self.layer_aggregation == "mean":
-                return latents[layer_indices].mean(0)  # type: ignore
-            elif self.layer_aggregation == "sum":
-                return latents[layer_indices].sum(0)  # type: ignore
-            elif self.layer_aggregation == "group_mean":
-                groups = []
-                layer_indices[-1] += 1
-                for l1, l2 in zip(layer_indices[:-1], layer_indices[1:]):
-                    groups.append(latents[l1:l2].mean(0))
-                return np.stack(groups)
-            elif self.layer_aggregation is None:
-                return latents[layer_indices]
-            else:
-                raise ValueError(f"Unknown layer aggregation: {self.layer_aggregation}")
+            return latents[layer_indices[0]]
+        # aggregate
+        latents = np.asarray(latents)  # ContiguousMemmap must be loaded first
+        if self.layer_aggregation == "mean":
+            return latents[layer_indices].mean(0)  # type: ignore
+        if self.layer_aggregation == "sum":
+            return latents[layer_indices].sum(0)  # type: ignore
+        if self.layer_aggregation == "group_mean":
+            groups = []
+            layer_indices[-1] += 1
+            for l1, l2 in itertools.pairwise(layer_indices):
+                groups.append(latents[l1:l2].mean(0))
+            return np.stack(groups)
+        if self.layer_aggregation is None:
+            return latents[layer_indices]
+        raise ValueError(f"Unknown layer aggregation: {self.layer_aggregation}")
 
     def _layer_subselection(self, latents: T) -> T:
         n_layers = latents.shape[0]

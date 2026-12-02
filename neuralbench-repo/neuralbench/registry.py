@@ -78,7 +78,7 @@ def load_yaml_config(fname: Path, safe: bool = False) -> dict[str, tp.Any] | Non
         loader = _make_include_loader(base_dir, parent=_SafeIgnoreLoader)
     else:
         loader = _make_include_loader(base_dir)
-    with open(fname, "r") as f:
+    with Path(fname).open(encoding="utf8") as f:
         return yaml.load(f, Loader=loader)
 
 
@@ -87,7 +87,7 @@ def load_yaml_config(fname: Path, safe: bool = False) -> dict[str, tp.Any] | Non
 # ---------------------------------------------------------------------------
 
 
-@functools.lru_cache(maxsize=None)
+@functools.cache
 def _discover_entry_point_dirs(group: str) -> tuple[Path, ...]:
     """Import entry-point modules and return their package directories.
 
@@ -414,17 +414,12 @@ BASELINE_MODELS: list[str] = [
 # ECG reuses the EEG architectures -- a lead is just a time series -- minus the
 # ones a *single* channel breaks, verified by building each on ``n_chans=1``:
 #
-# - ``deep4net`` / ``shallow_fbcsp_net`` wrap braindecode's ``CombinedConv``,
-#   which cannot be built on one channel at all and dies in
-#   ``.mm(time_bias.unsqueeze(-1))`` with "self must be a matrix".
 # - the position-aware models (``simpleconv_time_agg``, ``luna``, ``reve``) need
 #   channel geometry, and no montage names an ECG lead, so its positions degrade
 #   to ``INVALID_VALUE``; ``labram`` likewise keys its patch embedding off 10-20
 #   channel names.  ``bendr`` builds but goes degenerate / NaN.
 ECG_INCOMPATIBLE_MODELS: frozenset[str] = frozenset(
     {
-        "deep4net",
-        "shallow_fbcsp_net",
         "simpleconv_time_agg",
         "labram",
         "luna",
@@ -611,7 +606,7 @@ def _resolve_tasks(device: str, task: str | list[str]) -> list[str]:
     """Resolve ``"all"`` / ``"all_multi_dataset"`` into validated task lists for *device*."""
     if isinstance(task, str):
         task = [task]
-    if task == ["all"] or task == ["all_multi_dataset"]:
+    if task in (["all"], ["all_multi_dataset"]):
         unvalidated = UNVALIDATED_TASKS.get(device, [])
         if unvalidated:
             warn(

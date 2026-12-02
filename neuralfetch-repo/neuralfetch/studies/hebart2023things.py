@@ -408,12 +408,12 @@ class Hebart2023ThingsBold(_Hebart2023Things):
         event_df = pd.concat(event_dfs, axis=0)
         test_trials = event_df[event_df.trial_type == "test"]
         test_categories = test_trials.file_path.map(self._get_category).unique()
-        with open(self.path / "test_categories.txt", mode="w", encoding="utf8") as f:
+        with (self.path / "test_categories.txt").open("w", encoding="utf8") as f:
             f.writelines([f"{category}\n" for category in test_categories])
 
-    def _get_test_categories(self) -> tp.Set[str]:
+    def _get_test_categories(self) -> set[str]:
         with (self.path / "test_categories.txt").open(encoding="utf8") as f:
-            return set(line.strip() for line in f)
+            return {line.strip() for line in f}
 
     def iter_timelines(self) -> tp.Iterator[dict[str, tp.Any]]:
         for subject in self.SUBJECTS:
@@ -472,7 +472,7 @@ class Hebart2023ThingsBold(_Hebart2023Things):
         bids_events_df: pd.DataFrame,
         stimuli_path: str | Path,
         frequency: float,
-        test_cats: tp.Set[str],
+        test_cats: set[str],
     ) -> pd.DataFrame:
         # Leave out 'catch' trials (used for making sure subject is focused)
         bids_events_df = bids_events_df[bids_events_df.trial_type != "catch"]

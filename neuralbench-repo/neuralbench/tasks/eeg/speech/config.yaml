@@ -8,6 +8,7 @@ data:
   study:
     source:
       name: Brennan2019Hierarchical
+      version: "1"  # Refresh event caches after correcting epoch-based onsets.
     filter_event_types:
       name: QueryEvents
       query: "type in ['Eeg', 'Audio', 'Word']"

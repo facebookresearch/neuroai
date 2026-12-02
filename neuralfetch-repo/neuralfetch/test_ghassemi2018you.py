@@ -6,8 +6,6 @@
 
 """Tests for the ``Ghassemi2018You`` sleep annotations."""
 
-from __future__ import annotations
-
 import numpy as np
 import pytest
 
@@ -45,15 +43,10 @@ def sleep_events(tmp_path):
 
 
 def test_sleep_events_keep_the_record_time_axis(sleep_events) -> None:
-    """Annotation starts are seconds from the start of the record.
-
-    The first annotation of a Challenge 2018 record sits minutes after sample
-    0; subtracting its onset shifted every stage (and the first N2) earlier by
-    that record-specific lead-in.
-    """
     stages = sleep_events[sleep_events["type"] == "SleepStage"]
     assert stages["stage"].tolist() == ["W", "N1", "N2"]
-    assert stages["start"].tolist() == pytest.approx([360.0, 390.0, 780.0])
+    msg = "seconds from the record start, not from the first annotation"
+    assert stages["start"].tolist() == pytest.approx([360.0, 390.0, 780.0]), msg
     assert stages["duration"].tolist() == pytest.approx([30.0, 390.0, 30.0])
 
 

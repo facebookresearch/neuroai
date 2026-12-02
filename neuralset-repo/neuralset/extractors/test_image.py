@@ -19,6 +19,8 @@ from exca import ConfDict
 import neuralset as ns
 from neuralset.events import etypes
 
+from .test_video import make_video_event
+
 
 def create_image(
     fp: Path, size: tuple[int, int] = (128, 128), coeff: float = 255
@@ -40,8 +42,7 @@ def test_image(tmp_path: Path) -> None:
     events["duration"] = 0.5
     events["timeline"] = "foo"
 
-    # For each event, we need to specify how these discrete events
-    # can be converted into a dense time series.
+    # discrete events, extracted as a dense time series
     extractor = ns.extractors.HuggingFaceImage(device="cpu")
     data = extractor(events, start=10.0, duration=0.5)
     (n_dims,) = data.shape
@@ -73,6 +74,7 @@ def test_image(tmp_path: Path) -> None:
         "frequency",
         "imsize",
         "aggregation",
+        "batch_transform",
         "pretrained",
         "dtype",
         "cache_n_layers",
@@ -120,10 +122,7 @@ def cat_event(tmp_path: Path) -> tp.Iterator[etypes.Image]:
 
 
 class RecordedOutputs:
-    """Creates a callable from another callable with additional extractors:
-    - records the output at each call
-    - optionally overrides positional arguments
-    """
+    """Wraps a callable, overriding some of its arguments."""
 
     def __init__(self, func: tp.Callable[..., tp.Any], **overrides: tp.Any) -> None:
         self._func = func
@@ -232,10 +231,11 @@ def test_clip_versatile_diffusion(cat_event: etypes.Image, normalize: bool) -> N
     extractor = ns.extractors.ClipVersatileDiffusion(
         device="cpu",
         normalize=normalize,
+        model_name="openai/clip-vit-base-patch32",
     )
     latent = next(iter(extractor._get_data([cat_event])))
-    # CLS + 256 patches, ViT-L/14 projection dim
-    assert latent.shape == (257, 768)
+    # CLS + 49 patches, ViT-B/32 projection dim
+    assert latent.shape == (50, 512)
     cls_norm = np.linalg.norm(latent[0])
     if normalize:
         np.testing.assert_allclose(cls_norm, 1.0, rtol=1e-5, atol=1e-5)
@@ -288,8 +288,6 @@ def test_hf_dinov2(cat_event: etypes.Image) -> None:
 
 
 def test_image_and_video_event_types(tmp_path: Path) -> None:
-    from .test_video import make_video_event
-
     fps = [tmp_path / "images" / f"im{k}.jpg" for k in range(2)]
     for fp in fps:
         create_image(fp)
@@ -318,30 +316,25 @@ def test_image_and_video_event_types(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize("imsize", [None, 512])
-def test_hog(cat_event: etypes.Image, imsize: None | int) -> None:
-    pytest.importorskip("skimage")
-    extractor = ns.extractors.HOG(imsize=imsize)
-    features = extractor.get_static(cat_event)
-    assert len(features) == (149152 if imsize is None else 127008)
-    assert all(features >= 0.0)
-
-
-@pytest.mark.parametrize("imsize", [None, 512])
-def test_lbp(cat_event: etypes.Image, imsize: None | int) -> None:
-    pytest.importorskip("skimage")
-    pytest.importorskip("cv2")
-    extractor = ns.extractors.LBP(imsize=imsize)
-    features = extractor.get_static(cat_event)
-    assert len(features) == 10
-    assert all(features >= 0.0)
-
-
-@pytest.mark.parametrize("imsize", [None, 512])
-def test_color_histogram(cat_event: etypes.Image, imsize: None | int) -> None:
-    pytest.importorskip("cv2")
-    extractor = ns.extractors.ColorHistogram(imsize=imsize)
-    features = extractor.get_static(cat_event)
-    assert len(features) == 512
+@pytest.mark.parametrize(
+    "name,deps,lengths",
+    [
+        ("HOG", ("skimage",), (149152, 127008)),
+        ("LBP", ("skimage", "cv2"), (10, 10)),
+        ("ColorHistogram", ("cv2",), (512, 512)),
+    ],
+)
+def test_handcrafted_image_features(
+    cat_event: etypes.Image,
+    imsize: None | int,
+    name: str,
+    deps: tuple[str, ...],
+    lengths: tuple[int, int],
+) -> None:
+    for dep in deps:
+        pytest.importorskip(dep)
+    features = getattr(ns.extractors, name)(imsize=imsize).get_static(cat_event)
+    assert len(features) == lengths[imsize is not None]
     assert all(features >= 0.0)
 
 

@@ -5,6 +5,7 @@ permissions:
 
 env:
   IN_GITHUB_ACTION: 1
+  OPENBLAS_NUM_THREADS: 1  # uncapped: MNE's SVDs ~15x slower on these runners
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
@@ -42,11 +43,17 @@ jobs:
           base: main
           filters: |
             neuralset:
+              - '.github/workflows/ci.yml'
+              - '.github/actions/**'
               - 'neuralset-repo/**'
             neuralfetch:
+              - '.github/workflows/ci.yml'
+              - '.github/actions/**'
               - 'neuralset-repo/**'
               - 'neuralfetch-repo/**'
             neuraltrain:
+              - '.github/workflows/ci.yml'
+              - '.github/actions/**'
               - 'neuraltrain-repo/**'
             # the end-to-end run below segments a real recording, so it is worth
             # its minute only when the example or the model it trains changes
@@ -54,6 +61,8 @@ jobs:
               - 'neuraltrain-repo/ssl_example/**'
               - 'neuraltrain-repo/neuraltrain/models/mae.py'
             neuralbench:
+              - '.github/workflows/ci.yml'
+              - '.github/actions/**'
               - 'neuralset-repo/**'
               - 'neuraltrain-repo/**'
               - 'neuralbench-repo/**'
@@ -117,9 +126,18 @@ jobs:
           assert n >= 60, f'expected >= 60 registered studies, got {n}'
           "
 
-      # Saving scoped to neuralset which makes most of the downloads (avoid empty cache from other jobs)
+      # repo cache budget: 10 GB
+      # MNE sample: the one recording Mne2013Sample reads (2.8 -> 0.15 GB)
+      - name: Prune data cache
+        if: steps.setup.outputs.data-cache-hit != 'true' && github.ref == 'refs/heads/main'
+        run: |
+          cd ~/.cache/neuralset/Mne2013Sample/download/MNE-sample-data || exit 0
+          find . -type f ! -path ./version.txt ! -path ./MEG/sample/sample_audvis_filt-0-40_raw.fif -delete
+          find . -type d -empty -delete
+
+      # main only: a PR's cache would serve that PR alone
       - name: Save data cache
-        if: steps.setup.outputs.data-cache-hit != 'true'
+        if: steps.setup.outputs.data-cache-hit != 'true' && github.ref == 'refs/heads/main'
         uses: actions/cache/save@v4
         with:
           path: ${{ env.DATA_CACHE_PATH }}
@@ -172,6 +190,14 @@ jobs:
           source .venv/bin/activate
           cd neuralfetch-repo
           pytest neuralfetch --durations=10
+      - uses: actions/setup-node@v4
+        if: needs.changes.outputs.neuralfetch == 'true'
+        with:
+          node-version: '22'
+      - name: NeuralFetch explorer module
+        if: needs.changes.outputs.neuralfetch == 'true'
+        working-directory: neuralfetch-repo
+        run: node --test neuralfetch/_explorer/test_frontend.mjs
 
       - name: pytest neuralbench
         if: needs.changes.outputs.neuralbench == 'true'
@@ -179,14 +205,6 @@ jobs:
           source .venv/bin/activate
           cd neuralbench-repo
           pytest neuralbench --durations=10
-
-      # Saving scoped to downstream which runs for any package change (only after tests pass)
-      - name: Save .venv cache (main only)
-        if: steps.setup.outputs.venv-cache-hit != 'true' && github.ref == 'refs/heads/main'
-        uses: actions/cache/save@v4
-        with:
-          path: ./.venv
-          key: ${{ env.VENV_CACHE_KEY }}
 
   # ── Job 3: type checks (no data caches needed) ─────────────
   # mypy doesn't need HuggingFace/MNE data caches, only the venv.

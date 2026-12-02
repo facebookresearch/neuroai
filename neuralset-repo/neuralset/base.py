@@ -11,6 +11,7 @@ import inspect
 import io
 import logging
 import pprint
+import shlex
 import tokenize
 import typing as tp
 from pathlib import Path
@@ -156,6 +157,7 @@ class _Module(BaseModel):
             "opencv-python": "cv2",
             "datalad-installer": "datalad_installer",
             "openneuro-py": "openneuro",
+            "pybids": "bids",
             "nemar-py": "nemar",
             "sonar-space": "sonar",
         }
@@ -182,7 +184,7 @@ class _Module(BaseModel):
         if missing:
             raise ModuleNotFoundError(
                 f"{cls.__name__} requires packages that are not installed.\n"
-                f"  pip install {' '.join(missing)}"
+                f"  pip install {' '.join(shlex.quote(m) for m in missing)}"
             )
 
     @classmethod
@@ -310,7 +312,7 @@ class TimedArray:
         start: float,
         data: np.ndarray | None = None,
         duration: float | None = None,
-        aggregation: tp.Literal["sum", "mean", "single"] = "sum",
+        aggregation: tp.Literal["sum", "mean", "single"] | None = None,
         header: dict[str, tp.Any] | None = None,
     ) -> None:
         """
@@ -329,10 +331,12 @@ class TimedArray:
             ``frequency > 0``, the last dimension is checked for
             consistency. If ``data`` is not provided, shape is inferred
             from the first data added.
-        aggregation: "sum", "mean" or "single"
+        aggregation: "sum", "mean", "single" or None
             Aggregation mode on the time domain when adding to the timed
             array. ``"single"`` raises if any output sample receives a
-            second contribution.
+            second contribution. None leaves it to the context: ``"sum"``
+            when adding to this array, the extractor's ``aggregation``
+            when an extractor combines the arrays it yields.
         header: optional dict
             Domain-specific attributes (channel names, electrode
             positions, space info, etc.) persisted alongside the data.
@@ -356,6 +360,9 @@ class TimedArray:
                 exp_size = max(1, self.frequency.to_ind(duration))
                 data = np.zeros((0, exp_size))
         self.data = data
+        if frequency and data.ndim < 2:
+            msg = f"Data with {frequency=} needs feature and time dimensions, "
+            raise ValueError(msg + f"got shape {data.shape}")
         if frequency and duration is not None:
             exp_size = 0 if not duration else max(1, self.frequency.to_ind(duration))
             if duration and not self.data.shape[-1]:
@@ -377,7 +384,7 @@ class TimedArray:
         if aggregation in ("mean", "single"):
             num = self.data.shape[-1] if self.frequency else 1
             self._overlapping_data_count = bool(self.data.size) * np.ones(num, dtype=int)
-        elif aggregation != "sum":
+        elif aggregation not in ("sum", None):
             raise ValueError(f"Unknown {aggregation=}")
 
     def __repr__(self) -> str:
@@ -451,7 +458,7 @@ class TimedArray:
     def _overlap_slice(
         self, start: float, duration: float
     ) -> tuple[float, float, slice | None] | None:
-        if self.start == _UNSET_START or start == _UNSET_START:
+        if _UNSET_START in (self.start, start):
             raise RuntimeError(
                 "Cannot compute overlap on a TimedArray with unset start time. "
                 "Call copy(start=...) first."
@@ -522,6 +529,7 @@ class TimedArray:
             start=ostart,
             duration=oduration,
             data=self.data[..., sl],
+            aggregation=self.aggregation,
             header=self.header,
         )
 
@@ -536,6 +544,8 @@ class TimedArray:
             "start": self.start,
             "duration": self.duration,
         }
+        if self.aggregation is not None:
+            info["aggregation"] = self.aggregation
         if self.header:
             info["header"] = ctx.dump(self.header)
         return info
@@ -575,20 +585,8 @@ class Step(exca.steps.Step, _Module, discriminator_key="name"):
         ``{"backend": "Cached", "folder": "~/.cache/neuralset"}``.
     """
 
-    # Cache format; read by exca (>=0.5.23) or written to infra below.
+    # Cache format; read by exca.
     CACHE_TYPE: tp.ClassVar[str | None] = None
-
-    def model_post_init(self, __context: tp.Any) -> None:
-        super().model_post_init(__context)
-        # exca >=0.5.23 cascades CACHE_TYPE itself; older needs manual propagation.
-        if hasattr(exca.steps.Step, "CACHE_TYPE"):
-            return
-        if (
-            self.CACHE_TYPE is not None
-            and self.infra is not None
-            and self.infra.cache_type is None  # type: ignore[attr-defined]
-        ):
-            self.infra.cache_type = self.CACHE_TYPE  # type: ignore[attr-defined]
 
     @pydantic.model_validator(mode="wrap")
     @classmethod
@@ -639,19 +637,3 @@ class Chain(exca.steps.Chain, Step):
     """
 
     steps: list[Step] | collections.OrderedDict[str, Step]  # type: ignore
-
-    def model_post_init(self, __context: tp.Any) -> None:
-        super().model_post_init(__context)
-        if hasattr(exca.steps.Step, "CACHE_TYPE"):
-            return  # cache propagation handled by exca itself (>=0.5.23)
-        # Chain output matches last step: use its cache format (instance > class default).
-        if self.infra is not None and self.infra.cache_type is None:  # type: ignore[attr-defined]
-            seq = (
-                list(self.steps.values()) if isinstance(self.steps, dict) else self.steps
-            )
-            if seq:
-                last = seq[-1]
-                if last.infra is not None and last.infra.cache_type is not None:  # type: ignore[attr-defined]
-                    self.infra.cache_type = last.infra.cache_type  # type: ignore[attr-defined]
-                else:
-                    self.infra.cache_type = last.CACHE_TYPE  # type: ignore[attr-defined]

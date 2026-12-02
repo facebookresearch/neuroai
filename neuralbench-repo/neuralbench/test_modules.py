@@ -316,13 +316,13 @@ def test_downstream_wrapper_with_preprocessor():
         aggregation="flatten",
     ).build(nn.Identity(), dummy_batch, Fp)
     assert wrapped.preprocessor is not None
-    out = wrapped(**{"input": raw_input.clone()})
+    out = wrapped(input=raw_input.clone())
     assert out.shape == (B, Fp)
 
     no_preproc = DownstreamWrapper(aggregation="flatten").build(
         nn.Identity(), dummy_batch, Fp
     )
-    out_no_preproc = no_preproc(**{"input": raw_input.clone()})
+    out_no_preproc = no_preproc(input=raw_input.clone())
     assert not torch.allclose(out, out_no_preproc), "preprocessor did not alter output"
 
 
@@ -357,7 +357,6 @@ def test_downstream_wrapper_with_channel_merger():
     wrapped = DownstreamWrapper(
         channel_adapter_config=ChannelMerger(
             n_virtual_channels=C_virtual,
-            per_subject=False,
             fourier_emb_config=FourierEmb(n_dims=3),
         ),
         aggregation="flatten",
@@ -395,7 +394,7 @@ def test_downstream_wrapper_with_channel_projection():
     ).build(nn.Identity(), dummy_batch, C_target * T)
     assert wrapped.channel_adapter is not None
     assert not wrapped._adapter_needs_positions
-    assert wrapped(**{"input": raw_input.clone()}).shape == (B, C_target * T)
+    assert wrapped(input=raw_input.clone()).shape == (B, C_target * T)
 
 
 # ---------------------------------------------------------------------------
@@ -527,8 +526,7 @@ def _bipolar_expected(
     ],
 )
 def test_channel_projection_bipolar_patterns(target, inputs, rename):
-    # Build the same-shape adapter with init='random' under the same seed and
-    # assert W_bipolar - W_kaiming == pattern.
+    # same-shape adapter, init='random', same seed: W_bipolar - W_kaiming == pattern
     kwargs: dict = dict(
         n_target_channels=len(target),
         target_channel_names=target,
@@ -547,12 +545,11 @@ def test_channel_projection_bipolar_patterns(target, inputs, rename):
     assert bipolar.bias is not None
     assert torch.allclose(bipolar.bias, torch.zeros_like(bipolar.bias))
 
-    # Rows left at the Kaiming baseline must stay non-zero, else BIOT's
-    # |STFT(0)| would freeze their gradient.
     pattern_row_abs = expected.abs().sum(dim=(1, 2))
+    msg = "rows at the Kaiming baseline stay non-zero, else BIOT's |STFT(0)| freezes them"
     for i in range(len(target)):
         if pattern_row_abs[i] == 0:
-            assert bipolar.weight[i].abs().sum() > 0
+            assert bipolar.weight[i].abs().sum() > 0, msg
 
 
 @pytest.mark.parametrize(
@@ -601,7 +598,7 @@ def test_channel_projection_identity_end_to_end():
         aggregation="flatten",
         probe_config=None,
     ).build(nn.Identity(), dummy_batch, len(target) * T, input_channel_names=target)
-    out = wrapped(**{"input": raw_input.clone()})
+    out = wrapped(input=raw_input.clone())
     assert torch.allclose(out, raw_input.flatten(1))
 
 
@@ -628,7 +625,7 @@ def test_channel_projection_bipolar_end_to_end():
     # Strip the Kaiming baseline to isolate the bipolar pattern's contribution.
     with torch.no_grad():
         adapter.weight.copy_(_bipolar_expected(target, inputs))
-    out = wrapped(**{"input": raw_input.clone()}).reshape(B, len(target), T)
+    out = wrapped(input=raw_input.clone()).reshape(B, len(target), T)
     assert torch.allclose(out[:, 0, :], raw_input[:, 0, :] - raw_input[:, 1, :])
     assert torch.allclose(out[:, 1, :], raw_input[:, 1, :] - raw_input[:, 2, :])
 

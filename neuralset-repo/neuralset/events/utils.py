@@ -6,6 +6,7 @@
 
 """Event utilities: extraction, validation, and BIDS entity constants."""
 
+import functools
 import inspect
 import io
 import logging
@@ -18,16 +19,19 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
+import pydantic
 import ujson
 from exca.cachedict import DumpContext
 from exca.cachedict.handlers import ParquetPandasDataFrame
 
 from neuralset import utils
 
-from .etypes import Event, EventTypesHelper
+from .base import Event, EventTypesHelper
 
 logger = logging.getLogger(__name__)
-TypesParam = str | tp.Sequence[str] | tp.Type[Event] | EventTypesHelper
+TypesParam = str | tp.Sequence[str] | type[Event] | EventTypesHelper
+
+_VALIDATED = "neuralset_validated"  # DataFrame.attrs flag
 
 # Standard BIDS entity columns enforced on all events DataFrames
 # (not fields on Event classes -- managed at the DataFrame level)
@@ -40,9 +44,9 @@ def extract_events(obj: tp.Any, types: TypesParam | None = None) -> list[Event]:
 
     Parameters
     ----------
-    obj: dataframe, event, or list of events/segments
-        the object to extract the list of events from, generally a dataframe or a list of
-        segments
+    obj: dataframe, event, list of events, segment or SegmentList
+        the object to extract the list of events from, generally a dataframe or a
+        SegmentList
     types: optional str/list of str/ Event type/EventTypesHelper
         filters only the provided type(s)
 
@@ -86,18 +90,15 @@ def extract_events(obj: tp.Any, types: TypesParam | None = None) -> list[Event]:
     elif isinstance(obj, (dict, pd.Series)):
         obj = [Event.from_dict(obj)]
     if isinstance(obj, segments.Segment):
-        obj = [obj]
+        obj = obj.ns_events + [obj.trigger]
+    if isinstance(obj, segments.SegmentList):
+        obj = obj.ns_events + obj.unique_triggers()[0]
+    if isinstance(obj, list):  # the triggers may be among the events
+        obj = list({id(e): e for e in obj}.values())
     if not isinstance(obj, (list, tuple)):
         raise NotImplementedError(f"Conversion of {type(obj)} is not supported")
     if not obj:
         return []
-    if isinstance(obj[0], segments.Segment):
-        event_dict = {}
-        for segment in obj:
-            event_dict.update({id(e): e for e in segment.ns_events})
-            if segment.trigger is not None:
-                event_dict[id(segment.trigger)] = segment.trigger
-        obj = list(event_dict.values())
     if not isinstance(obj[0], Event):
         raise NotImplementedError(f"Unexpected list of {type(obj[0])} is not supported")
     return extract_events(obj, types=helper)
@@ -314,20 +315,14 @@ def standardize_events(
         DataFrame containing events. Must have at least a ``type`` column
         with string values.
     auto_fill : bool
-        If True (default), round-trip each row through its pydantic Event
-        model (``from_dict`` → ``to_dict``). This fills missing fields
-        with defaults, validates types, and coerces values. This is
-        **significantly slower** than the rest of the normalization
-        (~2-4 s on 100k rows vs ~60 ms) and is only needed the first time
-        raw events are ingested. Pass ``False`` when the data has already
-        been through ``auto_fill`` (e.g. post-concat re-normalization,
-        transform wrapper, cache load).
+        Validate the events against their Event model, filling defaults and coercing
+        types. Skipped for frames this function already validated: flagged in
+        ``DataFrame.attrs``, which pandas keeps through filtering and edits.
 
     Returns
     -------
     pd.DataFrame
-        Normalized DataFrame. The ``stop`` column (``start + duration``)
-        signals that normalization has been applied.
+        Normalized DataFrame, flagged if its rows are validated.
     """
     if events.empty:
         raise ValueError("Cannot normalize an empty events DataFrame.")
@@ -339,16 +334,14 @@ def standardize_events(
             warnings.warn(msg)
             events = events.drop(columns=[name])
     msg = 'events DataFrame must have a "type" column with strings'
-    if "type" not in events.keys():
+    if "type" not in events:
         raise ValueError(msg)
     types = events["type"].unique()
     if not all(isinstance(typ, str) for typ in types):
         raise ValueError(msg)
-    if auto_fill:
-        lower = {x.lower() for x in Event._CLASSES}
-        columns = list(events.columns)
-        records = [dict(zip(columns, row)) for row in events.to_numpy()]
-        df = pd.DataFrame([_coerce_event(r, lower) for r in records], index=events.index)
+    validated = events.attrs.get(_VALIDATED, False)
+    if auto_fill and not validated:
+        df = _validate_events(events)
         null = df.loc[df.duration <= 0, :]
         if not null.empty:
             types = null["type"].unique()
@@ -365,6 +358,9 @@ def standardize_events(
                 f"Events DataFrame has {n} row(s) with NaN {col}. "
                 f"Use auto_fill=True if events were built without {col}."
             )
+    if (df["duration"] < 0).any():
+        bad = df.loc[df["duration"] < 0, ["type", "start", "duration"]].head(3)
+        raise ValueError(f"Events DataFrame has negative durations:\n{bad}")
     if "timeline" in df.columns and df["timeline"].isna().any():
         n = df["timeline"].isna().sum()
         raise ValueError(
@@ -387,33 +383,72 @@ def standardize_events(
     columns = important + [c for c in df.columns if c not in important]
     df = df.loc[:, columns]
     df = df.assign(stop=lambda x: x.start + x.duration)
+    df.attrs[_VALIDATED] = auto_fill or validated
     return df
 
 
-def _coerce_event(event: dict[str, tp.Any], lower: set[str]) -> dict[str, tp.Any]:
-    """Coerce a single event row through its pydantic Event model.
+def _validate_events(events: pd.DataFrame) -> pd.DataFrame:
+    lower = {name.lower(): name for name in Event._CLASSES}
+    parts = []
+    frame = events.reset_index(drop=True)  # labels may repeat (e.g. after pd.concat)
+    for name, part in frame.groupby("type", sort=False):
+        name = str(name)
+        if name in Event._CLASSES:
+            part = _validate_type(Event._CLASSES[name], part)
+        elif (close := lower.get(name.lower())) is not None:
+            raise ValueError(f"Unknown event type {name!r} (did you mean {close!r}?)")
+        else:
+            utils.warn_once(
+                f'Unexpected type "{name}". Support for new event types can be added '
+                "by creating new `Event` classes in `neuralset.events`."
+            )
+        parts.append(part)
+    return pd.concat(parts).sort_index().infer_objects()  # rows back in input order
 
-    Instantiates the Event subclass for this row's ``type``, which validates
-    fields and fills defaults, then converts back to a dict.
-    """
-    event_type = event["type"]
-    event_class = Event._CLASSES.get(event_type)
-    if event_class is not None:
-        event_obj = event_class.from_dict(event).to_dict()
-        event_dict = {**event, **event_obj}
-    elif event_type in lower:
-        raise ValueError(
-            f"Unknown event type {event_type!r} (did you mean {event_type.title()!r}?)"
-        )
-    else:
-        utils.warn_once(
-            f'Unexpected type "{event["type"]}". Support for new event '
-            "types can be added by creating new `Event` classes in "
-            "`neuralset.events`."
-        )
-        event_dict = {**event}
 
-    return event_dict
+def _validate_type(cls: type[Event], events: pd.DataFrame) -> pd.DataFrame:
+    has_own_validation = (
+        inspect.unwrap(cls.model_post_init) is not inspect.unwrap(Event.model_post_init)
+        or cls.__pydantic_decorators__.field_validators
+        or cls.__pydantic_decorators__.model_validators
+    )
+    if has_own_validation:
+        rows = events.to_dict("records")
+        records = [{**row, **cls.from_dict(row).to_dict()} for row in rows]
+        return pd.DataFrame(records, index=events.index)
+    out = events.copy()
+    for name, field in cls.model_fields.items():
+        if name == "extra":
+            continue
+        column = out[name] if name in out else pd.Series(np.nan, index=out.index)
+        values, missing = column.tolist(), column.isna()
+        if missing.any():
+            if field.is_required():
+                rows = out.index[missing].tolist()
+                raise ValueError(
+                    f"{cls.__name__}.{name} is required, missing in {len(rows)} of "
+                    f"{len(out)} {cls.__name__} events (rows {rows[:5]})"
+                )
+            default = field.get_default(call_default_factory=True)
+            values = [default if m else v for v, m in zip(values, missing)]
+        try:
+            values = _column_validator(cls, name).validate_python(values)
+        except pydantic.ValidationError as e:
+            e.add_note(f"in column {name!r} of {cls.__name__} events")
+            raise
+        out[name] = pd.Series(values, index=out.index)
+    return out
+
+
+@functools.cache
+def _column_validator(cls: type[Event], name: str) -> pydantic.TypeAdapter[tp.Any]:
+    field = cls.model_fields[name]
+    ann = (
+        tp.Annotated[(field.annotation, *field.metadata)]  # type: ignore[valid-type]
+        if field.metadata
+        else field.annotation
+    )
+    return pydantic.TypeAdapter(list[ann])  # type: ignore[valid-type]
 
 
 @DumpContext.register

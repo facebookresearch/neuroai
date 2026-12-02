@@ -8,7 +8,6 @@
 import typing as tp
 import warnings
 from abc import abstractmethod
-from typing import List
 
 import numpy as np
 import pydantic
@@ -20,13 +19,13 @@ from torch.nn import functional as F
 from neuralset import base as nsbase
 from neuralset.events import etypes, eventquery
 
-from .base import BaseExtractor, ContextWindow
+from .base import BaseExtractor, ContextWindow, _ContextMixin
 from .hf import HuggingFaceConfig, HuggingFaceMixin
 
 # pylint: disable=import-outside-toplevel
 
 
-class BaseAudio(BaseExtractor):
+class BaseAudio(BaseExtractor, _ContextMixin):
     """Audio extractor
 
     Parameters
@@ -70,11 +69,6 @@ class BaseAudio(BaseExtractor):
         version="v8",
     )
 
-    @pydantic.field_validator("context", mode="before")
-    @classmethod
-    def _complete_context(cls, value: tp.Any) -> tp.Any:
-        return cls.model_fields["context"].default.complete(value)
-
     @property
     @abstractmethod
     def _input_frequency(self) -> float:
@@ -89,31 +83,15 @@ class BaseAudio(BaseExtractor):
         if self.query is not None:
             self._query_predicate = eventquery.compile_event_query(self.query)
 
-    def _exclude_from_cache_uid(self) -> List[str]:
+    def _exclude_from_cache_uid(self) -> list[str]:
         # the events are selected before their cached data is read
         return [*super()._exclude_from_cache_uid(), "query"]
 
-    def _select(self, obj: tp.Any) -> list[etypes.Event]:
-        events = self._event_types_helper.extract(obj)
+    def _filter_events(self, events: list[etypes.Event]) -> list[etypes.Event]:
         if self._query_predicate is None:
             return events
         query = self._query_predicate
         return [e for e in events if not isinstance(e, etypes.Audio) or query(e)]
-
-    def prepare(self, obj: tp.Any) -> None:
-        super().prepare(self._select(obj))
-
-    def _get_relevant_events(
-        self,
-        events: tp.Any,
-        trigger: etypes.Event | None,
-        *,
-        start: float,
-        duration: float,
-    ) -> list[etypes.Event]:
-        return super()._get_relevant_events(
-            self._select(events), trigger, start=start, duration=duration
-        )
 
     @abstractmethod
     def _process_wav(self, wav: torch.Tensor) -> torch.Tensor:
@@ -178,6 +156,7 @@ class BaseAudio(BaseExtractor):
                 else:
                     wav = torch.tensor(audio.to_soundarray(), dtype=torch.float32)
                     sfreq = audio.fps
+                clip.close()
             else:
                 raise ValueError(
                     f"Unsupported event type for Audio extractor: {type(event)}"
@@ -200,7 +179,8 @@ class BaseAudio(BaseExtractor):
                 freq: float = data.shape[-1] / event.duration
             else:
                 freq = float(self.frequency)
-                timepoints = nsbase.Frequency(freq).to_ind(event.duration)
+                # at least one sample, as the image and video extractors
+                timepoints = max(1, nsbase.Frequency(freq).to_ind(event.duration))
                 if abs(timepoints - latents.shape[-1]) > 0:
                     mode = "area" if timepoints < latents.shape[-1] else "nearest"
                     if len(latents.shape) == 2:  # d, t

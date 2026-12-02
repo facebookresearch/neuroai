@@ -7,10 +7,13 @@
 import logging
 import typing as tp
 
+import mne
 import pandas as pd
 from mne_bids import BIDSPath
 
 from neuralfetch import download
+from neuralfetch.utils.montage import set_template_montage
+from neuralset import utils as nutils
 from neuralset.events import study
 
 logger = logging.getLogger(__name__)
@@ -31,6 +34,9 @@ class Miltiadous2023Dice(study.Study):
         - Single resting-state recording per participant (eyes closed)
         - Paradigm: resting-state, eyes closed
 
+    Notes:
+        - Electrode positions come from MNE's 10-05 template, as the ``.set`` files
+          hold standard_1005's native coordinates without fiducials
     """
 
     bibtex: tp.ClassVar[str] = """
@@ -124,8 +130,7 @@ class Miltiadous2023Dice(study.Study):
 
         return info
 
-    def _load_timeline_events(self, timeline: dict[str, tp.Any]) -> pd.DataFrame:
-        subject_info = self._get_participant_info(timeline["subject"])
+    def _load_raw(self, timeline: dict[str, tp.Any]) -> mne.io.BaseRaw:
         bids_path = BIDSPath(
             subject=timeline["subject"],
             task=timeline["task"],
@@ -134,7 +139,15 @@ class Miltiadous2023Dice(study.Study):
             suffix="eeg",
             extension=".set",
         )
-        eeg = pd.DataFrame([dict(type="Eeg", filepath=str(bids_path.fpath), start=0)])
+        with nutils.ignore_all():
+            raw = mne.io.read_raw_eeglab(bids_path.fpath, verbose="ERROR")
+        set_template_montage(raw)
+        return raw
+
+    def _load_timeline_events(self, timeline: dict[str, tp.Any]) -> pd.DataFrame:
+        subject_info = self._get_participant_info(timeline["subject"])
+        loader = study.SpecialLoader(method=self._load_raw, timeline=timeline)
+        eeg = pd.DataFrame([dict(type="Eeg", filepath=loader.to_json(), start=0)])
 
         return pd.concat([eeg, subject_info], axis=1)
 

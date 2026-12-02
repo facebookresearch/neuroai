@@ -6,8 +6,6 @@
 
 """NM000281 (Meta emg2pose) -- surface-EMG hand-pose recordings."""
 
-from __future__ import annotations
-
 import logging
 import re
 import typing as tp
@@ -92,10 +90,10 @@ class Salter2024Emg2pose(study.Study):
 
     @staticmethod
     def _query_subjects(query: str | None) -> list[str] | None:
-        """Return the subject labels a subject-only query selects, else ``None``."""
-        # ``None`` means "no safe scope": the caller then fetches everything.
+        """Release-local IDs from a single-quoted subject-only query, else whole-release scope."""
         if query is None or not re.fullmatch(
-            r"subject\s*(?:==\s*'[^']+'|in\s*\[[^\]]+\])", query.strip()
+            r"subject\s*(?:==\s*'[^'\\]+'|in\s*\[\s*'[^'\\]+'(?:\s*,\s*'[^'\\]+')*\s*,?\s*\])",
+            query.strip(),
         ):
             return None
         return [
@@ -223,7 +221,7 @@ class Salter2024Emg2pose(study.Study):
         return pd.DataFrame([dict(type="Emg", filepath=filepath, start=0.0)])
 
     def _load_raw(self, timeline: dict[str, tp.Any]) -> mne.io.BaseRaw:
-        """Load one recording and blank the targets whose IK did not resolve."""
+        """Load a zero-origin recording and blank targets whose IK did not resolve."""
         raw = mne_bids.read_raw_bids(
             mne_bids.get_bids_path_from_fname(timeline["path"]), verbose=False
         ).load_data()
@@ -240,6 +238,7 @@ class Salter2024Emg2pose(study.Study):
         )
         if stop < raw.n_times:
             raw.crop(tmax=raw.times[stop - 1])
+
         invalid = np.zeros(raw.n_times, dtype=bool)
         for annotation in raw.annotations:
             if annotation["description"] != self.IK_ANNOTATION:
@@ -248,7 +247,7 @@ class Salter2024Emg2pose(study.Study):
                 [annotation["onset"], annotation["onset"] + annotation["duration"]],
                 use_rounding=True,
             )
-            invalid[max(0, start) : min(raw.n_times, stop)] = True
+            invalid[max(0, start) : max(0, min(raw.n_times, stop))] = True
         if invalid.any():
             raw.apply_function(lambda data: np.where(invalid, np.nan, data), picks="misc")
         return raw

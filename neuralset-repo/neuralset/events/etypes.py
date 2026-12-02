@@ -10,11 +10,9 @@ The class `Event` and its children (e.g. `Audio`, `Word`, etc.) define the
 expected fields for each event type.
 """
 
-import inspect
-import itertools
+import hashlib
 import logging
 import typing as tp
-from abc import abstractmethod
 from pathlib import Path
 
 import numpy as np
@@ -22,461 +20,14 @@ import pandas as pd
 import pydantic
 
 from neuralset import utils
-from neuralset.base import FmriSpec, Frequency, StrCast, _Module
+from neuralset.base import FmriSpec, Frequency, StrCast
 
-E = tp.TypeVar("E", bound="Event")
+from .base import BaseDataEvent as BaseDataEvent
+from .base import BaseSplittableEvent as BaseSplittableEvent
+from .base import Event as Event
+from .base import EventTypesHelper as EventTypesHelper
+
 logger = logging.getLogger(__name__)
-
-
-class Event(_Module):
-    """Base class for all event types.
-
-    Every event has a time span (``start``, ``duration``) and belongs to a
-    timeline. Concrete subclasses (``Meg``, ``Image``, ``Word``,
-    ``Fmri``, …) add type-specific fields. Events are collected into a
-    pandas DataFrame for bulk processing; the ``stop`` column
-    (``start + duration``) is added by :func:`standardize_events`.
-
-    When instantiated via :meth:`from_dict`, extra fields not in the
-    schema are silently grouped under ``extra`` rather than raising.
-
-    Parameters
-    ----------
-    start : float
-        Start time of the event in seconds.
-    timeline : str
-        Timeline identifier to which this event belongs.
-    duration : float, optional
-        Duration of the event in seconds (default: 0.0).
-    extra : dict, optional
-        Dictionary for storing additional arbitrary fields (default: {}).
-
-    .. admonition:: Design rationale — ``start``/``duration``, not ``onset``/``offset``
-
-       Events use ``start``/``duration`` rather than ``onset``/``offset``
-       because ``offset`` is ambiguous — it can mean "end time" or
-       "time shift from a reference" (e.g. ``Video.offset``, fMRI HRF
-       delays, MEG ``first_samp``). ``duration`` is unambiguous and is
-       used directly to compute sample counts, rather than
-       ``to_ind(stop) - to_ind(start)`` which can vary with alignment.
-    """
-
-    start: float
-    timeline: str
-    duration: pydantic.NonNegativeFloat = 0.0
-    extra: dict[str, tp.Any] = {}
-    type: tp.ClassVar[str] = "Event"
-    _CLASSES: tp.ClassVar[dict[str, tp.Type["Event"]]] = {}
-    _index: int | None = None  # records index in dataframe for debugging
-
-    def __init_subclass__(cls) -> None:
-        super().__init_subclass__()
-        # register all events
-        cls.type = cls.__name__
-        Event._CLASSES[cls.__name__] = cls
-
-    def model_post_init(self, log__: tp.Any) -> None:
-        super().model_post_init(log__)
-        if pd.isna(self.start):
-            raise ValueError(f"Start time needs to be provided for {self!r}")
-
-    @classmethod
-    def from_dict(cls: tp.Type[E], row: tp.Any) -> E:
-        """Create event from dictionary/row/named-tuple while grouping non-specified fields.
-
-        Fields not defined in the event class schema are automatically grouped under the
-        :code:`extra` dict attribute.
-
-        Parameters
-        ----------
-        row : dict, NamedTuple, or pandas.Series
-            Input data containing event fields. Must include a 'type' field indicating
-            the event class name.
-
-        Returns
-        -------
-        Event
-            Instance of the appropriate Event subclass based on the 'type' field
-
-        Notes
-        -----
-        - NaN values in the input are ignored
-        - if the input has an Index attribute, it's stored in :code:`_index` for debugging
-
-        Examples
-        --------
-        .. code-block:: python
-
-            data = {'type': 'Word', 'start': 1.0, 'timeline': 'exp1', 'text': 'hello'}
-            event = Event.from_dict(data)  # returns a Word instance
-        """
-        index: int | None = None
-        if hasattr(row, "_asdict"):
-            index = getattr(row, "Index", None)
-            row = row._asdict()  # supports named tuples
-        cls_ = cls._CLASSES[row["type"]]
-        if not issubclass(cls_, cls):
-            raise TypeError(f"{cls_} is not a subclass of {cls}")
-        fs = set(cls_.model_fields)  # type: ignore
-        kwargs: dict[str, tp.Any] = {}
-        extra = {}
-        for k, v in row.items():
-            # pd.isna is elementwise on sequences (e.g. ndarray cells from parquet)
-            if not isinstance(v, (list, tuple, np.ndarray)) and pd.isna(v):
-                continue
-            if k in fs:
-                kwargs[k] = v
-            elif k != "type":
-                extra[k] = v
-        kwargs.setdefault("extra", {}).update(extra)  # can bug if extra is a column
-        try:
-            out = cls_(**kwargs)
-        except Exception as e:
-            logger.warning(
-                "Event.from_dict parsing failed for input %s\nmapped to %s\n with error: %s)",
-                row.to_string() if hasattr(row, "to_string") else row,
-                kwargs,
-                e,
-            )
-            raise
-        out._index = index
-        return out
-
-    def to_dict(self) -> dict[str, tp.Any]:
-        """Export the event as a dictionary usable for CSV dump.
-
-        The :code:`extra` dictionary field is flattened into separate fields to simplify
-        queries through pandas DataFrames.
-
-        Returns
-        -------
-        dict
-            Flattened dictionary representation of the event with 'type' field included
-
-        Examples
-        --------
-        .. code-block:: python
-
-            event = Word(start=1.0, timeline="exp", text="hello")
-            event_dict = event.to_dict()
-            df = pd.DataFrame([event_dict])
-        """
-        out = dict(self.extra)
-        out["type"] = self.type
-        # avoid Path in exports
-        tag = "extra"
-        fields = {x: str(y) if isinstance(y, Path) else y for x, y in self if x != tag}
-        out.update(fields)
-        return out
-
-    @property
-    def stop(self) -> float:
-        """Compute the end time of the event.
-
-        Returns
-        -------
-        float
-            The stop time calculated as start + duration
-        """
-        return self.start + self.duration
-
-    def _get_field_or_extra(self, field: str) -> tp.Any:
-        """Get a value from model fields or :attr:`extra`."""
-        if field in type(self).model_fields:
-            return getattr(self, field)
-        if field in self.extra:
-            return self.extra[field]
-        raise ValueError(f"Field {field!r} not found in event: {self!r}")
-
-    def __str__(self) -> str:
-        core_fields = {k: v for k, v in self if k != "extra"}
-        return ", ".join([f"{k}={v}" for k, v in core_fields.items()])
-
-
-Event._CLASSES["Event"] = Event
-
-
-class EventTypesHelper:
-    """Computes and stores information about event types.
-
-    Provides a unified interface for accessing event type information whether the input
-    is an actual type, a type name, or a tuple of type names. Particularly useful for
-    filtering dataframes by event types including their subclasses.
-
-    Parameters
-    ----------
-    event_types : type, str, or tuple of str
-        Event type specification - can be a class, a string name, or tuple of names
-
-    Attributes
-    ----------
-    classes : tuple of type
-        The Event classes specified (always as a tuple, even if only 1 type)
-    names : list of str
-        List of all event type names including subclasses, useful for filtering:
-        :code:`events[events.type.isin(helper.names)]`
-    specified : type, str, or tuple of str
-        The original input specification
-
-    Raises
-    ------
-    ValueError
-        If an invalid event name is provided (not in Event._CLASSES)
-
-    Examples
-    --------
-    .. code-block:: python
-
-        helper = EventTypesHelper("Word")
-        filtered_events = events[events.type.isin(helper.names)]
-
-        # Multiple types
-        helper = EventTypesHelper(("Word", "Sentence"))
-        print(helper.classes)  # (Word, Sentence)
-    """
-
-    def __init__(self, event_types: str | tp.Type[Event] | tp.Sequence[str]) -> None:
-        self.specified = event_types
-        if inspect.isclass(event_types):
-            self.classes: tuple[tp.Type[Event], ...] = (event_types,)
-        else:
-            if isinstance(event_types, str):
-                event_types = (event_types,)
-            try:
-                self.classes = tuple(Event._CLASSES[x] for x in event_types)  # type: ignore
-            except KeyError as e:
-                avail = list(Event._CLASSES)
-                msg = f"{event_types} is an invalid event name, use one of {avail}"
-                raise ValueError(msg) from e
-        items = Event._CLASSES.items()
-        self.names = [x for x, y in items if issubclass(y, self.classes)]
-
-    def extract(self, obj: tp.Any) -> list[Event]:
-        from .utils import extract_events  # avoid circular imports
-
-        return extract_events(obj, self)
-
-
-class BaseDataEvent(Event):
-    """Base class for events whose data needs to be read from a file.
-
-    This class handles file path validation and provides an abstract interface
-    for reading data from files. Supports both regular file paths and method URIs
-    for dynamic data loading.
-
-    Parameters
-    ----------
-    filepath : Path or str
-        Path to the data file or a method URI (format: :code:`method:<name>?timeline=<timeline>`)
-    frequency : float, optional
-        Sampling frequency in Hz (default: 0, auto-detected when possible)
-
-    Raises
-    ------
-    ValueError
-        If filepath is empty or if method URI is missing the timeline parameter
-
-    Notes
-    -----
-    - File existence is checked unless the path contains a colon (e.g., method URIs)
-    - Method URIs allow loading data through registered timeline methods
-    - Subclasses must implement :code:`_read()` for actual file reading logic
-
-    Examples
-    --------
-    .. code-block:: python
-
-        # Regular file path
-        event = Audio(start=0, timeline="t1", filepath="/path/to/audio.wav")
-
-        # Method URI
-        event = Audio(start=0, timeline="t1",
-                     filepath="method:load_audio?timeline=experiment")
-    """
-
-    filepath: Path | str = ""
-    frequency: float = 0
-    _special_loader: tp.Any = None
-
-    def model_post_init(self, log__: tp.Any) -> None:
-        super().model_post_init(log__)
-        if not self.filepath:
-            raise ValueError("A filepath must be provided")
-        self._resolve_special_loader()
-        self._check_filepath()
-
-    def _resolve_special_loader(self) -> None:
-        """Resolve SpecialLoader eagerly so the Study reference survives pickling.
-
-        See "Pickle chain for subprocess registry population" in studies.md.
-        """
-        if self._special_loader is not None:
-            return
-        fp = str(self.filepath)
-        if fp.startswith("{") and "cls" in fp:
-            from . import study
-
-            try:
-                self._special_loader = study.SpecialLoader.from_json(fp)
-            except KeyError:
-                pass  # JSON filepath but not a SpecialLoader (e.g. finder pattern)
-
-    def _check_filepath(self, error: bool = False) -> None:
-        fp = str(self.filepath)
-        self.filepath = fp
-        if not any(c in str(fp) for c in ":{*"):  # deactivate check
-            # make sure to store file as a string in dataframe
-            if not Path(fp).exists():
-                cls = self.__class__.__name__
-                msg = f"File missing for {cls} event: {fp}"
-                if error:
-                    raise ValueError(msg)
-                utils.warn_once(msg)
-
-    def read(self) -> tp.Any:
-        """Read and return the data from the file or method URI.
-
-        Returns
-        -------
-        Any
-            The loaded data (type depends on the specific Event subclass)
-
-        Examples
-        --------
-        .. code-block:: python
-
-            audio_event = Audio(start=0, timeline="t1", filepath="audio.wav")
-            audio_tensor = audio_event.read()  # Returns torch.Tensor
-        """
-        self._resolve_special_loader()
-        if self._special_loader is not None:
-            return self._special_loader.load()
-        return self._read()
-
-    @abstractmethod
-    def _read(self) -> tp.Any:
-        """Implement file reading logic in subclasses.
-
-        Returns
-        -------
-        Any
-            The loaded data
-        """
-        return
-
-    def _missing_duration_or_frequency(self) -> bool:
-        return any(not x or pd.isna(x) for x in [self.duration, self.frequency])
-
-    def study_relative_path(self) -> Path:
-        """Returns the filepath if 'study' is not in event.extra
-        else returns the part of the filepath after the study directory if it is
-        identified in the path
-        """
-        study: str | None = self.extra.get("study", None)
-        if study is None or ":" in str(self.filepath):
-            return Path(self.filepath)
-        study = study.lower()
-        parts = Path(self.filepath).parts
-        remaining = list(itertools.dropwhile(lambda x: x.lower() != study, parts))
-        if not remaining:
-            return Path(self.filepath)
-        return Path(*remaining)
-
-
-class BaseSplittableEvent(BaseDataEvent):
-    """Base class for dynamic events (audio and video) which can be read in parts.
-
-    Supports reading only a specific section [offset, offset + duration] of the file,
-    enabling efficient partial loading of large media files.
-
-    Parameters
-    ----------
-    offset : float, optional
-        Start position within the file in seconds (relative to file start, not timeline)
-        Default: 0.0
-
-    Notes
-    -----
-    - offset is relative to the event file, not the absolute timeline
-    - The :code:`_split()` method can divide an event into multiple sub-events
-
-    Examples
-    --------
-    .. code-block:: python
-
-        # Load only seconds 5-10 of an audio file
-        audio = Audio(start=100, timeline="t1", filepath="long_audio.wav",
-                     offset=5.0, duration=5.0)
-        audio_data = audio.read()  # Only loads 5 seconds
-    """
-
-    offset: pydantic.NonNegativeFloat = 0.0
-
-    def _splittable_event_uid(self) -> str:
-        """Cache UID incorporating file path, offset and duration.
-
-        Used as ``item_uid`` by extractors that process splittable events
-        (audio, video, MNE, fMRI) to ensures that chunked events get
-        distinct cache entries (millisecond granularity)
-        """
-        return f"{self.study_relative_path()}_{self.offset:.3f}_{self.duration:.3f}"
-
-    def _split(self, timepoints: list[float]) -> tp.Sequence["BaseSplittableEvent"]:
-        """Given n ordered timepoints, returns n + 1 corresponding events for each section.
-        Timepoints are relative to the event start, not the absolute timeline time.
-
-        Parameters
-        ----------
-        timepoints : list of float
-            Ordered list of split points in seconds (relative to event start)
-
-        Returns
-        -------
-        list of BaseSplittableEvent
-            List of new event instances representing each segment
-
-        Note
-        ----
-        The chunks partition the data exactly (no gaps/overlaps). To this end,
-        each timepoint is snapped to the sample grid via ``round()``, so a
-        non-aligned value can shift by up to half a sample period.
-
-        Examples
-        --------
-        .. code-block:: python
-
-            audio = Audio(start=0, timeline="t1", filepath="audio.wav", duration=10.0)
-            segments = audio._split([3.0, 7.0])
-            # Returns 3 sounds: [0-3s], [3-7s], [7-10s]
-        """
-        # keep only timepoints strictly inside the event
-        timepoints = [t for t in timepoints if 0 < t < self.duration]
-        timepoints = sorted(set(timepoints))
-        # Snap so that each chunk's ``read()`` does not round
-        # offset/duration independently and drift by a sample
-        if self.frequency:
-            sr = Frequency(self.frequency)
-            timepoints = sorted({sr.to_sec(sr.to_ind(t)) for t in timepoints})
-            timepoints = [t for t in timepoints if 0 < t < self.duration]
-        timepoints.append(self.duration)
-
-        start = 0.0
-        data = dict(self)
-        cls = self.__class__
-        events = []
-        for stop in list(timepoints):
-            if start >= stop:
-                raise ValueError(
-                    f"Timepoints should be strictly increasing (got {start} and {stop})"
-                )
-            data.update(
-                start=self.start + start,
-                duration=stop - start,
-                offset=self.offset + start,
-            )
-            events.append(cls(**data))
-            start = stop
-        return events
 
 
 class Image(BaseDataEvent):
@@ -567,8 +118,7 @@ class Audio(BaseSplittableEvent):
 
             self._check_filepath(error=True)
             info = soundfile.info(str(self.filepath))
-            self.frequency = Frequency(info.samplerate)
-            self.duration = info.duration
+            self._fill_from_file(info.samplerate, info.duration)
         super().model_post_init(log__)
 
     def _read(self) -> tp.Any:
@@ -581,6 +131,11 @@ class Audio(BaseSplittableEvent):
         num = sr.to_ind(self.duration)
         fp = str(self.filepath)
         wav = soundfile.read(fp, start=offset, frames=num)[0]
+        if len(wav) < num:
+            utils.warn_once(
+                f"Audio event reads past the end of {fp} (offset={self.offset}s, "
+                f"duration={self.duration}s): got {len(wav)} of {num} samples"
+            )
         out = torch.Tensor(wav)
         if out.ndim == 1:
             out = out[:, None]
@@ -616,8 +171,7 @@ class Video(BaseSplittableEvent):
 
             self._check_filepath(error=True)
             video = VideoFileClip(str(self.filepath))
-            self.frequency = Frequency(video.fps)
-            self.duration = video.duration
+            self._fill_from_file(video.fps, video.duration)
             video.close()
         super().model_post_init(log__)
 
@@ -628,11 +182,12 @@ class Video(BaseSplittableEvent):
         with utils.ignore_all():
             clip = VideoFileClip(str(self.filepath))
             start, end = self.offset, self.offset + self.duration
-            if end > clip.duration:
+            if end > clip.duration + 1e-6:
                 raise ValueError(
                     f"Requested end {end} exceeds video duration {clip.duration}"
                 )
-            clip = clip.subclipped(start, end)
+            # offset + (file duration - offset) can overshoot by one ulp
+            clip = clip.subclipped(start, min(end, clip.duration))
         return clip
 
 
@@ -700,6 +255,116 @@ class Keystroke(BaseText):
     """Keystroke event with associated text."""
 
     sentence: str = ""
+
+
+def _read_only_array(dtype: type) -> tp.Callable[[tp.Any], np.ndarray]:
+    def validate(value: tp.Any) -> np.ndarray:
+        out: np.ndarray = np.array(value, dtype=dtype)
+        if out.ndim != 1:
+            raise ValueError(f"Expected a 1D array, got shape {out.shape}")
+        out.flags.writeable = False  # values derived from it are cached
+        return out
+
+    return validate
+
+
+# 1D, so that parquet can store them
+_Floats = tp.Annotated[np.ndarray, pydantic.PlainValidator(_read_only_array(np.float64))]
+_Ints = tp.Annotated[np.ndarray, pydantic.PlainValidator(_read_only_array(np.int32))]
+
+
+class AlignedText(BaseText):
+    """Text aligned with its words, for word-level features without Word events.
+
+    Word ``i`` spans ``text[word_char_starts[i]:word_char_stops[i]]`` and times
+    ``[start + word_starts[i], start + word_starts[i] + word_durations[i])``.
+    A sibling of ``Text``, so that ``"Text"`` transforms and extractors ignore it.
+    Build these events with
+    :class:`~neuralset.events.transforms.text.AddAlignedTexts`.
+    """
+
+    word_starts: _Floats  # seconds, relative to start
+    word_durations: _Floats
+    word_char_starts: _Ints  # offsets in text
+    word_char_stops: _Ints
+    #: time step (s) of the word onsets setting windows of a duration (see
+    #: :meth:`onset_ticks`), so that windows and cache uids are robust to float noise
+    ONSET_TICK: tp.ClassVar[float] = 1e-3
+    _max_word_duration: float = 0.0
+    _time_sorted: bool = True
+    _content_uid: str = ""
+    _onsets_uid: str = ""
+
+    def model_post_init(self, log__: tp.Any) -> None:
+        super().model_post_init(log__)
+        arrays = [
+            self.word_starts,
+            self.word_durations,
+            self.word_char_starts,
+            self.word_char_stops,
+        ]
+        lengths = {len(a) for a in arrays}
+        if len(lengths) != 1 or not len(self.word_starts):
+            msg = "AlignedText word arrays must have the same non-zero length, "
+            msg += f"got lengths {[len(a) for a in arrays]}"
+            raise ValueError(msg)
+        if np.any(self.word_durations < 0):
+            raise ValueError("AlignedText word_durations must be >= 0")
+        char_starts, char_stops = self.word_char_starts, self.word_char_stops
+        if char_starts.min() < 0 or char_stops.max() > len(self.text):
+            raise ValueError("AlignedText word characters must fall within text")
+        if np.any(char_stops <= char_starts):
+            raise ValueError("AlignedText words must span at least one character")
+        if np.any(np.diff(char_starts) < 0):
+            raise ValueError("AlignedText word_char_starts must be non-decreasing")
+        self._max_word_duration = float(self.word_durations.max())
+        self._time_sorted = not np.any(np.diff(self.word_starts) < 0)
+
+    def __eq__(self, other: object) -> bool:
+        # the default comparison is ambiguous for array fields
+        if not isinstance(other, AlignedText):
+            return NotImplemented
+        return all(
+            np.array_equal(value, other_value)
+            if isinstance(value, np.ndarray)
+            else value == other_value
+            for (_, value), (_, other_value) in zip(self, other)
+        )
+
+    def overlapping_words(self, start: float, stop: float) -> np.ndarray:
+        """Indices of the words overlapping [start, stop)."""
+        first, last = 0, len(self.word_starts)
+        if self._time_sorted:  # binary search, as in the segments' event store
+            # slightly widened, the exact test below being in absolute time
+            bounds = [start - self._max_word_duration - 1e-6, stop + 1e-6]
+            first, last = np.searchsorted(self.word_starts, np.array(bounds) - self.start)
+        starts = self.start + self.word_starts[first:last]
+        overlapping = starts < stop
+        overlapping &= starts + self.word_durations[first:last] > start
+        return first + np.flatnonzero(overlapping)
+
+    def onset_ticks(self) -> np.ndarray:
+        """Word onsets in ticks of ``ONSET_TICK`` after the first one, made
+        non-decreasing (alignments may slightly overlap words) so that windows
+        of a duration are ranges of words."""
+        onsets = np.maximum.accumulate(self.word_starts)
+        return np.round((onsets - onsets[0]) / self.ONSET_TICK).astype(np.int64)
+
+    def content_uid(self) -> str:
+        """Identifier of the text and its word spans, so not of word timings:
+        identical stimuli share it."""
+        if not self._content_uid:  # needed at each extraction, but O(n_words)
+            spans = np.stack([self.word_char_starts, self.word_char_stops])
+            digest = hashlib.md5(self.text.encode() + spans.tobytes()).hexdigest()
+            self._content_uid = f"{self.text[:40]}_{digest[:16]}"
+        return self._content_uid
+
+    def onsets_uid(self) -> str:
+        """Identifier of the word onsets relative to the first one (at the
+        ``ONSET_TICK`` resolution), which set the windows of a duration."""
+        if not self._onsets_uid:  # as content_uid
+            self._onsets_uid = hashlib.md5(self.onset_ticks().tobytes()).hexdigest()[:16]
+        return self._onsets_uid
 
 
 class CategoricalEvent(Event):
@@ -1104,7 +769,7 @@ class Fmri(BaseSplittableEvent):
     subject: StrCast
     space: str = "custom"
     preproc: str = "custom"
-    mask_filepath: tp.Optional[str] = None
+    mask_filepath: str | None = None
     spec: FmriSpec | None = None
 
     def model_post_init(self, log__: tp.Any) -> None:

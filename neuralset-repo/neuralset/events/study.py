@@ -28,19 +28,6 @@ from .utils import SpecialLoader as SpecialLoader  # isort: skip  # pylint: disa
 logger = logging.getLogger(__name__)
 
 
-def _check_folder_path(path: base.PathLike, name: str) -> Path:
-    """Create `path` if missing; require its parent to already exist.
-
-    Raises RuntimeError if the parent is missing, so a misconfigured study
-    root fails fast instead of creating directories at the wrong location.
-    """
-    path = Path(path)
-    if not path.parent.exists():
-        raise RuntimeError(f"Parent folder {path.parent} of {name} must exist first.")
-    path.mkdir(exist_ok=True)
-    return path
-
-
 def _identify_study_subfolder(path: str | Path, name: str) -> Path:
     """If provided with path and study name, if
     path / name or path / name.lower() exist then returns the first.
@@ -48,7 +35,6 @@ def _identify_study_subfolder(path: str | Path, name: str) -> Path:
     folder is a sub-folder with its name.
     """
     path = Path(path)
-    path = _check_folder_path(path, name=f"{name}.path")
     if path.name.lower() != name.lower():
         # use the subfolder with capitalized or uncapitalized name if it exists,
         # this enables using same folder everywhere
@@ -75,15 +61,14 @@ def _scan_package_for_studies(base_dir: Path, base_module: str, name: str) -> No
             continue
         rel = fp.relative_to(base_dir).with_suffix("")
         module = base_module + "." + ".".join(rel.parts)
-        try:
-            text = fp.read_text("utf8")
-        except FileNotFoundError:
-            continue  # editable installs can race with file creation
-        if not name or name in text:
-            importlib.import_module(module)
-            if name and name in STUDIES:
-                logger.debug("study %r found in %s", name, module)
-                return
+        if not fp.exists():
+            continue  # dangling link: removed since a strict editable install
+        if name and name not in fp.read_text("utf8"):
+            continue
+        importlib.import_module(module)
+        if name and name in STUDIES:
+            logger.debug("study %r found in %s", name, module)
+            return
 
 
 @functools.lru_cache(maxsize=1)
@@ -100,7 +85,7 @@ def _get_study_packages() -> tuple[str, ...]:
     return result
 
 
-def _resolve_study(name: str = "") -> tp.Type["Study"] | None:
+def _resolve_study(name: str = "") -> type["Study"] | None:
     """Look up *name* in STUDIES, scanning external packages if needed.
 
     Returns the class if found, None otherwise.
@@ -221,7 +206,7 @@ class EventsTransform(base.Step):
 
 # STUDY V2
 STUDY_PATHS: dict[str, Path] = {}
-STUDIES: dict[str, tp.Type["Study"]] = {}
+STUDIES: dict[str, type["Study"]] = {}
 
 
 def _dict_to_kv(d: dict[str, tp.Any]) -> str:
@@ -313,7 +298,7 @@ class Study(patterns.Scatter, base.Step):  # type: ignore[misc]
     description: tp.ClassVar[str] = ""
 
     @classmethod
-    def catalog(cls) -> dict[str, tp.Type["Study"]]:
+    def catalog(cls) -> dict[str, type["Study"]]:
         """All registered Study subclasses, keyed by name.
 
         Triggers lazy imports so that studies from all installed
@@ -436,7 +421,10 @@ class Study(patterns.Scatter, base.Step):  # type: ignore[misc]
         # The study subfolder is settled in ``model_post_init`` (see there), so
         # ``download()`` never reassigns ``self.path`` and is safe to call on a
         # frozen post-``run()`` instance.
-        self.path.mkdir(parents=True, exist_ok=True)
+        if not self.path.parent.exists():
+            msg = f"Parent folder {self.path.parent} of {type(self).__name__}.path"
+            raise RuntimeError(f"{msg} must exist first.")
+        self.path.mkdir(exist_ok=True)
         self._download(**kwargs)
         if not self.path.exists():
             raise RuntimeError(f"Path does not exist: {self.path}")
@@ -445,10 +433,7 @@ class Study(patterns.Scatter, base.Step):  # type: ignore[misc]
         if not any(self.path.iterdir()):
             raise RuntimeError(f"Directory is empty: {self.path}")
         logger.info(f"Success: Study downloaded to {self.path}.")
-        if hasattr(base.Step, "lookup"):  # exca >=0.5.24
-            self.lookup().clear_cache()  # type: ignore[attr-defined]
-        else:
-            self.clear_cache()  # type: ignore
+        self.lookup().clear_cache()
 
     def _cls_kwargs(self) -> dict[str, tp.Any]:
         """Descriptor for the study instance parametrization"""

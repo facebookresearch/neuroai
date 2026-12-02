@@ -51,13 +51,15 @@ def test_features_model() -> None:
 """
     )
     string = repr(model.extractors[0])
-    assert model.extractors[0].name == "Pulse"  # compatibility
+    assert model.extractors[0].name == "Pulse", "the name field is kept (compatibility)"
     assert "\n  'name': 'Pulse'" in string, "Wrong custom repr"
 
 
 def test_dynamic_feature() -> None:
     # word pulse
-    extractor = base.Pulse(frequency=1.0, aggregation="sum", event_types="Word")
+    extractor = base.Pulse(
+        frequency=1.0, aggregation="sum", event_types="Word", allow_missing=True
+    )
 
     event = dict(
         type="Word",
@@ -67,6 +69,7 @@ def test_dynamic_feature() -> None:
         language="english",
         timeline="foo",
     )
+    extractor.prepare([ns.events.Event.from_dict(event)])
 
     # single event and slicing
     out = extractor(event, start=0.0, duration=4.0)
@@ -149,6 +152,14 @@ class Time(base.BaseExtractor):
             )
 
 
+class _TimeAndSum(Time):
+    def _get_timed_arrays(
+        self, events: list[ns.events.Event], start: float, duration: float
+    ) -> tp.Iterable[dict[str, nsbase.TimedArray]]:
+        for ta in super()._get_timed_arrays(events, start, duration):
+            yield {"": ta, "sum": ta.copy(aggregation="sum")}
+
+
 @pytest.mark.parametrize(
     "start,duration,expected",
     [
@@ -163,8 +174,9 @@ class Time(base.BaseExtractor):
     ],
 )
 def test_fill_slice(start: float, duration: float, expected: list[float]) -> None:
-    feat = Time(frequency=6, event_types=("Image", "Text"))
+    feat = Time(frequency=6, event_types=("Image", "Text"), allow_missing=True)
     event = etypes.Image(start=0, duration=1, timeline="stuff", filepath=__file__)
+    feat.prepare([event])
     out = feat(event, start=start, duration=duration)[0]
     np.testing.assert_array_almost_equal(out, expected)
 
@@ -212,14 +224,16 @@ def test_trigger(aggreg: tp.Literal["first", "trigger"], expected: list[float]) 
     ],
 )
 def test_aggreg(aggreg: tp.Literal["first", "trigger"], expected: list[float]) -> None:
-    feat = Time(frequency=3, aggregation=aggreg)
+    feat = _TimeAndSum(frequency=3, aggregation=aggreg)
     events = [
         etypes.Image(start=s, duration=1, timeline="stuff", filepath=__file__)
         for s in [0, 0.4]
     ]
     # [0, 0.5, 1] from 0 to 1 and [0.4, 0.9, 1.4] from 0.4 to 1.4
-    out = feat(events, start=0, duration=1, trigger=None)
-    np.testing.assert_array_almost_equal(out, expected)
+    out = feat.extract(events, start=0, duration=1, trigger=None)
+    np.testing.assert_array_almost_equal(out[""], expected)
+    msg = "the timed arrays' own aggregation"
+    np.testing.assert_array_almost_equal(out["sum"], [[0, 0.9, 1.9]], err_msg=msg)
 
 
 def test_single_aggregation_accepts_disjoint() -> None:
@@ -233,15 +247,8 @@ def test_single_aggregation_accepts_disjoint() -> None:
         feat(events, start=0.0, duration=2.0)
 
 
-def test_trigger_outside_window() -> None:
-    feat = ns.extractors.WordFrequency(aggregation="trigger")
-    trigger = etypes.Word(text="Hello", start=0, duration=1, timeline="stuff")
-    out = feat([], start=2, duration=1, trigger=trigger).item()
-    assert out > 0
-
-
 def test_series_input() -> None:
-    """Passing a pd.Series (e.g. events.iloc[0]) as events or trigger."""
+    # a pd.Series, e.g. events.iloc[0]
     word = etypes.Word(text="Hello", start=0, duration=1, timeline="stuff")
     row = pd.Series(word.to_dict())
     # as events
@@ -251,6 +258,7 @@ def test_series_input() -> None:
     # as trigger
     feat_trig = ns.extractors.WordFrequency(aggregation="trigger")
     ref_trig = feat_trig([], start=2, duration=1, trigger=word).item()
+    assert ref_trig > 0, "a trigger outside the window must still be read"
     assert feat_trig([], start=2, duration=1, trigger=row).item() == ref_trig
 
 
@@ -262,13 +270,14 @@ def test_fill_slice_load_testing() -> None:
         freq = rng.uniform(0, 50)
         if freq > 1 and rng.integers(2):
             freq = int(freq)
-        feat = Time(frequency=freq)
+        feat = Time(frequency=freq, allow_missing=True)
         event = etypes.Image(
             start=rng.uniform(0, 1),
             duration=rng.uniform(0, 1),
             timeline="stuff",
             filepath=__file__,
         )
+        feat.prepare([event])
         start = event.start + rng.uniform(-0.1, 0.1)
         end = event.start + event.duration + rng.uniform(-0.1, 0.1)
         duration = end - start
@@ -278,8 +287,7 @@ def test_fill_slice_load_testing() -> None:
 
 
 def test_meg_border_cases(test_data_path: Path) -> None:
-    # neuro has its own fill slice to deal with mne, so
-    # we need a similar check
+    # neuro fills its own slice to handle mne: check it too
     query = "timeline_index < 1"
     events = ns.Study(name="Test2023Meg", path=test_data_path, query=query).run()
     event = etypes.Meg.from_dict(events.query('type=="Meg"').iloc[0])
@@ -287,7 +295,10 @@ def test_meg_border_cases(test_data_path: Path) -> None:
     for k in range(20):
         print(f"Seeding with {seed + k} for reproducibility")
         rng = np.random.default_rng(seed + k)
-        extractor = ns.extractors.MegExtractor(frequency=rng.uniform(10, 50))
+        extractor = ns.extractors.MegExtractor(
+            frequency=rng.uniform(10, 50), allow_missing=True
+        )
+        extractor.prepare([event])
         start = event.start + rng.uniform(-1, 2) * event.duration
         duration = event.duration * rng.uniform(0, 1)
         out = extractor(event, start=start, duration=duration)
@@ -518,7 +529,6 @@ def test_label_encoder_allow_missing(
 
 
 def test_label_encoder_reprepare() -> None:
-    """prepare() on a subset is a no-op; on new labels it raises (#2507)."""
     words = ["cat", "dog", "bird"]
     events = pd.DataFrame(
         [
@@ -537,9 +547,9 @@ def test_label_encoder_reprepare() -> None:
     assert enc._n_classes == 3
 
     enc.prepare(events[events.text == "cat"])
-    assert enc._n_classes == 3
+    assert enc._n_classes == 3, "prepare() on a subset must be a no-op"
     ev_dog = etypes.Word.from_dict(events.iloc[1].to_dict())
-    assert enc.get_static(ev_dog).item() == 2  # {'bird': 0, 'cat': 1, 'dog': 2}
+    assert enc.get_static(ev_dog).item() == 2, "{'bird': 0, 'cat': 1, 'dog': 2}"
 
     unknown = pd.DataFrame(
         [
@@ -633,7 +643,7 @@ def test_label_encoder_predefined_mapping(allow_missing: bool) -> None:
             {"type": "Keystroke", "text": "c", "start": 0, "timeline": ""},
             {"type": "Keystroke", "text": "c", "start": 0, "timeline": ""},
         ]
-    )
+    ).assign(duration=1.0)
 
     extractor.prepare(events)
     out = [

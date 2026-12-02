@@ -14,6 +14,7 @@ from torch.utils.data import DataLoader
 from tqdm import tqdm
 
 import neuralset as ns
+from neuralset.extractors.batch_transforms import BraindecodeAugmentation
 
 from .config_manager import _ensure_initialized
 from .experiment_config import merge_task_config
@@ -40,6 +41,30 @@ from .utils import (
 )
 
 LOGGER = logging.getLogger(__name__)
+
+
+def _without_augmentations(
+    extractor: ns.extractors.BaseExtractor,
+) -> ns.extractors.BaseExtractor:
+    """Copy of ``extractor`` whose batch transform skips augmentations, which
+    should only run on the train split."""
+    transform = extractor.batch_transform
+    if transform is None:
+        return extractor
+    steps: tuple[ns.Step, ...] = (
+        tp.cast(tuple[ns.Step, ...], transform._step_sequence())
+        if isinstance(transform, ns.Chain)
+        else (transform,)
+    )
+    kept = [s for s in steps if not isinstance(s, BraindecodeAugmentation)]
+    if len(kept) == len(steps):
+        return extractor
+    new: ns.Step | None = None
+    if len(kept) == 1:
+        new = kept[0]
+    elif kept:
+        new = ns.Chain(steps=kept)
+    return extractor.model_copy(update={"batch_transform": new})
 
 
 class BaseSampler(ns.base.NamedModel):
@@ -141,6 +166,10 @@ class RegressionBinSampler(BaseSampler):
         )
 
 
+#: Per-channel fields of :class:`Data`, passed to models whose ``forward`` names them
+CHANNEL_FEATURES = ("channel_types", "channel_regions")
+
+
 class Data(ns.BaseModel):
     """Create dataloaders for brain-modeling experiments."""
 
@@ -148,6 +177,8 @@ class Data(ns.BaseModel):
     neuro: ns.extractors.BaseExtractor
     target: ns.extractors.BaseExtractor
     channel_positions: ns.extractors.ChannelPositions | None = None
+    channel_types: ns.extractors.ChannelType | None = None
+    channel_regions: ns.extractors.ChannelRegions | None = None
     # Segments
     trigger_event_type: str | list[str]
     start: float = -0.5
@@ -245,8 +276,10 @@ class Data(ns.BaseModel):
             LOGGER.info(
                 f"Found {len(channels)} different channels: {list(channels.keys())}"
             )
-            if self.channel_positions is not None:
-                extractors["channel_positions"] = self.channel_positions.build(self.neuro)
+            for name in ("channel_positions", *CHANNEL_FEATURES):
+                per_channel = getattr(self, name)
+                if per_channel is not None:
+                    extractors[name] = per_channel.build(self.neuro)
 
         trigger_event_type = (
             [self.trigger_event_type]
@@ -326,6 +359,11 @@ class Data(ns.BaseModel):
         }
         for split in tqdm(["train", "val", "test"], desc="Preparing segments"):
             split_dataset = dataset.select(dataset.triggers.split == split)
+            if split != "train":
+                split_dataset.extractors = {
+                    name: _without_augmentations(ext)
+                    for name, ext in split_dataset.extractors.items()
+                }
             LOGGER.info(f"# {split} segments: {len(split_dataset)} \n")
 
             sampler: tp.Iterable[int] | None = None

@@ -18,16 +18,17 @@ dependencies = [
   "scikit-learn>=0.21.2",
   "torch>=2.5.1",
   "torchvision>=0.20.1",
-  "exca>=0.6.0,<=0.6.2",
+  "exca>=0.6.2,<=0.6.4",
   "packaging",
   "pydantic>=2.5.0",
   "torchmetrics>=1.1.2",
+  "tqdm>=4.65.0",
 ]
 
 [project.optional-dependencies]
     all = ["neuraltrain[models,metrics,lightning]"]
     models = [
-        "braindecode>=1.6.1",
+        "braindecode>=2.1.0",
         "x_transformers>=1.27.20",
         "vit_pytorch",
     ]

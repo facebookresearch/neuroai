@@ -15,14 +15,14 @@ dependencies = [
   "adjustText",
   # [hub]: braindecode stubs out from_pretrained unless huggingface_hub is
   # installed, which every pretrained foundation model goes through
-  "braindecode[hub]>=1.8.1",
+  "braindecode[hub]>=2.1.0",
   "cloudpickle",
   # Siblings release in lockstep; stay within the release line.
   # Study catalog: registered through an entry point, never imported directly
   "neuralfetch[quickstart]~=0.4.0",
   "neuralset~=0.4.0",
   "neuraltrain~=0.4.0",
-  "exca>=0.6.0,<=0.6.2",
+  "exca>=0.6.2,<=0.6.4",
   "lightning>=2.0.8",
   "peft>=0.13",
   # peft imports EncoderDecoderCache (transformers>=4.43) but declares no floor

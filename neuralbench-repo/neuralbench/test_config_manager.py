@@ -51,7 +51,6 @@ def test_load_config_warns_rather_than_fails_on_an_uncreatable_dir(
 def test_cluster_resolves_to_none_when_configured_null(
     patch_config: Callable[..., None],
 ) -> None:
-    """A config with ``CLUSTER: null`` resolves the lazy module var to ``None``."""
     patch_config(CLUSTER=None)
     assert config_manager.CLUSTER is None
 
@@ -59,7 +58,6 @@ def test_cluster_resolves_to_none_when_configured_null(
 def test_cluster_resolves_to_configured_value(
     patch_config: Callable[..., None],
 ) -> None:
-    """A non-null CLUSTER value is surfaced verbatim."""
     patch_config(CLUSTER="slurm")
     assert config_manager.CLUSTER == "slurm"
 
@@ -85,9 +83,9 @@ def test_slurm_account_and_qos_resolve_to_configured_value(
 def test_slurm_account_and_qos_unset_resolve_to_none(
     patch_config: Callable[..., None], key: str, value: str | None
 ) -> None:
-    """Empty or null values leave SLURM's per-user default instead of ``--qos=``."""
     patch_config(**{key: value})
-    assert getattr(config_manager, key) is None
+    msg = "None keeps SLURM's per-user default instead of an empty --qos="
+    assert getattr(config_manager, key) is None, msg
 
 
 @pytest.mark.parametrize(("cpu_partition", "expected"), [("cpu", "cpu"), ("", "gpu")])

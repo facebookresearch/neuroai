@@ -211,9 +211,9 @@ MODEL_YEAR: dict[str, int] = {m.name: m.year for m in MODELS if m.year is not No
 # ``task_max`` ceiling.  "baseline" covers the constant predictors
 # (Chance/Dummy) and the collapsed Handcrafted bar.
 MODEL_GROUP: dict[str, str] = {
-    **{name: "foundation" for name in FM_DISPLAY},
-    **{name: "classic" for name in CLASSIC_DISPLAY},
-    **{name: "baseline" for name in DUMMY_DISPLAY},
+    **dict.fromkeys(FM_DISPLAY, "foundation"),
+    **dict.fromkeys(CLASSIC_DISPLAY, "classic"),
+    **dict.fromkeys(DUMMY_DISPLAY, "baseline"),
 }
 
 

@@ -31,7 +31,7 @@ if tp.TYPE_CHECKING:
 LOGGER = logging.getLogger(__name__)
 
 
-def _infer_eval_mode(experiment: "Experiment") -> str:
+def _infer_eval_mode(experiment: Experiment) -> str:
     """Classify *experiment* by adaptation strategy, as an :class:`AdaptationMode` tag."""
     # derived rather than an Experiment field, which would change the config hash
     wrapper = experiment.downstream_model_wrapper
@@ -63,7 +63,7 @@ def _default_output_dir() -> str:
     return str(Path(get_config()["SAVE_DIR"]) / "outputs")
 
 
-def _experiment_variant(experiment: "Experiment") -> str:
+def _experiment_variant(experiment: Experiment) -> str:
     """Signature of config axes that vary *independently* of ``brain_model_name``.
 
     ``brain_model_name`` alone does not uniquely identify a configuration: the
@@ -114,7 +114,7 @@ class BenchmarkAggregator(ns.BaseModel):
     functions in :mod:`neuralbench.plots.benchmark`.
     """
 
-    experiments: list["Experiment"]
+    experiments: list[Experiment]
     max_workers: int = 256
     collect_max_workers: int = 32
     debug: bool = False
@@ -134,6 +134,7 @@ class BenchmarkAggregator(ns.BaseModel):
         "L1Loss": "test/mae",  # currently emg/pose only
         "MultiLoss": "test/bmae",  # currently sleep-onset only
         "ClipLoss": "test/full_retrieval/inv_norm_rank_mean",
+        "DistributedClipLoss": "test/full_retrieval/inv_norm_rank_mean",  # multi-GPU
         "CTCLoss": "test/CER",  # currently emg/typing only
     }
 
@@ -176,7 +177,7 @@ class BenchmarkAggregator(ns.BaseModel):
 
     @staticmethod
     def _process_one_experiment(
-        experiment: "Experiment", cached_only: bool
+        experiment: Experiment, cached_only: bool
     ) -> tuple[dict[str, tp.Any] | None, str, str, str]:
         """Process one experiment, returning ``(result_or_None, task, model, status)``.
 
@@ -287,7 +288,7 @@ class BenchmarkAggregator(ns.BaseModel):
             stats.append(entry)
         out_path = self.device_output_dir / "other" / "computational_stats.json"
         out_path.parent.mkdir(parents=True, exist_ok=True)
-        with open(out_path, "w") as f:
+        with out_path.open("w", encoding="utf8") as f:
             json.dump(stats, f, indent=2)
         LOGGER.info("Saved computational stats to %s", out_path)
         return out_path

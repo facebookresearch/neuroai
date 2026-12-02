@@ -18,6 +18,25 @@ from neuralset.events.utils import extract_events
 
 
 class Mne2013Sample(study.Study):
+    """MNE sample dataset: MEG responses to left and right auditory and visual
+    stimuli.
+
+    One participant sees checkerboards in the left or right visual field,
+    interspersed with tones in the left or right ear, and presses a key with the
+    right index finger when a smiley face appears at fixation. MNE-Python
+    provides the data to learn its software, not to evaluate MEG or MRI systems.
+
+    Experimental Design:
+        - MEG recordings (Neuromag Vectorview, 306-channel, 150.15 Hz: the
+          0.1-40 Hz ``sample_audvis_filt-0-40_raw.fif``), with 60-channel EEG
+          recorded simultaneously (:class:`Mne2013SampleEeg`)
+        - 1 participant, 1 run
+        - Paradigm: auditory and visual stimuli, 750 ms apart
+            * ``Stimulus`` events: left ear, right ear, left visual field, right
+              visual field (triggers 1-4, ``code`` 0-3); the smiley and the
+              button presses are dropped
+    """
+
     # Study level
     url: tp.ClassVar[str] = "https://mne.tools/stable/documentation/datasets.html#sample"
     bibtex: tp.ClassVar[str] = """
@@ -34,6 +53,7 @@ class Mne2013Sample(study.Study):
         langid = {english}
     }
     """
+    licence: tp.ClassVar[str] = "UNKNOWN"
     description: tp.ClassVar[str] = """MNE-Python sample MEG/EEG dataset"""
     _info: tp.ClassVar[study.StudyInfo] = study.StudyInfo(
         num_timelines=1,
@@ -110,6 +130,9 @@ class Mne2013Sample(study.Study):
 
 
 class Mne2013SampleEeg(Mne2013Sample):
+    """MNE sample dataset, EEG: the 60-channel EEG recorded with the MEG of
+    :class:`Mne2013Sample`, with the same events."""
+
     _info: tp.ClassVar[study.StudyInfo] = study.StudyInfo(
         num_timelines=1,
         num_subjects=1,

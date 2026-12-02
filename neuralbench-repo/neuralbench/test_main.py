@@ -18,7 +18,6 @@ from exca.cachedict import CacheDict
 from torch import nn
 from torch.utils.data import DataLoader
 
-from neuraltrain.augmentations import BandRotationConfig
 from neuraltrain.losses import BaseLoss
 from neuraltrain.metrics.metrics import GroupedMetric
 from neuraltrain.models.base import BaseModelConfig
@@ -95,27 +94,6 @@ def test_sequence_target_wider_than_prediction_is_reported(monkeypatch) -> None:
         module._run_step(tp.cast(tp.Any, batch), step_name="val", batch_idx=0)
 
 
-@pytest.mark.parametrize("training", [True, False])
-def test_augmentation_rolls_the_channel_axis_in_training_only(training: bool) -> None:
-    module = BrainModule(
-        model=nn.Identity(),
-        loss=nn.L1Loss(),
-        metrics={},
-        lightning_optimizer_config=tp.cast(LightningOptimizer, object()),
-        augmentation=BandRotationConfig(
-            probability=1.0, num_bands=1, electrodes_per_band=4, band_offsets=(1,)
-        ).build(),
-    )
-    module.train(training)
-    # (B=1, C=4, T=1): a roll of the channel axis reorders this column.
-    neuro = torch.arange(4, dtype=torch.float32)[None, :, None]
-
-    out = module.model_forward(tp.cast(tp.Any, SimpleNamespace(data={"neuro": neuro})))
-
-    expected = [3.0, 0.0, 1.0, 2.0] if training else [0.0, 1.0, 2.0, 3.0]
-    assert out[0, :, 0].tolist() == expected, "augmentation ran on the wrong axis/split"
-
-
 def test_fit_after_validate_updates_metrics_on_cpu(monkeypatch) -> None:
     module = BrainModule(
         model=nn.Linear(4, 2),
@@ -145,6 +123,30 @@ def test_fit_after_validate_updates_metrics_on_cpu(monkeypatch) -> None:
     trainer.validate(module, loader, verbose=False)
     trainer.fit(module, loader, loader)
     assert "val/exact_match" in trainer.callback_metrics
+
+
+class _TypeEcho(nn.Module):
+    def forward(
+        self, x: torch.Tensor, channel_types: torch.Tensor | None = None
+    ) -> torch.Tensor:
+        return x if channel_types is None else channel_types
+
+
+@pytest.mark.parametrize("with_types", [True, False])
+def test_channel_features_reach_a_model_that_reads_them(with_types: bool) -> None:
+    module = BrainModule(
+        model=_TypeEcho(),
+        loss=nn.L1Loss(),
+        metrics={},
+        lightning_optimizer_config=tp.cast(LightningOptimizer, object()),
+    )
+    data = {"neuro": torch.zeros(1, 2, 1)}
+    if with_types:
+        data["channel_types"] = torch.tensor([[2, 1]])
+
+    out = module.model_forward(tp.cast(tp.Any, SimpleNamespace(data=data)))
+
+    assert out is data.get("channel_types", data["neuro"])
 
 
 @pytest.mark.parametrize("global_rank", [0, 1])
