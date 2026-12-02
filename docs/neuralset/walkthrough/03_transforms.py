@@ -109,14 +109,35 @@ print(f"Chain: {len(events)} events, types: {events.type.unique().tolist()}")
 # -------
 #
 # Transforms support caching via the ``infra`` parameter. This avoids
-# recomputing expensive transforms (e.g. text processing) on every run:
+# recomputing expensive transforms (e.g. text processing) on every run.
+#
+# .. note::
+#
+#    Calling a transform directly, as in ``transform(events)``, always
+#    runs it and **ignores** ``infra``. Caching is only applied when the
+#    transform is executed as a step of a :class:`~neuralset.base.Chain`
+#    (via ``chain.run()``).
+#
+# For example:
 #
 # .. code-block:: python
 #
-#    transform = transforms.AddSentenceToWords(
-#        infra={"backend": "Cached", "folder": "/cache"},
+#    chain = ns.Chain(
+#        steps=[
+#            {"name": "Fake2025Meg", "path": str(ns.CACHE_FOLDER)},
+#            {
+#                "name": "AddSentenceToWords",
+#                "infra": {"backend": "Cached", "folder": "/cache"},
+#            },
+#        ],
 #    )
-#    events = transform(events)  # cached on subsequent calls
+#    events = chain.run()  # computed on the first call, cached on subsequent calls
+#
+# ``AddSentenceToWords`` needs ``Text`` events in its input. If an earlier
+# step (e.g. a ``QueryEvents`` that only keeps ``Word`` and ``Meg``) removes
+# them, add an ``EnsureTexts`` step before it to rebuild them from the
+# ``Word`` events (its default ``punctuation="spacy"`` relies on a spaCy
+# model, which may be downloaded on first use).
 #
 # See `exca <https://github.com/facebookresearch/exca>`_ for all
 # caching options.
