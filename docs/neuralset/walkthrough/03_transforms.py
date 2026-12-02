@@ -109,14 +109,16 @@ print(f"Chain: {len(events)} events, types: {events.type.unique().tolist()}")
 # -------
 #
 # Transforms support caching via the ``infra`` parameter. This avoids
-# recomputing expensive transforms (e.g. text processing) on every run:
+# recomputing expensive transforms (e.g. text processing) on every run.
+# Caching needs to know which data a transform runs on, so it only works inside a
+# :class:`~neuralset.base.Chain` that starts from a study (see :doc:`06_chains`):
 #
 # .. code-block:: python
 #
 #    transform = transforms.AddSentenceToWords(
 #        infra={"backend": "Cached", "folder": "/cache"},
 #    )
-#    events = transform(events)  # cached on subsequent calls
+#    events = ns.Chain(steps=[study, transform]).run()
 #
 # See `exca <https://github.com/facebookresearch/exca>`_ for all
 # caching options.
