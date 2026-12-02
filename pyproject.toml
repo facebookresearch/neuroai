@@ -1,7 +1,10 @@
 # this is used for the pre-commit hooks
 # and when running from the root folder (eg: in the CI)
 
+# awscli (neuralfetch[quickstart]) pins docutils<0.17, but sphinx
+# (neuralset[dev]) needs docutils>=0.20
 [tool.uv]
+override-dependencies = ["docutils>=0.20"]
 # Ignore releases younger than this to let compromised uploads get flagged.
 exclude-newer = "3 days"
 
@@ -9,12 +12,10 @@ exclude-newer = "3 days"
 [tool.uv.exclude-newer-package]
 exca = "2099-01-01"
 submitit = "2099-01-01"
-# Not ours: pinned to 1.8.1's release, the first shipping the emg/pose models.
-# A package pin replaces the window above, so bump this date deliberately.
-braindecode = "2026-08-31"
 
 [tool.ruff]
 line-length = 90
+target-version = "py312"
 exclude = [
     "__editable__",
     "docs/pythonplusplus",
@@ -30,6 +31,16 @@ select = [
     "A",   # flake8-builtins (parity: redefined-builtin)
     "B006",  # mutable default argument (parity: dangerous-default-value)
     "PIE790",  # unnecessary-placeholder (rough parity: unnecessary-pass)
+    "UP",  # pyupgrade: native syntax for the target version
+    "C4",  # flake8-comprehensions
+    "RET505",  # no else after return
+    "PIE",  # flake8-pie (unnecessary range start, dict kwargs, ...)
+    "SIM118",  # `key in dict`, not `key in dict.keys()`
+    "FURB",  # refurb (str.removeprefix, `x or y`, regex flag names, ...)
+    "PLR1714",  # `x in {a, b}`, not `x == a or x == b`
+    "PTH123",  # pathlib: Path.open / read_text / write_text, not open()
+    "B007",  # unused loop variable
+    "B904",  # `raise ... from` inside `except`
 ]
 ignore = [
     "E501",  # line too long (formatter handles this)
@@ -37,6 +48,8 @@ ignore = [
     "E722",  # bare except (intentional in defensive data-loading code)
     "E731",  # lambda assignment (common pattern in tests)
     "E741",  # ambiguous variable name (l, O — intentional in math code)
+    "C408",  # dict(a=1) calls are fine
+    "UP040", "UP046", "UP047",  # PEP 695 type statements change runtime behaviour (pydantic)
 ]
 
 [tool.ruff.lint.isort]

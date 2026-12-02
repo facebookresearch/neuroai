@@ -29,13 +29,13 @@ class Zyma2019Electroencephalograms(study.Study):
 
     Experimental Design:
         - EEG recordings (20-channel, 500 Hz, Neurocom)
-        - 35 participants
+        - 36 participants
         - 2 runs per participant
             * Run 1: resting-state baseline
             * Run 2: mental arithmetic (serial subtraction)
 
     Data Format:
-        - 70 total timelines (35 participants x 2 runs)
+        - 72 total timelines (36 participants x 2 runs)
         - EDF files for EEG data
         - Event types: Eeg
         - Participant metadata: age, gender, count quality, number of subtractions
@@ -67,19 +67,23 @@ class Zyma2019Electroencephalograms(study.Study):
     }
     """
     description: tp.ClassVar[str] = (
-        "EEG recordings from 35 participants performing mental arithmetic (serial subtraction)."
+        "EEG recordings from 36 participants performing mental arithmetic (serial subtraction)."
     )
     _info: tp.ClassVar[study.StudyInfo] = study.StudyInfo(
-        num_timelines=35 * 2,
-        num_subjects=35,
+        num_timelines=36 * 2,
+        num_subjects=36,
         num_events_in_query=1,
         event_types_in_query={"Eeg"},
-        data_shape=(20, 91000),
+        data_shape=(19, 91000),
         frequency=500.0,
     )
     requirements: tp.ClassVar[tuple[str, ...]] = ("boto3", "botocore")
     _PHYSIONET_STUDY: tp.ClassVar[str] = "eegmat"
     _PHYSIONET_VERSION: tp.ClassVar[str] = "1.0.0"
+
+    def model_post_init(self, log__: tp.Any) -> None:
+        super().model_post_init(log__)
+        self.version = "v1"  # v1: A2-A1 typed misc, not eeg
 
     def _download(self, overwrite: bool = False) -> None:
         physionet = download.Physionet(
@@ -94,12 +98,13 @@ class Zyma2019Electroencephalograms(study.Study):
 
     def iter_timelines(self) -> tp.Iterator[dict[str, tp.Any]]:
         task_map = {"1": "rest", "2": "mental_arithmetic"}
-        for i in range(1, 36):
+        for i in range(36):
             for run in ["1", "2"]:
                 yield dict(subject=f"Subject{i:02}", run=run, task=task_map[run])
 
     def _load_timeline_events(self, timeline: dict[str, tp.Any]) -> pd.DataFrame:
-        info = study.SpecialLoader(method=self._load_raw, timeline=timeline).to_json()
+        # _load_eeg, not _load_raw: neuro caches key on this JSON, and v0 read A2-A1 as EEG
+        info = study.SpecialLoader(method=self._load_eeg, timeline=timeline).to_json()
         eeg_events = pd.DataFrame(
             [
                 dict(
@@ -127,10 +132,13 @@ class Zyma2019Electroencephalograms(study.Study):
         assert isinstance(output, pd.Series)
         return output
 
-    def _load_raw(self, timeline: dict[str, tp.Any]) -> mne.io.RawArray:
+    def _load_eeg(self, timeline: dict[str, tp.Any]) -> mne.io.RawArray:
         # Neurocom monopolar EEG 23-channel system (Ukraine, XAI-MEDICA)
         raw = mne.io.read_raw_edf(self._get_eeg_filename(timeline))
         ch_types = {ch: ch.split(" ")[0].lower() for ch in raw.ch_names}
+        ch_types["EEG A2-A1"] = (
+            "misc"  # the two ear references' difference, not a scalp site
+        )
         ch_names = {ch: ch.split(" ")[1] for ch in raw.ch_names}
         raw.set_channel_types(ch_types)
         raw.rename_channels(ch_names)

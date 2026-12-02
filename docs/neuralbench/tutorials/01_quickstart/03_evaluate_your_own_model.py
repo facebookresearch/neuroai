@@ -252,9 +252,8 @@ class TinyFm(nn.Module):
 #
 # .. note::
 #    The weights are pulled from the Hugging Face hub at build time, so the
-#    first build needs a Hugging Face account: run ``huggingface-cli login``, or
-#    set ``HF_TOKEN`` in the environment, beforehand.  Later builds read them
-#    from the local hub cache and need no network.
+#    first build needs network access -- see :ref:`pretrained-weights`.
+#    Later builds read them from the local hub cache and need no network.
 #
 # .. code-block:: python
 #
@@ -280,12 +279,13 @@ class TinyFm(nn.Module):
 #        overrides={
 #            "data.neuro.frequency": 200.0,
 #            "data.neuro.filter": [0.5, 99.5],
-#            "data.neuro.notch_filter": None,
+#            "data.neuro.notch_filter": [50.0, 60.0],
 #            "data.neuro.baseline": None,
 #            "data.neuro.scaler": "StandardScaler",
 #            "data.neuro.clamp": 15,
-#            # REVE's position bank is in head-frame metres, not normalised.
+#            # metres in the frame of REVE's position bank, not normalised
 #            "data.channel_positions.normalize": False,
+#            "data.channel_positions.coord_frame": "mni",
 #        },
 #        debug=True,
 #    )

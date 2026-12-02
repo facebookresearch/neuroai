@@ -10,6 +10,7 @@ import zipfile
 import pandas as pd
 
 from neuralfetch import download
+from neuralfetch.utils import textgrid
 from neuralset.events import study
 from neuralset.events.etypes import Event
 
@@ -73,7 +74,6 @@ class Li2022Petit(study.Study):
     }
 
     @misc{li2024petit,
-        url = {https://openneuro.org/datasets/ds003643/versions/2.0.5/}
         author={Jixing Li and John Hale and Christophe Pallier},
         title={"Le Petit Prince: A multilingual fMRI corpus using ecological stimuli"},
         year={2024},
@@ -82,13 +82,14 @@ class Li2022Petit(study.Study):
         url={https://openneuro.org/datasets/ds003643/versions/2.0.5/}
     }
     """
+    url: tp.ClassVar[str] = "https://openneuro.org/datasets/ds003643/versions/2.0.5"
     licence: tp.ClassVar[str] = "CC0-1.0"
     description: tp.ClassVar[str] = (
         "Le Petit Prince fMRI Corpus: 3T fMRI recordings from 112 participants "
         "listening to 'The Little Prince' audiobook in their native language "
         "(French, English, Chinese)."
     )
-    requirements: tp.ClassVar[tuple[str, ...]] = ("openneuro-py", "praatio")
+    requirements: tp.ClassVar[tuple[str, ...]] = ("praatio",)
     dataset_id: tp.ClassVar[str] = "ds003643"
     TR_FMRI_S: tp.ClassVar[float] = 2.0
 
@@ -143,8 +144,6 @@ class Li2022Petit(study.Study):
 
     def _load_timeline_events(self, timeline: dict[str, tp.Any]) -> pd.DataFrame:
         """Load events"""
-        from praatio import textgrid as ptg
-
         tl = timeline
         dl = self.path / "download"
         # word events
@@ -156,10 +155,11 @@ class Li2022Petit(study.Study):
                 f"Missing TextGrid for {self.__class__.__name__}: {txt_grid}. "
                 "Please run study.download() first."
             )
-        tg = ptg.openTextgrid(str(txt_grid), includeEmptyIntervals=False)
-        keys = tg.tierNames
-        if len(keys) > 1:
-            raise RuntimeError(f"Only one key should be in textgrid, got {keys}")
+        tiers = textgrid.read_tiers_lenient(txt_grid)
+        if len(tiers) > 1:
+            raise RuntimeError(
+                f"Only one key should be in textgrid, got {[n for n, _ in tiers]}"
+            )
         # fixes to match text and annotations
         repl = {
             "three_hundred_twenty-five": "325",
@@ -175,28 +175,25 @@ class Li2022Petit(study.Study):
         }
         wordseq: list[dict[str, tp.Any]] = []
         duplicated = "it the this that i i. they we he she you now and but so there five twenty phew good".split()
-        for interval in tg.getTier(keys[0]).entries:
-            if interval.label.strip() in ("", "#", "sil"):
+        for start, end, label in tiers[0][1]:  # labels arrive stripped
+            if label in ("", "#", "sil"):
                 continue
             # duplicated words happen a lot (when missing new sentence character), merge them
-            if interval.label in duplicated and wordseq:
-                if wordseq[-1]["text"] == interval.label:
-                    wordseq[-1]["duration"] = interval.end - wordseq[-1]["start"]
+            if label in duplicated and wordseq:
+                if wordseq[-1]["text"] == label:
+                    wordseq[-1]["duration"] = end - wordseq[-1]["start"]
                     continue
             # add word
             text = (
-                repl.get(interval.label, interval.label)
-                .replace("`", "'")
-                .replace("«", "")
-                .replace("»", "")
+                repl.get(label, label).replace("`", "'").replace("«", "").replace("»", "")
             )
             if not text:
                 continue
             wordseq.append(
                 {
                     "text": text,
-                    "start": interval.start,
-                    "duration": interval.end - interval.start,
+                    "start": start,
+                    "duration": end - start,
                 }
             )
 
@@ -355,11 +352,10 @@ class Li2022PetitSample(Li2022Petit):
             resp.raise_for_status()
             zip_path.write_bytes(resp.content)
         except Exception as e:
-            # Create placeholder with instructions if download fails
             raise RuntimeError(
                 f"Failed to download transcripts from {self._TRANSCRIPTS_URL}: {e}\n"
                 f"Please manually place English text files in {transcripts_dir}"
-            )
+            ) from e
 
     def iter_timelines(self) -> tp.Iterator[dict[str, tp.Any]]:
         """Yield only subject EN057, section 1."""

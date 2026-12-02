@@ -4,6 +4,9 @@
 # This source code is licensed under the license found in the
 # LICENSE file in the root directory of this source tree.
 
+import contextlib
+import contextvars
+import itertools
 import typing as tp
 
 import numpy as np
@@ -101,6 +104,9 @@ class HuggingFaceConfig(base.BaseModel):
         )
 
 
+_NO_SNAPSHOT_DOWNLOAD = contextvars.ContextVar("_NO_SNAPSHOT_DOWNLOAD", default=False)
+
+
 class HuggingFaceMixin(base.BaseModel):
     """Mixin for extractors that use a HuggingFace model.
     These extractors all return a tensor of shape (n_layers, n_tokens, *embedding_shape).
@@ -115,8 +121,9 @@ class HuggingFaceMixin(base.BaseModel):
         plus extra model and processor kwargs.
     device: {"auto", "cpu", "cuda", "accelerate"}, default="auto"
         Device strategy for model placement. ``"auto"`` resolves to CUDA when
-        available, otherwise CPU. ``"accelerate"`` forwards
-        ``device_map="auto"`` to HuggingFace Accelerate.
+        available, otherwise CPU, when the model is loaded (i.e. on the worker
+        running the extraction, not where the extractor is built).
+        ``"accelerate"`` forwards ``device_map="auto"`` to HuggingFace Accelerate.
     dtype: {"auto", "float16", "float32", "float64", "bfloat16"} | None, default=None
         Optional dtype forwarded to ``from_pretrained`` as ``torch_dtype``.
         If ``None``, Transformers chooses its default dtype.
@@ -128,6 +135,7 @@ class HuggingFaceMixin(base.BaseModel):
         - "all": keep all layers
         - a float between 0 and 1 (or list of): the relative depth of the layer(s) to use,
         where 0 stands for the first layer and 1 for the last layer.
+        Selects the nearest hidden state, including the embedding output.
     cache_n_layers: None, int
         if provided, n equidistributed layers will be cached
         If None, only cache the output of the layers specified by `layers`.
@@ -135,7 +143,8 @@ class HuggingFaceMixin(base.BaseModel):
         How to aggregate the layers (first dimension of the tensor of activations).
         Can be "mean", "sum", "group_mean" or None (in which case we keep the original dimension).
         "group_mean" will average the layers by groups defined by the layers parameter,
-        e.g. if layers=[0, 0.5, 1] and there are 10 layers, the layers will be grouped as [0:5], [5:10].
+        e.g. with layers=[0, 0.5, 1] and 10 hidden states,
+        the groups are [0:4] and [4:10].
     token_aggregation: str
         How to aggregate the tokens (second dimension of the tensor of activations).
         Can be "first", "last", "mean", "sum", "max", "cat", or None (in which case we
@@ -176,8 +185,6 @@ class HuggingFaceMixin(base.BaseModel):
     def model_post_init(self, log__: tp.Any) -> None:
         super().model_post_init(log__)
         name = self.__class__.__name__
-        if self.device == "auto":
-            self.device = "cuda" if torch.cuda.is_available() else "cpu"
         if self.layers != "all":
             layers = self.layers if isinstance(self.layers, list) else [self.layers]
             if not all(isinstance(layer, float) and 0 <= layer <= 1 for layer in layers):
@@ -185,7 +192,26 @@ class HuggingFaceMixin(base.BaseModel):
         if self.cache_n_layers == 1:
             msg = f"Set {name}.cache_n_layers=None instead of 1"
             raise ValueError(msg)
-        self._download_huggingface_snapshot()
+        if not _NO_SNAPSHOT_DOWNLOAD.get():
+            self._download_huggingface_snapshot()
+
+    @staticmethod
+    @contextlib.contextmanager
+    def no_snapshot_download() -> tp.Iterator[None]:
+        """Build extractors without prefetching their model snapshot, e.g. to check
+        configs; loading the model then requires the snapshot in the cache. A context
+        manager or a decorator:
+
+        .. code-block:: python
+
+            with HuggingFaceMixin.no_snapshot_download():
+                extractor = HuggingFaceImage()  # downloads nothing
+        """
+        token = _NO_SNAPSHOT_DOWNLOAD.set(True)
+        try:
+            yield
+        finally:
+            _NO_SNAPSHOT_DOWNLOAD.reset(token)
 
     def _download_huggingface_snapshot(self) -> None:
         from huggingface_hub import snapshot_download
@@ -199,17 +225,33 @@ class HuggingFaceMixin(base.BaseModel):
             revision = None if load_kwargs is None else load_kwargs.get("revision")
             if revision not in revisions:
                 revisions.append(revision)
+        # TF, Flax, Rust, TFLite and ONNX weights: never loaded, often most of a repo
+        ignore = [
+            "*.h5",
+            "*.msgpack",
+            "*.ot",  # codespell:ignore ot
+            "*.tflite",
+            "*.onnx",
+            "*.onnx_data",
+        ]
+        model_kwargs = self.hf_config.model_kwargs or {}
+        if model_kwargs.get("from_tf"):
+            ignore.remove("*.h5")
+        if model_kwargs.get("from_flax"):
+            ignore.remove("*.msgpack")
         for revision in revisions:
             kwargs = {} if revision is None else {"revision": revision}
             try:  # fast path once the snapshot is already cached
                 snapshot_download(
                     repo_id=self.model_name,
                     local_files_only=True,
+                    ignore_patterns=ignore,
                     **kwargs,
                 )
             except LocalEntryNotFoundError:  # first instantiation populates the cache
                 snapshot_download(
                     repo_id=self.model_name,
+                    ignore_patterns=ignore,
                     **kwargs,
                 )
 
@@ -228,6 +270,13 @@ class HuggingFaceMixin(base.BaseModel):
         if not hasattr(self, "_model") or self._model is None:
             self._model = self.load_model()
         return self._model
+
+    def _torch_device(self) -> str:
+        # must stay lazy: extractors are often built on a CPU node, then
+        # pickled to GPU workers
+        if self.device in ("auto", "accelerate"):
+            return "cuda" if torch.cuda.is_available() else "cpu"
+        return self.device
 
     @property
     def model_device(self) -> torch.device:
@@ -273,7 +322,7 @@ class HuggingFaceMixin(base.BaseModel):
                 )
                 raise RuntimeError(msg) from e
             if self.device != "accelerate":
-                model.to(self.device)
+                model.to(self._torch_device())
         else:
             config_kwargs: dict[str, tp.Any] = {
                 "output_hidden_states": True,
@@ -288,15 +337,14 @@ class HuggingFaceMixin(base.BaseModel):
                 self.model_name,
                 **config_kwargs,
             )
-            constructor = getattr(Model, "from_config", Model._from_config)  # type: ignore[attr-defined]
+            if hasattr(Model, "from_config"):
+                constructor = Model.from_config
+            else:
+                constructor = Model._from_config  # type: ignore[attr-defined]
             model = constructor(config, **(hf_config.model_kwargs or {}))
             if isinstance(self.dtype, str) and self.dtype != "auto":
                 model.to(dtype=getattr(torch, self.dtype))
-            if self.device == "accelerate":
-                device = "cuda" if torch.cuda.is_available() else "cpu"
-                model.to(device)
-            else:
-                model.to(self.device)
+            model.to(self._torch_device())
         model.eval()
         return model
 
@@ -327,29 +375,27 @@ class HuggingFaceMixin(base.BaseModel):
         else:
             layers = self.layers if isinstance(self.layers, list) else [self.layers]
             layer_indices = np.unique(
-                [int(i * (n_model_layers - 1)) for i in layers]
+                [round(i * (n_model_layers - 1)) for i in layers]
             ).tolist()  # type: ignore
         if len(layer_indices) == 1:
             if self.layer_aggregation is None:
                 return latents[layer_indices[0]][None, :]
-            else:
-                return latents[layer_indices[0]]
-        else:  # aggregate
-            latents = np.asarray(latents)  # ContiguousMemmap must be loaded first
-            if self.layer_aggregation == "mean":
-                return latents[layer_indices].mean(0)  # type: ignore
-            elif self.layer_aggregation == "sum":
-                return latents[layer_indices].sum(0)  # type: ignore
-            elif self.layer_aggregation == "group_mean":
-                groups = []
-                layer_indices[-1] += 1
-                for l1, l2 in zip(layer_indices[:-1], layer_indices[1:]):
-                    groups.append(latents[l1:l2].mean(0))
-                return np.stack(groups)
-            elif self.layer_aggregation is None:
-                return latents[layer_indices]
-            else:
-                raise ValueError(f"Unknown layer aggregation: {self.layer_aggregation}")
+            return latents[layer_indices[0]]
+        # aggregate
+        latents = np.asarray(latents)  # ContiguousMemmap must be loaded first
+        if self.layer_aggregation == "mean":
+            return latents[layer_indices].mean(0)  # type: ignore
+        if self.layer_aggregation == "sum":
+            return latents[layer_indices].sum(0)  # type: ignore
+        if self.layer_aggregation == "group_mean":
+            groups = []
+            layer_indices[-1] += 1
+            for l1, l2 in itertools.pairwise(layer_indices):
+                groups.append(latents[l1:l2].mean(0))
+            return np.stack(groups)
+        if self.layer_aggregation is None:
+            return latents[layer_indices]
+        raise ValueError(f"Unknown layer aggregation: {self.layer_aggregation}")
 
     def _layer_subselection(self, latents: T) -> T:
         n_layers = latents.shape[0]

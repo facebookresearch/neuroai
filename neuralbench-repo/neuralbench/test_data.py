@@ -31,8 +31,26 @@ import torch
 from torch.utils.data import DataLoader
 
 import neuralset as ns
+from neuralset.extractors import batch_transforms as bt
 
 from .data import Data, get_default_dataloaders
+
+
+def test_split_batch_size_and_shuffle(build_data):
+    loaders = build_data(
+        seed=33,
+        val_batch_size=1,
+        test_batch_size=2,
+        train_shuffle=False,
+        test_shuffle=True,
+    ).prepare()
+    splits = ("train", "val", "test")
+    assert [loaders[split].batch_size for split in splits] == [4, 1, 2]
+    shuffled = [
+        isinstance(loaders[split].sampler, torch.utils.data.RandomSampler)
+        for split in splits
+    ]
+    assert shuffled == [False, False, True]
 
 
 def _train_indices(loaders: dict[str, DataLoader]) -> list[int]:
@@ -211,6 +229,29 @@ def test_segments_dropped_below_min_finite_target_fraction(
     assert {s.start for s in segments} - poisoned <= kept, (
         "dropped segments whose target is finite"
     )
+
+
+def test_augmentations_run_on_train_split_only(build_data: Callable[..., Data]) -> None:
+    neuro: tp.Any = {
+        "name": "MneRaw",
+        "event_types": "Eeg",
+        "batch_transform": [
+            {"name": "Padding"},
+            {
+                "name": "BraindecodeAugmentation",
+                "augmentation": "GaussianNoise",
+                "kwargs": {"probability": 1.0, "std": 1.0},
+            },
+        ],
+    }
+    loaders = build_data(seed=0, neuro=neuro).prepare()
+    transforms = {
+        split: loader.dataset.extractors["neuro"].batch_transform  # type: ignore[attr-defined]
+        for split, loader in loaders.items()
+    }
+    assert isinstance(transforms["train"], ns.Chain)
+    for split in ("val", "test"):
+        assert isinstance(transforms[split], bt.Padding), transforms[split]
 
 
 def test_get_default_dataloaders_merges_and_overrides(

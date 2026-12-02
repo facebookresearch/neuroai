@@ -51,6 +51,7 @@ import inspect
 import logging
 import os
 import re
+import types
 import typing as tp
 from collections import OrderedDict
 from functools import lru_cache
@@ -62,7 +63,9 @@ import pandas as pd
 from exca.steps import backends
 from scipy.io import loadmat
 
+import neuralset as ns
 from neuralfetch.download import temp_mne_data
+from neuralfetch.utils import montage as montage_utils
 from neuralset.events import study as studies
 from neuralset.events.study import STUDY_PATHS
 
@@ -96,6 +99,45 @@ def _get_cached_moabb_data(
     return data
 
 
+def _copy_castillos2023_labels() -> None:
+    """Keep MOABB <= 1.7.2 from shifting Castillos2023's event codes in place.
+
+    ``labels = epochs.events[..., -1]`` is a view, so ``labels -= labels.min()``
+    moves the epochs' codes to 0-3, which MNE >= 1.13 rejects in ``get_data``.
+    Fixed upstream by moabb#1279. Here the ``castillos2023`` module alone sees an
+    ``mne`` whose ``Epochs`` events copy on slicing; no other module is affected.
+    """
+    import moabb
+    from moabb.datasets import castillos2023
+    from packaging.version import Version
+
+    if Version(moabb.__version__) > Version("1.7.2"):
+        return
+    if isinstance(castillos2023.mne, _MneCopyingEpochEvents):
+        return
+    castillos2023.mne = _MneCopyingEpochEvents("mne")
+
+
+class _CopyOnSlice(np.ndarray):
+    def __getitem__(self, key: tp.Any) -> tp.Any:
+        return np.array(super().__getitem__(key))
+
+
+class _CopyingEventsEpochs(mne.Epochs):  # type: ignore[misc]
+    def __init__(self, *args: tp.Any, **kwargs: tp.Any) -> None:
+        super().__init__(*args, **kwargs)
+        self.events = self.events.view(_CopyOnSlice)  # type: ignore[has-type]
+
+
+class _MneCopyingEpochEvents(types.ModuleType):
+    """``mne``, with ``Epochs`` whose events copy on slicing."""
+
+    Epochs = _CopyingEventsEpochs
+
+    def __getattr__(self, name: str) -> tp.Any:
+        return getattr(mne, name)
+
+
 def find_dataset_in_moabb(
     dataset_name: str,
     dataset_kwargs: dict[str, tp.Any] | None = None,
@@ -109,13 +151,11 @@ def find_dataset_in_moabb(
             kwargs = dict(dataset_kwargs or {})
             init_params = inspect.signature(dataset_cls.__init__).parameters
             if "accept" in init_params and "accept" not in kwargs:
-                if not accept:
-                    raise RuntimeError(
-                        f"Dataset '{dataset_name}' requires accepting a licence "
-                        f"agreement before downloading. Set the environment "
-                        f"variable MOABB_ACCEPT_LICENCE=1 to accept."
-                    )
-                kwargs["accept"] = True
+                # MOABB only checks it before downloading: data already on disk loads
+                # either way. Set MOABB_ACCEPT_LICENCE=1 to accept the licence.
+                kwargs["accept"] = accept
+            if dataset_name.startswith("Castillos"):
+                _copy_castillos2023_labels()
             return dataset_cls(**kwargs)
 
     raise ValueError(f"MOABB dataset not found: {dataset_name}")
@@ -159,13 +199,6 @@ class _BaseMoabb(studies.Study):
         # It will transform /path -> /path/StudyName
         super().model_post_init(log__)
 
-        # Force inline timeline loading for MOABB datasets: some (e.g. ERP CORE)
-        # load via mne_bids which uses file locks that exhaust NFS NLM limits
-        # when too many workers run in parallel (ENOLCK).  Timeline events are
-        # cached on disk by exca, so sequential loading only costs on first run.
-        if isinstance(self.timelines.infra, backends.ProcessPool):
-            self.timelines.infra = self.timelines.infra.derive("Cached")
-
         # Now insert 'moabb' before the study name
         # self.path is now /path/StudyName, we want /path/moabb/StudyName
         study_name = self.__class__.__name__
@@ -184,6 +217,13 @@ class _BaseMoabb(studies.Study):
             # Update the STUDY_PATHS registry with the corrected path
             STUDY_PATHS[self.__class__.__name__] = self.path
             logger.debug("Updated MOABB path to: %s", self.path)
+
+    def _body(self) -> ns.Step:
+        body = super()._body()
+        # inline: parallel mne_bids file locks exhaust NFS NLM limits (ENOLCK)
+        if isinstance(body.infra, backends.ProcessPool):
+            return body.model_copy(update={"infra": body.infra.derive("Cached")})
+        return body
 
     @classmethod
     def _get_dataset(cls) -> type[MoabbBaseDataset]:
@@ -279,9 +319,15 @@ class _BaseMoabb(studies.Study):
                 "run": row.run,
             }
 
+    def _eeg_loader(self) -> tp.Callable[[dict[str, tp.Any]], mne.io.BaseRaw]:
+        """Method the Eeg rows read the recording with; its name keys neuro caches."""
+        return self._load_raw
+
     def _load_timeline_events(self, timeline: dict[str, tp.Any]) -> pd.DataFrame:
         raw = self._load_raw(timeline)
-        info = studies.SpecialLoader(method=self._load_raw, timeline=timeline).to_json()
+        info = studies.SpecialLoader(
+            method=self._eeg_loader(), timeline=timeline
+        ).to_json()
         # start="auto": auto-resolve from raw.first_samp
         eeg = dict(type="Eeg", start="auto", filepath=info)
         eeg_df = pd.DataFrame([eeg])
@@ -344,6 +390,52 @@ class _BaseMoabb(studies.Study):
         sessions = data[subject]
         runs = self._dict_get(sessions, tl["session"])
         return self._dict_get(runs, tl["run"])
+
+
+class _TemplatePositionsMoabb(_BaseMoabb):
+    """MOABB dataset whose electrodes are placed on MNE's realistic 10-05 template by
+    name (``set_template_montage``), as MOABB's positions are an idealized layout:
+    spherical, or a template's native coordinates read as the head frame."""
+
+    _channel_aliases: tp.ClassVar[dict[str, str] | None] = None
+
+    def _load_raw(self, timeline: dict[str, tp.Any]) -> mne.io.RawArray:
+        raw = super()._load_raw(timeline)
+        montage_utils.set_template_montage(raw, aliases=self._channel_aliases)
+        return raw
+
+
+class _ChannelFixMoabb(_BaseMoabb):
+    """MOABB dataset whose channels need new names (``_channel_renames``, e.g. to their
+    10-05 names) or types (``_channel_types``, e.g. an EOG channel read as EEG).
+
+    The recording is read through ``_load_eeg_raw``, so neuro caches keyed on the
+    ``_load_raw`` filepath, with the old channels, are not reused.
+    """
+
+    _channel_renames: tp.ClassVar[dict[str, str]] = {}
+    _channel_types: tp.ClassVar[dict[str, str]] = {}
+
+    def model_post_init(self, log__: tp.Any) -> None:
+        super().model_post_init(log__)
+        self.version = "v2"  # v2: Eeg rows read through _load_eeg_raw
+
+    def _eeg_loader(self) -> tp.Callable[[dict[str, tp.Any]], mne.io.BaseRaw]:
+        return self._load_eeg_raw
+
+    def _load_eeg_raw(self, timeline: dict[str, tp.Any]) -> mne.io.RawArray:
+        raw = self._load_raw(timeline).copy()  # _load_raw returns MOABB's cached object
+        names = set(raw.ch_names)
+        raw.rename_channels(
+            {k: v for k, v in self._channel_renames.items() if k in names}
+        )
+        raw.set_channel_types(
+            {k: v for k, v in self._channel_types.items() if k in names}
+        )
+        if self._channel_renames:
+            # MOABB's positions are colin27_1005's: this places the renamed channels
+            montage_utils.set_template_montage(raw)
+        return raw
 
 
 # ============================================================================
@@ -519,7 +611,7 @@ class Arico2014Influence(_BaseMoabb):
     )
 
 
-class Barachant2012Robust(_BaseMoabb):
+class Barachant2012Robust(_TemplatePositionsMoabb):
     """Subset of MOABB: AlexMI"""
 
     aliases: tp.ClassVar[tuple[str, ...]] = ("AlexMI",)
@@ -808,6 +900,24 @@ class Cattan2019Dataset(_BaseMoabb):
         frequency=512.0,
     )
 
+    def model_post_init(self, log__: tp.Any) -> None:
+        super().model_post_init(log__)
+        self.version = "v2"  # v2: Eeg rows read through _load_eeg_raw
+
+    def _load_timeline_events(self, timeline: dict[str, tp.Any]) -> pd.DataFrame:
+        events = super()._load_timeline_events(timeline)
+        # own loader name: caches keyed on _load_raw hold MOABB < 1.7.1 channel names
+        events.loc[events.type == "Eeg", "filepath"] = studies.SpecialLoader(
+            method=self._load_eeg_raw, timeline=timeline
+        ).to_json()
+        return events
+
+    def _load_eeg_raw(self, timeline: dict[str, tp.Any]) -> mne.io.RawArray:
+        raw = self._load_raw(timeline)
+        # MOABB < 1.7.1 named FC5/FC6 "Fc5"/"Fc6", which montages do not resolve
+        raw.rename_channels(lambda name: {"Fc5": "FC5", "Fc6": "FC6"}.get(name, name))
+        return raw
+
 
 class Chavarriaga2010Learning(_BaseMoabb):
     """Subset of MOABB: BNCI2015_013"""
@@ -959,7 +1069,7 @@ class Crell2024Handwritten(_BaseMoabb):
     )
 
 
-class Dornhege2004Boosting(_BaseMoabb):
+class Dornhege2004Boosting(_TemplatePositionsMoabb):
     """Subset of MOABB: BNCI2003_004"""
 
     aliases: tp.ClassVar[tuple[str, ...]] = ("BNCI2003_004",)
@@ -984,6 +1094,28 @@ class Dornhege2004Boosting(_BaseMoabb):
         "EEG recordings (64-ch) in 5 healthy participants while performing right-hand and right-foot motor imagery."
     )
     event_id: tp.ClassVar[dict[str, int]] = {"right_hand": 0, "feet": 1}
+    # Berlin labels -> 10-05: intermediate rows sit between the 10-10 columns
+    # (half-integer columns of the release's nfo.xpos/ypos layout)
+    _channel_aliases: tp.ClassVar[dict[str, str] | None] = {
+        **{f"FAF{i}": f"AFF{i}h" for i in (1, 2, 5, 6)},
+        **{f"FFC{i}": f"FFC{i}h" for i in range(1, 7)},
+        **{f"CFC{i}": f"FCC{i}h" for i in range(1, 7)},
+        **{f"CCP{i}": f"CCP{i}h" for i in range(1, 7)},
+        **{f"PCP{i}": f"CPP{i}h" for i in range(1, 7)},
+        **{f"PPO{i}": f"PPO{i}h" for i in (1, 2, 5, 6)},
+        "FFC7": "FFT7h",
+        "FFC8": "FFT8h",
+        "CFC7": "FTT7h",
+        "CFC8": "FTT8h",
+        "CCP7": "TTP7h",
+        "CCP8": "TTP8h",
+        "PCP7": "TPP7h",
+        "PCP8": "TPP8h",
+        "PPO7": "PPO9h",
+        "PPO8": "PPO10h",
+        "OPO1": "POO1",
+        "OPO2": "POO2",
+    }
     _info: tp.ClassVar[studies.StudyInfo] = studies.StudyInfo(
         num_timelines=5,
         num_subjects=5,
@@ -1222,6 +1354,15 @@ class GrosseWentrup2009Beamforming(_BaseMoabb):
         frequency=500.0,
     )
 
+    def _load_raw(self, timeline: dict[str, tp.Any]) -> mne.io.RawArray:
+        """MOABB's recording, its electrodes moved to fsaverage's head frame
+        (``set_head_frame_from_scalp``). The EEGLAB chanlocs are each participant's
+        digitization, in mm, without fiducials: MNE takes the digitizer's frame for the
+        head frame, centimetres off and different for each participant."""
+        raw = super()._load_raw(timeline)
+        montage_utils.set_head_frame_from_scalp(raw)
+        return raw
+
 
 class Guger2009How(_BaseMoabb):
     """Subset of MOABB: BNCI2015_003"""
@@ -1290,11 +1431,33 @@ class Haufe2011Eeg(_BaseMoabb):
     _info: tp.ClassVar[studies.StudyInfo] = studies.StudyInfo(
         num_timelines=15,
         num_subjects=15,
-        num_events_in_query=458,
+        num_events_in_query=455,
         event_types_in_query={"Eeg", "Stimulus"},
         data_shape=(59, 1619936),
         frequency=200.0,
     )
+    # MOABB's NonTarget (car_normal) is the lead car resuming ~3 s after each emergency
+    _nontarget_lead_s: tp.ClassVar[float] = 10.0
+    _nontarget_min_gap_s: tp.ClassVar[float] = 3.0
+
+    def model_post_init(self, log__: tp.Any) -> None:
+        super().model_post_init(log__)
+        self.version = "v1"  # v1: NonTarget = steady driving 10 s before each emergency
+
+    def _load_timeline_events(self, timeline: dict[str, tp.Any]) -> pd.DataFrame:
+        events = super()._load_timeline_events(timeline)
+        stim = events.type == "Stimulus"
+        marks = events.loc[stim, "start"].to_numpy(dtype=float)
+        rows = []
+        for _, tgt in events[stim & (events.description == "Target")].iterrows():
+            t = float(tgt.start) - self._nontarget_lead_s
+            gap = self._nontarget_min_gap_s
+            if t >= gap and not np.any(np.abs(marks - t) < gap):
+                rows.append(
+                    {**tgt.to_dict(), "start": t, "description": "NonTarget", "code": 2}
+                )
+        events = events[~(stim & (events.description == "NonTarget"))]
+        return pd.concat([events, pd.DataFrame(rows)], ignore_index=True)
 
 
 class Hinss2021Open(_BaseMoabb):
@@ -1337,7 +1500,7 @@ class Hinss2021Open(_BaseMoabb):
     )
 
 
-class Hoffmann2008Efficient(_BaseMoabb):
+class Hoffmann2008Efficient(_TemplatePositionsMoabb):
     """Subset of MOABB: EPFLP300"""
 
     aliases: tp.ClassVar[tuple[str, ...]] = ("EPFLP300",)
@@ -1461,7 +1624,7 @@ class Hubner2016Eeg(_BaseMoabb):
     )
 
 
-class Jao2023Eeg(_BaseMoabb):
+class Jao2023Eeg(_TemplatePositionsMoabb):
     """Subset of MOABB: BNCI2022_001"""
 
     aliases: tp.ClassVar[tuple[str, ...]] = ("BNCI2022_001",)
@@ -1554,7 +1717,7 @@ class Jao2023Eeg(_BaseMoabb):
         return pd.concat([eeg_df, events_df]).reset_index(drop=True)
 
 
-class Kalunga2016Online(_BaseMoabb):
+class Kalunga2016Online(_TemplatePositionsMoabb):
     """Subset of MOABB: Kalunga2016"""
 
     aliases: tp.ClassVar[tuple[str, ...]] = ("Kalunga2016",)
@@ -1809,7 +1972,10 @@ class Kappenman2021ErpP3(_BaseMoabb):
 
 
 class Kappenman2021ErpN400(_BaseMoabb):
-    """Subset of MOABB: ErpCore2021_N400"""
+    """Subset of MOABB: ErpCore2021_N400
+
+    Stimulus language: English (word pairs)
+    """
 
     aliases: tp.ClassVar[tuple[str, ...]] = ("ErpCore2021_N400",)
     bibtex: tp.ClassVar[str] = """
@@ -2175,7 +2341,7 @@ class Leeb2007Brain(_BaseMoabb):
     )
 
 
-class Liu2024Eeg(_BaseMoabb):
+class Liu2024Eeg(_TemplatePositionsMoabb):
     """Subset of MOABB: Liu2024"""
 
     aliases: tp.ClassVar[tuple[str, ...]] = ("Liu2024",)
@@ -2641,7 +2807,7 @@ class Pulferer2022Continuous(_BaseMoabb):
     )
 
 
-class Reichert2020Impact(_BaseMoabb):
+class Reichert2020Impact(_ChannelFixMoabb):
     """Subset of MOABB: BNCI2020_002.
 
     MOABB only emits one Stimulus annotation per 16-second trial (at trial
@@ -2661,6 +2827,8 @@ class Reichert2020Impact(_BaseMoabb):
     """
 
     aliases: tp.ClassVar[tuple[str, ...]] = ("BNCI2020_002",)
+    # 10-05 names; O9 and O10 have no 10-05 position
+    _channel_renames: tp.ClassVar[dict[str, str]] = {"IZ": "Iz", "LMAST": "M1"}
     bibtex: tp.ClassVar[str] = """
         @article{reichert2020impact,
           title={Impact of Stimulus Features on the Performance of a Gaze-Independent Brain-Computer Interface Based on Covert Spatial Attention Shifts},
@@ -2709,7 +2877,9 @@ class Reichert2020Impact(_BaseMoabb):
             return Path(ds.data_path(int(timeline["subject"]), path=dl_path)[0])
 
     def _load_timeline_events(self, timeline: dict[str, tp.Any]) -> pd.DataFrame:
-        info = studies.SpecialLoader(method=self._load_raw, timeline=timeline).to_json()
+        info = studies.SpecialLoader(
+            method=self._eeg_loader(), timeline=timeline
+        ).to_json()
         eeg_df = pd.DataFrame([dict(type="Eeg", start="auto", filepath=info)])
 
         mat = loadmat(
@@ -2880,7 +3050,7 @@ class Romani2025Brainform(_BaseMoabb):
             if d.is_dir() and d.name.startswith("sub-")
         )
         labels = [s for s in labels if s not in self._EXCLUDE_SUBJECTS]
-        return {i: s for i, s in enumerate(labels)}
+        return dict(enumerate(labels))
 
     def _download(self, overwrite: bool = False) -> None:
         """Build timelines.csv by scanning BIDS directory (no mne_bids needed)."""
@@ -3171,10 +3341,12 @@ class Schirrmeister2017Deep(_BaseMoabb):
     )
 
 
-class Schreuder2010New(_BaseMoabb):
+class Schreuder2010New(_ChannelFixMoabb):
     """Subset of MOABB: BNCI2015_009"""
 
     aliases: tp.ClassVar[tuple[str, ...]] = ("BNCI2015_009",)
+    # the mastoids' 10-05 names
+    _channel_renames: tp.ClassVar[dict[str, str]] = {"MasL": "M1", "MasR": "M2"}
     bibtex: tp.ClassVar[str] = """
         @article{schreuder2010new,
           title={A New Auditory Multi-Class Brain-Computer Interface Paradigm: Spatial Hearing as an Informative Cue},
@@ -3479,6 +3651,34 @@ class Scherer2012Brain(_BaseMoabb):
         data_shape=(15, 114176),
         frequency=512.0,
     )
+    # MOABB's grid is a guess; the data give 3 crosses (C3, Cz, C4) read row by row
+    _channel_renames: tp.ClassVar[dict[str, str]] = {
+        "FC3": "FCC3", "FC1": "FCCz", "FCz": "FCC4",
+        "FC2": "C5h", "FC4": "C3", "C3": "C3h", "C1": "C1h", "Cz": "Cz",
+        "C2": "C2h", "C4": "C4h", "CP3": "C4", "CP1": "C6h",
+        "CPz": "CCP3", "CP2": "CCPz", "CP4": "CCP4",
+    }  # fmt: skip
+
+    def model_post_init(self, log__: tp.Any) -> None:
+        super().model_post_init(log__)
+        self.version = "v1"  # v1: channels renamed from the data, not MOABB's grid
+
+    def _load_timeline_events(self, timeline: dict[str, tp.Any]) -> pd.DataFrame:
+        events = super()._load_timeline_events(timeline)
+        # own loader name: neuro caches keyed on the _load_raw filepath are not reused
+        events.loc[events.type == "Eeg", "filepath"] = studies.SpecialLoader(
+            method=self._load_eeg_raw, timeline=timeline
+        ).to_json()
+        return events
+
+    def _load_eeg_raw(self, timeline: dict[str, tp.Any]) -> mne.io.RawArray:
+        raw = self._load_raw(timeline).copy()  # _load_raw returns MOABB's cached object
+        eeg = [raw.ch_names[k] for k in mne.pick_types(raw.info, eeg=True)]
+        if eeg != list(self._channel_renames):
+            raise RuntimeError(f"Unexpected MOABB channel order: {eeg}")
+        raw.rename_channels(self._channel_renames)
+        montage_utils.set_template_montage(raw)
+        return raw
 
 
 class Stieger2021Continuous(_BaseMoabb):
@@ -3560,8 +3760,13 @@ class Tangermann2012Review(_BaseMoabb):
     )
 
 
-class Thielen2015Broad(_BaseCvepTrialMoabb):
-    """Subset of MOABB: Thielen2015"""
+class Thielen2015Broad(_TemplatePositionsMoabb, _BaseCvepTrialMoabb):
+    """Subset of MOABB: Thielen2015
+
+    Trials are labelled by the modulated Gold code they flashed (0-64), not by
+    their grid cell: each participant's 36 cells show their own subset and layout
+    of the 65 codes, so a cell flashes a different code for every participant.
+    """
 
     aliases: tp.ClassVar[tuple[str, ...]] = ("Thielen2015",)
     _code_length: tp.ClassVar[int] = 126
@@ -3589,7 +3794,7 @@ class Thielen2015Broad(_BaseCvepTrialMoabb):
     description: tp.ClassVar[str] = (
         "EEG recordings (64-ch) in 12 healthy participants while performing a 6x6 matrix c-VEP BCI speller task using modulated Gold codes."
     )
-    event_id: tp.ClassVar[dict[str, int]] = {f"symbol_{i}": i for i in range(36)}
+    event_id: tp.ClassVar[dict[str, int]] = {f"code_{i}": i for i in range(65)}
     _info: tp.ClassVar[studies.StudyInfo] = studies.StudyInfo(
         num_timelines=36,
         num_subjects=12,
@@ -3599,8 +3804,29 @@ class Thielen2015Broad(_BaseCvepTrialMoabb):
         frequency=2048.0,
     )
 
+    def model_post_init(self, log__: tp.Any) -> None:
+        super().model_post_init(log__)
+        self.version = "codes"  # trials labelled by their code, not their cell
 
-class Thielen2021From(_BaseCvepTrialMoabb):
+    def _load_timeline_events(self, timeline: dict[str, tp.Any]) -> pd.DataFrame:
+        events = super()._load_timeline_events(timeline)
+        dl_path = Path(self.path) / "download"
+        with temp_mne_data(dl_path, clear_dataset_configs=True):
+            paths = self._get_dataset().data_path(int(timeline["subject"]), path=dl_path)
+        # the run's .mat follows its .gdf (MOABB's Thielen2015.data_path)
+        mat = loadmat(paths[2 * int(timeline["run"]) + 1])
+        subset = mat["subset"].astype(int).ravel() - 1
+        layout = mat["layout"].astype(int).ravel() - 1
+        cell_to_code = subset[layout]  # as MOABB picks each cell's code
+        stim = events.type == "Stimulus"
+        cells = events.loc[stim, "code"].astype(int).to_numpy()
+        events.loc[stim, "cell"] = cells
+        events.loc[stim, "code"] = cell_to_code[cells]
+        events.loc[stim, "description"] = [f"code_{c}" for c in cell_to_code[cells]]
+        return events
+
+
+class Thielen2021From(_TemplatePositionsMoabb, _BaseCvepTrialMoabb):
     """Subset of MOABB: Thielen2021"""
 
     aliases: tp.ClassVar[tuple[str, ...]] = ("Thielen2021",)
@@ -3672,10 +3898,12 @@ class Treder2011Gaze(_BaseMoabb):
     )
 
 
-class Treder2014Decoding(_BaseMoabb):
+class Treder2014Decoding(_ChannelFixMoabb):
     """Subset of MOABB: BNCI2015_006"""
 
     aliases: tp.ClassVar[tuple[str, ...]] = ("BNCI2015_006",)
+    # vertical EOG, above the eye
+    _channel_types: tp.ClassVar[dict[str, str]] = {"EOGvu": "eog"}
     bibtex: tp.ClassVar[str] = """
         @article{treder2014decoding,
           title={Decoding auditory attention to instruments in polyphonic music using single-trial EEG classification},
@@ -3703,7 +3931,7 @@ class Treder2014Decoding(_BaseMoabb):
         num_subjects=11,
         num_events_in_query=1735,
         event_types_in_query={"Eeg", "Stimulus"},
-        data_shape=(64, 2277240),
+        data_shape=(63, 2277240),
         frequency=200.0,
     )
 

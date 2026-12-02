@@ -8,6 +8,7 @@ data:
   study:
     source:
       name: Brennan2019Hierarchical
+      version: "1"  # Refresh event caches after correcting epoch-based onsets.
     filter_event_types:
       name: QueryEvents
       query: "type in ['Eeg', 'Audio', 'Word']"
@@ -47,6 +48,8 @@ data:
         cluster: !!python/name:neuralbench.config_manager.CLUSTER
         keep_in_ram: false
         slurm_partition: !!python/name:neuralbench.config_manager.SLURM_PARTITION
+        slurm_account: !!python/name:neuralbench.config_manager.SLURM_ACCOUNT
+        slurm_qos: !!python/name:neuralbench.config_manager.SLURM_EXTRACTOR_QOS
         folder: !!python/name:neuralbench.config_manager.CACHE_DIR
         cpus_per_task: !!python/name:neuralbench.config_manager.N_CPUS
   trigger_event_type: Word
@@ -56,12 +59,12 @@ data:
 brain_model_output_size: &brain_model_output_size 4096  # 1024 * 4
 target_scaler:
   dim: 1
-trainer_config.monitor: val/batch_top5_acc
+trainer_config.monitor: val/batch_inv_norm_rank_mean
 trainer_config.mode: max
 loss:
   name: ClipLoss
   norm_kind: y
   temperature: false
   symmetric: false
-metrics: !!python/name:neuralbench.defaults.metrics.retrieval_metrics
-test_full_retrieval_metrics: !!python/name:neuralbench.defaults.metrics.test_full_retrieval_metrics
+metrics: !!python/name:neuralbench.metric_configs.retrieval_metrics
+test_full_retrieval_metrics: !!python/name:neuralbench.metric_configs.test_full_retrieval_metrics

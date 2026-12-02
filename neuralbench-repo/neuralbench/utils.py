@@ -264,7 +264,6 @@ def finite_target_fraction(
     probe = SegmentDataset(
         extractors={"target": target},
         segments=dataset.segments,
-        pad_duration=dataset.pad_duration,
     )
     loader = DataLoader(
         probe,
@@ -536,6 +535,7 @@ class TrainerConfig(ns.BaseModel):
     # Hardware
     strategy: str = "auto"
     precision: str = "32-true"
+    float32_matmul_precision: tp.Literal["highest", "high", "medium"] | None = None
     accelerator: str = "auto"
     devices: int = 1
     num_nodes: int = 1
@@ -552,9 +552,20 @@ class TrainerConfig(ns.BaseModel):
         accelerator: str | None = None,
         devices: int | None = None,
         num_nodes: int | None = None,
+        single_process: bool = False,
     ) -> pl.Trainer:
+        """``single_process``: one device in this process alone, e.g. rank 0's test
+        after a DDP fit launched by srun, whose ``--ntasks-per-node`` Lightning's
+        SLURM environment would otherwise check against ``devices``."""
+        if self.float32_matmul_precision is not None:
+            torch.set_float32_matmul_precision(self.float32_matmul_precision)
+        extra: dict = {}
+        if single_process:
+            from lightning.fabric.plugins.environments import LightningEnvironment
+
+            extra["plugins"] = [LightningEnvironment()]
         return pl.Trainer(
-            strategy=self.strategy,
+            strategy="auto" if single_process else self.strategy,
             precision=self.precision,  # type: ignore[arg-type]
             accelerator=self.accelerator if accelerator is None else accelerator,
             devices=self.devices if devices is None else devices,
@@ -571,6 +582,7 @@ class TrainerConfig(ns.BaseModel):
             logger=logger,
             callbacks=callbacks,
             enable_model_summary=False,
+            **extra,
         )
 
 
@@ -627,7 +639,7 @@ class SequenceLabelEncoder(LabelEncoder):
         super(LabelEncoder, self).prepare(obj)
         events = self._event_types_helper.extract(obj)
         if events:
-            self(events[0], events[0].start, duration=0.001, trigger=events[0])
+            self.extract(events[0], events[0].start, duration=0.001, trigger=events[0])
 
     def get_static(self, event: etypes.Event) -> torch.Tensor:  # type: ignore[override]
         return torch.tensor(
@@ -635,13 +647,13 @@ class SequenceLabelEncoder(LabelEncoder):
             dtype=torch.long,
         )
 
-    def __call__(  # type: ignore[override]
+    def extract(
         self,
         events: tp.Any,
         start: float,
         duration: float,
         trigger: tp.Any = None,
-    ) -> torch.Tensor:
+    ) -> dict[str, torch.Tensor]:
         # CTC accepts length-0 targets; short-circuit empty segments
         # instead of letting ``BaseExtractor`` synthesize a 1-label
         # ``_missing_default`` fallback (which would land in the
@@ -650,12 +662,14 @@ class SequenceLabelEncoder(LabelEncoder):
             start <= e.start < start + duration
             for e in self._event_types_helper.extract(events)
         ):
-            return torch.full((self.max_length,), self.pad_value, dtype=torch.long)
-        seq = super().__call__(events, start, duration, trigger=trigger)
+            return {"": torch.full((self.max_length,), self.pad_value, dtype=torch.long)}
+        seq = super().extract(events, start, duration, trigger=trigger)[""]
         n = int(seq.numel())
         if n > self.max_length:
             warn_once(f"{self.name}: truncating labels to max_length={self.max_length}")
             seq, n = seq[: self.max_length], self.max_length
-        return torch.nn.functional.pad(
-            seq, (0, self.max_length - n), value=self.pad_value
-        )
+        return {
+            "": torch.nn.functional.pad(
+                seq, (0, self.max_length - n), value=self.pad_value
+            )
+        }

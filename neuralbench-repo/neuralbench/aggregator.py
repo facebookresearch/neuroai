@@ -31,21 +31,24 @@ if tp.TYPE_CHECKING:
 LOGGER = logging.getLogger(__name__)
 
 
-def _infer_eval_mode(experiment: "Experiment") -> str:
+def _infer_eval_mode(experiment: Experiment) -> str:
     """Classify *experiment* by adaptation strategy, as an :class:`AdaptationMode` tag."""
     # derived rather than an Experiment field, which would change the config hash
     wrapper = experiment.downstream_model_wrapper
     if wrapper is None:
         return AdaptationMode("finetune").tag
     aggregation = "" if wrapper.aggregation is None else str(wrapper.aggregation)
+    pooling = "attentive" if wrapper.probe_config == "attention" else aggregation
+    if wrapper.unfreeze_at_epoch is not None:
+        return AdaptationMode("lpft", pooling).tag
     if wrapper.lora_config is not None:
-        return AdaptationMode("lora", aggregation, wrapper.lora_config.r).tag
+        return AdaptationMode("lora", pooling, wrapper.lora_config.r).tag
     if wrapper.layers_to_unfreeze == [""]:
         strategy = (
             "attentive_probe" if wrapper.probe_config == "attention" else "linear_probe"
         )
         return AdaptationMode(strategy, aggregation).tag
-    return AdaptationMode("finetune", aggregation).tag
+    return AdaptationMode("finetune", pooling).tag
 
 
 def _default_output_dir() -> str:
@@ -60,7 +63,7 @@ def _default_output_dir() -> str:
     return str(Path(get_config()["SAVE_DIR"]) / "outputs")
 
 
-def _experiment_variant(experiment: "Experiment") -> str:
+def _experiment_variant(experiment: Experiment) -> str:
     """Signature of config axes that vary *independently* of ``brain_model_name``.
 
     ``brain_model_name`` alone does not uniquely identify a configuration: the
@@ -111,12 +114,14 @@ class BenchmarkAggregator(ns.BaseModel):
     functions in :mod:`neuralbench.plots.benchmark`.
     """
 
-    experiments: list["Experiment"]
+    experiments: list[Experiment]
     max_workers: int = 256
     collect_max_workers: int = 32
     debug: bool = False
 
     output_dir: str = Field(default_factory=_default_output_dir)
+    device: str | None = None
+    eval_mode: str | None = None  # tags every result, instead of inferring it per run
 
     # Each unique loss name picks one headline metric for plots/tables.  This
     # is a per-loss (not per-task) mapping: when two tasks would share a loss
@@ -128,7 +133,8 @@ class BenchmarkAggregator(ns.BaseModel):
         "MSELoss": "test/pearsonr",
         "L1Loss": "test/mae",  # currently emg/pose only
         "MultiLoss": "test/bmae",  # currently sleep-onset only
-        "ClipLoss": "test/full_retrieval/top5_acc_subject-agg",
+        "ClipLoss": "test/full_retrieval/inv_norm_rank_mean",
+        "DistributedClipLoss": "test/full_retrieval/inv_norm_rank_mean",  # multi-GPU
         "CTCLoss": "test/CER",  # currently emg/typing only
     }
 
@@ -171,7 +177,7 @@ class BenchmarkAggregator(ns.BaseModel):
 
     @staticmethod
     def _process_one_experiment(
-        experiment: "Experiment", cached_only: bool
+        experiment: Experiment, cached_only: bool
     ) -> tuple[dict[str, tp.Any] | None, str, str, str]:
         """Process one experiment, returning ``(result_or_None, task, model, status)``.
 
@@ -189,6 +195,7 @@ class BenchmarkAggregator(ns.BaseModel):
             out["dataset_name"] = type(study[0]).__name__
         else:
             out["dataset_name"] = type(study).__name__
+        out["space_name"] = experiment.space_name
         out["brain_model_name"] = experiment.brain_model_name
         out["model_variant"] = _experiment_variant(experiment)
         out["loss"] = {"name": type(experiment.loss).__name__}
@@ -203,8 +210,13 @@ class BenchmarkAggregator(ns.BaseModel):
         loads), so experiments are processed in parallel using threads.
         """
         if cached_only:
-            return self._collect_results_parallel()
-        return self._collect_results_sequential(cached_only=False)
+            results = self._collect_results_parallel()
+        else:
+            results = self._collect_results_sequential(cached_only=False)
+        if self.eval_mode is not None:
+            for result in results:
+                result["eval_mode"] = self.eval_mode
+        return results
 
     def _tally(
         self, outcomes: tp.Iterable[tuple[dict[str, tp.Any] | None, str, str, str]]
@@ -249,6 +261,12 @@ class BenchmarkAggregator(ns.BaseModel):
                 )
             )
 
+    @property
+    def device_output_dir(self) -> Path:
+        """Root of this run's artefacts: ``output_dir/<device>``, or ``output_dir``."""
+        root = Path(self.output_dir)
+        return root if self.device is None else root / self.device
+
     def _save_computational_stats(self, results: list[dict[str, tp.Any]]) -> Path:
         """Write per-experiment computational stats to JSON for later analysis."""
         _COMP_KEYS = (
@@ -268,9 +286,9 @@ class BenchmarkAggregator(ns.BaseModel):
             }
             entry.update({k: r.get(k) for k in _COMP_KEYS})
             stats.append(entry)
-        out_path = Path(self.output_dir) / "other" / "computational_stats.json"
+        out_path = self.device_output_dir / "other" / "computational_stats.json"
         out_path.parent.mkdir(parents=True, exist_ok=True)
-        with open(out_path, "w") as f:
+        with out_path.open("w", encoding="utf8") as f:
             json.dump(stats, f, indent=2)
         LOGGER.info("Saved computational stats to %s", out_path)
         return out_path
@@ -300,5 +318,5 @@ class BenchmarkAggregator(ns.BaseModel):
                 LOGGER.info("No results found. Nothing to plot.")
             return []
         self._save_computational_stats(results)
-        plot_all_results(results, self.loss_to_metric_mapping, self.output_dir)
+        plot_all_results(results, self.loss_to_metric_mapping, self.device_output_dir)
         return results

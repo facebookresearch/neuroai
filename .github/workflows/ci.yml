@@ -5,6 +5,7 @@ permissions:
 
 env:
   IN_GITHUB_ACTION: 1
+  OPENBLAS_NUM_THREADS: 1  # uncapped: MNE's SVDs ~15x slower on these runners
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
@@ -33,7 +34,6 @@ jobs:
       neuraltrain: ${{ steps.filter.outputs.neuraltrain }}
       ssl_example: ${{ steps.filter.outputs.ssl_example }}
       neuralbench: ${{ steps.filter.outputs.neuralbench }}
-      docs: ${{ steps.filter.outputs.docs }}
       any: ${{ steps.filter.outputs.neuralset == 'true' || steps.filter.outputs.neuralfetch == 'true' || steps.filter.outputs.neuraltrain == 'true' || steps.filter.outputs.neuralbench == 'true' }}
     steps:
       - uses: actions/checkout@v4
@@ -43,11 +43,17 @@ jobs:
           base: main
           filters: |
             neuralset:
+              - '.github/workflows/ci.yml'
+              - '.github/actions/**'
               - 'neuralset-repo/**'
             neuralfetch:
+              - '.github/workflows/ci.yml'
+              - '.github/actions/**'
               - 'neuralset-repo/**'
               - 'neuralfetch-repo/**'
             neuraltrain:
+              - '.github/workflows/ci.yml'
+              - '.github/actions/**'
               - 'neuraltrain-repo/**'
             # the end-to-end run below segments a real recording, so it is worth
             # its minute only when the example or the model it trains changes
@@ -55,11 +61,11 @@ jobs:
               - 'neuraltrain-repo/ssl_example/**'
               - 'neuraltrain-repo/neuraltrain/models/mae.py'
             neuralbench:
+              - '.github/workflows/ci.yml'
+              - '.github/actions/**'
               - 'neuralset-repo/**'
               - 'neuraltrain-repo/**'
               - 'neuralbench-repo/**'
-            docs:
-              - 'docs/**'
 
   # ── Lint (lightweight runner — no torch env) ────────────────
   # Formatting and linting (ruff) don't need the full env.
@@ -110,6 +116,8 @@ jobs:
           python -c "from neuralset import events, segments, extractors; print('neuralset OK')"
           python -c "from neuraltrain import models, metrics; print('neuraltrain OK')"
           python -c "import neuralbench; print('neuralbench OK')"
+          # Verify the neuralfetch console script is installed and wired up
+          neuralfetch --help > /dev/null && echo 'neuralfetch CLI OK'
           # Verify neuralfetch exposes the full Study catalog
           python -c "
           from neuralset.events.study import Study
@@ -118,9 +126,18 @@ jobs:
           assert n >= 60, f'expected >= 60 registered studies, got {n}'
           "
 
-      # Saving scoped to neuralset which makes most of the downloads (avoid empty cache from other jobs)
+      # repo cache budget: 10 GB
+      # MNE sample: the one recording Mne2013Sample reads (2.8 -> 0.15 GB)
+      - name: Prune data cache
+        if: steps.setup.outputs.data-cache-hit != 'true' && github.ref == 'refs/heads/main'
+        run: |
+          cd ~/.cache/neuralset/Mne2013Sample/download/MNE-sample-data || exit 0
+          find . -type f ! -path ./version.txt ! -path ./MEG/sample/sample_audvis_filt-0-40_raw.fif -delete
+          find . -type d -empty -delete
+
+      # main only: a PR's cache would serve that PR alone
       - name: Save data cache
-        if: steps.setup.outputs.data-cache-hit != 'true'
+        if: steps.setup.outputs.data-cache-hit != 'true' && github.ref == 'refs/heads/main'
         uses: actions/cache/save@v4
         with:
           path: ${{ env.DATA_CACHE_PATH }}
@@ -134,7 +151,8 @@ jobs:
     runs-on: 8-core-ubuntu
     steps:
       - uses: actions/checkout@v4
-      - uses: ./.github/actions/setup-python-env
+      - id: setup
+        uses: ./.github/actions/setup-python-env
 
       # neuraltrain first (2nd biggest test suite: ~1m18s + 9s)
       - name: pytest neuraltrain
@@ -172,6 +190,14 @@ jobs:
           source .venv/bin/activate
           cd neuralfetch-repo
           pytest neuralfetch --durations=10
+      - uses: actions/setup-node@v4
+        if: needs.changes.outputs.neuralfetch == 'true'
+        with:
+          node-version: '22'
+      - name: NeuralFetch explorer module
+        if: needs.changes.outputs.neuralfetch == 'true'
+        working-directory: neuralfetch-repo
+        run: node --test neuralfetch/_explorer/test_frontend.mjs
 
       - name: pytest neuralbench
         if: needs.changes.outputs.neuralbench == 'true'
@@ -218,37 +244,3 @@ jobs:
           source .venv/bin/activate
           cd neuralbench-repo
           mypy neuralbench
-
-  # ── Job 4: build documentation ──────────────────────────────
-  build-docs:
-    name: Build documentation
-    needs: changes
-    # Always run on main; on other branches only if docs/ changed
-    if: github.ref == 'refs/heads/main' || needs.changes.outputs.docs == 'true'
-    # Require 8-core machines (Github Actions Larger Runners) to have more than 14GB disk space
-    runs-on: 8-core-ubuntu  # ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@v4
-      - uses: ./.github/actions/setup-python-env
-
-      - name: Install Sphinx extras
-        run: |
-          source .venv/bin/activate
-          pip install sphinx furo myst_parser sphinx_rtd_theme sphinx-copybutton sphinx-design sphinx-gallery
-
-      - name: Sphinx build
-        run: |
-          source .venv/bin/activate
-          make -C docs html
-
-      - name: Deploy to GitHub Pages
-        uses: peaceiris/actions-gh-pages@v3
-        # Only deploy from main branch
-        if: github.ref == 'refs/heads/main'
-        with:
-          publish_branch: gh-pages
-          github_token: ${{ secrets.GITHUB_TOKEN }}
-          publish_dir: docs/_build/html
-          force_orphan: true

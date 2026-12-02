@@ -78,8 +78,6 @@ class Chang2019Bold5000(study.Study):
         "Preprocessed BOLD data (in MNI152NLin2009aSym) for"
         "4 participants watching still images in 3T fMRI"
     )
-    requirements: tp.ClassVar[tuple[str, ...]] = ("openneuro-py>=2025.2.0",)
-
     _info: tp.ClassVar[study.StudyInfo] = study.StudyInfo(
         num_timelines=510,
         num_subjects=4,
@@ -267,8 +265,7 @@ class Chang2019Bold5000(study.Study):
             match = re.match(r"([a-zA-Z_]+)(\d|[.])", stim_file)
             if match is not None:
                 return match.group(1)
-            else:
-                raise ValueError(f"'{stim_file}' has an unexpected pattern")
+            raise ValueError(f"'{stim_file}' has an unexpected pattern")
         elif img_type in ["imagenet", "rep_imagenet"]:
             return image_net_classes[stim_file.split("_")[0]]
         elif img_type in ["coco", "rep_coco"]:

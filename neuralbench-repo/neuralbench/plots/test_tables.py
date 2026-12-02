@@ -4,9 +4,9 @@
 # This source code is licensed under the license found in the
 # LICENSE file in the root directory of this source tree.
 
-"""Tests for :mod:`neuralbench.plots.tables`."""
-
 from __future__ import annotations
+
+from pathlib import Path
 
 import pytest
 
@@ -15,6 +15,8 @@ from neuralbench.plots.tables import (
     build_results_df,
     filter_results_for_eval_mode,
     foundation_eval_modes,
+    make_rank_table,
+    make_results_table,
 )
 
 _DEFAULT_MAPPING: dict[str, str] = BenchmarkAggregator.model_fields[
@@ -28,6 +30,7 @@ def _row(
     brain_model_name: str = "EEGNet",
     eval_mode: str | None = None,
     seed: int = 0,
+    task_name: str = "sleep_onset",
     **metric_values: float,
 ) -> dict:
     """Build one synthetic result row with the columns ``build_results_df`` reads.
@@ -38,7 +41,7 @@ def _row(
     row: dict = {
         "loss": {"name": loss_name},
         "brain_model_name": brain_model_name,
-        "task_name": "sleep_onset",
+        "task_name": task_name,
         "seed": seed,
         **metric_values,
     }
@@ -60,6 +63,28 @@ def test_build_results_df_raises_for_unmapped_loss():
     results = [_row(loss_name="NewlyAddedLoss", **{"test/something": 1.0})]
     with pytest.raises(KeyError, match="NewlyAddedLoss"):
         build_results_df(results, _DEFAULT_MAPPING)
+
+
+def test_build_results_df_tags_spaces_only_where_a_dataset_has_several():
+    spaces = {
+        "Bold5000": ["mni", "mni2fsaverage5"],
+        "Allen2022MassiveRaw": ["fsaverage5"],
+    }
+    results = [
+        {
+            **_row(loss_name="MultiLoss", **{"test/bmae": 1.0}),
+            "dataset_name": d,
+            "space_name": s,
+        }
+        for d, names in spaces.items()
+        for s in names
+    ]
+    df = build_results_df(results, _DEFAULT_MAPPING)
+    assert dict(zip(df["space_name"], df["model_name"])) == {
+        "mni": "EEGNet [space=mni]",
+        "mni2fsaverage5": "EEGNet [space=mni2fsaverage5]",
+        "fsaverage5": "EEGNet",
+    }
 
 
 def test_build_results_df_single_eval_mode_keeps_bare_model_name():
@@ -251,3 +276,36 @@ def test_filter_results_for_eval_mode_keeps_non_fm_reference():
     df = build_results_df(subset, _DEFAULT_MAPPING, suffix_eval_mode=False)
     # NtReve@finetune dropped; NtReve@linear_probe + EEGNet kept, both bare.
     assert set(df["model_name"]) == {"REVE", "EEGNet"}
+
+
+@pytest.mark.parametrize(
+    ("values", "expected"),
+    [((42.0,), "42.000"), ((42.0, 44.0), "43.000 \u00b1 1.414")],
+)
+def test_results_table_reports_spread_only_when_seeds_define_one(
+    tmp_path: Path, values: tuple[float, ...], expected: str
+):
+    results = [
+        _row(loss_name="MultiLoss", seed=seed) | {"test/bmae": value}
+        for seed, value in enumerate(values)
+    ]
+    table = make_results_table(build_results_df(results, _DEFAULT_MAPPING), tmp_path)
+    assert table.iloc[0, 0] == expected
+
+
+def test_rank_table_average_covers_only_tasks_every_model_ranked(tmp_path: Path):
+    # chance alone scores "age": averaging it in would rank models on different task sets
+    results = [
+        _row(loss_name="MultiLoss", brain_model_name=model, task_name=task)
+        | {"test/bmae": value}
+        for model, task, value in [
+            ("EEGNet", "sleep_onset", 1.0),
+            ("chance", "sleep_onset", 2.0),
+            ("chance", "age", 3.0),
+        ]
+    ]
+    df = build_results_df(results, _DEFAULT_MAPPING)
+    with pytest.warns(UserWarning, match="age"):
+        table = make_rank_table(df, tmp_path)
+    # averaging "age" in would lift chance to 1.5 on a task EEGNet never ran
+    assert table.loc["average"].to_dict() == {"EEGNet": 1.0, "chance": 2.0}

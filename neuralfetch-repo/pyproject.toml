@@ -6,11 +6,11 @@ description = "Download backends and data-fetching utilities for neuralset."
 license = "MIT"
 license-files = ["LICENSE"]
 requires-python = ">=3.12"
-version = "0.3.1"
+version = "0.4.0"
 
 dependencies = [
   # Siblings release in lockstep; stay within the release line.
-  "neuralset~=0.3.1",
+  "neuralset~=0.4.0",
   "h5py",
   "pybv>=0.7.3",
   "mne_bids>=0.19",
@@ -22,8 +22,11 @@ dependencies = [
 
 [project.optional-dependencies]
 all = ["neuralset[all]", "matplotlib"]
+# Test-only. praatio backs neuralfetch.utils.textgrid; the rest of the test
+# tooling comes from neuralset[dev].
+dev = ["praatio"]
 quickstart = [
-  "openneuro-py>=2026.4.0",
+  "openneuro-py>=2026.7.1",
   "praatio",
   "pyunpack",
   "boto3",
@@ -36,6 +39,9 @@ quickstart = [
 [project.entry-points."neuralset.studies"]
 neuralfetch = "neuralfetch"
 
+[project.scripts]
+neuralfetch = "neuralfetch.commands:main"
+
 [build-system]
 requires = ["setuptools>=64"]
 build-backend = "setuptools.build_meta"
@@ -44,6 +50,7 @@ build-backend = "setuptools.build_meta"
 # py.typed marker enables cross-package type checking (PEP 561)
 # editable installs need: pip install --config-settings editable_mode=strict -e .
 "neuralfetch" = ["py.typed"]
+"neuralfetch._explorer" = ["static/*.css", "static/*.js", "static/icons/*.svg"]
 
 [tool.setuptools.packages.find]
 where = ["."]
@@ -57,19 +64,13 @@ extend = "../pyproject.toml"
   plugins = ['pydantic.mypy']
   show_error_codes = true
 [[tool.mypy.overrides]]
-  module = [
-  'mne', 'mne.io', 'mne.io.constants', 'mne.io.fiff', 'mne.datasets', 'mne.utils', 'mne_bids',
-  'scipy.*', 'nibabel', 'h5py',
-  'osfclient', 'boto3', 'botocore', 'openneuro', 'pyunpack',
-  'synapseclient', 'synapseutils',
-  'moviepy',
-  'hcp_utils',
-  'nilearn',
-  'moabb.datasets.utils', 'moabb.datasets.base', 'moabb.datasets.bnci.*', 'pymatreader',
-  'praatio', 'praatio.*',
-  'sklearn.*', 'pooch', 'matio', 'matio.*',
-  'globus_sdk', 'globus_sdk.*',
-  ]
+  module = ['mne', 'mne.io', 'mne.io.constants', 'mne.io.fiff', 'mne.datasets',
+  'mne.utils', 'mne_bids', 'mne_bids.*', 'exca', 'exca.*', 'scipy.*', 'nibabel', 'h5py',
+  'osfclient', 'boto3', 'botocore', 'openneuro', 'pyunpack', 'synapseclient',
+  'synapseutils', 'datalad', 'datalad.*', 'moviepy', 'hcp_utils', 'nilearn',
+  'moabb', 'moabb.datasets', 'moabb.datasets.utils', 'moabb.datasets.base', 'moabb.datasets.bnci.*', 'pymatreader',
+  'praatio', 'praatio.*', 'sklearn.*', 'pooch', 'matio', 'matio.*',
+  'globus_sdk', 'globus_sdk.*']
   ignore_missing_imports = true
 
 [tool.pydantic-mypy]

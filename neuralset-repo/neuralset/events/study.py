@@ -4,10 +4,11 @@
 # This source code is licensed under the license found in the
 # LICENSE file in the root directory of this source tree.
 
+import contextlib
+import difflib
 import functools
 import importlib.metadata
 import logging
-import os
 import typing as tp
 import warnings
 from pathlib import Path
@@ -27,19 +28,6 @@ from .utils import SpecialLoader as SpecialLoader  # isort: skip  # pylint: disa
 logger = logging.getLogger(__name__)
 
 
-def _check_folder_path(path: base.PathLike, name: str) -> Path:
-    """Create `path` if missing; require its parent to already exist.
-
-    Raises RuntimeError if the parent is missing, so a misconfigured study
-    root fails fast instead of creating directories at the wrong location.
-    """
-    path = Path(path)
-    if not path.parent.exists():
-        raise RuntimeError(f"Parent folder {path.parent} of {name} must exist first.")
-    path.mkdir(exist_ok=True)
-    return path
-
-
 def _identify_study_subfolder(path: str | Path, name: str) -> Path:
     """If provided with path and study name, if
     path / name or path / name.lower() exist then returns the first.
@@ -47,7 +35,6 @@ def _identify_study_subfolder(path: str | Path, name: str) -> Path:
     folder is a sub-folder with its name.
     """
     path = Path(path)
-    path = _check_folder_path(path, name=f"{name}.path")
     if path.name.lower() != name.lower():
         # use the subfolder with capitalized or uncapitalized name if it exists,
         # this enables using same folder everywhere
@@ -58,39 +45,13 @@ def _identify_study_subfolder(path: str | Path, name: str) -> Path:
     return path
 
 
-def _set_dir_permissions(path: Path) -> None:
-    """Recursively set 777 permissions on a directory (Unix only).
-
-    Skips files/directories not owned by the current user, since only the
-    owner (or root) may chmod.  This is expected on shared filesystems where
-    another user originally downloaded the study.
-    """
-    if os.name == "nt":
-        logger.info("Skipping permission setting on Windows.")
-        return
-    current_uid = os.getuid()
-    skipped = 0
-    for root, dirs, files in os.walk(path):
-        for item in [root] + [os.path.join(root, n) for n in dirs + files]:
-            try:
-                if os.stat(item).st_uid != current_uid:
-                    skipped += 1
-                    continue
-                os.chmod(item, 0o777)
-            except PermissionError:
-                logger.debug("Cannot chmod %s (not owner), skipping.", item)
-                skipped += 1
-    if skipped:
-        logger.info("Skipped %d items in %s not owned by current user.", skipped, path)
-    logger.info(f"Permissions set for {path} (skipped {skipped} non-owned items).")
-
-
 def _scan_package_for_studies(base_dir: Path, base_module: str, name: str) -> None:
     """Scan a package directory tree for study modules and import those
     that may define a class matching *name*.
 
-    When *name* is empty (called from :meth:`Study.catalog`), every non-test
-    module is imported so that all ``__init_subclass__`` registrations fire.
+    When *name* is empty, every non-test module is imported so that all
+    ``__init_subclass__`` registrations fire (:meth:`Study.catalog`, and the
+    close-match suggestions of a failed lookup).
 
     Matches class definitions (``class Name``), module-level aliases
     (``Name =``), and string literals (``"Name"``).
@@ -100,15 +61,14 @@ def _scan_package_for_studies(base_dir: Path, base_module: str, name: str) -> No
             continue
         rel = fp.relative_to(base_dir).with_suffix("")
         module = base_module + "." + ".".join(rel.parts)
-        try:
-            text = fp.read_text("utf8")
-        except FileNotFoundError:
-            continue  # editable installs can race with file creation
-        if not name or name in text:
-            importlib.import_module(module)
-            if name and name in STUDIES:
-                logger.debug("study %r found in %s", name, module)
-                return
+        if not fp.exists():
+            continue  # dangling link: removed since a strict editable install
+        if name and name not in fp.read_text("utf8"):
+            continue
+        importlib.import_module(module)
+        if name and name in STUDIES:
+            logger.debug("study %r found in %s", name, module)
+            return
 
 
 @functools.lru_cache(maxsize=1)
@@ -125,7 +85,7 @@ def _get_study_packages() -> tuple[str, ...]:
     return result
 
 
-def _resolve_study(name: str = "") -> tp.Type["Study"] | None:
+def _resolve_study(name: str = "") -> type["Study"] | None:
     """Look up *name* in STUDIES, scanning external packages if needed.
 
     Returns the class if found, None otherwise.
@@ -149,9 +109,13 @@ def _resolve_study(name: str = "") -> tp.Type["Study"] | None:
         hint = "import the module that defines it before use"
         if importlib.util.find_spec("neuralfetch") is None:
             hint = f"run `pip install neuralfetch` for public-data studies, or {hint}"
-        raise ImportError(
-            f"Study or EventsTransform {name!r} not found (scanned: {scanned}), {hint}."
-        )
+        with contextlib.suppress(Exception):
+            _resolve_study()  # full scan, so close matches cover unimported studies
+        known = set(STUDIES) | set(base.Step._get_discriminated_subclasses())
+        close = difflib.get_close_matches(name, sorted(known), n=5)
+        near = f" Did you mean: {', '.join(close)}?" if close else ""
+        msg = f"{name!r} not found (scanned: {scanned}), {hint}."
+        raise ImportError(f"{msg}{near} Study.catalog() lists all studies.")
     return cls
 
 
@@ -242,7 +206,7 @@ class EventsTransform(base.Step):
 
 # STUDY V2
 STUDY_PATHS: dict[str, Path] = {}
-STUDIES: dict[str, tp.Type["Study"]] = {}
+STUDIES: dict[str, type["Study"]] = {}
 
 
 def _dict_to_kv(d: dict[str, tp.Any]) -> str:
@@ -285,6 +249,8 @@ class Study(patterns.Scatter, base.Step):  # type: ignore[misc]
     query : Query or None
         Optional timeline selection, applied before loading (e.g.
         ``"timeline_index < 5"``); filter loaded rows with ``QueryEvents``.
+    exclude_events : str, tuple of str, or None
+        Types and subclasses to omit before validation and caching.
 
     Examples
     --------
@@ -314,6 +280,7 @@ class Study(patterns.Scatter, base.Step):  # type: ignore[misc]
     timelines: TimelineLoader = TimelineLoader()
     version: str = ""
     query: base.Query | None = None
+    exclude_events: str | tuple[str, ...] | None = None
 
     # internal
     _cls_string: str = ""  # cache
@@ -331,7 +298,7 @@ class Study(patterns.Scatter, base.Step):  # type: ignore[misc]
     description: tp.ClassVar[str] = ""
 
     @classmethod
-    def catalog(cls) -> dict[str, tp.Type["Study"]]:
+    def catalog(cls) -> dict[str, type["Study"]]:
         """All registered Study subclasses, keyed by name.
 
         Triggers lazy imports so that studies from all installed
@@ -454,7 +421,10 @@ class Study(patterns.Scatter, base.Step):  # type: ignore[misc]
         # The study subfolder is settled in ``model_post_init`` (see there), so
         # ``download()`` never reassigns ``self.path`` and is safe to call on a
         # frozen post-``run()`` instance.
-        self.path.mkdir(parents=True, exist_ok=True)
+        if not self.path.parent.exists():
+            msg = f"Parent folder {self.path.parent} of {type(self).__name__}.path"
+            raise RuntimeError(f"{msg} must exist first.")
+        self.path.mkdir(exist_ok=True)
         self._download(**kwargs)
         if not self.path.exists():
             raise RuntimeError(f"Path does not exist: {self.path}")
@@ -463,17 +433,21 @@ class Study(patterns.Scatter, base.Step):  # type: ignore[misc]
         if not any(self.path.iterdir()):
             raise RuntimeError(f"Directory is empty: {self.path}")
         logger.info(f"Success: Study downloaded to {self.path}.")
-        _set_dir_permissions(self.path)
-        if hasattr(base.Step, "lookup"):  # exca >=0.5.24
-            self.lookup().clear_cache()  # type: ignore[attr-defined]
-        else:
-            self.clear_cache()  # type: ignore
+        self.lookup().clear_cache()
 
     def _cls_kwargs(self) -> dict[str, tp.Any]:
         """Descriptor for the study instance parametrization"""
         cls_kwargs: tp.Any = self.model_dump(serialize_as_any=True, exclude_defaults=True)
         # Exclude standard fields from class kwargs
-        for p in ["infra", "timelines", "version", "path", "name", "query"]:
+        for p in [
+            "infra",
+            "timelines",
+            "version",
+            "path",
+            "name",
+            "query",
+            "exclude_events",
+        ]:
             cls_kwargs.pop(p, None)
         if cls_kwargs:
             # should the class parameter be part of the timeline? or does
@@ -545,6 +519,9 @@ class Study(patterns.Scatter, base.Step):  # type: ignore[misc]
         if "subject" not in timeline:
             raise RuntimeError("timeline dict must contain 'subject' key")
         out = self._load_timeline_events(timeline)
+        if self.exclude_events is not None:
+            names = etypes.EventTypesHelper(self.exclude_events).names
+            out = out.loc[~out.type.isin(names)].copy()
         # Core columns are always overwritten
         out.loc[:, "subject"] = f"{cls_name}/{timeline['subject']}"
         out.loc[:, "timeline"] = self._to_timeline_string(timeline)

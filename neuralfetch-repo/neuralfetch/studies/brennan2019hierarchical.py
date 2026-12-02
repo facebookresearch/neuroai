@@ -32,6 +32,7 @@ class Brennan2019Hierarchical(study.Study):
         - 33 participants
         - 1 session per participant
         - Paradigm: Naturalistic listening to "Alice in Wonderland" audiobook (English)
+            * Stimulus language: English
     """
 
     url: tp.ClassVar[str] = (
@@ -87,6 +88,10 @@ class Brennan2019Hierarchical(study.Study):
         frequency=500.0,
     )
 
+    def model_post_init(self, log__: tp.Any) -> None:
+        super().model_post_init(log__)
+        self.version = "v1"  # v1: positions from the release's own electrode file
+
     def _download(self, overwrite: bool = False) -> None:
         dl_dir = self.path / "download"
 
@@ -122,11 +127,12 @@ class Brennan2019Hierarchical(study.Study):
         for subject in sorted(all_subjects - no_proc - bad_quality):
             yield dict(subject=subject)
 
-    def _load_raw(self, timeline: dict[str, tp.Any]) -> mne.io.RawArray:
+    def _load_eeg(self, timeline: dict[str, tp.Any]) -> mne.io.RawArray:
         dl_dir = self.path / "download"
         vhdr_file = dl_dir / f"{timeline['subject']}.vhdr"
         raw = mne.io.read_raw_brainvision(vhdr_file)
-        montage = mne.channels.make_standard_montage("easycap-M10")
+        # the release's layout; MNE's easycap-M10 numbers the 61 sites differently
+        montage = mne.channels.read_custom_montage(dl_dir / "easycapM10-acti61_elec.sfp")
         montage_chs = set(montage.ch_names)
         # The auxiliary (non-scalp) channel is named inconsistently across the
         # v2 release -- "Aux5" for some subjects, "AUD" for others -- alongside
@@ -155,7 +161,8 @@ class Brennan2019Hierarchical(study.Study):
         file = dl_dir / "timelock-preprocessing" / f"{timeline['subject']}.mat"
         events = self._read_meta(file)
         events = utils.add_sentences(events)
-        info = study.SpecialLoader(method=self._load_raw, timeline=timeline).to_json()
+        # _load_eeg, not _load_raw: neuro caches key on this JSON (v0: easycap-M10)
+        info = study.SpecialLoader(method=self._load_eeg, timeline=timeline).to_json()
         eeg = pd.DataFrame([{"type": "Eeg", "filepath": info, "start": 0}])
         events.loc[events.type.isin(["Word", "Sentence", "Text"]), "modality"] = "heard"
         return pd.concat([eeg, events])
@@ -202,7 +209,10 @@ class Brennan2019Hierarchical(study.Study):
 
         rename_map = dict(Word="text", Position="word_id", Sentence="sequence_id")
         events = events.rename(columns=rename_map)
-        events["start"] = events["_start_sample"] / SFREQ
+        # FieldTrip trl starts at the epoch's tmin (-150 samples / -300 ms
+        # in this release), not at the word. Subtract the per-trial offset
+        # to find time zero, then convert MATLAB's one-based sample to seconds.
+        events["start"] = (events["_start_sample"] - events["_offset"] - 1) / SFREQ
 
         # add audio events
         wav_file = dl_dir / "audio" / "DownTheRabbitHoleFinal_SoundFile%i.wav"

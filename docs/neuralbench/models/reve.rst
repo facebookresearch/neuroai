@@ -17,6 +17,17 @@ Pretraining data overlap
 
 .. warning::
 
+Each channel is placed by name in REVE's pretrained position bank
+(case-insensitive, after ``channel_mapping``; a bipolar name at the midpoint of
+its electrodes, or at its anode when only that one is known); channels that
+cannot be placed are dropped; a channel referred to an ear or mastoid sits at
+its anode.  A montage the bank names less than three quarters of is placed by the
+batch's ``channel_positions`` instead, which REVE's configs request in the bank's
+frame (``coord_frame: mni``, standard_1005's native frame).  Training jitters the
+positions by 2.5 mm, as the authors do.
+
+On MEG, ``-m reve`` places every sensor at its own position that way.
+
    REVE was pretrained on 92 public EEG datasets.  Several of these overlap
    with NeuralBench evaluation datasets, which means results on the affected
    tasks may be inflated due to the model having seen the same *recordings*
@@ -68,10 +79,3 @@ The known overlaps with NeuralBench evaluation tasks are:
      - ``image``
      - Gifford2022Large
      - THINGS-EEG2 (OpenNeuro ds003825)
-
-Known limitations
-~~~~~~~~~~~~~~~~~
-
-* **Pretrained weights require registration** --- Access to the ``brain-bzh``
-  checkpoints on HuggingFace requires agreeing to the authors' data usage
-  terms.

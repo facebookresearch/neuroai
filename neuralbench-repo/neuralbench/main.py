@@ -6,6 +6,7 @@
 
 
 import logging
+import math
 import platform
 import resource
 import time
@@ -31,7 +32,6 @@ from torch.utils.data import DataLoader
 from tqdm import tqdm
 
 import neuralset as ns
-from neuraltrain.augmentations import BandRotationConfig
 from neuraltrain.losses import BaseLoss
 from neuraltrain.metrics import BaseMetric
 from neuraltrain.models.base import BaseModelConfig
@@ -51,6 +51,7 @@ from .callbacks import (
     PlotRegressionScatter,
     PlotRegressionVectors,
     RecordingLevelEval,
+    ResetPerStream,
     TestFullRetrievalMetrics,
     WindowPredictionCollector,
 )
@@ -83,9 +84,11 @@ class Experiment(BaseExperiment):
 
     # Optim
     trainer_config: TrainerConfig
+    # Caps each epoch to a fresh random draw of this many hours of training
+    # windows, whatever the batch size or window duration.
+    max_neuro_hours_per_epoch: float | None = None
     loss: BaseLoss
     lightning_optimizer_config: LightningOptimizer
-    augmentation: BandRotationConfig | None = None
 
     # Evaluation
     eval_only: bool = False
@@ -93,6 +96,8 @@ class Experiment(BaseExperiment):
     validate_before_training: bool = True
     test_full_metrics: list[BaseMetric] = []
     test_full_retrieval_metrics: list[BaseMetric] = []
+    retrieval_item: tp.Literal["trigger", "window"] = "trigger"
+    retrieval_window_decimals: int = 0
     # When True, raw per-window test predictions/targets are folded into the
     # cached ``run`` result (see ``WindowPredictionCollector``).
     save_test_predictions: bool = False
@@ -115,6 +120,7 @@ class Experiment(BaseExperiment):
     infra: TaskInfra = TaskInfra(version="1")
     dummy: dict[str, tp.Any] = {}  # Useful to avoid overwriting experiments between grids
     brain_model_name: str = ""
+    space_name: str | None = None  # data representation, e.g. a spaces/ variant
 
     @model_validator(mode="after")
     def _populate_brain_model_name(self) -> "Experiment":
@@ -197,7 +203,6 @@ class Experiment(BaseExperiment):
             model=brain_model,
             ch_names=ch_names,
             target_scaler=self.target_scaler,
-            augmentation=None if self.augmentation is None else self.augmentation.build(),
             loss=self.loss.build(**loss_kwargs),
             lightning_optimizer_config=self.lightning_optimizer_config,
             metrics={metric.log_name: metric.build() for metric in self.metrics},
@@ -259,7 +264,7 @@ class Experiment(BaseExperiment):
         # Save full config as yaml
         if not savedir.exists():
             savedir.mkdir(parents=True, exist_ok=False)
-            with open(savedir / "config.yaml", "w") as outfile:
+            with (savedir / "config.yaml").open("w", encoding="utf8") as outfile:
                 yaml.dump(self.model_dump(), outfile, indent=4, default_flow_style=False)
 
         if self.wandb_config is not None:
@@ -267,9 +272,25 @@ class Experiment(BaseExperiment):
         if self.csv_config is not None:
             self._csv_logger = self.csv_config.build(save_dir=savedir)
 
-    def setup_trainer(self, is_test: bool = False) -> pl.Trainer:
-        """Create callbacks and setup Trainer."""
+    def setup_trainer(
+        self, is_test: bool = False, limit_train_batches: int | None = None
+    ) -> pl.Trainer:
+        """Create callbacks and setup Trainer, overriding ``limit_train_batches`` if given."""
         callbacks: list[Callback] = []
+        if self.data.stream_by is not None:
+            callbacks.append(ResetPerStream())
+            neuro = self.data.neuro
+            if (
+                is_test
+                and isinstance(neuro, ns.extractors.MneRaw)
+                and neuro.scaler is not None
+            ):
+                LOGGER.warning(
+                    "Streamed test with data.neuro.scaler=%s, fit on each whole "
+                    "recording: windows see future signal, so scores are optimistic "
+                    "for a streamed submission.",
+                    neuro.scaler,
+                )
         if "confusion_matrix" in [metric.log_name for metric in self.metrics]:
             labels: list[str] | None = None
             if isinstance(self.data.target, ns.extractors.LabelEncoder):
@@ -297,6 +318,8 @@ class Experiment(BaseExperiment):
                 callbacks.append(
                     TestFullRetrievalMetrics(
                         event_type=self.data.target.event_types,  # type: ignore[arg-type]
+                        retrieval_item=self.retrieval_item,
+                        window_decimals=self.retrieval_window_decimals,
                         retrieval_set_sizes=(None, 250),
                         logger=LOGGER,
                         eval_val=False,
@@ -312,7 +335,7 @@ class Experiment(BaseExperiment):
                     if hasattr(self.loss, "name")
                     else self.loss.__class__.__name__
                 )
-                if loss_name in ["MSELoss", "ClipLoss"]:
+                if loss_name in ["MSELoss", "ClipLoss", "DistributedClipLoss"]:
                     callbacks.append(PlotRegressionVectors(num_samples=10))
             # Add scatter plot for 1D regression outputs
             if (
@@ -358,13 +381,54 @@ class Experiment(BaseExperiment):
         if not loggers:
             loggers.append(DummyLogger())
 
-        return self.trainer_config.build(
+        trainer_config = self.trainer_config
+        if limit_train_batches is not None:
+            trainer_config = trainer_config.model_copy(
+                update={"limit_train_batches": limit_train_batches}
+            )
+        return trainer_config.build(
             logger=loggers,
             callbacks=callbacks,
             accelerator="cpu" if self.infra.gpus_per_node == 0 else "auto",
             devices=1 if is_test else self.infra.gpus_per_node,
             num_nodes=1,
+            single_process=is_test,
         )
+
+    def _train_batch_limit(self, train_loader: DataLoader) -> int | None:
+        """Per-rank ``limit_train_batches`` holding ``max_neuro_hours_per_epoch``.
+
+        ``trainer_config.limit_train_batches`` is returned unchanged when the
+        training set is within the budget, and kept whenever it is stricter
+        (e.g. debug mode).
+        """
+        assert self.max_neuro_hours_per_epoch is not None
+        configured = self.trainer_config.limit_train_batches
+        dataset = train_loader.dataset
+        segments = getattr(dataset, "segments", None)
+        if segments is not None:
+            total_seconds = sum(segment.duration for segment in segments)
+        elif self.data.duration is not None:
+            total_seconds = len(dataset) * self.data.duration  # type: ignore[arg-type]
+        else:
+            raise ValueError(
+                "max_neuro_hours_per_epoch needs a fixed data.duration or segments"
+            )
+        total_hours = total_seconds / 3600
+        if total_hours <= self.max_neuro_hours_per_epoch:
+            return configured
+        # the loader is not sharded yet: under DDP each rank gets 1 / n_ranks
+        n_ranks = max(self.infra.gpus_per_node or 1, 1)
+        limit = math.ceil(
+            len(train_loader) * self.max_neuro_hours_per_epoch / total_hours / n_ranks
+        )
+        LOGGER.info(
+            "Capping training epochs to %d batches per rank (%.1f of %.1f window-hours)",
+            limit,
+            self.max_neuro_hours_per_epoch,
+            total_hours,
+        )
+        return limit if configured is None else min(limit, configured)
 
     def _test(
         self,
@@ -406,11 +470,12 @@ class Experiment(BaseExperiment):
     def _exclude_from_cache_uid(self) -> list[str]:
         """Config paths that must not affect the cache key.
 
-        The LoRA fields are inert while ``lora_config`` is unset, so dropping
-        them then keeps finetune / probe runs on the cache keys they had before
-        LoRA support landed.
+        ``space_name`` only labels a run: the ``spaces/`` overlay it names
+        already changes the config. The LoRA fields are inert while
+        ``lora_config`` is unset, so dropping them then keeps finetune / probe
+        runs on the cache keys they had before LoRA support landed.
         """
-        excluded = ["wandb_config", "csv_config", "brain_model_name"]
+        excluded = ["wandb_config", "csv_config", "brain_model_name", "space_name"]
         wrapper = self.downstream_model_wrapper
         if wrapper is not None and wrapper.lora_config is None:
             excluded += [
@@ -441,7 +506,10 @@ class Experiment(BaseExperiment):
         pl.seed_everything(self.seed, workers=True)
         self.setup_run()
         loaders = self.data.prepare()
-        trainer = self.setup_trainer()
+        limit_train_batches = None
+        if self.max_neuro_hours_per_epoch is not None:
+            limit_train_batches = self._train_batch_limit(loaders["train"])
+        trainer = self.setup_trainer(limit_train_batches=limit_train_batches)
         self.prepare_pl_module(loaders["train"], loaders.get("val"))
 
         test_results: dict[str, tp.Any] = {}

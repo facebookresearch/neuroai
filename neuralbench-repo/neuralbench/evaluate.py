@@ -30,7 +30,6 @@ from torch import nn
 from neuralbench.config_manager import get_config
 from neuralbench.experiment_config import (
     _download_dataset,
-    apply_cluster,
     build_experiment_configs,
     merge_task_config,
 )
@@ -66,13 +65,14 @@ def _experiment_configs(
     cluster: str | None,
     **selection: tp.Any,
 ) -> list[ConfDict]:
-    configs = build_experiment_configs(model=model_overlay, quiet=True, **selection)
+    configs = build_experiment_configs(
+        model=model_overlay, quiet=True, cluster=cluster, **selection
+    )
     for config in configs:
         # Last, because the debug and prepare overlays run after a model config
         # is merged and would otherwise silently revert an override.
         if overrides:
             config.update(dict(overrides))
-        apply_cluster(config, cluster)
     return configs
 
 
@@ -91,6 +91,8 @@ def evaluate_model(
     device: str,
     task: str | list[str],
     *,
+    dataset: str | list[str] | None = None,
+    space: str | list[str] | None = None,
     name: str = "external",
     overrides: tp.Mapping[str, tp.Any] | None = None,
     downstream_wrapper: str | list[str] = "linear_probe_mean",
@@ -119,9 +121,14 @@ def evaluate_model(
         (e.g. LaBraM).  It is serialized once to the cache folder and reloaded
         fresh for each experiment.  Run :func:`check_model` first.
     device, task
-        As on the CLI; ``task="all"`` runs every validated task for the device,
-        which with the default ``dataset=None`` is the device's Core suite and
-        with ``dataset="all"`` its Full suite.
+        As on the CLI; ``task="all"`` runs every validated task for the device.
+    dataset
+        Dataset variant(s), or ``"all"`` for every variant a task registers;
+        ``None`` is the task's base config.  So ``task="all"`` with the default
+        is the device's Core suite, and with ``dataset="all"`` its Full suite.
+    space
+        Data representation(s), as ``--space`` on the CLI; ``None`` is the
+        task's base config.
     name
         Label for this model in the results frame.
     overrides
@@ -148,7 +155,7 @@ def evaluate_model(
         locally.  For checking that a model trains at all, not for results.
     **selection
         Remaining :func:`neuralbench.cli.run_benchmark` arguments
-        (``dataset``, ``force``, ...).
+        (``force``, ``grid``, ...).
     """
     config = _external_config(model)
     overlay = {
@@ -156,10 +163,13 @@ def evaluate_model(
         # =replace= so the external config supplants the default model rather
         # than merging field-by-field with it.
         "brain_model_config": {"=replace=": True, **config.model_dump()},
+        "compatible_spaces": "all",  # the caller picks spaces via space=
     }
     phase = dict(
         device=device,
         task=task,
+        dataset=dataset,
+        space=space,
         overrides=overrides,
         downstream_wrapper=downstream_wrapper,
         cluster=cluster,

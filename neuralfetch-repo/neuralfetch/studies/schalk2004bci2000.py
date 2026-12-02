@@ -166,7 +166,7 @@ class Schalk2004Bci2000(study.Study):
         ch_types, ch_names_mapping = {}, {}
         for ch in raw.ch_names:
             fixed_ch = ch
-            for key in replacements.keys():
+            for key in replacements:
                 fixed_ch = fixed_ch.replace(key, replacements[key])
             ch_names_mapping[ch] = fixed_ch
             ch_types[fixed_ch] = "eeg"

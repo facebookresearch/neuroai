@@ -338,7 +338,7 @@ class _Levy2026Noninvasive(study.Study):
         df.loc[idx, "Time"] = df.loc[idx, "t"]
 
         # Clean key event info and compute duration
-        if "Keycode" in df.keys():
+        if "Keycode" in df:
             keys = df[df.event_type == "key"].copy()
             keys["trigger"] = keys["Keycode"]  # type: ignore
             keys["key"] = keys["Keycode"].apply(_ascii_to_letter)  # type: ignore
@@ -448,7 +448,7 @@ class _Levy2026Noninvasive(study.Study):
             log.loc[keys.index[j], "text"] = words[idx[i]]
             log.loc[keys.index[j], "word_id"] = idx[i]
 
-            dropped_inds = sorted(list(set(range(len(typed))) - set(j)))
+            dropped_inds = sorted(set(range(len(typed))) - set(j))
             dropped_chars = [typed[i] for i in dropped_inds]
             # drop this sequence if sequence is almost randomly typed
             eps = 1e-8
@@ -636,6 +636,7 @@ class _Levy2026Noninvasive(study.Study):
                 [
                     "Word",
                     "Sentence",
+                    "Keystroke",
                 ]
             ),
             "language",
@@ -769,7 +770,7 @@ class Levy2026NoninvasiveMeg(_Levy2026Noninvasive):
             elif task == "block3" and subject == "S1":
                 task = "block2"
             elif (
-                task == "block2" or task == "block2_1"
+                task in {"block2", "block2_1"}
             ) and subject == "S21":  # sub21 use block2_2
                 continue
 
@@ -786,7 +787,7 @@ class Levy2026NoninvasiveMeg(_Levy2026Noninvasive):
                 task = task.split("_")[-1]
 
             # handle subj18 and 20 and 21 for names like block1_1
-            if subject == "S18" or subject == "S20" or subject == "S21":
+            if subject in {"S18", "S20", "S21"}:
                 if len(task.split("_")) > 1:
                     task = task.split("_")[0]
 
@@ -815,7 +816,7 @@ class Levy2026NoninvasiveMeg(_Levy2026Noninvasive):
         log_path = path / "MEG" / "logs"
 
         # handle subj1 and 2 reverse labeled log file for session 2 and bad naming
-        if sid == "S1" or sid == "S2":
+        if sid in {"S1", "S2"}:
             if "block1" in task.lower():
                 task = "-1"
             elif "block2" in task.lower():

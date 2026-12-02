@@ -111,6 +111,8 @@ html_css_files = [
     "custom.css",
     "conf.css",
     "neuralbench-results-table.css",
+    "neuralbench-category-radars.css",
+    "neuralbench-model-scatter.css",
     f"{font_awesome}all.min.css",
     f"{font_awesome}fontawesome.min.css",
     f"{font_awesome}solid.min.css",
@@ -131,6 +133,8 @@ html_js_files = [
     "quickstart-axes.js",
     "sidebar-nav.js",
     "neuralbench-results-table.js",
+    "neuralbench-category-radars.js",
+    "neuralbench-model-scatter.js",
 ]
 
 html_theme_options = {
@@ -425,13 +429,7 @@ sphinx_gallery_conf = {
 
 
 def _gallery_source_links(app, pagename, templatename, context, doctree):
-    """Point the theme's view/edit buttons at the file a gallery page comes from.
-
-    The buttons default to ``<source_directory>/<pagename>.rst``, but
-    sphinx-gallery writes that rst under ``gallery_dirs`` at build time and it is
-    never committed, so the default 404s. The committed source is the example
-    itself, under the paired ``examples_dirs`` entry.
-    """
+    """Point the theme's view/edit buttons of a gallery page at its committed example."""
     repo = html_theme_options["source_repository"].rstrip("/")
     branch = html_theme_options["source_branch"]
     directory = html_theme_options["source_directory"].strip("/")
@@ -440,7 +438,6 @@ def _gallery_source_links(app, pagename, templatename, context, doctree):
         if not pagename.startswith(f"{gallery_dir}/"):
             continue
         name = pagename[len(gallery_dir) + 1 :]
-        # each gallery's index page is rendered from the header rst, not an example
         basename = "GALLERY_HEADER.rst" if name == "index" else f"{name}.py"
         source = f"{directory}/{examples_dir}/{basename}"
         context["theme_source_view_link"] = f"{repo}/blob/{branch}/{source}?plain=true"

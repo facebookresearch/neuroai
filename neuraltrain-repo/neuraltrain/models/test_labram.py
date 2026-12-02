@@ -57,98 +57,45 @@ def _make_wrapper(names, channel_mapping=None):
     return _LabramChannelWrapper(inner, names, channel_mapping), inner
 
 
-# ---------------------------------------------------------------------------
-# _LabramChannelWrapper
-# ---------------------------------------------------------------------------
-
-
 @requires_labram_channel_order
-def test_wrapper_filters_to_valid_channels():
+def test_wrapper_channel_selection_is_batch_independent():
     wrapper, inner = _make_wrapper(CH_NAMES)
-
-    B, C, T, D = 2, len(CH_NAMES), 100, 2
-    x = torch.randn(B, C, T)
-    pos = torch.full((B, C, D), INVALID_POS_VALUE)
-    pos[:, 0, :] = 0.5  # Fp1
-    pos[:, 2, :] = 0.5  # C3
-    pos[:, 4, :] = 0.5  # O1
-
-    wrapper(x, pos)
-
-    assert inner.last_ch_names == ["FP1", "C3", "O1"]
-    assert inner.last_x_shape == (B, 3, T)
-
-
-@requires_labram_channel_order
-def test_wrapper_remapping_and_unknown_dropped():
-    """Mapped names are remapped; names not in LABRAM_CHANNEL_ORDER are dropped.
-
-    Filtering happens inside the wrapper rather than relying on
-    braindecode, because braindecode>=1.5 hard-raises on unknown names
-    instead of silently dropping them.
-    """
-    wrapper, inner = _make_wrapper(["Fp1", "C3", "WEIRD_CH"])
-
-    wrapper(torch.randn(1, 3, 50), torch.rand(1, 3, 2))
-
-    assert inner.last_ch_names == ["FP1", "C3"]
-    assert inner.last_x_shape == (1, 2, 50)
-
-
-@requires_labram_channel_order
-def test_wrapper_drops_unmapped_egi_channels():
-    """Regression test for HBN-style EGI E-channels mixed with mapped names.
-
-    Mirrors the production failure mode on the HBN ``reaction_time`` task:
-    most ``E*`` channels are absent from ``channel_mappings/labram.json``
-    but still carry valid montage positions, so without explicit filtering
-    they would reach braindecode and trigger
-    ``ValueError: ch_names contains a name not in LABRAM_CHANNEL_ORDER``.
-    """
-    union = ["Fp1", "E5", "Cz", "E7", "O2"]
-    wrapper, inner = _make_wrapper(union, {"Fp1": "FP1"})
-
-    B, C, T, D = 1, len(union), 50, 2
-    pos = torch.rand(B, C, D)
-    wrapper(torch.randn(B, C, T), pos)
-
-    assert inner.last_ch_names == ["FP1", "CZ", "O2"]
-    assert inner.last_x_shape == (B, 3, T)
-
-
-@requires_labram_channel_order
-def test_wrapper_heterogeneous_batch_uses_intersection():
-    wrapper, inner = _make_wrapper(CH_NAMES)
-
     B, C, T, D = 2, len(CH_NAMES), 50, 2
     pos = torch.full((B, C, D), INVALID_POS_VALUE)
-    pos[0, 0, :] = 0.5  # sample 0: Fp1
-    pos[0, 1, :] = 0.5  # sample 0: Fp2
-    pos[1, 0, :] = 0.5  # sample 1: Fp1
-    pos[1, 2, :] = 0.5  # sample 1: C3 (differs!)
-
+    pos[0, 0, :] = 0.5  # sample 0: Fp1 only
+    pos[1, 2, :] = 0.5  # sample 1: C3 only
     wrapper(torch.randn(B, C, T), pos)
+    multi_shape = inner.last_x_shape
+    wrapper(torch.randn(1, C, T), pos[:1])  # as when sizing the probe at build
+    expected = [name.upper() for name in CH_NAMES]
+    assert inner.last_ch_names == expected, (
+        "positions must not pick channels: fixed probes"
+    )
+    assert (multi_shape, inner.last_x_shape) == ((B, C, T), (1, C, T))
 
-    assert inner.last_ch_names == ["FP1"]
-    assert inner.last_x_shape == (B, 1, T)
+
+@requires_labram_channel_order
+@pytest.mark.parametrize(
+    "names, mapping, kept",
+    [
+        (["Fp1", "C3", "WEIRD_CH"], None, ["FP1", "C3"]),
+        (["Fp1", "E5", "Cz", "E7", "O2"], {"Fp1": "FP1"}, ["FP1", "CZ", "O2"]),  # HBN EGI
+    ],
+)
+def test_wrapper_drops_unknown_channels(names, mapping, kept):
+    wrapper, inner = _make_wrapper(names, mapping)
+    wrapper(torch.randn(1, len(names), 50), torch.rand(1, len(names), 2))
+    assert inner.last_ch_names == kept, "braindecode raises on unknown names"
+    assert inner.last_x_shape == (1, len(kept), 50)
 
 
 @requires_labram_channel_order
 def test_wrapper_names_channels_per_call():
-    """A montage other than the one built with is named at forward time."""
     wrapper, inner = _make_wrapper(CH_NAMES)
     other = ["T7", "T8", "Pz"]
-
     wrapper(torch.randn(1, 3, 50), torch.rand(1, 3, 2), ch_names=other)
-
     assert inner.last_ch_names == ["T7", "T8", "PZ"]
     assert inner.last_x_shape == (1, 3, 50)
-
-
-@requires_labram_channel_order
-def test_wrapper_rejects_width_it_cannot_name():
-    wrapper, _ = _make_wrapper(CH_NAMES)
-
     with pytest.raises(ValueError, match="selects its channel embedding by name"):
         wrapper(torch.randn(1, 3, 50), torch.rand(1, 3, 2))
 
@@ -176,80 +123,36 @@ def test_wrapper_serves_any_window_length(n_times: int, n_patches: int):
     assert inner.temporal_embedding.shape[1] == n_patches + 1
 
 
-# ---------------------------------------------------------------------------
-# _build_channel_remapping
-# ---------------------------------------------------------------------------
-
-
 @requires_labram_channel_order
 def test_build_channel_remapping():
-    """Identity, case-insensitive, unknown-excluded, and explicit mapping.
-
-    Case-2 (direct case-insensitive) matches map to LABRAM_CHANNEL_ORDER's
-    canonical (uppercase) form, so the wrapper hands braindecode names that
-    already match its internal table.
-    """
-    # Direct case-2 match: dataset-cased names map to LABRAM-cased canonical.
-    remap, positionless = _build_channel_remapping(["Fp1", "Cz", "O2"])
-    assert remap == {"Fp1": "FP1", "Cz": "CZ", "O2": "O2"}
-    assert positionless == set()
-
-    # Case-insensitive match still resolves, output is canonical.
-    remap, positionless = _build_channel_remapping(["fp1", "cZ"])
-    assert remap == {"fp1": "FP1", "cZ": "CZ"}
-    assert positionless == set()
-
-    # Unknown channels excluded
-    remap, positionless = _build_channel_remapping(["Fp1", "NONEXISTENT"])
-    assert remap == {"Fp1": "FP1"}
-    assert positionless == set()
-
-    # Explicit mapping overrides name matching; explicit entries are
-    # treated as positionless because they typically denote channel
-    # systems whose montage positions cannot be resolved.
-    remap, positionless = _build_channel_remapping(
-        ["E1", "Fp1", "Cz"], {"E1": "FP1", "Fp1": "FP2"}
+    assert _build_channel_remapping(["Fp1", "cZ", "O2"]) == {
+        "Fp1": "FP1",
+        "cZ": "CZ",
+        "O2": "O2",
+    }, "canonical LABRAM_CHANNEL_ORDER names, matched case-insensitively"
+    assert _build_channel_remapping(["Fp1", "NONEXISTENT"]) == {"Fp1": "FP1"}
+    explicit = {"E1": "FP1", "Fp1": "FP2"}
+    assert _build_channel_remapping(["E1", "Fp1", "Cz"], explicit) == {
+        "E1": "FP1",
+        "Fp1": "FP2",
+        "Cz": "CZ",
+    }, "an explicit mapping wins over name matching"
+    remap = _build_channel_remapping(
+        ["E1", "E2", "Cz"], {"E1": "fp1", "E2": "NOT_AN_ELECTRODE"}
     )
-    assert remap == {"E1": "FP1", "Fp1": "FP2", "Cz": "CZ"}
-    assert positionless == {"E1", "Fp1"}
-
-    # Bipolar fallback channels are positionless.
-    remap, positionless = _build_channel_remapping(["Fp1-F3", "Cz"])
-    assert remap == {"Fp1-F3": "FP1", "Cz": "CZ"}
-    assert positionless == {"Fp1-F3"}
-
-
-# ---------------------------------------------------------------------------
-# NtLabram.build
-# ---------------------------------------------------------------------------
+    assert remap == {"E1": "FP1", "Cz": "CZ"}, "overrides are canonicalised or dropped"
+    bipolar = _build_channel_remapping(["Fp1-F3"])
+    assert bipolar == {"Fp1-F3": "FP1"}, "bipolar names resolve through their anode"
 
 
 @requires_labram_channel_order
-def test_build_with_chs_info_returns_wrapper():
-    cfg = NtLabram()
-    model = cfg.build(
-        n_spatial_locations=len(CH_NAMES),
-        n_temporal_samples=200,
-        n_outputs=2,
-        chs_info=[{"ch_name": n} for n in CH_NAMES],
-    )
-
+def test_build_wraps_only_with_chs_info():
+    shapes = dict(n_spatial_locations=len(CH_NAMES), n_temporal_samples=200, n_outputs=2)
+    model = NtLabram().build(**shapes, chs_info=[{"ch_name": n} for n in CH_NAMES])
     assert isinstance(model, _LabramChannelWrapper)
-    # Each CH_NAME is in LABRAM_CHANNEL_ORDER; the wrapper resolves the
-    # LABRAM-cased canonical for every union channel.
     assert model._resolve(CH_NAMES)[0] == [n.upper() for n in CH_NAMES]
+    assert not isinstance(NtLabram().build(**shapes), _LabramChannelWrapper)
 
-
-def test_build_without_chs_info_returns_raw_model():
-    cfg = NtLabram()
-    model = cfg.build(n_spatial_locations=8, n_temporal_samples=200, n_outputs=2)
-
-    assert not isinstance(model, _LabramChannelWrapper)
-
-
-# ---------------------------------------------------------------------------
-# Pretrained model integration tests
-# ---------------------------------------------------------------------------
 
 PRETRAINED_NAME = "braindecode/labram-pretrained"
 
@@ -297,20 +200,18 @@ def pretrained_wrapper() -> _LabramChannelWrapper:
 def test_pretrained_forward(
     pretrained_wrapper: _LabramChannelWrapper, n_times: int, n_patches: int
 ):
-    """One instance covers every window length, at a channel subset."""
     x = torch.randn(1, len(CH_NAMES), n_times)
     pos = torch.rand(1, len(CH_NAMES), 3)
 
     with torch.no_grad():
         out = pretrained_wrapper(x, pos)
 
-    # (B, n_channels * n_patches + [CLS], embed_dim), return_all_tokens=True
+    # return_all_tokens: (B, n_channels * n_patches + CLS, embed_dim)
     assert out.shape[:2] == (1, len(CH_NAMES) * n_patches + 1)
 
 
 @requires_pretrained
 def test_pretrained_forward_other_montage(pretrained_wrapper: _LabramChannelWrapper):
-    """The same instance also serves a montage it was not built with."""
     other = ["T7", "T8", "Pz", "NOT_AN_ELECTRODE"]
 
     with torch.no_grad():
@@ -320,4 +221,4 @@ def test_pretrained_forward_other_montage(pretrained_wrapper: _LabramChannelWrap
             ch_names=other,
         )
 
-    assert out.shape[:2] == (1, 3 * 2 + 1)  # the unknown name is dropped
+    assert out.shape[:2] == (1, 3 * 2 + 1), "the unknown name must be dropped"

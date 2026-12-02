@@ -245,23 +245,6 @@ Metrics
    GroupedMetric
    CharacterErrorRates
 
-Augmentations
--------------
-
-.. currentmodule:: neuraltrain.augmentations.augmentations
-
-.. autosummary::
-   :toctree: generated/
-   :nosignatures:
-
-   TrivialBrainAugment
-   TrivialBrainAugmentConfig
-   BandstopFilterFFT
-   BandstopFilterFFTConfig
-   ChannelsDropoutConfig
-   FrequencyShiftConfig
-   GaussianNoiseConfig
-   SmoothTimeMaskConfig
 
 Experiment Utilities
 --------------------
