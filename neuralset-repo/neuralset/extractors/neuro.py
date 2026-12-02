@@ -12,8 +12,10 @@ import logging
 import os
 import secrets
 import socket
+import tempfile
 import time
 import typing as tp
+import urllib.request
 import warnings
 from collections import defaultdict
 from difflib import get_close_matches
@@ -22,6 +24,7 @@ from pathlib import Path
 
 import mne
 import mne.baseline  # type: ignore
+import nibabel
 import numpy as np
 import pandas as pd
 import pydantic
@@ -39,8 +42,8 @@ from neuralset import base, quantize, utils
 from neuralset.base import TimedArray
 from neuralset.events import etypes, eventquery
 
-from . import batch_transforms
 from .base import BaseExtractor
+from .steps import batch
 
 logger = logging.getLogger(__name__)
 DataframeOrEventsOrSegments = (
@@ -230,7 +233,6 @@ class FmriTimedArray(TimedArray):
                 f"No affine in header={self.header}"
                 " — data was projected or is surface input"
             )
-        import nibabel
 
         data = np.asarray(self.data)
         if time_index is not None:
@@ -474,9 +476,9 @@ class _ChannelSlots:
             return self._max_recording_channels
         return len(self._channels)
 
-    def collate(self, outputs: batch_transforms.Outputs) -> dict[str, torch.Tensor]:
+    def collate(self, outputs: batch.Outputs) -> dict[str, torch.Tensor]:
         if self.channel_order == "per_recording":  # side outputs: by subclasses
-            outputs = outputs | batch_transforms.Padding(dim=0).run({"": outputs[""]})
+            outputs = outputs | batch.Padding(dim=0).run({"": outputs[""]})
         return super().collate(outputs)  # type: ignore[misc]
 
 
@@ -2435,6 +2437,38 @@ class CiftiProjector(_RoiSubsetProjector):
 # ---------------------------------------------------------------------------
 # FmriExtractor
 # ---------------------------------------------------------------------------
+
+
+# ---------------------------------------------------------------------------
+# Pinned atlas files
+# ---------------------------------------------------------------------------
+
+_PARCELLATION_CACHE = base.CACHE_FOLDER / "parcellations"
+
+
+def _fetch_atlas_file(url: str, filename: str) -> str:
+    """Download a pinned atlas file once into the parcellation cache."""
+    _PARCELLATION_CACHE.mkdir(parents=True, exist_ok=True)
+    destination = _PARCELLATION_CACHE / filename
+    if not destination.exists():
+        logger.info("Fetching atlas %s -> %s", url, destination)
+        with tempfile.NamedTemporaryFile(
+            dir=destination.parent,
+            prefix=f".{destination.name}.",
+            suffix=".part",
+            delete=False,
+        ) as stream:
+            temporary = Path(stream.name)
+        try:
+            urllib.request.urlretrieve(url, temporary)
+            temporary.replace(destination)
+        except OSError as exc:
+            temporary.unlink(missing_ok=True)
+            raise ValueError(
+                f"Failed to download atlas from {url}. "
+                f"Pre-fetch it into {_PARCELLATION_CACHE} on a networked node."
+            ) from exc
+    return str(destination)
 
 
 class FmriExtractor(BaseExtractor):

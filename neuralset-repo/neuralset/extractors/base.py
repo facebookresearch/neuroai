@@ -21,7 +21,7 @@ from neuralset.base import TimedArray as TimedArray
 from neuralset.events import Event, EventTypesHelper, etypes
 from neuralset.segments import SegmentList
 
-from . import batch_transforms
+from .steps import batch
 
 logger = logging.getLogger(__name__)
 _OVERLAP_TOL = 1e-6  # s, float noise on summed event times
@@ -80,7 +80,7 @@ class BaseExtractor(base.NamedModel, base._Module):
         Transform applied at collation time (see :meth:`collate`) to the
         outputs of the collated segments, by key, e.g. padding to a uniform size,
         normalization or augmentation.  A list is converted to a chain applied
-        in order.  See :mod:`neuralset.extractors.batch_transforms`.
+        in order.  See :mod:`neuralset.extractors.steps.batch`.
         Experimental: batch transforms will probably evolve in form.
     """
 
@@ -397,12 +397,12 @@ class BaseExtractor(base.NamedModel, base._Module):
             self._effective_frequency = self._missing_default[""][1]
         return out
 
-    def collate(self, outputs: batch_transforms.Outputs) -> dict[str, torch.Tensor]:
+    def collate(self, outputs: batch.Outputs) -> dict[str, torch.Tensor]:
         """Batches the outputs of several segments, as samples by key, along a new
         first dimension, through :attr:`batch_transform` if any."""
         if self.batch_transform is not None:
             outputs = self.batch_transform.run(outputs)
-        return {k: batch_transforms.stack(v) for k, v in outputs.items()}
+        return {k: batch.stack(v) for k, v in outputs.items()}
 
     def _filter_events(self, events: list[Event]) -> list[Event]:
         """The candidate events this extractor reads (all by default; e.g. those

@@ -68,7 +68,7 @@ import neuralset as ns
 from neuralset import dataloader as dl
 from neuralset import segments as seg
 from neuralset.events.utils import standardize_events
-from neuralset.extractors import batch_transforms as bt
+from neuralset.extractors.steps import batch as bt
 
 BATCH_SIZE = 32
 MAX_SEGS = int(os.environ.get("BENCH_MAX_SEGS", "500"))

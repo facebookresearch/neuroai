@@ -16,7 +16,7 @@ import neuralset as ns
 import neuralset.segments as seg
 from neuralset import dataloader as dl
 from neuralset.events import etypes
-from neuralset.extractors import batch_transforms as bt
+from neuralset.extractors.steps import batch as bt
 from neuralset.segments import list_segments
 
 from .events import standardize_events

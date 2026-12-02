@@ -31,7 +31,7 @@ import torch
 from torch.utils.data import DataLoader
 
 import neuralset as ns
-from neuralset.extractors import batch_transforms as bt
+from neuralset.extractors.steps import batch as bt
 
 from .data import Data, get_default_dataloaders
 

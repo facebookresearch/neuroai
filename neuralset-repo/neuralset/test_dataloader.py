@@ -20,7 +20,7 @@ import neuralset as ns
 from . import dataloader as dl
 from . import events
 from .base import TimedArray
-from .extractors import batch_transforms as bt
+from .extractors.steps import batch as bt
 from .segments import list_segments
 from .test_segments import _make_segments
 

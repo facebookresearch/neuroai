@@ -31,7 +31,6 @@ from neuralset import quantize
 from neuralset.base import TimedArray
 from neuralset.events import etypes, test_etypes
 from neuralset.events.utils import extract_events
-from neuralset.extractors import batch_transforms as bt
 from neuralset.extractors import neuro
 from neuralset.extractors.neuro import (
     BaselineMode,
@@ -41,6 +40,7 @@ from neuralset.extractors.neuro import (
     Whitening,
     _overlap,
 )
+from neuralset.extractors.steps import batch as bt
 
 
 @pytest.mark.parametrize("cls", (ns.extractors.MegExtractor, ns.extractors.FmriExtractor))

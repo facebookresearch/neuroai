@@ -138,7 +138,7 @@ Extractors — Base
 Extractors — Batch transforms
 -----------------------------
 
-.. currentmodule:: neuralset.extractors.batch_transforms
+.. currentmodule:: neuralset.extractors.steps.batch
 
 .. autosummary::
    :toctree: generated/
@@ -147,6 +147,35 @@ Extractors — Batch transforms
    Padding
    BatchNormalization
    BraindecodeAugmentation
+
+Extractors — Step pipelines
+---------------------------
+
+.. currentmodule:: neuralset.extractors.steps.pipeline
+
+.. autosummary::
+   :toctree: generated/
+   :nosignatures:
+
+   PipelineExtractor
+   EventSelector
+
+.. currentmodule:: neuralset.extractors.steps.base
+
+.. autosummary::
+   :toctree: generated/
+   :nosignatures:
+
+   Crop
+   Collate
+
+.. currentmodule:: neuralset.extractors.steps.fmri
+
+.. autosummary::
+   :toctree: generated/
+   :nosignatures:
+
+   FmriPipeline
 
 Extractors — General
 --------------------

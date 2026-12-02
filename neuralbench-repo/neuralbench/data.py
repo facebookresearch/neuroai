@@ -14,7 +14,7 @@ from torch.utils.data import DataLoader
 from tqdm import tqdm
 
 import neuralset as ns
-from neuralset.extractors.batch_transforms import BraindecodeAugmentation
+from neuralset.extractors.steps.batch import BraindecodeAugmentation
 
 from .config_manager import _ensure_initialized
 from .experiment_config import merge_task_config

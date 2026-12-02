@@ -24,8 +24,9 @@ import neuralset as ns
 
 from . import base
 from .events import EventTypesHelper
-from .extractors import BaseExtractor, batch_transforms
+from .extractors import BaseExtractor
 from .extractors import BaseExtractor as Feat
+from .extractors.steps.batch import Outputs
 
 logger = logging.getLogger(__name__)
 
@@ -316,7 +317,7 @@ class SegmentDataset(torch.utils.data.Dataset[Batch], SegmentsMixin):
             return Batch(data={}, segments=self.segments[:0])
         if not batches[0].data:
             raise ValueError(f"No extractor in first batch: {batches[0]}")
-        outputs: dict[str, batch_transforms.Outputs] = {n: {} for n in self.extractors}
+        outputs: dict[str, Outputs] = {n: {} for n in self.extractors}
         for field in batches[0].data:
             name, _, key = field.partition(".")
             outputs[name][key] = [row for b in batches for row in b.data[field]]
