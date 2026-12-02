@@ -2802,6 +2802,121 @@ class FmriExtractor(BaseExtractor):
             yield out
 
 
+class SampleTimes(BaseExtractor):
+    """Time in seconds of each sample that ``neuro`` returns for a segment.
+
+    The time counterpart of :class:`~neuralset.extractors.ChannelPositions`: it lets a
+    model place each sample at its own time, also when recordings of different
+    rates share a batch (``frequency="native"`` over studies with different TRs).
+    ``neuro`` is an :class:`FmriExtractor` for now, set in the config or with
+    :meth:`build`. ``frequency`` and ``allow_missing`` must be ``neuro``'s, and
+    ``neuro`` needs a ``Padding()`` batch transform when windows of different lengths
+    share a batch. Without ``neuro``, at a float ``frequency``, every sample of the
+    segment is real, whatever its events: the times of an extractor reading segments
+    of several durations at that rate (e.g. stimuli), padded at collation.
+
+    A segment gives a ``(time, 2)`` tensor, one row per sample of ``neuro``'s output:
+    the sample's time relative to the segment start, in the segment's clock
+    (``neuro.offset`` included, with the same nearest-sample rounding as ``neuro``),
+    and ``1`` for a sample of the recording, ``0`` otherwise. Collation pads
+    shorter segments with zero rows, flagged as padding.
+    """
+
+    event_types: tp.Literal["Fmri"] = "Fmri"
+    frequency: tp.Literal["native"] | float = "native"
+    neuro: FmriExtractor | None = None
+
+    def model_post_init(self, log__: tp.Any) -> None:
+        super().model_post_init(log__)
+        if self.neuro is None:
+            return
+        for field in ("frequency", "allow_missing"):
+            if getattr(self, field) != getattr(self.neuro, field):
+                raise ValueError(
+                    f"SampleTimes.{field}={getattr(self, field)!r} must be its neuro "
+                    f"extractor's ({getattr(self.neuro, field)!r})"
+                )
+
+    def build(self, neuro: FmriExtractor) -> tp.Self:
+        """Read ``neuro``'s samples, at its ``frequency`` and ``allow_missing``."""
+        config = self.model_dump()
+        config.update(
+            neuro=neuro, frequency=neuro.frequency, allow_missing=neuro.allow_missing
+        )
+        return self.__class__(**config)
+
+    def _neuro(self) -> FmriExtractor:
+        if self.neuro is None:
+            raise ValueError(
+                "The neuro extractor is not set. Either set it in the config or call build."
+            )
+        return self.neuro
+
+    def prepare(self, obj: DataframeOrEventsOrSegments) -> None:
+        if self.neuro is None:
+            return
+        # nothing to cache: one call sets the shape of the allow_missing default
+        events = self._neuro()._filter_fmri_events(
+            self._event_types_helper.extract(obj)  # type: ignore[arg-type]
+        )
+        if events:
+            self.extract(
+                events[0], start=events[0].start, duration=0.001, trigger=events[0]
+            )
+
+    def _get_relevant_events(
+        self,
+        events: tp.Any,
+        trigger: etypes.Event | None,
+        *,
+        start: float,
+        duration: float,
+    ) -> list[etypes.Event]:
+        return self._neuro()._get_relevant_events(
+            events, trigger, start=start, duration=duration
+        )
+
+    def _get_timed_arrays(  # type: ignore[override]
+        self, events: list[etypes.Fmri], start: float, duration: float
+    ) -> tp.Iterable[TimedArray]:
+        offset = self._neuro().offset
+        for event in events:
+            rate = event.frequency
+            orig_tr = 1 / event.frequency
+            # assumes the event's duration spans its volumes, as Fmri fills it in
+            times = np.arange(base.Frequency(rate).to_ind(event.duration)) * orig_tr
+            valid = np.ones_like(times)
+            if self.frequency not in ("native", event.frequency):
+                # FmriExtractor._resample_trs's grid, so both have one length
+                rate = float(self.frequency)
+                resampled = np.arange(0, times[-1] + orig_tr - 1 / rate, step=1 / rate)
+                valid = (resampled <= times[-1]).astype(float)
+                times = resampled
+            recording_start = event.start - offset
+            data = np.stack([recording_start + times - start, valid]).astype(np.float32)
+            timed = TimedArray(data=data, frequency=rate, start=recording_start)
+            yield timed.overlap(start, duration)
+
+    def extract(
+        self,
+        events: tp.Any,
+        start: float,
+        duration: float,
+        trigger: tp.Any = None,
+    ) -> dict[str, torch.Tensor]:
+        if self.neuro is None:
+            if self.frequency == "native":
+                raise ValueError("SampleTimes without neuro needs a float frequency")
+            samples = base.Frequency(self.frequency).to_ind(duration)
+            times = torch.arange(samples, dtype=torch.float32) / self.frequency
+            return {"": torch.stack([times, torch.ones_like(times)], dim=1)}
+        # samples first
+        return {"": super().extract(events, start, duration, trigger)[""].T}
+
+    def collate(self, outputs: batch_transforms.Outputs) -> dict[str, torch.Tensor]:
+        return super().collate(batch_transforms.Padding(dim=0).run(outputs))
+
+
 class HrfConvolve(BaseExtractor):
     """
     Convolve the output of an extractor by the Hemodynamic Response Function.

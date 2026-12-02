@@ -179,6 +179,7 @@ Extractors — Neuro
    IeegExtractor
    MegExtractor
    MneRaw
+   SampleTimes
    SpikesExtractor
 
 Extractors — Channels

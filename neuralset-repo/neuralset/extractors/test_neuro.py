@@ -2190,6 +2190,54 @@ def test_fmri_window_keeps_last_volume(
     np.testing.assert_array_equal(np.diff(out), tr)
 
 
+def _fake_fmri(folder: Path, tr: float, timeline: str) -> etypes.Fmri:
+    filepath = folder / f"{timeline}_bold.nii.gz"
+    filepath.touch()  # never read: the event gives its frequency and duration
+    return etypes.Fmri(
+        start=0,
+        timeline=timeline,
+        filepath=str(filepath),
+        subject="s1",
+        frequency=1 / tr,
+        duration=30.0,
+        space="fsaverage",
+    )
+
+
+@pytest.mark.parametrize(
+    "frequency, slow_times, slow_valid",
+    [
+        # resampled to one grid: every 5 s window holds 5 samples, at k / rate
+        (1.0, [0.0, 1.0, 2.0, 3.0, 4.0], [1.0] * 5),
+        # native: 2 samples at a 2 s TR, 1 s into the window, then padding
+        ("native", [1.0, 3.0, 0.0, 0.0, 0.0], [1.0, 1.0, 0.0, 0.0, 0.0]),
+    ],
+)
+def test_sample_times_of_pooled_rates(
+    tmp_path: Path,
+    frequency: tp.Any,
+    slow_times: list[float],
+    slow_valid: list[float],
+) -> None:
+    fast, slow = _fake_fmri(tmp_path, 1.0, "fast"), _fake_fmri(tmp_path, 2.0, "slow")
+    fmri = ns.extractors.FmriExtractor(frequency=frequency, offset=5.0)
+    extractor = ns.extractors.SampleTimes().build(fmri)
+    extractor.prepare([fast, slow])
+    samples = [extractor([event], start=10.0, duration=5.0) for event in (fast, slow)]
+    batch = extractor.collate({"": samples})[""]
+
+    assert batch[1].T.tolist() == [slow_times, slow_valid]
+
+
+def test_sample_times_without_neuro_cover_each_segment() -> None:
+    extractor = ns.extractors.SampleTimes(frequency=2.0)
+    samples = [extractor([], start=3.0, duration=duration) for duration in (1.0, 2.0)]
+    batch = extractor.collate({"": samples})[""]
+
+    assert batch[0].T.tolist() == [[0.0, 0.5, 0.0, 0.0], [1.0, 1.0, 0.0, 0.0]]
+    assert batch[1].T.tolist() == [[0.0, 0.5, 1.0, 1.5], [1.0] * 4]
+
+
 def test_mask_projector_subcortical_excludes_ventricles(monkeypatch: tp.Any) -> None:
     from nilearn import datasets
 
