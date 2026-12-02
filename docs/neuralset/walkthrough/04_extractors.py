@@ -311,6 +311,8 @@ print(f"fMRI shape: {fmri_sample.shape}  (x, y, z, time)")
 # Subclass :class:`~neuralset.extractors.BaseStatic` and implement
 # ``get_static(event) -> Tensor``.  Set ``event_types`` to control
 # which events the extractor responds to.
+# Features with a temporal dimension are more involved: subclass
+# :class:`~neuralset.extractors.BaseExtractor` and override ``_get_timed_arrays``.
 #
 # Here we compute the character count of each Word event:
 

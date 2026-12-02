@@ -44,6 +44,7 @@ pip install -e 'neuralbench-repo/.[dev]'
   pytest -x -q
   ```
 - PRs are squash-merged; intermediate commit messages don't matter.
+- Add a `CHANGELOG.md` line only for a change users notice (see its header): most PRs need none.
 
 ## Contributor License Agreement
 
