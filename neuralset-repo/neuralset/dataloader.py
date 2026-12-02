@@ -447,13 +447,13 @@ class Segmenter(base.Step):
     duration: float or None
         Duration (in seconds) of the segment. Required: pass ``None`` to use each
         trigger event's own duration (``trigger_query`` only).
-    trigger_query: optional Query
+    trigger_query: Query
         Dataframe query selecting which events act as :term:`triggers <trigger>`
         — segments are time-locked to the matching events
         (see :data:`base.Query`).
-        At least one of ``trigger_query`` or ``stride`` must be provided.
     stride: optional float
-        Stride (in seconds) to use to define sliding window segments.
+        Stride (in seconds) to use to define sliding window segments within each
+        trigger event, e.g. ``trigger_query="type == 'Meg'"`` tiles each recording.
     stride_drop_incomplete: optional bool
         If True and stride is not None, drop segments that are not fully contained within the
         (start, stop) block.
@@ -467,7 +467,9 @@ class Segmenter(base.Step):
     .. code-block:: python
 
         extractors = {"whatever": ns.extractors.Pulse()}
-        segmenter = ns.Segmenter(extractors=extractors)
+        segmenter = ns.Segmenter(
+            extractors=extractors, duration=1.0, trigger_query="type == 'Word'"
+        )
         dset = segmenter.apply(events)
         # one data item
         item = dset[0]
@@ -483,7 +485,7 @@ class Segmenter(base.Step):
     # segments
     start: float = 0.0
     duration: PositiveFloat | None
-    trigger_query: base.Query | None = None
+    trigger_query: base.Query
     stride: PositiveFloat | None = None
     stride_drop_incomplete: bool = True
     # extractors
@@ -494,24 +496,15 @@ class Segmenter(base.Step):
     #
     model_config = pydantic.ConfigDict(extra="forbid")
 
-    def model_post_init(self, log__: tp.Any) -> None:
-        super().model_post_init(log__)
-        if self.trigger_query is None and self.stride is None:
-            raise ValueError("At least one of trigger_query or stride must be provided.")
-
     def _run(self, events: pd.DataFrame) -> SegmentDataset:
         return self.apply(events)
 
     def apply(self, events: pd.DataFrame) -> SegmentDataset:
-        # Segment the events based on stride and/or triggers
-        if self.trigger_query is not None:
-            trigger_idx = pd.Series(events.query(self.trigger_query).index)
-            if not len(trigger_idx):
-                raise RuntimeError(
-                    f"the trigger query: {self.trigger_query} led to an empty set."
-                )
-        else:
-            trigger_idx = pd.Series(dtype=int)
+        trigger_idx = pd.Series(events.query(self.trigger_query).index)
+        if not len(trigger_idx):
+            raise RuntimeError(
+                f"the trigger query: {self.trigger_query} led to an empty set."
+            )
 
         # Drop events not used by extractors or triggers
         if self.drop_unused_events:
