@@ -13,28 +13,20 @@ import torch
 from .diffusion_prior import DiffusionPrior, DiffusionPriorModel
 
 
-@pytest.mark.parametrize("depth", [6, 10])
-@pytest.mark.parametrize("dim_head", [64])
+# depth and timesteps only set loop lengths: small values cover the same code
 @pytest.mark.parametrize("prior_learned_query_mode", ["pos_emb", "all_pos_emb"])
-@pytest.mark.parametrize("timesteps", [10, 20])
-@pytest.mark.parametrize("cond_drop_prob", [0.2])
-def test_diffusion_prior(
-    depth: int,
-    dim_head: int,
-    prior_learned_query_mode: str,
-    timesteps: int,
-    cond_drop_prob: float,
-) -> None:
+def test_diffusion_prior(prior_learned_query_mode: str) -> None:
+    pytest.importorskip("dalle2_pytorch")
     batch_size, num_in_tokens, num_out_tokens, dim = 1, 257, 128, 768
     out_emb = torch.randn(batch_size, num_out_tokens, dim)
     in_emb = torch.randn(batch_size, num_in_tokens, dim)
 
     config_kwargs: tp.Any = {
-        "depth": depth,
-        "dim_head": dim_head,
+        "depth": 2,
+        "dim_head": 64,
         "prior_learned_query_mode": prior_learned_query_mode,
-        "timesteps": timesteps,
-        "cond_drop_prob": cond_drop_prob,
+        "timesteps": 5,
+        "cond_drop_prob": 0.2,
     }
     model = DiffusionPrior(**config_kwargs).build(
         dim=dim, num_in_tokens=num_in_tokens, num_out_tokens=num_out_tokens

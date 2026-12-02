@@ -100,7 +100,7 @@ class MyModelImpl(nn.Module):
 
 class MyModel(BaseModelConfig):
     merger: common.ChannelMerger = common.ChannelMerger(
-        n_virtual_channels=256, per_subject=True
+        n_virtual_channels=256, subject_layer=common.SubjectLayers()
     )
     downsampler: common.TemporalDownsampling = common.TemporalDownsampling()
     encoder: transformer.TransformerEncoder = transformer.TransformerEncoder(

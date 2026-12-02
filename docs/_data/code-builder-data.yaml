@@ -226,8 +226,7 @@ axes:
         # `l3_skip` until the kwargs validator settles upstream.
         l3_skip: "videomae+transformers ImagesKwargs(text=) compat — upstream"
         kwargs:
-          - 'frequency="native"'
-          - "use_audio=False"
+          - "frequency=2.0"
           - 'aggregation="trigger"'
 
       classification:

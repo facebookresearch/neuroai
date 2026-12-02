@@ -11,8 +11,6 @@ NeuralBench-Full variability panels.  It stacks them vertically with
 ``A`` / ``B`` labels so they can travel as a single figure.
 """
 
-from __future__ import annotations
-
 from pathlib import Path
 
 import matplotlib.pyplot as plt
@@ -87,7 +85,7 @@ def plot_full_variability_panel(
 
     with plt.rc_context(_BUMP_FONT_OVERRIDES), sns.axes_style("white"):
         fig = plt.figure(figsize=(fig_w, fig_h))
-        sub_top, sub_bot = fig.subfigures(
+        sub_top, sub_bot = fig.subfigures(  # type: ignore[misc]
             2,
             1,
             height_ratios=[bump_h + gap_h, heat_h],
