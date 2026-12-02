@@ -57,6 +57,30 @@ FSAVERAGE_SIZES = {
     "fsaverage7": 163842,
 }
 HCP_CIFTI_91K_SIZE = 91282
+_CIFTI_91K_STRUCTURES = {  # grayordinate rows, as in hcp_utils.struct
+    "cortex_left": slice(0, 29696),
+    "cortex_right": slice(29696, 59412),
+    "subcortical": slice(59412, HCP_CIFTI_91K_SIZE),
+    "accumbens_left": slice(59412, 59547),
+    "accumbens_right": slice(59547, 59687),
+    "amygdala_left": slice(59687, 60002),
+    "amygdala_right": slice(60002, 60334),
+    "brainstem": slice(60334, 63806),
+    "caudate_left": slice(63806, 64534),
+    "caudate_right": slice(64534, 65289),
+    "cerebellum_left": slice(65289, 73998),
+    "cerebellum_right": slice(73998, 83142),
+    "diencephalon_left": slice(83142, 83848),
+    "diencephalon_right": slice(83848, 84560),
+    "hippocampus_left": slice(84560, 85324),
+    "hippocampus_right": slice(85324, 86119),
+    "pallidum_left": slice(86119, 86416),
+    "pallidum_right": slice(86416, 86676),
+    "putamen_left": slice(86676, 87736),
+    "putamen_right": slice(87736, 88746),
+    "thalamus_left": slice(88746, 90034),
+    "thalamus_right": slice(90034, HCP_CIFTI_91K_SIZE),
+}
 
 
 def _overlap(
@@ -2341,22 +2365,24 @@ class GlasserProjector(_RoiSubsetProjector):
         )
 
 
-class CiftiRoiProjector(_RoiSubsetProjector):
-    """Subset a CIFTI's grayordinates to Glasser cortical ROIs and/or subcortical
-    structures (via ``hcp_utils``).
+class CiftiProjector(_RoiSubsetProjector):
+    """Subset a CIFTI's grayordinates to Glasser cortical ROIs and/or CIFTI
+    structures (cortex, subcortical, or a single subcortical structure).
 
     CIFTI-only; expects 2-D ``(nodes, time)`` input.  Nodes are masked, not
-    aggregated, so the output feature count depends on the selection. Requires
-    ``hcp_utils`` for CIFTI structure definitions.
+    aggregated, so the output feature count depends on the selection. Glasser
+    ROI names require ``hcp_utils``; structure names do not.
 
     Parameters
     ----------
     selected_rois : set[str]
-        Any mix of Glasser cortical ROI names and subcortical structure names.
-        Both accept a bare name (``"V1"``/``"thalamus"`` = both hemispheres)
-        or a ``_left``/``_right`` suffix (``"V1_left"``, ``"thalamus_left"``); the
-        hemisphere-less ``"brainstem"`` is bare only.  See :meth:`available_rois`,
-        or pass the :data:`DYNAMIC_ROIS` cortical preset (41 visual areas).
+        Any mix of Glasser cortical ROI names and structure names.
+        Both accept a bare name (``"V1"``/``"thalamus"``/``"cortex"`` = both
+        hemispheres) or a ``_left``/``_right`` suffix (``"V1_left"``,
+        ``"thalamus_left"``); the hemisphere-less ``"brainstem"`` and
+        ``"subcortical"`` (all non-cortical grayordinates, including brainstem and
+        cerebellum) are bare only.  See :meth:`available_rois`, or pass the
+        :data:`DYNAMIC_ROIS` cortical preset (41 visual areas).
     mode : "drop" | "zero" | "mean"
         ``"drop"`` returns only selected nodes; ``"zero"`` keeps the input shape
         and zeroes non-selected rows; ``"mean"`` collapses each selected ROI to
@@ -2369,41 +2395,40 @@ class CiftiRoiProjector(_RoiSubsetProjector):
 
     Examples
     --------
-    >>> CiftiRoiProjector(selected_rois={"V1", "thalamus_left"})
+    >>> CiftiProjector(selected_rois={"cortex"})
+    >>> CiftiProjector(selected_rois={"V1", "thalamus_left"})
     """
 
     _roi_noun: tp.ClassVar[str] = "CIFTI regions"
 
     @classmethod
     def available_rois(cls) -> list[str]:
-        """All accepted region names: Glasser cortical ROIs and subcortical structures."""
+        """All accepted region names: Glasser cortical ROIs and CIFTI structures."""
         return sorted(cls._cifti_nodes())
+
+    @staticmethod
+    def _structure_nodes() -> dict[str, np.ndarray]:
+        rows = np.arange(HCP_CIFTI_91K_SIZE)
+        return _with_bare_roi_names(
+            {name: rows[selector] for name, selector in _CIFTI_91K_STRUCTURES.items()}
+        )
 
     @classmethod
     def _cifti_nodes(cls) -> dict[str, np.ndarray]:
-        """Merged Glasser cortical + subcortical node-index map (91k grayordinates)."""
-        import hcp_utils as hcp
-
-        skip = {"cortex_left", "cortex_right", "cortex", "subcortical", "all"}
-        all_idx = np.arange(HCP_CIFTI_91K_SIZE)
-        subcortical = {
-            key.lower(): all_idx[selector]  # e.g. "brainStem" -> "brainstem"
-            for key, selector in hcp.struct.items()
-            if key not in skip and not key.startswith("cortex")
-        }
-        return {
-            **GlasserProjector._cifti_roi_nodes(),
-            **_with_bare_roi_names(subcortical),
-        }
+        """Merged Glasser cortical + structure node-index map (91k grayordinates)."""
+        return {**GlasserProjector._cifti_roi_nodes(), **cls._structure_nodes()}
 
     def _roi_nodes(self, n_nodes: int) -> dict[str, np.ndarray]:
         if n_nodes != HCP_CIFTI_91K_SIZE:
             raise ValueError(
-                "CiftiRoiProjector requires CIFTI/HCP grayordinate input "
+                "CiftiProjector requires CIFTI/HCP grayordinate input "
                 f"({HCP_CIFTI_91K_SIZE} nodes), got {n_nodes}. Subcortical "
                 "structures exist only in grayordinate space; for fsaverage "
                 "surfaces use GlasserProjector."
             )
+        structures = self._structure_nodes()
+        if self.selected_rois <= structures.keys():
+            return structures
         return self._cifti_nodes()
 
 
@@ -2444,6 +2469,7 @@ class FmriExtractor(BaseExtractor):
         * ``SurfaceProjector(mesh="fsaverage5")``
         * ``MaskProjector(mask="mni152_gm", resolution=2)``
         * ``AtlasProjector(atlas="schaefer_2018", atlas_kwargs={"n_rois": 400})``
+        * ``CiftiProjector(selected_rois={"cortex"})``
         * ``None`` — keep raw volumetric / surface data
     cleaning : FmriCleaner | None
         Signal cleaning config, passed to ``nilearn.signal.clean``.
@@ -2619,7 +2645,7 @@ class FmriExtractor(BaseExtractor):
                 "fsaverage",
                 "fsaverage7",
             ]
-        elif isinstance(self.projection, CiftiRoiProjector):
+        elif isinstance(self.projection, CiftiProjector):
             # CIFTI-only: subcortical structures exist only in grayordinate space.
             candidate_spaces = ["fsLR"]
         else:
