@@ -20,7 +20,7 @@ from exca.steps import backends, patterns
 
 from neuralset import base
 
-from . import etypes, utils
+from . import etypes, fmri_derivatives, utils
 
 # re-export: study implementations use study.SpecialLoader
 from .utils import SpecialLoader as SpecialLoader  # isort: skip  # pylint: disable=W0611
@@ -231,7 +231,9 @@ class Study(patterns.Scatter, base.Step):  # type: ignore[misc]
 
     Subclass ``Study`` to create an interface to a new dataset. Override
     :meth:`iter_timelines` to enumerate :term:`timelines <timeline>` and
-    :meth:`_load_timeline_events` to load events for each one.
+    :meth:`_load_timeline_events` to load events for each one. Define a reusable
+    subclass-only base with ``class MyBase(Study, register=False)``; the opt-out
+    does not affect its named subclasses.
 
     Parameters
     ----------
@@ -275,7 +277,6 @@ class Study(patterns.Scatter, base.Step):  # type: ignore[misc]
     """
 
     CACHE_TYPE: tp.ClassVar[str | None] = "ValidatedParquet"
-
     path: Path
     timelines: TimelineLoader = TimelineLoader()
     version: str = ""
@@ -288,6 +289,7 @@ class Study(patterns.Scatter, base.Step):  # type: ignore[misc]
         None  # iter_timelines() memo; dropped at pickle
     )
     _inline_loader: TimelineLoader | None = None
+    _register_study: tp.ClassVar[bool] = False
 
     # Class level info
     _info: tp.ClassVar[None | StudyInfo] = None  # for easy testing
@@ -401,6 +403,39 @@ class Study(patterns.Scatter, base.Step):  # type: ignore[misc]
         # )
         # return pd.DataFrame([event])
 
+    def _add_fmri_derivatives(
+        self, timeline: dict[str, tp.Any], events: pd.DataFrame
+    ) -> pd.DataFrame:
+        """Append one ``Fmri`` event per derivative file of the timeline's run.
+
+        The run is the raw BOLD event of ``events``, else :meth:`_fmri_run`.
+        Derivative trees are discovered under ``path`` (see
+        :mod:`neuralset.events.fmri_derivatives`). Timelines without a run, or
+        that already include derivatives, are unchanged. Override to skip some
+        timelines.
+        """
+        if fmri_derivatives.has_raw_bold(events):
+            # Case 1: the study emits a raw BOLD; match its derivatives by file name.
+            trees = fmri_derivatives.find_derivatives(self.path)
+            return fmri_derivatives.augment_events(events, trees)
+        run = self._fmri_run(timeline)
+        if run is None:
+            # Case 3: no raw BOLD and no declared run; nothing to add.
+            return events
+        # Case 2: no raw BOLD, but the study declares its run (preprocessed data only).
+        trees = fmri_derivatives.find_derivatives(self.path)
+        return fmri_derivatives.add_run_events(events, trees, run)
+
+    def _fmri_run(self, timeline: dict[str, tp.Any]) -> dict[str, tp.Any] | None:
+        """The timeline's BIDS run, for studies without raw BOLD files.
+
+        Override to return ``{"entities": {...}, "frequency": ..., ...}``: BIDS
+        entities as written in the derivative file names (those not given match
+        any value), and the fields copied to its ``Fmri`` events (see
+        :func:`neuralset.events.fmri_derivatives.add_run_events`).
+        """
+        return None
+
     def _download(self, overwrite: bool = False) -> None:
         """Download dataset.
 
@@ -473,9 +508,9 @@ class Study(patterns.Scatter, base.Step):  # type: ignore[misc]
 
     def model_post_init(self, log__: tp.Any) -> None:
         super().model_post_init(log__)
-        if type(self) is Study:
+        if not type(self)._register_study:
             raise TypeError(
-                "Study cannot be instantiated directly — use a subclass, "
+                f"{type(self).__name__} cannot be instantiated directly — use a subclass, "
                 "or pass name= to dispatch: Study(name='MyStudy2024', path=...)"
             )
         name = self.__class__.__name__
@@ -485,10 +520,12 @@ class Study(patterns.Scatter, base.Step):  # type: ignore[misc]
             self.path = self.path / name
         STUDY_PATHS[self.__class__.__name__] = self.path  # record for path lookup
 
-    def __init_subclass__(cls, **kwargs: tp.Any) -> None:
+    def __init_subclass__(cls, *, register: bool = True, **kwargs: tp.Any) -> None:
         name = cls.__name__
         super().__init_subclass__(**kwargs)
-        if not name.startswith("_"):
+        # The opt-out applies only to this class, not its named subclasses.
+        cls._register_study = register
+        if register and not name.startswith("_"):
             existing = STUDIES.get(name)
             if existing is not None and existing is not cls:
                 raise RuntimeError(
@@ -518,7 +555,7 @@ class Study(patterns.Scatter, base.Step):  # type: ignore[misc]
         cls_name = self.__class__.__name__
         if "subject" not in timeline:
             raise RuntimeError("timeline dict must contain 'subject' key")
-        out = self._load_timeline_events(timeline)
+        out = self._add_fmri_derivatives(timeline, self._load_timeline_events(timeline))
         if self.exclude_events is not None:
             names = etypes.EventTypesHelper(self.exclude_events).names
             out = out.loc[~out.type.isin(names)].copy()

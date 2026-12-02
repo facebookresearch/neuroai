@@ -3,7 +3,8 @@
 Download backends and data-fetching utilities for neuroimaging datasets.
 
 - **Download backends** for 16 sources: DANDI, DataLad, Donders, Dryad, EEGDash, Figshare, GIN, Globus, Hugging Face, NEMAR, OpenNeuro, OSF, PhysioNet, S3, Synapse and Zenodo
-- **Helper utilities** for study data management, BIDS export, and file scanning
+- **BIDS loading and export** through reusable modality bases and an exporter
+- **Helper utilities** for study data management and file scanning
 - Built on top of [neuralset](https://github.com/facebookresearch/neuroai)
 
 ## Install
@@ -37,6 +38,32 @@ failures are raised before a success marker is written; the verified file is
 left private and any later permission correction is a separate operation.
 Platforms without POSIX permission support retain Pooch's behavior. This policy does not apply to
 backends using other clients, such as S3 or NEMAR.
+
+## BIDS study bases
+
+Install the optional readers with `pip install 'neuralfetch[bids]'`. Subclass
+`bids.BidsEeg`, `bids.BidsFmri`, `bids.BidsIeeg`, or `bids.BidsMeg` to define a named
+study. The classes also live in `neuralfetch.bids`; they are reusable bases,
+not datasets in `Study.catalog()`.
+
+```python
+from neuralfetch import bids
+
+class MyEegStudy(bids.BidsEeg):
+    def _download(self, overwrite: bool = False) -> None:
+        raise NotImplementedError("Place the BIDS dataset in MyEegStudy/download")
+```
+
+The bases discover recordings and parse BIDS events and metadata. Override
+`_bids_root()` for a non-standard layout or `_load_timeline_events()` for
+study-specific events. M/EEG reads apply channel types, montage and bad-channel
+metadata through `mne-bids`. fMRI resolves TR from BIDS sidecars unless the
+study sets `TR`; raw BOLD uses `space="custom"`, with derivatives attached by
+`Study` automatically.
+
+Downloading is separate from loading. For OpenNeuro, install neuralfetch and
+compose `neuralfetch.download.OpenneuroMixin` on the left of the
+modality base, then set the accession in `dataset_name`.
 
 ## Citation
 

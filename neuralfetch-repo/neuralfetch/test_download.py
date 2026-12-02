@@ -9,6 +9,7 @@
 import hashlib
 import os
 import stat
+import subprocess
 import sys
 import types
 import typing as tp
@@ -17,7 +18,7 @@ from unittest.mock import MagicMock, Mock, patch
 
 import pytest
 
-from neuralfetch import download
+from neuralfetch import bids, download
 from neuralfetch.studies import allen2022massive
 
 
@@ -977,3 +978,56 @@ def test_download_api_has_no_permission_options():
 
     assert "file_mode" not in inspect.signature(download.download_file).parameters
     assert "file_mode" not in download.Zenodo.model_fields
+
+
+class _OpenNeuroRequirementsMeg(download.OpenneuroMixin, bids.BidsMeg):
+    dataset_name: tp.ClassVar[str] = "ds000000"
+    nworkers: tp.ClassVar[int] = 3
+
+
+class _OpenNeuroRequirementsFmri(download.OpenneuroMixin, bids.BidsFmri):
+    dataset_name: tp.ClassVar[str] = "ds000001"
+
+
+def test_download_import_does_not_load_bids_exporter() -> None:
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "import sys; from neuralfetch import download; "
+            "assert download.OpenneuroMixin.__module__ == 'neuralfetch.download'; "
+            "assert 'neuralfetch.bids' not in sys.modules",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_source_mixin_public_name() -> None:
+    assert download.OpenneuroMixin.__name__ == "OpenneuroMixin"
+    assert download.OpenneuroMixin.__module__ == download.__name__
+    assert not issubclass(download.OpenneuroMixin, download.BaseDownload)
+
+
+def test_openneuro_adds_to_modality_requirements() -> None:
+    openneuro = "openneuro-py>=2026.4.0"
+    assert {"mne-bids>=0.19", openneuro} <= set(_OpenNeuroRequirementsMeg.requirements)
+    assert set(_OpenNeuroRequirementsFmri.requirements) == {"pybids", openneuro}
+
+
+@pytest.mark.parametrize("cls", [_OpenNeuroRequirementsFmri, _OpenNeuroRequirementsMeg])
+@pytest.mark.parametrize("overwrite", [False, True])
+def test_openneuro_download_delegates(
+    cls: tp.Any, overwrite: bool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    factory = Mock()
+    monkeypatch.setattr(download, "Openneuro", factory)
+    instance = cls(path=tmp_path)
+    instance._download(overwrite=overwrite)
+    factory.assert_called_once_with(
+        study=cls.dataset_name, dset_dir=instance.path, nworkers=cls.nworkers
+    )
+    factory.return_value.download.assert_called_once_with(overwrite=overwrite)
+    assert not instance.path.exists()

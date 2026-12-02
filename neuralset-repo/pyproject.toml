@@ -51,7 +51,6 @@ neuralset = "neuralset.events.testing"
         "scikit-image",
         "opencv-python",
         "wordfreq",
-        "pybids",
         "templateflow",
         "braindecode",
     ]

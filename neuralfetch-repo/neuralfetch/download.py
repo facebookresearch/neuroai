@@ -1583,6 +1583,37 @@ class Openneuro(BaseDownload):
         return any(child != marker for child in self._dl_dir.iterdir())
 
 
+class OpenneuroMixin:
+    """Add an OpenNeuro download to a named study.
+
+    Compose on the left of a neuralfetch BIDS study base so ``_download`` takes
+    precedence::
+
+        import typing as tp
+
+        from neuralfetch import bids, download
+
+        class MyMegStudy(download.OpenneuroMixin, bids.BidsMeg):
+            dataset_name: tp.ClassVar[str] = "ds005810"
+
+    Declare study-specific overrides as ``ClassVar`` attributes. Set
+    ``dataset_name`` to the accession and optionally override ``nworkers``.
+    BIDS discovery and event loading are provided by the BIDS base.
+    """
+
+    path: Path
+    dataset_name: tp.ClassVar[str]
+    requirements: tp.ClassVar[tuple[str, ...]] = ("openneuro-py>=2026.4.0",)
+    nworkers: tp.ClassVar[int] = 5
+
+    def _download(self, overwrite: bool = False) -> None:
+        Openneuro(
+            study=self.dataset_name,
+            dset_dir=self.path,
+            nworkers=self.nworkers,
+        ).download(overwrite=overwrite)
+
+
 class Osf(BaseDownload):
     """Download datasets from OSF (osf.io).
 

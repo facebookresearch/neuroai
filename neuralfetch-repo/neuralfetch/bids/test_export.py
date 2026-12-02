@@ -12,8 +12,10 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from neuralfetch.utils.bids.export import _annotation_descriptions, study_to_bids
+from neuralfetch import bids
 from neuralset.events import etypes, study
+
+from . import export
 
 
 def _make_fake_raw(device: str = "Eeg") -> mne.io.RawArray:
@@ -100,10 +102,10 @@ def _run_study_to_bids(
     if extra_rows:
         events = pd.concat([events, pd.DataFrame(extra_rows)], ignore_index=True)
 
-    study = _make_study(events, path=tmp_path)
+    fake = _make_study(events, path=tmp_path)
 
-    return study_to_bids(
-        study,
+    return export.study_to_bids(
+        fake,
         tmp_path,
         device=device,
         task=task_param,
@@ -121,7 +123,7 @@ def test_annotation_descriptions() -> None:
             {"type": "Stimulus"},
         ]
     )
-    assert _annotation_descriptions(df).tolist() == [
+    assert export._annotation_descriptions(df).tolist() == [
         "EyeState/open",
         "SleepStage/closed",
         "Artifact/R",
@@ -131,9 +133,9 @@ def test_annotation_descriptions() -> None:
 
 @pytest.mark.parametrize("device", ["Fmri", "Fnirs"])
 def test_study_to_bids_invalid_device(tmp_path: Path, device: str) -> None:
-    study = _make_study(pd.DataFrame(), path=tmp_path)
+    fake = _make_study(pd.DataFrame(), path=tmp_path)
     with pytest.raises(ValueError, match="not supported"):
-        study_to_bids(study, tmp_path, device=device, task="task")
+        export.study_to_bids(fake, tmp_path, device=device, task="task")
 
 
 def test_study_to_bids(tmp_path: Path) -> None:
@@ -213,12 +215,19 @@ def test_study_to_bids_colliding_timelines_get_distinct_runs(tmp_path: Path) -> 
         df["timeline"] = f"tl_block{block}"
         df["block"] = block
         blocks.append(df)
-    study = _make_study(pd.concat(blocks, ignore_index=True), path=tmp_path)
+    fake = _make_study(pd.concat(blocks, ignore_index=True), path=tmp_path)
     bids_root = tmp_path / "bids_out"
-    study_to_bids(study, bids_root, device="Eeg", task="auditory")
+    export.study_to_bids(fake, bids_root, device="Eeg", task="auditory")
 
     runs = sorted(p.name for p in bids_root.rglob("*_eeg.vhdr"))
     assert runs == [
         "sub-01_task-auditory_run-01_eeg.vhdr",
         "sub-01_task-auditory_run-02_eeg.vhdr",
     ]
+
+
+def test_bids_export_public_module() -> None:
+    assert bids.BidsExporter is export.BidsExporter
+    assert bids.study_to_bids is export.study_to_bids
+    assert export.__all__ == ["BidsExporter", "study_to_bids"]
+    assert not hasattr(bids, "OpenneuroMixin")
