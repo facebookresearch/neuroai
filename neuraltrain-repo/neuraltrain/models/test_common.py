@@ -21,6 +21,7 @@ from .common import (
     Mean,
     Mlp,
     NormDenormScaler,
+    SubjectLayers,
     SubjectLayersModel,
     TemporalDownsampling,
     UnitNorm,
@@ -39,7 +40,7 @@ def fake_meg() -> torch.Tensor:
 
 
 def test_invalid_pos_value_matches_neuralset() -> None:
-    from neuralset.extractors.neuro import ChannelPositions
+    from neuralset.extractors import ChannelPositions
 
     assert INVALID_POS_VALUE == ChannelPositions.INVALID_VALUE
 
@@ -74,6 +75,20 @@ def test_subject_layers(
         assert out.shape == (batch_size, out_channels, n_times)
         out = layer(fake_meg.mean(dim=2), subjects)
         assert out.shape == (batch_size, out_channels)
+
+
+@pytest.mark.parametrize("mode", ["gather", "for_loop"])
+def test_subject_layers_narrow_input_matches_zero_padded(
+    fake_meg: torch.Tensor, mode: tp.Literal["gather", "for_loop"]
+) -> None:
+    batch_size, in_channels, _ = fake_meg.shape
+    layer = SubjectLayersModel(in_channels, 3, n_subjects=batch_size, mode=mode)
+    subjects = torch.arange(batch_size)
+    narrow = fake_meg[:, :5]
+    padded = nn.functional.pad(narrow, (0, 0, 0, in_channels - 5))
+    torch.testing.assert_close(layer(narrow, subjects), layer(padded, subjects))
+    with pytest.raises(ValueError, match="at most 8"):
+        layer(torch.randn(batch_size, in_channels + 1, 10), subjects)
 
 
 def test_subject_layers_invalid_subject(fake_meg: torch.Tensor) -> None:
@@ -185,8 +200,7 @@ def test_channel_merger_shape(fake_meg, dropout, usage_penalty, per_subject, n_p
         ),
         dropout=dropout,
         usage_penalty=usage_penalty,
-        n_subjects=10,
-        per_subject=per_subject,
+        subject_layer=SubjectLayers(n_subjects=10, bias=False) if per_subject else None,
     ).build()
     assert isinstance(merger, ChannelMergerModel)
 
@@ -212,8 +226,6 @@ def test_channel_merger_bipolar(fake_meg, n_pos_dims):
         ),
         dropout=0.0,
         usage_penalty=0.0,
-        n_subjects=10,
-        per_subject=False,
         embed_ref=True,
     ).build()
     assert isinstance(merger, ChannelMergerModel)
@@ -257,6 +269,34 @@ def test_channel_merger_dropout(
     assert (weights == 0.0).all()
 
 
+@pytest.mark.parametrize("unmerge", [False, True])
+def test_channel_merger_select_first_if_positions_equal(unmerge: bool) -> None:
+    n_virtual_channels, n_channels = 4, 6
+    positions = torch.rand(3, n_channels, 2)
+    positions[1] = 0.0
+    positions[2] = 0.5
+    positions[2, [0, 2]] = INVALID_POS_VALUE
+    merger = ChannelMerger(
+        n_virtual_channels=n_virtual_channels,
+        unmerge=unmerge,
+        select_first_if_positions_equal=True,
+    ).build()
+    weights = merger._get_weights(torch.arange(3), positions, positions.device)
+    if unmerge:
+        weights = weights.transpose(1, 2)
+    select_first = torch.eye(n_virtual_channels, n_channels)
+    assert not torch.equal(weights[0], select_first)
+    assert torch.equal(weights[1], select_first)
+    expected = torch.zeros(n_virtual_channels, n_channels)
+    expected[[0, 1, 2, 3], [1, 3, 4, 5]] = 1.0  # channels 0 and 2 are invalid
+    assert torch.equal(weights[2], expected)
+
+    if not unmerge:  # dropout is not implemented for unmerge
+        merger.dropout, merger.dropout_around_channel = 0.1, True
+        weights = merger._get_weights(torch.arange(1), positions[1:2], positions.device)
+        assert (weights == 0.0).all(), "dropout around the channel bans all channels"
+
+
 def test_channel_unmerger_shape(fake_meg):
     chout = 12
     pos_dim = 288
@@ -277,6 +317,44 @@ def test_channel_unmerger_shape(fake_meg):
 
     out = merger(fake_meg, subject_ids, positions)
     assert out.shape == (batch_size, chout, n_times)
+
+
+@pytest.mark.parametrize("unmerge", [False, True])
+def test_channel_merger_subject_layer(fake_meg: torch.Tensor, unmerge: bool) -> None:
+    batch_size, n_virtual_channels, _ = fake_meg.shape
+    positions = torch.rand(batch_size, n_virtual_channels, 2)
+    positions[:, -2:] = INVALID_POS_VALUE
+    subject_ids = torch.zeros(batch_size, dtype=torch.long)
+    merger = ChannelMerger(
+        n_virtual_channels=n_virtual_channels,
+        unmerge=unmerge,
+        subject_layer=SubjectLayers(n_subjects=3, bias=False, subject_dropout=1.0),
+    ).build()
+    layer = merger.subject_layer
+    assert isinstance(layer, SubjectLayersModel)
+    training = merger(fake_meg, subject_ids, positions)
+    merger.eval()
+    shared = merger(fake_meg, subject_ids + 3, positions)
+    torch.testing.assert_close(training, shared)
+    assert not torch.allclose(merger(fake_meg, subject_ids, positions), shared)
+    layer.average_subjects = True
+    torch.testing.assert_close(merger(fake_meg, subject_ids, positions), shared)
+    if unmerge:
+        assert not training[:, -2:].any(), "padded channels must output 0"
+    training.sum().backward()
+    assert layer.weights.grad is not None and layer.weights.grad.isfinite().all()
+
+
+def test_channel_unmerger_invalid_channels_have_finite_grads(fake_meg) -> None:
+    batch_size, n_virtual_channels, _ = fake_meg.shape
+    positions = torch.rand(batch_size, 12, 2)
+    positions[:, -3:] = INVALID_POS_VALUE
+    merger = ChannelMerger(n_virtual_channels=n_virtual_channels, unmerge=True).build()
+    out = merger(fake_meg, torch.arange(batch_size), positions)
+    out.sum().backward()
+    assert not out[:, -3:].any(), "padded channels must output 0"
+    assert merger.heads is not None
+    assert merger.heads.grad is not None and merger.heads.grad.isfinite().all()
 
 
 @pytest.mark.parametrize("affine", [True, False])
@@ -427,7 +505,6 @@ def test_apply_temporal_adjustment_noop() -> None:
 
 
 def test_channel_merger_embed_ref_auto_pad(fake_meg: torch.Tensor) -> None:
-    """ChannelMergerModel auto-pads positions from n_dims to 2*n_dims when embed_ref=True."""
     n_virtual_channels = 8
     n_pos_dims = 2
     pos_dim = (12**n_pos_dims) * 2
@@ -446,7 +523,6 @@ def test_channel_merger_embed_ref_auto_pad(fake_meg: torch.Tensor) -> None:
         ),
         dropout=0.0,
         usage_penalty=0.0,
-        n_subjects=10,
         embed_ref=True,
     ).build()
     assert isinstance(merger, ChannelMergerModel)

@@ -4,6 +4,7 @@
 # This source code is licensed under the license found in the
 # LICENSE file in the root directory of this source tree.
 
+import logging
 import tempfile
 import typing as tp
 from pathlib import Path
@@ -52,6 +53,15 @@ def test_event_from_dict_with_nan() -> None:
     assert out["category"] == "verb"
 
 
+def test_event_from_dict_with_sequences() -> None:
+    # parquet loads list columns back as ndarray cells
+    row: dict[str, tp.Any] = {"type": "Word", "start": 0, "timeline": "t"}
+    row.update(text="hello", a=[1, 2], b=np.array([0.5, 1.5]))
+    word = ns.events.Event.from_dict(row)
+    assert word.extra["a"] == [1, 2]
+    np.testing.assert_array_equal(word.extra["b"], [0.5, 1.5])
+
+
 def test_sound(tmp_path: Path) -> None:
     fp = tmp_path / "Sub1" / "Sub2" / "Sub3" / "noise.wav"
     fp.parent.mkdir(parents=True)
@@ -63,13 +73,65 @@ def test_sound(tmp_path: Path) -> None:
     )
     assert event.duration == 2.0
     # short path
-    assert event.study_relative_path() == fp
+    assert event.study_relative_path() == str(fp)
     event.extra["study"] = "SUB2"
     assert str(event.study_relative_path()) == "Sub2/Sub3/noise.wav"
     # SpecialLoader JSON filepath should pass through unchanged
     json_fp = '{"cls": "Fake", "method": "_load", "timeline": {"subject": "s1"}}'
     event.filepath = json_fp
     assert str(event.study_relative_path()) == json_fp
+
+
+@pytest.mark.parametrize(
+    "freq,offset,duration,suffix",
+    [
+        (2048, 0.0, 5.0, ""),
+        (2048, 1 / 2048, 5.0, "_+1+0"),  # 0.000488 s rounds to 0.000
+        (2048, 2 / 2048, 5.0, ""),  # 0.000977 s rounds to 0.001 = sample 2
+        (2048, 0.0, 5 + 1 / 2048, "_+0+1"),
+        (500, 0.0012, 5.0, "_+1+0"),  # sample 1, but 0.001 s is sample 0
+        (500, 0.0009, 5.0, ""),
+    ],
+)
+def test_splittable_event_uid(
+    tmp_path: Path, freq: float, offset: float, duration: float, suffix: str
+) -> None:
+    fp = tmp_path / "noise.wav"
+    fp.touch()
+    event = etypes.Audio(
+        start=0,
+        timeline="t",
+        filepath=fp,
+        frequency=freq,
+        offset=offset,
+        duration=duration,
+    )
+    expected = f"{fp}_{offset:.3f}_{duration:.3f}{suffix}"
+    msg = "distinct crops need distinct UIDs, without changing exact ones"
+    assert event._splittable_event_uid() == expected, msg
+
+
+def test_sound_keeps_provided_duration(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A provided duration / offset must survive the frequency auto-fill."""
+    fp = tmp_path / "noise.wav"
+    Fs = 120
+    scipy.io.wavfile.write(fp, Fs, np.random.randn(10 * Fs))  # 10 s
+    base = dict(type="Audio", start=100, timeline="t", filepath=fp)
+    # duration and offset given, frequency missing (e.g. durations from triggers)
+    event = etypes.Audio.from_dict(dict(base, duration=2.0, offset=3.0))
+    assert (event.frequency, event.duration, event.offset) == (Fs, 2.0, 3.0)
+    assert event.read().shape[0] == 2 * Fs
+    # missing duration: the rest of the file after offset
+    event = etypes.Audio.from_dict(dict(base, offset=3.0))
+    assert event.duration == 7.0
+    assert event.read().shape[0] == 7 * Fs
+    # duration past the end of the file: capped, with a warning
+    with caplog.at_level(logging.WARNING):
+        event = etypes.Audio.from_dict(dict(base, duration=9.0, offset=3.0))
+    assert event.duration == 7.0
+    assert "capping it to the end of the file" in caplog.text
 
 
 def test_meg(tmp_path: Path) -> None:
@@ -264,6 +326,7 @@ def test_event_type_list() -> None:
         "MneRaw",
         "Eeg",
         "Meg",
+        "Ecg",
         "Emg",
         "BidsEmg",
         "Fnirs",
@@ -278,6 +341,7 @@ def test_event_type_list() -> None:
         # text
         "BaseText",
         "Text",
+        "AlignedText",
         "Sentence",
         "Word",
         "Phoneme",
@@ -406,6 +470,17 @@ def _make_gifti(folder: Path, name: str, n_vertices: int = 2, n_times: int = 10)
     return fp
 
 
+def _make_cifti(folder: Path, name: str, n_nodes: int = 5, n_times: int = 10) -> Path:
+    fp = folder / name
+    series = nibabel.cifti2.SeriesAxis(start=0, step=1, size=n_times)
+    brain = nibabel.cifti2.BrainModelAxis.from_mask(
+        np.ones(n_nodes, dtype=bool), name="CIFTI_STRUCTURE_CORTEX_LEFT"
+    )
+    data = np.random.rand(n_times, n_nodes).astype(np.float32)
+    nibabel.save(nibabel.Cifti2Image(data, header=(series, brain)), fp)
+    return fp
+
+
 def make_fmri_event(
     folder: Path,
     *,
@@ -452,6 +527,26 @@ def test_fmri_surface_read(tmp_path: Path) -> None:
         tmp_path, surface=True, space="fsaverage", n_vertices=n_v, n_times=n_t
     )
     assert event.read().get_fdata().shape == (n_v * 2, n_t)
+    assert event.read_mask() is None
+
+
+def test_fmri_cifti_read(tmp_path: Path) -> None:
+    n_nodes, n_t = 5, 8
+    fp = _make_cifti(
+        tmp_path,
+        "sub-01_task-rest_space-fsLR_den-91k_bold.dtseries.nii",
+        n_nodes=n_nodes,
+        n_times=n_t,
+    )
+    event = etypes.Fmri(
+        start=0,
+        timeline="t",
+        filepath=fp,
+        subject="s1",
+        frequency=1.0,
+        space="fsLR",
+    )
+    assert event.read().get_fdata().shape == (n_nodes, n_t)
     assert event.read_mask() is None
 
 

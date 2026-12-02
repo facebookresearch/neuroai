@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from functools import lru_cache
 
 import numpy as np
+import pandas as pd
 
 from neuralset import utils as _ns_utils
 
@@ -24,6 +25,33 @@ logger = logging.getLogger(__name__)
 
 
 MISSING_SENTENCE = "# MISSING SENTENCE #"
+
+_EventTypeNames = tp.TypeVar("_EventTypeNames", bound=str | tp.Sequence[str] | None)
+
+
+def validate_event_types(names: _EventTypeNames) -> _EventTypeNames:
+    """Validate registered event names, preserving a single name, sequence or None.
+
+    Custom Event subclasses are supported as soon as they are defined or imported.
+    """
+    if names is not None:
+        for name in (names,) if isinstance(names, str) else names:
+            if name not in ev.Event._CLASSES:
+                raise ValueError(
+                    f"Unknown event type {name!r}; define or import its Event subclass "
+                    "before configuring transforms."
+                )
+    return names
+
+
+def validate_split_labels(events: pd.DataFrame) -> pd.Series:
+    """Return selected events' split labels, rejecting a missing column or values."""
+    if "split" not in events.columns:
+        raise ValueError("Selected events must have a split column")
+    labels = events["split"]
+    if labels.isna().any():
+        raise ValueError("Selected events have missing split labels")
+    return labels
 
 
 # ---------------------------------------------------------------------------
@@ -97,6 +125,26 @@ def _normalize_with_positions(text: str) -> tuple[str, list[int]]:
     return "".join(out), orig
 
 
+# languages written without spaces between words
+UNSPACED_LANGUAGES = frozenset({"chinese", "zh", "japanese", "ja"})
+
+
+def is_unspaced(language: tp.Any) -> bool:
+    """Whether *language* is written without spaces between words."""
+    return isinstance(language, str) and language.lower() in UNSPACED_LANGUAGES
+
+
+@dataclass(frozen=True)
+class _TokenSpan:
+    text: str
+    idx: int
+    sent: tp.Any
+
+    def __len__(self) -> int:
+        # gap resolution ends a span with idx + len(tok), as on a spacy Token
+        return len(self.text)
+
+
 class TextWordMatcher:
     """Match annotated words to character positions in a spaCy-parsed text.
 
@@ -105,16 +153,67 @@ class TextWordMatcher:
     2. Character-level fallback for unmatched words, using the raw text
        spans between surrounding matched tokens.
 
+    Languages written without spaces (``UNSPACED_LANGUAGES``) skip phase 1: their
+    words are often single characters, which spaCy's tokens group, so the whole
+    text is aligned on characters.
+
     Each word gets ``sentence``, ``sentence_char``, and ``text_char``
     populated to the extent the matcher can resolve them.
+
+    With ``merge_contractions``, the tokens spaCy splits at an apostrophe are
+    rejoined before phase 1: English suffixes (``do`` + ``n't`` → ``don't``,
+    also for an unset language) and French elisions (``d'`` + ``hiver`` →
+    ``d'hiver``); other languages keep spaCy's tokens.
     """
 
     _PUNCT_RE = re.compile(r"^[\W_]+|[\W_]+$", re.UNICODE)
+    _CONTRACTION_SUFFIX_RE = re.compile(
+        r"^(?:n['’]t|['’](?:re|ve|ll|d|m|s))$", re.IGNORECASE
+    )
+    _FR_ELISION_PREFIX_RE = re.compile(
+        r"^(?:jusqu|lorsqu|puisqu|quoiqu|quelqu|presqu|qu|[jldsmntc])['’]$", re.IGNORECASE
+    )
 
-    def __init__(self, text: str, language: str = "") -> None:
+    def __init__(
+        self, text: str, language: str = "", merge_contractions: bool = False
+    ) -> None:
+        self.language = language
         self.doc = parse_text(text, language=language)
         self.text = text
         self.tokens: list[tp.Any] = [tok for sent in self.doc.sents for tok in sent]
+        if merge_contractions:
+            self.tokens = self._merge_contraction_tokens(self.tokens)
+
+    def _apostrophe_merge_kinds(self) -> frozenset[str]:
+        lang = self.language.lower()
+        if lang in ("french", "fr"):
+            return frozenset({"fr"})
+        # Dutch ``'s`` (``'s avonds``) is a word of its own
+        if lang in ("", "english", "en"):
+            return frozenset({"en"})
+        return frozenset()
+
+    def _merge_contraction_tokens(self, tokens: list[tp.Any]) -> list[tp.Any]:
+        """Merge spaCy apostrophe splits before token alignment."""
+        kinds = self._apostrophe_merge_kinds()
+        merged: list[tp.Any] = []
+        for tok in tokens:
+            prev = merged[-1] if merged else None
+            if (
+                prev is not None
+                and prev.idx + len(prev) == tok.idx  # "it 's" stays two tokens
+                and (
+                    ("en" in kinds and self._CONTRACTION_SUFFIX_RE.match(tok.text))
+                    or ("fr" in kinds and self._FR_ELISION_PREFIX_RE.match(prev.text))
+                )
+            ):
+                # stacked suffixes keep extending: I + 'd + 've
+                merged[-1] = _TokenSpan(
+                    text=prev.text + tok.text, idx=prev.idx, sent=prev.sent
+                )
+            else:
+                merged.append(tok)
+        return merged
 
     @staticmethod
     def normalize(word: str) -> str:
@@ -122,14 +221,23 @@ class TextWordMatcher:
         text, _ = _normalize_with_positions(word.lower())
         return TextWordMatcher._PUNCT_RE.sub("", text)
 
+    def _char_key(self, word: str) -> str:
+        """``normalize``, except that a punctuation-only word of an unspaced
+        language keeps its punctuation, to be matched on the text's characters."""
+        norm = self.normalize(word)
+        if norm or not is_unspaced(self.language):
+            return norm
+        return _normalize_with_positions(word.lower())[0].strip()
+
     def match(self, words: tp.Sequence[str]) -> list[dict[str, tp.Any]]:
-        token_strs = [self.normalize(t.text) for t in self.tokens]
-        tok_matched, word_matched = _ns_utils.match_list(
-            token_strs, [self.normalize(w) for w in words]
-        )
         info: list[dict[str, tp.Any]] = [{"_word": w} for w in words]
-        for ti, wi in zip(tok_matched, word_matched):
-            info[wi]["_tok"] = ti
+        if not is_unspaced(self.language):
+            token_strs = [self.normalize(t.text) for t in self.tokens]
+            tok_matched, word_matched = _ns_utils.match_list(
+                token_strs, [self.normalize(w) for w in words]
+            )
+            for ti, wi in zip(tok_matched, word_matched):
+                info[wi]["_tok"] = ti
 
         self._resolve_gaps(info)
         self._finalize(info)
@@ -173,7 +281,8 @@ class TextWordMatcher:
 
         raw = self.text[char_start:char_end].lower()
         subtext, orig_pos = _normalize_with_positions(raw)
-        concat = " ".join(self.normalize(w["_word"]) for w in gap)
+        sep = "" if is_unspaced(self.language) else " "
+        concat = sep.join(self._char_key(w["_word"]) for w in gap)
         gap_sentence = self._gap_sentence(left_tok, right_tok)
         if not subtext or not concat:
             if gap_sentence is not None:
@@ -182,9 +291,9 @@ class TextWordMatcher:
             return
         sub_match, concat_match = _ns_utils.match_list(subtext, concat)
 
-        norm_lens = [len(self.normalize(w["_word"])) for w in gap]
+        norm_lens = [len(self._char_key(w["_word"])) for w in gap]
         char_to_word = [
-            (wi, ci) for wi, nlen in enumerate(norm_lens) for ci in range(nlen + 1)
+            (wi, ci) for wi, nlen in enumerate(norm_lens) for ci in range(nlen + len(sep))
         ]
         for ti, ci in zip(sub_match, concat_match):
             wi, charnum = char_to_word[ci]
@@ -201,9 +310,9 @@ class TextWordMatcher:
             best = max(votes, key=votes.count)
             if votes.count(best) / max(nlen, 1) <= 0.5:
                 logger.warning(
-                    "Ignoring unreliable matching for '%s' in '%s'",
+                    "Ignoring unreliable matching for '%s' near '%s'",
                     w["_word"],
-                    subtext,
+                    self.text[max(best - 20, 0) : best + nlen + 20],
                 )
                 if gap_sentence is not None:
                     w["sentence"] = gap_sentence

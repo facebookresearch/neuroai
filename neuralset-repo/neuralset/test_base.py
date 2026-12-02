@@ -104,7 +104,6 @@ def test_data(test_data_path: Path) -> None:
     events = ns.Study(
         name="Test2023Fmri",
         path=test_data_path,
-        infra_timelines={"cluster": None},
     ).run()
 
     # Build a list of segments time-locked to specific events
@@ -170,7 +169,7 @@ def test_timed_array_single_disjoint() -> None:
 def test_timed_array_single_raises(frequency: float, match: str) -> None:
     kw: tp.Any = dict(start=0, duration=1, frequency=frequency)
     seg = base.TimedArray(aggregation="single", **kw)
-    add = base.TimedArray(data=np.array([1.0]), **kw)
+    add = base.TimedArray(data=np.array([[1.0]]), **kw)
     seg += add
     with pytest.raises(ValueError, match=match):
         seg += add
@@ -255,6 +254,8 @@ def test_no_freq(aggreg: str, expected: list[float]) -> None:
     np.testing.assert_array_equal(out.data, [[0.0, 0.5, 0.5], [0.0, 1.0, 1.0]])
     with pytest.raises(ValueError):
         content += out
+    with pytest.raises(ValueError, match="feature and time dimensions"):
+        base.TimedArray(frequency=3, start=0, data=d)
     assert aggreg in ("sum", "mean")  # for mypy
     out = base.TimedArray(start=0, frequency=0, duration=3, aggregation=aggreg)  # type: ignore
     for _ in range(2):
@@ -321,7 +322,7 @@ def _timed_array_dump_roundtrip(tmp_path: Path, ta: base.TimedArray) -> base.Tim
 @pytest.mark.parametrize(
     "shape,frequency",
     [
-        ((10,), 1.0),
+        ((1, 10), 1.0),
         ((768, 406), 2.0),
         ((4, 8, 20), 0.5),
         ((257, 768, 406), 1.0),
@@ -338,11 +339,12 @@ def test_timed_array_dump(
         frequency=frequency,
         start=3.5,
         duration=2.0 if not frequency else None,
+        aggregation="mean",
         header=meta,
     )
     loaded = _timed_array_dump_roundtrip(tmp_path, ta)
     np.testing.assert_array_equal(loaded.data, ta.data)
-    for attr in ("frequency", "start", "duration", "header"):
+    for attr in ("frequency", "start", "duration", "aggregation", "header"):
         assert getattr(loaded, attr) == getattr(ta, attr), attr
     # data must be backed by ContiguousMemmap (file-IO proxy over memmap)
     assert isinstance(loaded.data, contiguous.ContiguousMemmap)
@@ -355,9 +357,24 @@ def test_timed_array_iadd_contiguous_memmap(tmp_path: Path) -> None:
         tmp_path, base.TimedArray(data=data, start=0, frequency=1)
     )
     assert isinstance(mm.data, contiguous.ContiguousMemmap)
-    target = mm.with_start(0)
+    target = mm.copy(start=0)
     target += mm
     np.testing.assert_array_equal(target.data, 2 * data)
+
+
+def test_timed_array_copy_checks_aggregation_counts() -> None:
+    source = base.TimedArray(
+        data=np.ones((1, 3)), frequency=1, start=1, aggregation="mean"
+    )
+    copied = source.copy(start=0)
+    assert not copied.start
+    two = base.TimedArray(data=2 * np.ones((1, 3)), frequency=1, start=0)
+
+    copied += two
+    np.testing.assert_array_equal(copied.data, 1.5 * np.ones((1, 3)))
+
+    with pytest.raises(RuntimeError, match="aggregated contribution counts"):
+        copied.copy(start=0)
 
 
 def test_mne_timed_array_roundtrip(tmp_path: Path) -> None:
@@ -377,9 +394,12 @@ def test_mne_timed_array_roundtrip(tmp_path: Path) -> None:
 def test_timed_array_header_in_overlap() -> None:
     meta = {"ch_names": ["E1", "E2"]}
     data = np.random.rand(2, 10).astype(np.float32)
-    ta = base.TimedArray(data=data, frequency=1.0, start=0.0, header=meta)
+    ta = base.TimedArray(
+        data=data, frequency=1.0, start=0.0, aggregation="mean", header=meta
+    )
     sub = ta.overlap(2.0, 3.0)
     assert sub.header is meta
+    assert sub.aggregation == "mean"
 
 
 def test_unset_start() -> None:
@@ -389,8 +409,8 @@ def test_unset_start() -> None:
         data=data, frequency=5.0, start=base._UNSET_START, duration=2.0, header=meta
     )
     assert unset.start == base._UNSET_START
-    # with_start resolves the sentinel and shares data/header
-    resolved = unset.with_start(1.5)
+    # copy(start=) resolves the sentinel and shares data/header
+    resolved = unset.copy(start=1.5)
     assert resolved.start == 1.5
     assert resolved.data is unset.data
     assert resolved.header is unset.header
