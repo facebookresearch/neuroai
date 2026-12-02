@@ -382,8 +382,6 @@ class HuggingFaceMixin(base.BaseModel):
                 return latents[layer_indices[0]][None, :]
             return latents[layer_indices[0]]
         # aggregate
-        if isinstance(latents, torch.Tensor):
-            latents = latents.cpu()
         latents = np.asarray(latents)  # ContiguousMemmap must be loaded first
         if self.layer_aggregation == "mean":
             return latents[layer_indices].mean(0)  # type: ignore
