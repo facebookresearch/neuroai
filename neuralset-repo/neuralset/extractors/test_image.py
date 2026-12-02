@@ -194,6 +194,7 @@ def test_openai_clip_layer(
     extractor = ns.extractors.HuggingFaceImage(
         device="cpu",
         model_name="openai/clip-vit-base-patch32",
+        layers=[0.5, 1.0],
         pretrained=pretrained,
         token_aggregation=token_aggregation,
         cache_n_layers=cache_n_layers,
