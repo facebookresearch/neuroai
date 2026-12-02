@@ -15,7 +15,7 @@ dependencies = [
   "mne>=1.13",
   "scikit-learn>=0.21.2",
   "torch>=2.5.1",
-  "nibabel>=5.1.0",
+  "nibabel>=5.1.0,<5.5",  # 5.5 rejects HCP-YA's CIFTI headers
   "tqdm>=4.65.0",
   "exca>=0.6.2,<=0.6.4",
   "rapidfuzz",
