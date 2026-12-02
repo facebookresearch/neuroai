@@ -202,8 +202,9 @@ class BaseText(Event):
         The text content (must be non-empty)
     context : str, optional
         Contextual information (e.g., preceding words). Default: ""
-    modality : Literal["heard", "read", "spoken", "imagined", "typed", "written", "caption"], optional
-        Modality of the text event, "spoken" for the participant's own speech.
+    modality : Literal["heard", "read", "spoken", "signed", "imagined", "typed", "written", "caption"], optional
+        Modality of the text event, "spoken" and "signed" for the participant's own
+        speech and signing.
         Default: None
 
     Raises
@@ -216,7 +217,9 @@ class BaseText(Event):
     language: str = ""
     context: str = ""
     modality: (
-        tp.Literal["heard", "read", "spoken", "imagined", "typed", "written", "caption"]
+        tp.Literal[
+            "heard", "read", "spoken", "signed", "imagined", "typed", "written", "caption"
+        ]
         | None
     ) = None
 

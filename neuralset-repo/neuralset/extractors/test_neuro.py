@@ -7,6 +7,7 @@
 import functools
 import json
 import pickle
+import sys
 import threading
 import time
 import typing as tp
@@ -1599,46 +1600,44 @@ def test_atlas_projector_resampling_target(
     assert out.shape == (3, 5)  # (n_parcels, time)
 
 
-def test_cifti_roi_projector(monkeypatch: pytest.MonkeyPatch) -> None:
-    CRP = ns.extractors.neuro.CiftiRoiProjector
-    n_nodes = ns.extractors.neuro.HCP_CIFTI_91K_SIZE
-    # Synthetic merged cortical + subcortical index map (avoids needing hcp_utils).
-    monkeypatch.setattr(
-        CRP,
-        "_cifti_nodes",
-        classmethod(
-            lambda cls: {
-                "V1": np.array([0, 1, 2]),
-                "thalamus": np.array([100, 101, 102, 103]),
-                "thalamus_left": np.array([100, 101]),
-                "thalamus_right": np.array([102, 103]),
-            }
-        ),
-    )
+def test_cifti_projector(monkeypatch: pytest.MonkeyPatch) -> None:
+    CP = neuro.CiftiProjector
+    n_nodes = neuro.HCP_CIFTI_91K_SIZE
     data = np.arange(n_nodes * 2).reshape(n_nodes, 2)
+    thalamus, thalamus_left = np.arange(88746, n_nodes), np.arange(88746, 90034)
+    monkeypatch.setitem(sys.modules, "hcp_utils", None)
 
-    # 1) cortical + subcortical mix (boolean mask returns rows in ascending order)
-    np.testing.assert_array_equal(
-        CRP(selected_rois={"V1", "thalamus_left"}).apply_after_cache(data),
-        data[[0, 1, 2, 100, 101], :],
-    )
-    # 2) bare name selects both hemispheres
-    np.testing.assert_array_equal(
-        CRP(selected_rois={"thalamus"}).apply_after_cache(data),
-        data[[100, 101, 102, 103], :],
-    )
-    # 3) mode="mean"
-    proj = CRP(selected_rois={"thalamus", "thalamus_left"}, mode="mean")
+    # 1) structure names need no hcp_utils; bare names select both hemispheres
+    for rois, rows in [
+        ({"cortex"}, np.arange(59412)),
+        ({"cortex_right"}, np.arange(29696, 59412)),
+        ({"subcortical"}, np.arange(59412, n_nodes)),
+        ({"thalamus"}, thalamus),
+    ]:
+        out = CP(selected_rois=rois).apply_after_cache(data)
+        np.testing.assert_array_equal(out, data[rows], err_msg=str(rois))
+    # 2) mode="mean"
+    proj = CP(selected_rois={"thalamus", "thalamus_left"}, mode="mean")
     assert proj.ordered_rois == ["thalamus", "thalamus_left"]
     out = proj.apply_after_cache(data)
     assert out.shape == (2, data.shape[1])
-    np.testing.assert_array_equal(out[0], data[[100, 101, 102, 103], :].mean(axis=0))
-    np.testing.assert_array_equal(out[1], data[[100, 101], :].mean(axis=0))
-    # 4) subset
-    out = CRP(selected_rois={"thalamus"}, mode="mean", subset_size=2).apply_after_cache(
+    np.testing.assert_array_equal(out[0], data[thalamus].mean(axis=0))
+    np.testing.assert_array_equal(out[1], data[thalamus_left].mean(axis=0))
+    # 3) subset
+    out = CP(selected_rois={"thalamus"}, mode="mean", subset_size=2).apply_after_cache(
         data
     )
     assert out.shape == (1, data.shape[1])
+    # 4) cortical Glasser + subcortical mix (boolean mask returns rows in ascending order)
+    monkeypatch.setattr(
+        neuro.GlasserProjector,
+        "_cifti_roi_nodes",
+        classmethod(lambda cls: {"V1": np.array([0, 1, 2])}),
+    )
+    np.testing.assert_array_equal(
+        CP(selected_rois={"V1", "thalamus_left"}).apply_after_cache(data),
+        data[np.r_[0:3, thalamus_left], :],
+    )
 
 
 def test_fmri_mesh_from_2d() -> None:
