@@ -107,5 +107,4 @@ class TransformerEncoder(BaseModelConfig):
         del kwargs["causal"]
         if self.causal:
             return Decoder(dim=dim, **kwargs)
-        else:
-            return Encoder(dim=dim, **kwargs)
+        return Encoder(dim=dim, **kwargs)

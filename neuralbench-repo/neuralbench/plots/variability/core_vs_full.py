@@ -6,8 +6,6 @@
 
 """Core-vs-Full bump (slopegraph) chart."""
 
-from __future__ import annotations
-
 import typing as tp
 
 import matplotlib.pyplot as plt

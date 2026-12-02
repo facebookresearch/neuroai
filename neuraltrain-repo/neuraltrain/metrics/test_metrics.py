@@ -12,6 +12,7 @@ import pytest
 import torch
 from sklearn.metrics import balanced_accuracy_score, root_mean_squared_error
 from torchmetrics import PearsonCorrCoef
+from torchmetrics.retrieval import RetrievalAUROC, RetrievalHitRate
 
 from neuraltrain.metrics import BaseMetric
 
@@ -59,56 +60,44 @@ def test_pearson_corr(dim: int, reduction):
         assert out.shape == torch.Size([])
         assert torch.allclose(out_same, torch.tensor([shape[1 - dim] * 1.0]))
 
-    # Double check results with external library
     if reduction is None:
         ext_metric = PearsonCorrCoef(num_outputs=shape[1 - dim])
         ext_out = ext_metric(
             y_pred if dim == 0 else y_pred.T,
             y_true if dim == 0 else y_true.T,
         )
-        assert torch.allclose(out, ext_out, atol=1e-6)
-
-
-@pytest.mark.parametrize("dim", [0, 1])
-def test_multiple_updates(dim: int):
-    metric = metrics.OnlinePearsonCorr(dim=dim, reduction="mean")
+        assert torch.allclose(out, ext_out, atol=1e-6), "differs from torchmetrics"
+    metric.reset()
+    if reduction != "sum":  # a nansum
+        assert torch.isnan(metric(y_pred, torch.ones(shape))).all(), "constant targets"
+    metric.reset()
     for k in range(5):
         y_true = torch.rand(10 - k, 20)
-        y_pred = 2 * y_true + 3
-        metric.update(y_pred, y_true)
-    out = metric.compute()
-    assert torch.allclose(out, torch.tensor(1.0))
+        metric.update(2 * y_true + 3, y_true)
+    if reduction == "mean":
+        assert torch.allclose(metric.compute(), torch.tensor(1.0))
 
 
-def test_multiple_updates_dim1_accumulation():
-    """Verify that multi-batch accumulation for dim=1 matches single-batch computation."""
-    torch.manual_seed(0)
-    batches = [torch.rand(n, 20) for n in (8, 12, 5)]
-
+def test_pearson_corr_dim1_accumulation():
     metric_incremental = metrics.OnlinePearsonCorr(dim=1, reduction=None)
+    with pytest.raises(ValueError, match="No samples"):
+        metric_incremental.compute()
+    torch.manual_seed(0)
     all_corrs = []
-    for y_true in batches:
+    for n in (8, 12, 5):
+        y_true = torch.rand(n, 20)
         y_pred = y_true + 0.1 * torch.randn_like(y_true)
         metric_incremental.update(y_pred, y_true)
         all_corrs.append(metrics.OnlinePearsonCorr._batch_pearsonr(y_pred, y_true))
-
     expected = torch.cat(all_corrs)
     result = metric_incremental.compute()
     assert result.shape == expected.shape
-    assert torch.allclose(result, expected)
-
-
-def test_compute_before_update_dim1():
-    """compute() on a fresh dim=1 metric raises because there are no samples."""
-    metric = metrics.OnlinePearsonCorr(dim=1, reduction=None)
-    with pytest.raises(ValueError, match="No samples"):
-        metric.compute()
+    assert torch.allclose(result, expected), "differs from per-batch correlations"
 
 
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA not available")
 @pytest.mark.parametrize("dim", [0, 1])
 def test_pearson_corr_gpu(dim: int):
-    """OnlinePearsonCorr must work when created on CPU and moved to GPU."""
     device = torch.device("cuda:0")
     metric = metrics.OnlinePearsonCorr(dim=dim, reduction="mean").to(device)
 
@@ -122,21 +111,8 @@ def test_pearson_corr_gpu(dim: int):
     assert torch.allclose(metric.compute(), torch.tensor(1.0, device=device))
 
 
-@pytest.mark.parametrize("dim", [0, 1])
-def test_pearson_corr_constant_value(dim: int):
-    # Also check constant value handling
-    shape = (10, 20)
-    y_true = torch.ones(shape)
-    y_pred = torch.rand(shape)
-
-    metric = metrics.OnlinePearsonCorr(dim=dim)
-    out = metric(y_pred, y_true)
-    assert torch.isnan(out).all()
-
-
 @pytest.mark.parametrize("num_outputs", [1, 3])
 def test_normalized_rmse_matches_reference(num_outputs: int) -> None:
-    """NormalizedRMSE equals RMSE(y, y_hat) / std(y) over the full epoch."""
     torch.manual_seed(0)
     batches = [
         (torch.rand(b, num_outputs), torch.rand(b, num_outputs)) for b in (7, 5, 11)
@@ -163,25 +139,17 @@ def test_normalized_rmse_matches_reference(num_outputs: int) -> None:
     expected_tensor = torch.from_numpy(expected).float()
     if num_outputs == 1:
         expected_tensor = expected_tensor.squeeze()
-    assert torch.allclose(out.float(), expected_tensor, atol=1e-5)
-
-
-def test_normalized_rmse_reset() -> None:
-    """reset() zeroes both the RMSE state and the target-moment state."""
-    metric = metrics.NormalizedRMSE()
-    metric.update(torch.tensor([1.0, 2.0]), torch.tensor([0.0, 3.0]))
-    assert metric.n_target.item() == 2
+    msg = "not RMSE / std(y) over the epoch"
+    assert torch.allclose(out.float(), expected_tensor, atol=1e-5), msg
     metric.reset()
     assert metric.n_target.item() == 0
-    assert torch.equal(metric.target_sum, torch.zeros(1))
-    assert torch.equal(metric.target_sq_sum, torch.zeros(1))
+    assert not metric.target_sum.any() and not metric.target_sq_sum.any()
 
 
 @pytest.mark.parametrize("reduction", ["median", "mean", "std"])
 def test_rank(reduction):
     F = 8
-
-    # Create y_pred such that item i has rank i in y_true
+    # item i has rank i in y_true
     template = torch.rand(1, F)
     y_pred = template.repeat(F, 1)
     y_true = torch.triu(y_pred)
@@ -191,18 +159,12 @@ def test_rank(reduction):
     metric = metrics.Rank(reduction)
     out1 = metric(y_pred, y_true, None, None)
     metric.reset()
-
-    # With labels
     out2 = metric(y_pred, y_true, y_pred_labels, y_true_labels)
     metric.reset()
-
-    # With labels and different shapes
     y_true_repeat = torch.cat([y_true, torch.zeros(F, F)])
     y_true_labels_repeat = torch.arange(y_true_repeat.shape[0]).tolist()
     out3 = metric(y_pred, y_true_repeat, y_pred_labels, y_true_labels_repeat)
     metric.reset()
-
-    # With multiple calls to update
     for _ in range(3):
         out4 = metric(y_pred, y_true, None, None)
 
@@ -210,49 +172,105 @@ def test_rank(reduction):
         reduction
     ](torch.Tensor(y_pred_labels))
     assert out1 == out2 == out3 == out4 == true_reduced_rank
-
-    # Without labels but with different shapes
-    with pytest.raises(ValueError):
-        metric(y_pred[: F // 2], y_true, None, None)
-
-    # Without labels but with more y_pred than y_true
-    with pytest.raises(ValueError):
-        metric(y_pred, y_true[: F // 2], None, None)
-
-
-def test_rank_half_bin():
-    F = 4
-    y_pred = torch.rand(1, F)
-    y_true = torch.rand(F, F)
-    y_true[:2, :] = y_pred
-    y_pred_labels, y_true_labels = [0], list(range(F))
-
-    metric = metrics.Rank("median")
-    out = metric(y_pred, y_true, y_pred_labels, y_true_labels)
-
-    assert out == 0.5
+    # without labels, the shapes must match
+    for preds, trues in ((y_pred[: F // 2], y_true), (y_pred, y_true[: F // 2])):
+        with pytest.raises(ValueError):
+            metric(preds, trues, None, None)
+    if reduction == "median":
+        trues = torch.rand(4, F)
+        trues[:2] = y_pred[0]
+        assert metrics.Rank("median")(y_pred[:1], trues, [0], [0, 1, 2, 3]) == 0.5
 
 
-@pytest.mark.parametrize("topk", [1, 3, 5])
-def test_topk_acc(topk: int):
-    # Create y_pred such that item i has rank i in y_true
+@pytest.mark.parametrize("reduction", ["mean", "median"])
+def test_inverse_normalized_rank(reduction):
     F = 8
+    # item i has rank i in y_true
     template = torch.rand(1, F)
     y_pred = template.repeat(F, 1)
     y_true = torch.triu(y_pred)
     y_true_labels = torch.arange(y_true.shape[0]).tolist()
     y_pred_labels = torch.arange(y_pred.shape[0]).tolist()
 
-    metric = metrics.TopkAcc(topk)
+    metric = metrics.InverseNormalizedRank(reduction)
     out = metric(y_pred, y_true, y_pred_labels, y_true_labels)
 
-    # Get true top-k accuracy
-    true_ranks = torch.Tensor(
-        y_pred_labels
-    )  # Because of the way y_pred and y_true were defined
-    true_acc = (true_ranks < topk).float().mean()
+    # reduction(1 - ranks / (N - 1))
+    reduce_fn = {"mean": torch.mean, "median": torch.median}[reduction]
+    expected = reduce_fn(1.0 - torch.arange(F).float() / (F - 1))
+    assert torch.isclose(out, expected)
+    assert metric.higher_is_better is True
 
-    assert out == true_acc
+    with pytest.raises(ValueError):
+        metrics.InverseNormalizedRank("std")
+
+
+def _retrieval_triples(scores: torch.Tensor) -> tuple[torch.Tensor, ...]:
+    """Turn an ``(N, M)`` similarity matrix with a diagonal ground truth into
+    the ``(preds, target, indexes)`` layout torchmetrics retrieval expects."""
+    n, m = scores.shape
+    preds = scores.reshape(-1)
+    target = torch.zeros(n, m, dtype=torch.bool)
+    target[torch.arange(n), torch.arange(n)] = True
+    target = target.reshape(-1)
+    indexes = torch.arange(n).repeat_interleave(m)
+    return preds, target, indexes
+
+
+@pytest.mark.parametrize("with_labels", [False, True])
+def test_inverse_normalized_rank_matches_retrieval_auroc(with_labels: bool) -> None:
+    torch.manual_seed(0)
+    n, f = 12, 8
+    x = torch.randn(n, f)
+    y = torch.randn(n, f)  # 1:1 diagonal ground truth
+
+    metric = metrics.InverseNormalizedRank("mean")
+    if with_labels:
+        labels = list(range(n))
+        out = metric(x, y, labels, labels)
+    else:
+        out = metric(x, y)
+
+    scores = metrics.Rank._compute_sim(x, y)
+    expected = RetrievalAUROC()(*_retrieval_triples(scores))
+    assert torch.allclose(out.float(), expected.float(), atol=1e-6)
+
+
+def test_inverse_normalized_rank_ties_and_multi_update() -> None:
+    torch.manual_seed(1)
+    n, f = 10, 6
+    metric = metrics.InverseNormalizedRank("mean")
+    all_scores = []
+    for _ in range(3):
+        x = torch.randn(n, f)
+        y = torch.randn(n, f)
+        y[0] = y[1]  # induce a tie in the candidate set
+        metric.update(x, y)
+        all_scores.append(metrics.Rank._compute_sim(x, y))
+
+    out = metric.compute()
+    aurocs = [RetrievalAUROC()(*_retrieval_triples(s)) for s in all_scores]
+    expected = torch.stack(aurocs).mean()  # equal query counts per update
+    assert torch.allclose(out.float(), expected.float(), atol=1e-6)
+
+
+@pytest.mark.parametrize("topk", [1, 3, 5])
+def test_topk_acc(topk: int):
+    F = 8
+    # item i has rank i in y_true
+    template = torch.rand(1, F)
+    y_pred = template.repeat(F, 1)
+    y_true = torch.triu(y_pred)
+    labels = torch.arange(F).tolist()
+    out = metrics.TopkAcc(topk)(y_pred, y_true, labels, labels)
+    assert out == (torch.arange(F) < topk).float().mean()
+    torch.manual_seed(0)
+    x, y = torch.randn(16, 8), torch.randn(16, 8)
+    out = metrics.TopkAcc(topk)(x, y)
+    expected = RetrievalHitRate(top_k=topk)(
+        *_retrieval_triples(metrics.Rank._compute_sim(x, y))
+    )
+    assert torch.allclose(out.float(), expected.float(), atol=1e-6), "not the hit rate"
 
 
 @pytest.mark.parametrize("topk", [1, 5])
@@ -261,7 +279,6 @@ def test_topk_acc_from_scores(topk: int, true_labels) -> None:
     batch_size, n_features = 10, 8
     n_negatives = 20
 
-    # Like in contrastive tasks
     if true_labels == "first":
         y_true = torch.rand(batch_size, 1, n_features)
         negatives = torch.rand(batch_size, n_negatives, n_features)
@@ -271,7 +288,7 @@ def test_topk_acc_from_scores(topk: int, true_labels) -> None:
         y_true = torch.rand(batch_size, n_features)
         scores = -1 * torch.cdist(y_true, y_true)
 
-    scores += 10.0  # Make test more generalizable
+    scores += 10.0  # not only negative scores
 
     metric = metrics.TopkAccFromScores(topk, true_labels=true_labels)
     out = metric(scores)
@@ -279,15 +296,20 @@ def test_topk_acc_from_scores(topk: int, true_labels) -> None:
     assert out == 1.0
 
 
-def test_grouped_metric():
+@pytest.mark.parametrize(
+    "reduction,expected",
+    [(None, {"0": 1.0, "1": 0.5, "2": 0.0}), ("mean", 0.5), ("std", 0.5)],
+)
+def test_grouped_metric(reduction: str | None, expected: tp.Any) -> None:
     metric = GroupedMetric(
         log_name="test_metric",
         metric_name="Accuracy",
         kwargs={"num_classes": 2, "task": "multiclass"},
+        reduction=reduction,
     ).build()
     groups = torch.LongTensor([0, 1, 1, 2])
     metric.update(torch.LongTensor([0, 0, 0, 0]), torch.LongTensor([0, 1, 0, 1]), groups)
-    assert metric.compute() == {"0": 1.0, "1": 0.5, "2": 0.0}
+    assert metric.compute() == expected
 
 
 class Xp(pydantic.BaseModel):
@@ -387,21 +409,14 @@ def test_bal_acc() -> None:
     assert torch.isclose(out, torch.tensor(out_sklearn).float(), atol=1e-6)
 
 
-@pytest.mark.parametrize(
-    "torchmetrics_kwargs", [{"wrong_key": True}, {"sync_on_compute": False}]
-)
-def test_torchmetricskwargs_rank(torchmetrics_kwargs):
-    if "wrong_key" in torchmetrics_kwargs:
-        with pytest.raises(ValueError):
-            _ = metrics.Rank(torchmetrics_kwargs=torchmetrics_kwargs)
-    else:
-        _ = metrics.Rank(torchmetrics_kwargs=torchmetrics_kwargs)
+def test_torchmetricskwargs_rank():
+    metrics.Rank(torchmetrics_kwargs={"sync_on_compute": False})
+    with pytest.raises(ValueError):
+        metrics.Rank(torchmetrics_kwargs={"wrong_key": True})
 
 
 def _ctc_y_true(seqs, null_class, max_len=8):
-    """Pack ``seqs`` into the blank-padded layout that ``nn.CTCLoss`` and
-    ``CharacterErrorRates`` consume.  Lengths are recovered downstream as
-    ``(y_true != null_class).sum(-1)``."""
+    """Blank-padded labels, as ``nn.CTCLoss`` and ``CharacterErrorRates`` read them."""
     labels = torch.full((len(seqs), max_len), null_class, dtype=torch.long)
     for i, s in enumerate(seqs):
         labels[i, : len(s)] = torch.tensor([ord(c) - ord("a") for c in s])
@@ -409,9 +424,8 @@ def _ctc_y_true(seqs, null_class, max_len=8):
 
 
 def test_character_error_rates_perfect_predictions():
-    """CER == 0 when greedy-decoded predictions match targets exactly."""
     seqs = ("hey", "world")
-    null_class = 26  # 26-letter alphabet → blank index 26.
+    null_class = 26  # after the 26 letters
 
     y_true = _ctc_y_true(seqs, null_class)
     y_pred = torch.full((len(seqs), 30, null_class + 1), -100.0)

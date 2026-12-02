@@ -18,22 +18,42 @@ from .audio import (
 from .base import BaseExtractor as BaseExtractor
 from .base import BaseStatic as BaseStatic
 from .base import EventDetector, EventField, LabelEncoder, Pulse
-from .image import HOG, LBP, RFFT2D, ColorHistogram, HuggingFaceImage
+from .channels import (
+    ChannelPositions,
+    ChannelRegions,
+    ChannelType,
+    MegChannelPositions,
+)
+from .image import (
+    HOG,
+    LBP,
+    RFFT2D,
+    ClipVersatileDiffusion,
+    ColorHistogram,
+    HuggingFaceImage,
+)
 from .meta import (
     AggregatedExtractor,
+    ContinuousPCA,
     CroppedExtractor,
     ExtractorPCA,
     TimeAggregatedExtractor,
 )
 from .neuro import (
+    DYNAMIC_ROIS,
     AtlasProjector,
     BaseFmriProjector,
-    ChannelPositions,
+    BaseReference,
+    BipolarReference,
+    CiftiRoiProjector,
+    CommonAverageReference,
+    EcgExtractor,
     EegExtractor,
     EmgExtractor,
     FmriCleaner,
     FmriExtractor,
     FnirsExtractor,
+    GlasserProjector,
     HrfConvolve,
     IeegExtractor,
     MaskProjector,
@@ -42,9 +62,12 @@ from .neuro import (
     SpikesExtractor,
     SurfaceProjector,
 )
+from .omni import QwenOmni
 from .text import (
     BaseText,
+    HuggingFaceSentence,
     HuggingFaceText,
+    HuggingFaceWord,
     SentenceTransformer,
     SonarEmbedding,
     SpacyEmbedding,

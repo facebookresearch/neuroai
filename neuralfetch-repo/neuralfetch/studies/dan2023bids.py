@@ -8,9 +8,10 @@ import typing as tp
 
 import mne
 import pandas as pd
-from mne_bids import BIDSPath, read_raw_bids
+from mne_bids import BIDSPath
 
 from neuralfetch import download
+from neuralfetch.utils.montage import set_bipolar_montage
 from neuralset.events import study
 
 
@@ -39,6 +40,8 @@ class Dan2023Bids(study.Study):
           published on PhysioNet (doi: 10.13026/C2K01R).
         - Channel count varies across participants; 18 channels reflects the
           reference timeline (timeline_index 144).
+        - Channels are bipolar (double banana montage); each is positioned at its
+          first electrode in MNE's ``standard_1020`` montage (Fp1-F7 at Fp1).
     """
 
     aliases: tp.ClassVar[tuple[str, ...]] = ("CHB-MIT Scalp EEG Database", "CHB-MIT")
@@ -81,38 +84,38 @@ class Dan2023Bids(study.Study):
         frequency=256,
     )
     _SUBJECT_RUNS: tp.ClassVar[dict[str, list[list[int]]]] = {
-        "01": [list(range(0, 42)), list(range(0, 33))],
-        "02": [list(range(0, 36))],
-        "03": [list(range(0, 38))],
-        "04": [list(range(0, 42))],
-        "05": [list(range(0, 39))],
-        "06": [list(range(0, 18))],
-        "07": [list(range(0, 19))],
-        "08": [list(range(0, 20))],
-        "09": [list(range(0, 19))],
-        "10": [list(range(0, 25))],
-        "11": [list(range(0, 35))],
-        "12": [list(range(0, 24))],
-        "13": [list(range(0, 33))],
-        "14": [list(range(0, 26))],
-        "15": [list(range(0, 40))],
-        "16": [list(range(0, 19))],
-        "17": [list(range(0, 21))],
-        "18": [list(range(0, 36))],
-        "19": [list(range(0, 30))],
-        "20": [list(range(0, 29))],
+        "01": [list(range(42)), list(range(33))],
+        "02": [list(range(36))],
+        "03": [list(range(38))],
+        "04": [list(range(42))],
+        "05": [list(range(39))],
+        "06": [list(range(18))],
+        "07": [list(range(19))],
+        "08": [list(range(20))],
+        "09": [list(range(19))],
+        "10": [list(range(25))],
+        "11": [list(range(35))],
+        "12": [list(range(24))],
+        "13": [list(range(33))],
+        "14": [list(range(26))],
+        "15": [list(range(40))],
+        "16": [list(range(19))],
+        "17": [list(range(21))],
+        "18": [list(range(36))],
+        "19": [list(range(30))],
+        "20": [list(range(29))],
         # subject 21 in the original study was actually
         # the second session of subject 1.
-        "22": [list(range(0, 31))],
-        "23": [list(range(0, 9))],
-        "24": [list(range(0, 22))],
+        "22": [list(range(31))],
+        "23": [list(range(9))],
+        "24": [list(range(22))],
     }
 
-    def _download(self) -> None:
+    def _download(self, overwrite: bool = False) -> None:
         zenodo = download.Zenodo(
             study="CHB-MIT-EEG-Corpus", dset_dir=self.path, record_id="10259996"
         )
-        zenodo.download()
+        zenodo.download(overwrite=overwrite)
 
     def _get_bids_path(self, timeline: dict[str, tp.Any]) -> BIDSPath:
         """Returns the BIDS path for a study"""
@@ -160,10 +163,11 @@ class Dan2023Bids(study.Study):
         return events
 
     def _load_raw(self, timeline: dict[str, tp.Any]) -> mne.io.RawArray:
+        # not read_raw_bids: its sidecar .lock files fail EACCES on a shared copy
+        raw = mne.io.read_raw_edf(self._get_bids_path(timeline).fpath, verbose=False)
         # EEG uses a double banana bipolar montage
-        raw = read_raw_bids(self._get_bids_path(timeline), verbose=False)
         mne.rename_channels(
             raw.info, mapping=lambda x: x.replace("FP", "Fp").replace("Z", "z")
         )
-
+        set_bipolar_montage(raw, "standard_1020")
         return raw

@@ -39,7 +39,6 @@ logger = logging.getLogger(__name__)
 
 
 class Nieuwland2018Large(study.Study):
-    url = "https://osf.io/eyzaq/"
     """Nieuwland2018Large: EEG responses to predictable and unpredictable words in sentences.
 
     This dataset is a large-scale multi-site replication study investigating
@@ -62,6 +61,7 @@ class Nieuwland2018Large(study.Study):
           script processes 295 participants from 8 sites (STIR site is excluded).
     """
 
+    url: tp.ClassVar[str] = "https://osf.io/eyzaq/"
     bibtex: tp.ClassVar[str] = """@article{nieuwland2018large,
         title={Large-scale replication study reveals a limit on probabilistic prediction in language comprehension},
         author={Nieuwland, Mante S and Politzer-Ahles, Stephen and Heyselaar, Evelien and Segaert, Katrien and Darley, Emily and Kazanina, Nina and Von Grebmer Zu Wolfsthurn, Sarah and Bartolozzi, Federica and Kogan, Vita and Ito, Aine and others},
@@ -99,11 +99,17 @@ class Nieuwland2018Large(study.Study):
         frequency=500,
     )
 
-    def _download(self) -> None:
+    def model_post_init(self, log__: tp.Any) -> None:
+        super().model_post_init(log__)
+        self.version = "v2"  # v2: Word events keep sequence_item
+
+    def _download(self, overwrite: bool = False) -> None:
         with download.success_writer(self.path / "download_all") as already_done:
-            if already_done:
+            if already_done and not overwrite:
                 return
-            download.Osf(study="eyzaq", dset_dir=self.path, folder="download").download()
+            download.Osf(study="eyzaq", dset_dir=self.path, folder="download").download(
+                overwrite=overwrite
+            )
             _preproc_stimuli(self.path)
 
     def iter_timelines(self) -> tp.Iterator[dict[str, tp.Any]]:
@@ -174,6 +180,7 @@ class Nieuwland2018Large(study.Study):
             "text",
             "word_index",
             "sequence_id",
+            "sequence_item",
             "language",
             "filepath",
         ]
@@ -212,7 +219,7 @@ def _preproc_stimuli(path: str):
 
     if not xls_file.exists():
         with zipfile.ZipFile(str(zip_file), "r") as archive:
-            with open(xls_file, "wb") as f:
+            with xls_file.open("wb") as f:
                 xls = archive.read("Stimuli/Sentence Materials/REPLICATION_ITEMS.xlsx")
                 f.write(xls)
 
@@ -232,7 +239,7 @@ def _preproc_stimuli(path: str):
         return string
 
     def fix_columns(df):
-        columns = dict((k, badchar(k).lower()) for k in df.keys())
+        columns = {k: badchar(k).lower() for k in df}
         return df.rename(columns=columns)
 
     control = fix_columns(control)
@@ -318,9 +325,9 @@ def _parse_annots(path: str, annot: mne.Annotations) -> pd.DataFrame:
 
     # Enrich events
     events = pd.DataFrame(events_)
-    if "correct" not in events.keys():
+    if "correct" not in events:
         events["correct"] = None
-    if "expected" not in events.keys():
+    if "expected" not in events:
         events["expected"] = None
 
     keys = (
@@ -334,7 +341,7 @@ def _parse_annots(path: str, annot: mne.Annotations) -> pd.DataFrame:
         "sequence_stim",
     )
     for k in keys:
-        if k in events.keys():
+        if k in events:
             events[k] = events[k].fillna(False)
         else:
             events[k] = False
@@ -460,7 +467,7 @@ def _read_bdf_raw(subject: int, folder: Path, postfix="") -> mne.io.RawArray:
     assert folder.exists()
     fname = site + "{:0" + str(precision[site]) + "}" + postfix + ".bdf"
     fname = folder / fname.format(subject)
-    misc = ["EXG%i" % i for i in range(1, 10)]
+    misc = [f"EXG{i}" for i in range(1, 10)]
     misc += ["GSR1", "GSR2", "Erg1", "Erg2", "Resp", "Plet", "Temp"]
     raw = mne.io.read_raw_bdf(fname, eog=["VEOG", "HEOG"], misc=misc)
     assert raw.ch_names[-1] == "Status"  # stim channel
@@ -473,7 +480,7 @@ def _read_bdf_events(raw: mne.io.RawArray) -> mne.Annotations:
     descriptions = []
     for onset, _, stim in events:
         onsets.append(float(onset) / raw.info["sfreq"])
-        descriptions.append("/S%i" % stim)
+        descriptions.append(f"/S{stim}")
     return mne.Annotations(onsets, np.zeros(len(onsets)), descriptions)
 
 
@@ -562,7 +569,7 @@ class _Birm(BaseSite):
 
     def _parse_log(self, fname: Path) -> pd.DataFrame:
         """Parse BIRM eprime file to retrieve triggers and sentences"""
-        with open(str(fname), encoding="utf-8", errors="ignore") as f:
+        with fname.open(encoding="utf-8", errors="ignore") as f:
             txt = f.read()
 
         txt_ = []
@@ -629,7 +636,7 @@ class _Birm(BaseSite):
         def get_uid(x):
             x = x.replace("$", " ").split()
             x = map(int, x)
-            x = sorted(set([i if i != 0 else 200 for i in x]))
+            x = sorted({i if i != 0 else 200 for i in x})
             # for i in range(1, 10):
             #    if i in x:
             #        x.remove(i)
@@ -776,7 +783,7 @@ class _Birm(BaseSite):
         with zipfile.ZipFile(str(zip_file), "r") as archive:
             for ext in exts:
                 fname = f"birm{subject:02}.{ext}"
-                with open(self.path_preprocessed / fname, "wb") as f:
+                with (self.path_preprocessed / fname).open("wb") as f:
                     f.write(archive.read(f"{archiv_fname}/{fname}"))
 
         # symbolic link for remaining files
@@ -871,7 +878,7 @@ class _Kent(BaseSite):
         assert raw.ch_names[-1] == "A2"
         assert len(raw.ch_names) == 64
 
-        mapping = dict((ch, ch.replace("Af", "AF")) for ch in raw.ch_names if "Af" in ch)
+        mapping = {ch: ch.replace("Af", "AF") for ch in raw.ch_names if "Af" in ch}
         mne.rename_channels(raw.info, mapping)
         return raw
 
@@ -954,7 +961,7 @@ class _Stir(BaseSite):
             ch["loc"][2] = np.clip(ch["loc"][2] - 0.5, 0, 1)
         # FIXME check montage?
         chs = ["FP1", "FP2", "FPZ", "FZ", "CZ", "PZ", "OZ"]
-        mapping = dict((c, c.capitalize()) for c in chs)
+        mapping = {c: c.capitalize() for c in chs}
         mapping["FCZ"] = "FCz"
         mapping["CPZ"] = "CPz"
         mapping["POZ"] = "POz"
@@ -983,7 +990,7 @@ class _York(BaseSite):
         eeg_file = self.path_preprocessed / f"YORK{subject}.eeg"
 
         # FIXME should have used utils.success_writer
-        if any([not f.exists() for f in (vmrk_file, vhdr_file, eeg_file)]):
+        if any(not f.exists() for f in (vmrk_file, vhdr_file, eeg_file)):
             # extract header
             if subject in range(1, 14):
                 fname = "P1_to_P13_vmrk_vhdr.zip"
@@ -994,9 +1001,9 @@ class _York(BaseSite):
 
             zip_file = str(self.path_download / fname)
             with zipfile.ZipFile(zip_file, "r") as archive:
-                with open(vmrk_file, "wb") as f:
+                with vmrk_file.open("wb") as f:
                     f.write(archive.read(vmrk_file.name))
-                with open(vhdr_file, "wb") as f:
+                with vhdr_file.open("wb") as f:
                     f.write(archive.read(vhdr_file.name))
                 os.link(self.path_download / eeg_file.name, eeg_file)
 

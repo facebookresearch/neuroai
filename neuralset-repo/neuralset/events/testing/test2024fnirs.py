@@ -26,7 +26,7 @@ class Test2024Fnirs(study.Study):
         frequency=10.0,
     )
 
-    def _download(self) -> None:
+    def _download(self, overwrite: bool = False) -> None:
         raise NotImplementedError
 
     def iter_timelines(self) -> tp.Iterator[dict[str, tp.Any]]:
@@ -59,7 +59,7 @@ class Test2024Fnirs(study.Study):
             # montage = mne.channels.make_standard_montage('artinis-octamon')
             # raw.set_montage(montage)
 
-            fname.parent.mkdir(exist_ok=True)
+            fname.parent.mkdir(parents=True, exist_ok=True)
             raw.save(fname, verbose=False)
 
         return mne.io.read_raw_fif(fname)
