@@ -213,7 +213,6 @@ class _BaseMoabb(studies.Study):
                 parent = self.path
             self.path = parent / "moabb" / study_name
 
-            self.path.mkdir(parents=True, exist_ok=True)
             # Update the STUDY_PATHS registry with the corrected path
             STUDY_PATHS[self.__class__.__name__] = self.path
             logger.debug("Updated MOABB path to: %s", self.path)
