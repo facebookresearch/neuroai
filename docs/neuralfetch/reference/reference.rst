@@ -39,6 +39,23 @@ Utilities
    root_study_folder
 
 
+BIDS
+----
+
+.. currentmodule:: neuralfetch.bids
+
+.. autosummary::
+   :toctree: generated/
+   :nosignatures:
+
+   BidsEeg
+   BidsMeg
+   BidsIeeg
+   BidsFmri
+   BidsExporter
+   study_to_bids
+
+
 Command-line interface
 ----------------------
 
@@ -55,13 +72,3 @@ and ``export-bids`` (export a study to a BIDS directory tree).
 
    download_study
    list_downloadable_studies
-
-.. currentmodule:: neuralfetch.utils.bids.export
-
-.. autosummary::
-   :toctree: generated/
-   :nosignatures:
-
-   study_to_bids
-   BidsExporter
-
