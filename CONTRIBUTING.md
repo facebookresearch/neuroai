@@ -12,6 +12,7 @@ The repo contains several packages, each in its own directory:
 | `neuralfetch-repo/` | **neuralfetch** | Curated study catalog — download & access public brain datasets |
 | `neuraltrain-repo/` | **neuraltrain** | Deep learning tools: models, losses, metrics, optimizers |
 | `neuralbench-repo/` | **neuralbench** | Benchmark framework: tasks, models, training loops, evaluation |
+| `neuralreport-repo/` | **neuralreport** | Study validation and reporting |
 
 ## Ways to contribute
 

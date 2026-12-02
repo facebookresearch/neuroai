@@ -1,0 +1,308 @@
+{% macro preview_icon() -%}
+<svg class="preview-eye" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true" focusable="false"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>
+{%- endmacro -%}
+{% macro preview_button(show=none) -%}
+<button type="button" class="study-preview-primary" aria-label="Preview neuralreports"{% if show %} x-show="{{ show }}"{% endif %} :disabled="!hasStudyReports" @click="openStudy()">{{ preview_icon() }}<span>Preview</span></button>
+{%- endmacro -%}
+{% macro preview_actions(icon_uri) -%}
+<section class="study-preview-actions" :class="{'is-unavailable': !hasStudyReports}" x-show="selectedStudy" aria-label="Neuralreports">
+  <div class="study-preview-brand"><img src="{{ icon_uri }}" width="24" height="24" alt=""><span>Neuralreports</span></div>
+  <div class="study-preview-row">
+    <strong>Tiered reports</strong>
+    {{ preview_button() }}
+  </div>
+  <p class="study-preview-empty" x-show="!hasStudyReports" role="status">No neuralreports available for this study.</p>
+  <div class="study-preview-description" x-show="hasStudyReports">
+    <p>Preview published tasks and tiers without leaving this page.</p>
+    <a class="study-preview-list" :href="studyListUrl">View report list →</a>
+  </div>
+</section>
+{%- endmacro -%}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{ title }}</title>
+  {{ favicon_links | safe }}
+  <style>{{ style | safe }}</style>
+  <script type="module" src="{{ static_url }}/index.js"></script>
+  <script defer src="{{ alpine_cdn }}"></script>
+</head>
+<body>
+  <div class="index-wrap" x-data="indexApp(window.__INDEX_CELLS__, window.__INDEX_META__, window.__VERDICT_SEVERITY__, false, {{ 'true' if explorer_html else 'false' }}, true)" x-init="load()" @neuralreport-study-selected.window="selectStudy($event.detail?.study)" x-cloak>
+    <div class="index-header">
+      <h1 x-text="title" x-effect="document.title = title"></h1>
+      <div class="index-header-controls" :class="{'study-plot-controls': pageView === 'studies' && studyFilter === null}">
+        {{ preview_button("studyFilter !== null && pageView === 'reports'") }}
+        <div class="tier-switch" role="group" aria-label="Tier" x-show="tiers.length && pageView === 'reports'" style="display:none;">
+          <button type="button" class="tier-seg" :class="{ 'is-active': activeTier === '' }" :aria-pressed="activeTier === ''" @click="setTier('')">Any</button>
+          <template x-for="tier in tiers" :key="tier">
+            <button type="button" class="tier-seg" :class="{ 'is-active': activeTier === tier }" :data-tier="tier" :title="tierDescriptions[tier] || null" :aria-pressed="activeTier === tier" @click="setTier(tier)" x-text="tierLabel(tier)"></button>
+          </template>
+        </div>
+        {% if explorer_html %}
+        <select id="study-report-filter" class="study-report-filter" aria-label="Report availability" x-show="pageView === 'studies' && studyFilter === null" x-model="studyReportFilter">
+          <option value="all">All studies</option>
+          <option value="with">With a NeuralReport</option>
+          <option value="without">Without a NeuralReport</option>
+        </select>
+        <div class="page-view-switch" role="tablist" aria-label="Page view" @keydown="tabKeydown($event)">
+          <button id="tab-reports" type="button" role="tab" aria-controls="report-view" :aria-selected="pageView === 'reports'" :tabindex="pageView === 'reports' ? 0 : -1" :class="{'is-active': pageView === 'reports'}" @click="setPageView('reports')">Reports</button>
+          <button id="tab-studies" type="button" role="tab" aria-controls="study-view" :aria-selected="pageView === 'studies'" :tabindex="pageView === 'studies' ? 0 : -1" :class="{'is-active': pageView === 'studies'}" @click="setPageView('studies')">Studies</button>
+        </div>
+        {% endif %}
+        <button id="theme-toggle" class="theme-toggle" type="button" aria-label="Toggle theme">☾</button>
+      </div>
+    </div>
+    <p class="study-return" x-show="studyFilter !== null"><a :href="fullListUrl" x-text="pageView === 'studies' ? '← All studies' : '← All reports'"></a></p>
+    <div id="report-view" role="{{ 'tabpanel' if explorer_html else 'region' }}"{% if explorer_html %} aria-labelledby="tab-reports"{% else %} aria-label="Reports"{% endif %} x-show="pageView === 'reports'">
+    <template x-if="generated && studyFilter === null">
+      <div class="index-subtitle">Generated on <span x-text="generated"></span></div>
+    </template>
+    <template x-if="studyFilter === null">
+    <div class="index-overview">
+    <p>Click a populated cell to compare its studies (encoding map averaged across
+    studies, decoding over time), then preview each study and jump to its full
+    report.</p>
+    <template x-if="devices.length">
+      <div class="matrix-panel">
+      <div class="matrix-scroll" tabindex="0" role="region" aria-label="Reports by modality and task" aria-describedby="matrix-scroll-hint">
+      <table class="matrix">
+        <thead><tr><th scope="col">Modality</th>
+          <template x-for="task in tasks" :key="task"><th x-text="task"></th></template>
+        </tr></thead>
+        <tbody>
+          <template x-for="device in devices" :key="device">
+            <tr>
+              <th class="device" x-text="device"></th>
+              <template x-for="task in tasks" :key="task">
+                <td :class="cellFor(device, task) ? 'cell' : 'empty'">
+                  <template x-if="cellFor(device, task)">
+                    <button type="button" class="cell-btn" :aria-label="device + ' · ' + task + '; study count: ' + countFor(device, task)" :class="{ 'cell-dim': isDimmed(device, task) }" :title="tallyTitle(device, task) || null" @click="open(device, task)">
+                      <span class="cell-count" x-text="countFor(device, task)"></span>
+                      <span class="tally-slot">
+                        <span class="tally tally-ghost" aria-hidden="true">
+                          <template x-for="seg in fullTallyFor(device, task)" :key="seg.verdict">
+                            <span class="seg"><span class="pip" :class="'v-' + seg.verdict"></span><span x-text="seg.count"></span></span>
+                          </template>
+                        </span>
+                        <span class="tally tally-live">
+                          <template x-for="seg in tallyFor(device, task)" :key="seg.verdict">
+                            <span class="seg"><span class="pip" :class="'v-' + seg.verdict"></span><span x-text="seg.count"></span></span>
+                          </template>
+                        </span>
+                      </span>
+                    </button>
+                  </template>
+                  <template x-if="!cellFor(device, task)"><span>&mdash;</span></template>
+                </td>
+              </template>
+            </tr>
+          </template>
+        </tbody>
+      </table>
+      </div>
+      <p class="scroll-hint" id="matrix-scroll-hint">Swipe or scroll horizontally to see all tasks.</p>
+      </div>
+    </template>
+    <template x-if="!devices.length">
+      <p class="no-preview">No reports found in this directory yet.</p>
+    </template>
+    <div class="verdict-legend" id="cell-tally-legend" x-show="legend.length" style="display:none;">
+      <span>Cell tally (one mark per study/task/projection):</span>
+      <template x-for="item in legend" :key="item.verdict">
+        <button type="button" class="legend-pill" :class="{ 'is-active': activeVerdict === item.verdict }" :data-verdict="item.verdict" :title="'Filter the table to ' + item.label" :aria-pressed="activeVerdict === item.verdict" @click="toggleVerdict(item.verdict)">
+          <span class="pip" :class="'v-' + item.verdict"></span><span x-text="item.label"></span>
+        </button>
+      </template>
+    </div>
+    </div>
+    </template>
+    <div class="all-reports">
+      <h2 x-text="studyFilter === null ? 'All reports' : 'Tiered reports'"></h2>
+      <div class="study-query" x-show="studyFilter !== null" style="display:none;">
+        <p class="no-preview" x-show="!reportGroups.length">No published reports match this exact study and tier.</p>
+      </div>
+      <template x-for="group in reportGroups" :key="group.device">
+        <details :open="studyFilter !== null">
+          <summary><span x-text="group.device"></span> <span class="count" x-text="'(' + group.items.length + ')'"></span></summary>
+          <ul>
+            <template x-for="item in group.items" :key="item.key">
+              <li>
+                <a :href="item.resolved.report" x-text="item.study"></a>
+                <span class="task-tag" x-text="item.task"></span>
+                <template x-if="item.task_name"><span class="task-tag" x-text="'Task: ' + item.task_name"></span></template>
+                <template x-if="item.projection"><span class="task-tag" x-text="'Projection: ' + item.projection"></span></template>
+                <template x-if="item.reports.length === 1">
+                  <span>
+                    <template x-if="item.resolved.tier">
+                      <span class="tier-tag" :data-tier="item.resolved.tier" :title="item.resolved.tier_description || null" x-text="tierLabel(item.resolved.tier)"></span>
+                    </template>
+                    <template x-if="item.resolved.verdict">
+                      <span class="verdict-pill" :class="'verdict-' + item.resolved.verdict" x-text="item.resolved.verdict_label || item.resolved.verdict"></span>
+                    </template>
+                  </span>
+                </template>
+                <template x-if="item.reports.length > 1">
+                  <span class="tier-chips">
+                    <template x-for="r in item.reports" :key="r.report">
+                      <a class="tier-chip" :href="r.report" :data-tier="r.tier" :title="r.tier_description || (r.verdict_label || null)">
+                        <template x-if="r.verdict"><span class="pip" :class="'v-' + r.verdict"></span></template>
+                        <span x-text="tierLabel(r.tier) || 'Base'"></span>
+                      </a>
+                    </template>
+                  </span>
+                </template>
+                <template x-if="item.resolved.generated">
+                  <span class="snapshot-date" title="When this snapshot was rendered" x-text="item.resolved.generated"></span>
+                </template>
+              </li>
+            </template>
+          </ul>
+        </details>
+      </template>
+    </div>
+    </div>
+    {% if explorer_html %}
+    <div id="study-view" role="tabpanel" aria-labelledby="tab-studies" x-show="pageView === 'studies'" x-effect="filterStudyPlot($el)">
+      <p class="study-report-filter-empty" x-show="studyFilter === null && studyReportFilter !== 'all'" role="status">No plotted studies match these filters.</p>
+      {{ explorer_html | safe }}
+    </div>
+    {% endif %}
+    <dialog class="modal" aria-labelledby="modal-title"
+            x-effect="if (modalOpen && !$el.open) $el.showModal(); if (!modalOpen && $el.open) $el.close()"
+            @cancel.prevent="close()" @close="close()"
+            @pointerdown="backdropPress = $event.target === $el"
+            @click="if (backdropPress && $event.target === $el) close()">
+      <div class="modal-card" @scroll="hideChartTooltip()" @resize.window="hideChartTooltip()">
+        <div class="modal-head">
+          <div class="modal-head-title">
+            <h3 id="modal-title" x-text="modalTitle"></h3>
+            <button class="modal-filter-chip" type="button" x-show="modalVerdictFilter" @click="clearModalFilter()" x-text="modalFilterLabel"></button>
+          </div>
+          <button class="modal-close" type="button" aria-label="Close" autofocus @click="close()">×</button>
+        </div>
+        <div class="modal-tabs" role="tablist" aria-label="Cell views" x-show="!studyMode" @keydown="tabKeydown($event)">
+          <button type="button" role="tab" id="modal-tab-overview" class="modal-tab" :class="{ 'is-active': modalTab === 'overview' }" :aria-selected="modalTab === 'overview'" aria-controls="modal-panel-overview" :tabindex="modalTab === 'overview' ? 0 : -1" @click="hideChartTooltip(); modalTab = 'overview'">Overview</button>
+          <button type="button" role="tab" id="modal-tab-studies" class="modal-tab" :class="{ 'is-active': modalTab === 'studies' }" :aria-selected="modalTab === 'studies'" aria-controls="modal-panel-studies" :tabindex="modalTab === 'studies' ? 0 : -1" @click="hideChartTooltip(); modalTab = 'studies'" x-text="'Studies (' + modalStudies.length + ')'"></button>
+        </div>
+        <div class="modal-body" id="modal-panel-overview" role="tabpanel" aria-labelledby="modal-tab-overview" x-show="modalTab === 'overview'">
+          <div class="overview-grid">
+            <figure class="overview-panel">
+              <figcaption x-text="modalSpatial && modalSpatial.map === 'electrodes' ? 'Encoding score per electrode, pooled across studies' : 'Encoding score, averaged across studies'"></figcaption>
+              <template x-if="modalSpatial && modalSpatial.kind === 'html'">
+                <iframe class="preview overview-spatial" :src="modalSpatial.url" :title="modalSpatial.map === 'electrodes' ? 'Encoding score per electrode' : 'Encoding score averaged across studies'" sandbox="allow-scripts" referrerpolicy="no-referrer"></iframe>
+              </template>
+              <template x-if="modalSpatial && modalSpatial.kind !== 'html'">
+                <img class="preview overview-spatial" :src="modalSpatial.url" alt="Encoding score averaged across studies">
+              </template>
+              <template x-if="modalSpatial">
+                <p class="overview-note" x-text="modalSpatial.n_studies + (modalSpatial.n_studies === 1 ? ' study' : ' studies') + (modalSpatial.mixed_metrics ? '; ' + modalSpatial.metric + ' only (different or unverified scorers excluded)' : '') + (modalVerdictFilter ? '; not narrowed by the verdict filter' : '')"></p>
+              </template>
+              <template x-if="!modalSpatial">
+                <p class="no-preview">No spatial encoding scores recorded for these studies.</p>
+              </template>
+            </figure>
+            <figure class="overview-panel">
+              <figcaption>Decoding over time, one line per study (average across participants)</figcaption>
+              <div class="tier-switch" role="group" aria-label="Decoding metric" x-show="modalMetrics.length > 1">
+                <template x-for="metric in modalMetrics" :key="metric">
+                  <button type="button" class="tier-seg" :class="{ 'is-active': metric === modalMetric }" :aria-pressed="metric === modalMetric" @click="hideChartTooltip(); selectedMetric = metric" x-text="metric"></button>
+                </template>
+              </div>
+              <p class="overview-note" x-show="modalMetric === 'Balanced accuracy'">Raw scores. Hover or focus a curve for its study, peak score, and time.</p>
+              <div class="overview-chart" x-html="modalChartSvg"
+                   @pointermove="showChartTooltip($event)" @pointerleave="hideChartTooltip($event)"
+                   @focusin="showChartTooltip($event)" @focusout="hideChartTooltip()"
+                   @keydown.escape="if (chartTooltip.study) { $event.preventDefault(); $event.stopPropagation(); hideChartTooltip(); }"></div>
+              <template x-if="!modalCurves.length">
+                <p class="no-preview">No decoding time courses recorded for these studies.</p>
+              </template>
+              <ul class="overview-legend" x-show="modalLines.length">
+                <template x-for="line in modalLines" :key="line.key">
+                  <li><span class="swatch" :style="'background:' + line.color"></span><a :href="line.report" x-text="line.label"></a></li>
+                </template>
+              </ul>
+              <template x-if="modalLines.length && modalMissingCurves">
+                <p class="overview-note" x-text="modalMissingCurves + ' more ' + (modalMissingCurves === 1 ? 'study has' : 'studies have') + ' no decoding time course'"></p>
+              </template>
+            </figure>
+          </div>
+        </div>
+        <div class="modal-body" id="modal-panel-studies" :role="studyMode ? 'region' : 'tabpanel'" :aria-labelledby="studyMode ? 'modal-title' : 'modal-tab-studies'" x-show="modalTab === 'studies'">
+          <template x-if="modalTab === 'studies'">
+          <div>
+          <div class="study-preview-status" x-show="studyMode" role="status" aria-live="polite">
+            <p x-show="previewLoading">Loading published reports…</p>
+            <p x-show="previewError" x-text="previewError"></p>
+            <button type="button" class="index-action" x-show="previewError" @click="refreshStudy()">Retry</button>
+          </div>
+          <template x-for="s in modalStudies" :key="s.key">
+            <div class="study-block" x-effect="observeCard($el, s.key, modalOpen && previewLoaded && !previewLoading)">
+              <div class="study-head">
+                <span class="study-name">
+                  <template x-if="s.active.verdict"><span class="verdict-pill" :class="'verdict-' + s.active.verdict" x-text="s.active.verdict_label || s.active.verdict"></span></template>
+                  <span x-text="s.study"></span>
+                  <template x-if="studyMode"><span class="task-tag" x-text="s.device + ' · ' + s.task"></span></template>
+                  <template x-if="s.task_name"><span class="task-tag" x-text="'Task: ' + s.task_name"></span></template>
+                  <template x-if="s.projection"><span class="task-tag" x-text="'Projection: ' + s.projection"></span></template>
+                  <template x-if="s.reports.length === 1 && s.active.tier"><span class="tier-tag" :data-tier="s.active.tier" :title="s.active.tier_description || null" x-text="tierLabel(s.active.tier)"></span></template>
+                  <template x-if="s.active.generated"><span class="snapshot-date" title="When this snapshot was rendered" x-text="s.active.generated"></span></template>
+                </span>
+                <a class="report-link" :href="s.active.report">Open full report →</a>
+              </div>
+              <template x-if="s.reports.length > 1">
+                <div class="tier-switch tier-switch-card" role="group" aria-label="Tier">
+                  <template x-for="r in s.reports" :key="r.report">
+                    <button type="button" class="tier-seg" :class="{ 'is-active': r.report === s.active.report }" :data-tier="r.tier" :title="r.tier_description || null" :aria-pressed="r.report === s.active.report" @click="setCardReport(s.key, r.report)">
+                      <template x-if="s.disagree && r.verdict"><span class="pip" :class="'v-' + r.verdict"></span></template>
+                      <span x-text="tierLabel(r.tier) || 'Base'"></span>
+                    </button>
+                  </template>
+                </div>
+              </template>
+              <template x-if="!studyMode && s.active.primary && s.active.primary_kind === 'html'">
+                <iframe class="preview" loading="lazy" :src="s.active.primary" :title="s.study + ' preview'" sandbox="allow-scripts" referrerpolicy="no-referrer"></iframe>
+              </template>
+              <template x-if="!studyMode && s.active.primary && s.active.primary_kind !== 'html'">
+                <img class="preview" loading="lazy" :src="s.active.primary" :alt="s.study + ' preview'">
+              </template>
+              <template x-if="studyMode">
+                <div :class="{'preview-slot': s.active.primary}">
+                  <p class="no-preview" x-show="s.active.primary && !s.preview">Cached preview loads when this card comes into view.</p>
+                  <p class="no-preview" x-show="s.preview?.loading" role="status">Loading cached preview…</p>
+                  <template x-if="s.preview?.html != null">
+                    <iframe class="preview" loading="lazy" :srcdoc="previewDocument(s.preview)" :title="s.study + ' preview'" sandbox="allow-scripts" referrerpolicy="no-referrer"></iframe>
+                  </template>
+                  <template x-if="s.preview?.image">
+                    <img class="preview" loading="lazy" :src="s.preview.image" :alt="s.study + ' preview'" @error="previewAssetFailed(s.key, $el.src)">
+                  </template>
+                  <p class="no-preview" x-show="s.preview?.error" role="status">Cached preview unavailable for this tier. The full report is still linked above.</p>
+                  <button type="button" class="index-action" x-show="s.preview?.error" @click="syncStudyPreviews()">Retry preview</button>
+                </div>
+              </template>
+              <template x-if="!s.active.primary">
+                <p class="no-preview">No cached preview figure for this tier.</p>
+              </template>
+            </div>
+          </template>
+          <template x-if="!modalStudies.length && (!studyMode || (previewLoaded && !previewLoading && !previewError))">
+            <p class="no-preview" x-text="studyMode ? 'No neuralreports available for this study.' : 'No studies match this filter.'"></p>
+          </template>
+          </div>
+          </template>
+        </div>
+      </div>
+      <div id="modal-chart-tooltip" class="chart-tooltip" role="tooltip" x-ref="chartTooltip" :aria-hidden="!chartTooltip.study">
+        <div x-text="chartTooltip.study"></div>
+        <div x-text="chartTooltip.score"></div>
+        <div x-text="chartTooltip.time"></div>
+      </div>
+    </dialog>
+  </div>
+  <script>window.__INDEX_CELLS__ = {{ cells_json | safe }};</script>
+  <script>window.__INDEX_META__ = {{ meta_json | safe }};</script>
+  <script>window.__VERDICT_SEVERITY__ = {{ severity_json | safe }};</script>
+</body>
+</html>

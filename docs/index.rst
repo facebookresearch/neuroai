@@ -5,6 +5,7 @@
    neuralfetch/index
    neuraltrain/index
    neuralbench/index
+   neuralreport/index
    Exca <https://facebookresearch.github.io/exca/>
 
 
@@ -62,6 +63,14 @@
           <div class="package-card-tagline">Unified benchmark for brain foundation models.</div>
         </a>
       </div>
+
+       <div class="package-card-wrapper">
+         <a href="neuralreport/index.html" class="package-card">
+           <div class="package-card-icon"><i class="fas fa-chart-line"></i></div>
+           <div class="package-card-name">NeuralReport</div>
+           <div class="package-card-tagline">Validate neural studies and generate reports.</div>
+         </a>
+       </div>
 
       <!-- Exca -->
        <div class="package-card-wrapper">

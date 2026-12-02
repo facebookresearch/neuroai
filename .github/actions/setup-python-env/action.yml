@@ -11,6 +11,10 @@ inputs:
       Set to 'false' for jobs that only need the env (e.g. mypy).
     required: false
     default: 'true'
+  install-neuralreport:
+    description: Install NeuralReport and its resource extra alongside the other packages.
+    required: false
+    default: 'false'
 
 outputs:
   data-cache-hit:
@@ -49,15 +53,21 @@ runs:
 
     - name: Install / sync packages
       shell: bash
+      env:
+        INSTALL_NEURALREPORT: ${{ inputs.install-neuralreport }}
       # one resolution pass; unpinned: latest dependencies, as users get them
       run: |
         source .venv/bin/activate
-        uv pip install \
-          --config-settings editable_mode=strict \
-          -e neuralset-repo/.[dev,all] \
-          -e neuralfetch-repo/.[dev,bids] \
-          -e neuraltrain-repo/.[lightning,dev,models,metrics] \
-          -e neuralbench-repo/.[dev,wandb,models]
+        packages=(
+          -e 'neuralset-repo/.[dev,all]'
+          -e 'neuralfetch-repo/.[dev,bids]'
+          -e 'neuraltrain-repo/.[lightning,dev,models,metrics]'
+          -e 'neuralbench-repo/.[dev,wandb,models]'
+        )
+        if [[ "$INSTALL_NEURALREPORT" == 'true' ]]; then
+          packages+=(-e 'neuralreport-repo/.[resources]')
+        fi
+        uv pip install --config-settings editable_mode=strict "${packages[@]}"
 
     - name: Download spacy models
       shell: bash

@@ -1,0 +1,5 @@
+[encoding]
+method      = "trf"
+tmin        = 0.0
+tmax        = 0.3
+aggregation = "sum"

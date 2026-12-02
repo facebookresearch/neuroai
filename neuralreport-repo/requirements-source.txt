@@ -1,0 +1,2 @@
+neuralset @ git+https://github.com/facebookresearch/neuroai.git@3e09cb245a625cfb9aef2ced17d2c5cc15cbc4d2#subdirectory=neuralset-repo
+neuralfetch @ git+https://github.com/facebookresearch/neuroai.git@3e09cb245a625cfb9aef2ced17d2c5cc15cbc4d2#subdirectory=neuralfetch-repo

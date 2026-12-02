@@ -1,0 +1,17 @@
+# Plain section-title -> description-text pairs. Dynamic sentence/HTML
+# templates live in Python; values here are escaped before rendering.
+
+[sections]
+"Class Balance (Decoding)" = "Counts of decoded labels in the selected events."
+"Data Volume" = "Event and recording counts, durations, and recorded disk usage."
+"Events" = "Events organized by participant and timeline."
+"Overview" = "Study, recording modality, analysis target, and cohort."
+"Participants x Channels: drops" = "Channels or participants marked bad or excluded."
+"References" = "References for the dataset."
+"Results by task" = "Cached analysis results grouped by task."
+"Results Summary (Decoding)" = "Summary of per-participant decoding scores."
+"Runtime" = "Recorded invocation, computation, and rendering timings."
+"Sensor Locations (3D)" = "3D sensor or electrode positions."
+"Study Overview" = "Participants and recording timelines in the selected events."
+"Validation Configuration" = "Effective configuration used for this task."
+"Validation Verdict" = "Automated signal-check results for the configured analyses."

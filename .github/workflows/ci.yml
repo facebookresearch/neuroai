@@ -34,7 +34,8 @@ jobs:
       neuraltrain: ${{ steps.filter.outputs.neuraltrain }}
       ssl_example: ${{ steps.filter.outputs.ssl_example }}
       neuralbench: ${{ steps.filter.outputs.neuralbench }}
-      any: ${{ steps.filter.outputs.neuralset == 'true' || steps.filter.outputs.neuralfetch == 'true' || steps.filter.outputs.neuraltrain == 'true' || steps.filter.outputs.neuralbench == 'true' }}
+      neuralreport: ${{ steps.filter.outputs.neuralreport }}
+      any: ${{ steps.filter.outputs.neuralset == 'true' || steps.filter.outputs.neuralfetch == 'true' || steps.filter.outputs.neuraltrain == 'true' || steps.filter.outputs.neuralbench == 'true' || steps.filter.outputs.neuralreport == 'true' }}
     steps:
       - uses: actions/checkout@v4
       - uses: dorny/paths-filter@v3
@@ -66,6 +67,12 @@ jobs:
               - 'neuralset-repo/**'
               - 'neuraltrain-repo/**'
               - 'neuralbench-repo/**'
+            neuralreport:
+              - '.github/workflows/ci.yml'
+              - '.github/actions/**'
+              - 'neuralset-repo/**'
+              - 'neuralfetch-repo/**'
+              - 'neuralreport-repo/**'
 
   # ── Lint (lightweight runner — no torch env) ────────────────
   # Formatting and linting (ruff) don't need the full env.
@@ -153,6 +160,8 @@ jobs:
       - uses: actions/checkout@v4
       - id: setup
         uses: ./.github/actions/setup-python-env
+        with:
+          install-neuralreport: ${{ needs.changes.outputs.neuralreport }}
 
       # neuraltrain first (2nd biggest test suite: ~1m18s + 9s)
       - name: pytest neuraltrain
@@ -191,7 +200,7 @@ jobs:
           cd neuralfetch-repo
           pytest neuralfetch --durations=10
       - uses: actions/setup-node@v4
-        if: needs.changes.outputs.neuralfetch == 'true'
+        if: needs.changes.outputs.neuralfetch == 'true' || needs.changes.outputs.neuralreport == 'true'
         with:
           node-version: '22'
       - name: NeuralFetch explorer module
@@ -206,6 +215,26 @@ jobs:
           cd neuralbench-repo
           pytest neuralbench --durations=10
 
+      - name: pytest NeuralReport
+        if: needs.changes.outputs.neuralreport == 'true'
+        run: |
+          source .venv/bin/activate
+          cd neuralreport-repo
+          pytest tests neuralreport/_analysis --durations=10
+      - name: NeuralReport browser modules
+        if: needs.changes.outputs.neuralreport == 'true'
+        working-directory: neuralreport-repo
+        run: node --test tests/*.mjs
+      - name: NeuralReport installed wheel smoke
+        if: needs.changes.outputs.neuralreport == 'true'
+        run: |
+          source .venv/bin/activate
+          uv build --wheel --out-dir "$RUNNER_TEMP/neuralreport-dist" neuralreport-repo
+          uv pip install --no-deps --reinstall "$RUNNER_TEMP"/neuralreport-dist/*.whl
+          cd "$RUNNER_TEMP"
+          neuralreport --help
+          python -c 'from neuralreport import _assets, index; _assets.static_bundle_contents()'
+
   # ── Job 3: type checks (no data caches needed) ─────────────
   # mypy doesn't need HuggingFace/MNE data caches, only the venv.
   # restore-data-caches: 'false' saves disk and restore time.
@@ -219,6 +248,7 @@ jobs:
       - uses: ./.github/actions/setup-python-env
         with:
           restore-data-caches: 'false'
+          install-neuralreport: ${{ needs.changes.outputs.neuralreport }}
 
       - name: mypy neuralset
         if: needs.changes.outputs.neuralset == 'true'
@@ -244,3 +274,9 @@ jobs:
           source .venv/bin/activate
           cd neuralbench-repo
           mypy neuralbench
+      - name: mypy NeuralReport
+        if: needs.changes.outputs.neuralreport == 'true'
+        run: |
+          source .venv/bin/activate
+          cd neuralreport-repo
+          mypy neuralreport

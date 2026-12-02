@@ -60,6 +60,13 @@ pip install neuralbench
 
 ---
 
+### [NeuralReport](https://facebookresearch.github.io/neuroai/neuralreport/index.html)
+
+Validate neural studies and generate interactive reports. See the
+[source preview installation](https://facebookresearch.github.io/neuroai/neuralreport/install.html).
+
+---
+
 ## Related projects
 
 - **[exca](https://facebookresearch.github.io/exca/)** — Execution & caching framework powering neuroai's backbone

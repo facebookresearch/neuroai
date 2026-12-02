@@ -1,0 +1,104 @@
+# Wording is escaped plain text. Criteria below control verdict thresholds and
+# priorities; statistics/comparisons remain in neuralreport/verdict.py.
+# Preserve keys and units; restart the process after editing and rerun validation.
+
+[labels]
+alignment_suspect = "Alignment suspect"
+fail = "Fail"
+latency_suspect = "Latency suspect"
+leakage_suspect = "Leakage suspect"
+no_signal_check = "No signal check"
+ok = "OK"
+
+[descriptions]
+alignment_suspect = "The scored effect is weak, not statistically significant, or inconsistent across participants, so event-to-signal alignment needs review."
+fail = "Scores are clearly below chance under the automated rules, suggesting a possible sign error or sub-chance prediction."
+latency_suspect = "The score peak falls outside the expected latency band for this modality, suggesting a possible timing or alignment issue."
+leakage_suspect = "Unusually high scores triggered an automated heuristic for suspected train/test contamination or filepath ambiguity. Valid strong signals may also trigger it; this is not proof of leakage."
+no_signal_check = "The signal check could not be completed because scored analyses are missing, the data provide insufficient held-out support, or the chance level is unknown."
+ok = "No diagnostic flags were raised by the automated signal checks that could be applied; this is not a guarantee of data quality."
+
+[fallback]
+description = "No diagnostic description is available for this verdict. See any per-analysis results and reasons below."
+
+[criteria]
+# At least two participants are needed for across-participant testing.
+minimum_subjects = 2
+# Evaluation order for simultaneous flags; 'ok' means no matching flag.
+flag_priority = ["fail", "alignment_suspect", "leakage_suspect", "latency_suspect", "no_signal_check"]
+
+[criteria.correlation]
+min_effect = 0.01
+leakage_high = 0.2
+alpha = 0.05
+consistency_min = 0.6
+
+[criteria.classification]
+min_effect = 0.02
+leakage_high = 0.98
+alpha = 0.05
+consistency_min = 0.6
+
+[criteria.encoding]
+# Near-perfect per-channel correlation cap and fraction considered pervasive.
+degenerate_corr = 0.98
+degenerate_leakage_frac = 0.5
+
+[criteria.correlation_leakage_by_modality]
+emg = 0.4
+fast_ep = 0.4
+spikes = 0.4
+
+[criteria.peak_latency_bands]
+# Inclusive lower/upper bounds in seconds.
+emg = [0.0, 0.2]
+fast_ep = [0.1, 0.4]
+fmri = [3.0, 8.0]
+fnirs = [5.0, 8.0]
+spikes = [0.05, 0.24]
+
+[criteria.metric_families]
+correlation = ["corr", "pearsonr", "spearmanr"]
+balanced_accuracy = ["bac", "balancedaccuracy"]
+
+# Ordered substring matches against the neuro extractor name; first wins.
+[[criteria.neuro_modalities]]
+match = "fmri"
+modality = "fmri"
+[[criteria.neuro_modalities]]
+match = "fnirs"
+modality = "fnirs"
+[[criteria.neuro_modalities]]
+match = "nirs"
+modality = "fnirs"
+[[criteria.neuro_modalities]]
+match = "spikes"
+modality = "spikes"
+[[criteria.neuro_modalities]]
+match = "emg"
+modality = "emg"
+[[criteria.neuro_modalities]]
+match = "eeg"
+modality = "fast_ep"
+[[criteria.neuro_modalities]]
+match = "meg"
+modality = "fast_ep"
+[[criteria.neuro_modalities]]
+match = "ieeg"
+modality = "fast_ep"
+
+[criteria.verdict_flags]
+alignment_suspect = ["flat", "not_significant", "inconsistent"]
+fail = ["negative"]
+latency_suspect = ["latency_out_of_band"]
+leakage_suspect = ["leakage_suspect"]
+no_signal_check = ["chance_unknown", "insufficient_support"]
+
+[criteria.severity]
+# Worst-first aggregation uses the highest integer rank.
+alignment_suspect = 4
+fail = 5
+latency_suspect = 2
+leakage_suspect = 3
+no_signal_check = 0
+ok = 1
