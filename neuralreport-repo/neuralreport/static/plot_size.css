@@ -1,0 +1,6 @@
+.responsive-plot { container-type: inline-size; }
+@supports (height: 1cqw) {
+  .responsive-plot .plotly-graph-div {
+    --responsive-plot-height: clamp(280px, calc(100cqw * var(--plot-height-ratio)), var(--plot-max-height));
+  }
+}

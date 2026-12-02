@@ -1,0 +1,122 @@
+[project]
+name = "neuralreport"
+authors = [{name = "Meta FAIR"}]
+description = "Study-validation reports: decoding/encoding feasibility checks rendered as self-contained HTML."
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.12"
+version = "0.1.0.dev0"
+readme = "README.md"
+
+dependencies = [
+  "neuralset>=0.0.1",
+  "neuralfetch>=0.0.1",
+  "pydantic>=2",
+  "numpy>=2.2.4",
+  "matplotlib",
+  "plotly",
+  "nilearn",
+  "scikit-learn>=1.9",
+  "scipy",
+  "soundfile",
+  "torch",
+  # >= 1.13: Evoked.plot_topomap merges colocated OPM channels (radial + tangential)
+  "mne>=1.13",
+  "pandas>=2.2.3",
+  "xarray>=2024.11.0",
+  "einops>=0.8.1",
+  "exca>=0.6.2,<=0.6.4",
+  # Per-branch analysis results serialize to HDF5 through xarray's h5netcdf engine.
+  "h5netcdf[h5py]",
+  "tqdm>=4.66.4",
+  "jinja2",
+  "markupsafe",
+  "pyyaml",
+  "submitit",
+  "tomlkit",
+  # The single-file export rewrites a rendered report's element tree (swapping
+  # figures for their static SVG twins, dropping the events section and every
+  # script). That is tree surgery, which the stdlib's tokenizer-only
+  # html.parser cannot express.
+  "lxml",
+  # Pinned to v1.x: bibtexparser 2.0 is a ground-up rewrite with a new
+  # (incompatible) parsing API, so upgrading would require reworking the
+  # citation-parsing code in report/citations.py for no functional gain here.
+  "bibtexparser<2",
+]
+
+[project.optional-dependencies]
+# Bounds local worker pools by available memory on machines without a cgroup
+# memory limit (cgroup limits are read directly, without psutil).
+resources = ["psutil"]
+
+[project.urls]
+  Source = "https://github.com/facebookresearch/neuroai"
+  Tracker = "https://github.com/facebookresearch/neuroai/issues"
+
+[project.scripts]
+neuralreport = "neuralreport.cli:main"
+
+[tool.setuptools.package-data]
+# py.typed marker enables cross-package type checking (PEP 561)
+# editable installs need: pip install --config-settings editable_mode=strict -e .
+# static/* are the report's JS/CSS assets, inlined into the generated HTML.
+# router/defaults/* are the shared, tracked router default configs the router
+# reads at run time (per neural device + experimental event type + infra/tier).
+"neuralreport" = [
+  "py.typed",
+  "static/*.css",
+  "static/*.html",
+  "static/*.ico",
+  "static/*.js",
+  "static/*.png",
+  "report/*.toml",
+  "router/defaults/*.toml",
+]
+
+[tool.setuptools.packages.find]
+where = ["."]  # list of folders that contain the packages (["."] by default)
+include = ["neuralreport*"]  # package names should match these glob patterns (["*"] by default)
+namespaces = false  # to disable scanning PEP 420 namespaces (true by default)
+
+[tool.ruff]
+extend = "../pyproject.toml"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = [
+  "slow: marks tests as slow to run (deselect with '-m \"not slow\"')",
+  "integration: end-to-end tests exercising the full validate_study pipeline",
+]
+
+[tool.mypy]
+  plugins = ['pydantic.mypy']
+  show_error_codes = true
+[[tool.mypy.overrides]]
+  module = [
+  'matplotlib', 'matplotlib.*',
+  'tqdm', 'tqdm.*',
+  'sklearn.*', 'scipy.*',
+  'einops', 'einops.*',
+  'h5netcdf', 'h5netcdf.*',
+  'mne', 'mne.*',
+  'plotly', 'plotly.*',
+  'nilearn', 'nilearn.*',
+  'bibtexparser', 'bibtexparser.*',
+  'neuralset', 'neuralset.*',
+  'neuralfetch', 'neuralfetch.*',
+  'exca', 'exca.*',
+  'tomlkit', 'tomlkit.*',
+  'lxml', 'lxml.*',
+  'psutil', 'psutil.*',
+  ]
+  ignore_missing_imports = true
+
+[tool.pydantic-mypy]
+  init_forbid_extra = true
+  init_typed = true
+  warn_required_dynamic_aliases = true
+
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
