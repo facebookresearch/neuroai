@@ -359,7 +359,7 @@ def test_moabb_eeg_positions_come_from_template(
     data = {1: {"0": {"0": raw}}}
     monkeypatch.setattr(moabb2025, "_get_cached_moabb_data", lambda *_: data)
     study = study_cls(path=tmp_path)
-    (study.path / "download").mkdir()
+    (study.path / "download").mkdir(parents=True)
     loaded = study._load_raw({"subject": 1, "session": "0", "run": "0"})  # noqa: SLF001
     if ffc5 is None:
         locs = [ch["loc"][:3] for ch in loaded.info["chs"]]
@@ -386,7 +386,7 @@ def test_grossewentrup2009_digitization_moves_to_fsaverage_head_frame(
     data = {1: {"0": {"0": raw}}}
     monkeypatch.setattr(moabb2025, "_get_cached_moabb_data", lambda *_: data)
     study = moabb2025.GrosseWentrup2009Beamforming(path=tmp_path)
-    (study.path / "download").mkdir()
+    (study.path / "download").mkdir(parents=True)
     loaded = study._load_raw({"subject": 1, "session": "0", "run": "0"})  # noqa: SLF001
     locs = np.array([ch["loc"][:3] for ch in loaded.info["chs"]])
     # translated only, back to within a few mm of the head-frame layout
