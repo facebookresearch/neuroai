@@ -119,7 +119,7 @@ class _Hebart2023Things(study.Study):
             )
         return df
 
-    def _download(self) -> None:
+    def _download(self, overwrite: bool = False) -> None:
         """Download the shared THINGS-images database."""
         utils.download_things_images(self.path)
 
@@ -180,9 +180,9 @@ class Hebart2023ThingsMeg(_Hebart2023Things):
         frequency=1200.0,
     )
 
-    def _download(self) -> None:
-        super()._download()  # Download shared THINGS-images database
-        download.Openneuro("ds004212", self.path).download()  # type: ignore
+    def _download(self, overwrite: bool = False) -> None:
+        super()._download(overwrite=overwrite)  # Download shared THINGS-images database
+        download.Openneuro("ds004212", self.path).download(overwrite=overwrite)  # type: ignore
 
     def iter_timelines(self) -> tp.Iterator[dict[str, tp.Any]]:
         """Returns a generator of all recordings"""
@@ -378,18 +378,20 @@ class Hebart2023ThingsBold(_Hebart2023Things):
     SESSION_SUFFIX: tp.ClassVar[str] = "things"
     TR_FMRI_S: tp.ClassVar[float] = 1.5
 
-    def _download(self) -> None:
+    def _download(self, overwrite: bool = False) -> None:
         with download.success_writer(self.path / "download_all") as already_done:
-            if already_done:
+            if already_done and not overwrite:
                 return
-            super()._download()  # Download shared THINGS-images database
+            super()._download(
+                overwrite=overwrite
+            )  # Download shared THINGS-images database
             download.Datalad(
                 study="hebart2023bold",
                 dset_dir=self.path,
                 repo_url="https://github.com/OpenNeuroDatasets/ds004192.git",
                 threads=4,
-                folders=[download.Wildcard(folder="sub-*")],
-            ).download()
+                include=["sub-*"],
+            ).download(overwrite=overwrite)
             self._write_test_categories()
 
     def _write_test_categories(self) -> None:
@@ -406,12 +408,12 @@ class Hebart2023ThingsBold(_Hebart2023Things):
         event_df = pd.concat(event_dfs, axis=0)
         test_trials = event_df[event_df.trial_type == "test"]
         test_categories = test_trials.file_path.map(self._get_category).unique()
-        with open(self.path / "test_categories.txt", mode="w", encoding="utf8") as f:
+        with (self.path / "test_categories.txt").open("w", encoding="utf8") as f:
             f.writelines([f"{category}\n" for category in test_categories])
 
-    def _get_test_categories(self) -> tp.Set[str]:
+    def _get_test_categories(self) -> set[str]:
         with (self.path / "test_categories.txt").open(encoding="utf8") as f:
-            return set(line.strip() for line in f)
+            return {line.strip() for line in f}
 
     def iter_timelines(self) -> tp.Iterator[dict[str, tp.Any]]:
         for subject in self.SUBJECTS:
@@ -470,7 +472,7 @@ class Hebart2023ThingsBold(_Hebart2023Things):
         bids_events_df: pd.DataFrame,
         stimuli_path: str | Path,
         frequency: float,
-        test_cats: tp.Set[str],
+        test_cats: set[str],
     ) -> pd.DataFrame:
         # Leave out 'catch' trials (used for making sure subject is focused)
         bids_events_df = bids_events_df[bids_events_df.trial_type != "catch"]

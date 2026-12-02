@@ -8,23 +8,27 @@ import logging
 import typing as tp
 import warnings
 
+import exca as xk
 import numpy as np
 import pandas as pd
 import pydantic
 import torch
-from exca.base import DEFAULT_CHECK_SKIPS
 
 import neuralset as ns
-from neuralset import base
+from neuralset import base, utils
 from neuralset.base import Frequency as Frequency
 from neuralset.base import TimedArray as TimedArray
 from neuralset.events import Event, EventTypesHelper, etypes
-from neuralset.segments import Segment
+from neuralset.segments import SegmentList
+
+from . import batch_transforms
 
 logger = logging.getLogger(__name__)
+_OVERLAP_TOL = 1e-6  # s, float noise on summed event times
+_PICKERS = ("trigger", "first", "middle", "last")  # aggregations keeping one event
 
 
-class BaseExtractor(base._Module, base.NamedModel):
+class BaseExtractor(base.NamedModel, base._Module):
     """Base class for extracting features from :term:`events <event>` within a
     :class:`~neuralset.segments.Segment`.
 
@@ -48,7 +52,8 @@ class BaseExtractor(base._Module, base.NamedModel):
     event_types : str or tuple of str
         Event type name(s) this extractor operates on (e.g. ``"Audio"`` or
         ``("Image", "Text")``).  Must be set as a class-level default in
-        every concrete subclass.
+        every concrete subclass.  Tuples are sorted and deduplicated so that
+        their order does not change the cache uid.
     aggregation : str
         Strategy for combining values when multiple matching events fall
         inside the same segment:
@@ -59,15 +64,24 @@ class BaseExtractor(base._Module, base.NamedModel):
         * ``"first"`` / ``"middle"`` / ``"last"`` — pick one event.
         * ``"cat"`` — concatenate along the first dimension.
         * ``"stack"`` — stack along a new first dimension.
-        * ``"trigger"`` — use only the trigger event passed to ``__call__``.
+        * ``"trigger"`` — the data at the trigger passed to ``__call__``: the
+          trigger itself when it is of ``event_types``, otherwise, where
+          supported, the extractor's events at the trigger (e.g. ``ToStatic``,
+          ``HuggingFaceText``).
     allow_missing : bool
         If True, return a zero tensor when no matching event is found in the
         segment instead of raising.  Requires that
         :meth:`prepare` has been called first so the output shape is known.
     frequency : float or ``"native"``
         Output sampling rate in Hz.  Use ``"native"`` to keep the original
-        sampling rate of the input data.  ``0`` is reserved for static
-        extractors (:class:`BaseStatic`).
+        sampling rate of the input data.  ``0`` requires a static extractor,
+        i.e. one whose data has no time axis (e.g. :class:`BaseStatic`).
+    batch_transform : Step, list of Step or None
+        Transform applied at collation time (see :meth:`collate`) to the
+        outputs of the collated segments, by key, e.g. padding to a uniform size,
+        normalization or augmentation.  A list is converted to a chain applied
+        in order.  See :mod:`neuralset.extractors.batch_transforms`.
+        Experimental: batch transforms will probably evolve in form.
     """
 
     event_types: str | tuple[str, ...] = ""
@@ -87,16 +101,27 @@ class BaseExtractor(base._Module, base.NamedModel):
     # builds output even when no corresponding event is provided
     allow_missing: bool = False
     frequency: float | tp.Literal["native"] = 0.0
+    batch_transform: base.Step | None = None
 
     # internal
-    _CLASSES: tp.ClassVar[dict[str, tp.Type["BaseExtractor"]]] = {}
+    _CLASSES: tp.ClassVar[dict[str, type["BaseExtractor"]]] = {}
     _effective_frequency: float | None = pydantic.PrivateAttr(None)
     _event_types_helper: EventTypesHelper = pydantic.PrivateAttr()
-    _missing_default: torch.Tensor | None = pydantic.PrivateAttr(None)
+    # key -> (default without time axis, frequency)
+    _missing_default: dict[str, tuple[torch.Tensor, float]] = pydantic.PrivateAttr(
+        default_factory=dict
+    )
 
     @classmethod
     def __pydantic_init_subclass__(cls, **kwargs: tp.Any) -> None:
         super().__pydantic_init_subclass__(**kwargs)
+        if any(
+            "__call__" in c.__dict__
+            for c in cls.__mro__[: cls.__mro__.index(BaseExtractor)]
+        ):
+            raise TypeError(
+                f"{cls.__name__} overrides __call__: override extract instead"
+            )
         # check params
         super().__init_subclass__()
         # add event requirements to the extractor requirements
@@ -122,10 +147,13 @@ class BaseExtractor(base._Module, base.NamedModel):
                 msg = f'In {name!r}, found function {func!r} which should be renamed to "_get_data"'
                 raise RuntimeError(msg)
         infrafield = cls.model_fields.get("infra", None)
-        if infrafield is not None:
-            funcname = infrafield.default._infra_method.method.__name__
+        if infrafield is not None and isinstance(infrafield.default, xk.MapInfra):
+            method = infrafield.default._infra_method
+            if method is None:
+                raise RuntimeError(f"In {name!r}, infra must decorate _get_data")
+            funcname = method.method.__name__
             if funcname != "_get_data":
-                msg = f'In {name!r}, found infra decorating {funcname!r} it should be "_get_data" by convention'
+                msg = f'In {name!r}, found infra decorating {funcname!r}, convention is "_get_data"'
                 raise RuntimeError(msg)
         # security checks for new event_types
         if not isinstance(event_types, str):
@@ -138,24 +166,41 @@ class BaseExtractor(base._Module, base.NamedModel):
         for etype in type_helper.classes:
             cls.requirements = cls.requirements + etype.requirements
 
+    @pydantic.field_validator("event_types", mode="after")
+    @classmethod
+    def _sort_event_types(cls, event_types: tp.Any) -> tp.Any:
+        # a set would not do: exca dumps it as a list in (randomized) hash order
+        if isinstance(event_types, tuple):
+            return tuple(sorted(set(event_types)))
+        return event_types
+
+    def _is_static(self) -> bool:
+        # no time axis in the data; may depend on the config (override)
+        return False
+
     def model_post_init(self, log__: tp.Any) -> None:
         super().model_post_init(log__)
         self._event_types_helper = EventTypesHelper(self.event_types)
+        batch_steps = xk.utils.find_models(
+            self.batch_transform, base.Step, include_private=False
+        )
+        cached = [name for name, step in batch_steps.items() if step.infra is not None]
+        if cached:
+            raise ValueError(f"batch_transform runs uncached, got infra on {cached}")
         name = self.__class__.__name__
         if self.frequency != "native" and self.frequency < 0.0:
             msg = f"{name}.frequency is neither 'native' nor >= 0 (got {self.frequency})."
             raise ValueError(msg)
-        if not (self.frequency or isinstance(self, BaseStatic)):
-            msg = f"{name}.frequency=0 is only allowed for static extractors (did you mean 'native'?)"
+        if not (self.frequency or self._is_static()):
+            msg = f"{name}.frequency=0 requires a static extractor, whose data has "
+            msg += "no time axis (did you mean 'native'?)"
             raise ValueError(msg)
 
     def _exclude_from_cache_uid(self) -> list[str]:
         # extractor convention from inheriting cache uid exclusion list
-        return ["aggregation", "allow_missing"]
+        return ["aggregation", "allow_missing", "batch_transform"]
 
-    def prepare(
-        self, obj: pd.DataFrame | tp.Sequence[Event] | tp.Sequence[Segment]
-    ) -> None:
+    def prepare(self, obj: pd.DataFrame | tp.Sequence[Event] | SegmentList) -> None:
         """Pre-compute and cache extractor data for a collection of events.
 
         This method triggers ``_get_data`` on every matching event so that
@@ -167,14 +212,14 @@ class BaseExtractor(base._Module, base.NamedModel):
 
         Parameters
         ----------
-        obj : DataFrame or sequence of Event or sequence of Segment
+        obj : DataFrame or sequence of Event or SegmentList
             The structure containing the events.  When calling ``prepare`` on
-            several objects, prefer passing a list of events or segments over
-            a DataFrame to avoid redundant conversion overhead.
+            several objects, prefer passing a list of events or a SegmentList
+            over a DataFrame to avoid redundant conversion overhead.
         """
-        events = self._event_types_helper.extract(obj)
+        events = self._filter_events(self._event_types_helper.extract(obj))
         if self.frequency == "native" and events and hasattr(events[0], "frequency"):
-            freqs = set(e.frequency for e in events)  # type: ignore
+            freqs = {e.frequency for e in events}  # type: ignore
             cls = self.__class__.__name__
             if len(freqs) > 1:
                 msg = f"frequency='native' in {cls} with several different frequencies: {freqs}"
@@ -188,7 +233,7 @@ class BaseExtractor(base._Module, base.NamedModel):
                 logger.info(msg)
         self._get_data(events)
         if events:  # run extractor on 1 event to populate shape
-            self(
+            self.extract(
                 events[0],
                 start=events[0].start,
                 duration=0.001,
@@ -203,21 +248,52 @@ class BaseExtractor(base._Module, base.NamedModel):
 
     def _get_timed_arrays(
         self, events: list[Event], start: float, duration: float
-    ) -> tp.Iterable[TimedArray]:
+    ) -> tp.Iterable[TimedArray | dict[str, TimedArray | np.ndarray]]:
+        """Per event, a timed array, or a dict of outputs by key: timed arrays, aligned
+        with their own ``aggregation`` if set, unless the extractor's picks one event
+        (e.g. ``"trigger"``), else the extractor's; or untimed arrays
+        (with ``__array__``, e.g. cached memmaps), equal for all the events of a segment."""
         raise NotImplementedError
 
+    def _get_trigger_timed_arrays(
+        self, events: list[Event], trigger: Event | None, start: float, duration: float
+    ) -> tp.Iterable[TimedArray | dict[str, TimedArray | np.ndarray]]:
+        return self._get_timed_arrays(events, start=start, duration=duration)
+
+    @tp.final
     def __call__(
+        self,
+        events: tp.Any,
+        start: float,
+        duration: float,
+        trigger: Event | pd.Series | dict | None = None,
+    ) -> torch.Tensor:
+        """Output of :meth:`extract` under key ``""``."""
+        out = self.extract(events, start, duration, trigger)
+        if "" not in out:
+            msg = f"{self.name} has no output under key '' ({list(out)}): use extract"
+            raise TypeError(msg)
+        return out[""]
+
+    def extract(
         self,
         events: tp.Any,  # too complex: pd.DataFrame | list | dict | ns.events.Event,
         start: float,
         duration: float,
         trigger: Event | pd.Series | dict | None = None,
-    ) -> torch.Tensor:
-        """events: the single event (dict | ns.events.Event) or the series
-        of events (list of Events | pd.DataFrame) describing the events, each
-        containing start and duration.
-        start: the start of the segment in the same timeline as the event.
-        duration: the duration of the segment.
+    ) -> dict[str, torch.Tensor]:
+        """Outputs of the segment by key.
+
+        Parameters
+        ----------
+        events : Event, dict, list of Event or pd.DataFrame
+            The event(s) of the segment, each with a start and a duration.
+        start : float
+            Start of the segment, in the timeline of the events.
+        duration : float
+            Duration of the segment.
+        trigger : Event, pd.Series, dict or None
+            The event the segment is built around, for ``aggregation="trigger"``.
         """
         from neuralset.events.utils import extract_events
 
@@ -238,20 +314,17 @@ class BaseExtractor(base._Module, base.NamedModel):
 
         # If there is no valid event, return default values or raise error.
         if not ns_events:
-            if self.allow_missing and self._missing_default is not None:
-                # Return tensor with default values if you can.
-                if self._effective_frequency is not None:
-                    default = self._missing_default
-                    ef = Frequency(self._effective_frequency)
-                    if ef:
-                        n_times = max(1, ef.to_ind(duration))
-                        reps = [1 for _ in range(default.ndim)] + [n_times]
-                        default = default.unsqueeze(-1).repeat(reps)
-                    return default
-                else:
-                    msg = f"_missing_default was set for {self.name} but _effective_frequency is missing"
-                    raise RuntimeError(msg)
-
+            if self.allow_missing and self._missing_default:
+                # Return default values if you can.
+                out = {}
+                for key, (default, freq) in self._missing_default.items():
+                    if freq:
+                        n_times = max(1, Frequency(freq).to_ind(duration))
+                        default = (
+                            default.clone().unsqueeze(-1).expand(*default.shape, n_times)
+                        )
+                    out[key] = default
+                return out
             # Raise if you can't return default values.
             event_types = self._event_types_helper.classes
             found_types = {type(e) for e in extract_events(events)}
@@ -266,34 +339,75 @@ class BaseExtractor(base._Module, base.NamedModel):
                 msg += '(you may need to call "prepare" on the extractor).'
             raise ValueError(msg)
 
-        # Main part: get data from each event
-        tarrays = list(
-            self._get_timed_arrays(events=ns_events, start=start, duration=duration)
-        )
+        # Main part: get data from each event, as {output key: array}
+        if self.aggregation == "trigger":
+            yielded = self._get_trigger_timed_arrays(ns_events, trigger, start, duration)
+        else:
+            yielded = self._get_timed_arrays(ns_events, start=start, duration=duration)
+        tarrays = [ta if isinstance(ta, dict) else {"": ta} for ta in yielded]
+        keys = list(tarrays[0])
+        key_sets = {frozenset(ta) for ta in tarrays}
+        if self._missing_default:  # keys of the first call
+            key_sets.add(frozenset(self._missing_default))
+        if len(key_sets) > 1:
+            raise ValueError(f"{self.name} yields outputs of different keys: {key_sets}")
+        out = {}
+        defaults: dict[str, tuple[torch.Tensor, float]] = {}
+        for key in keys:
+            arrays = [ta[key] for ta in tarrays]
+            timed = [a for a in arrays if isinstance(a, TimedArray)]
+            others = [a for a in arrays if not isinstance(a, TimedArray)]
+            if any(not hasattr(a, "__array__") for a in others):
+                msg = f"{self.name} yields {key!r} neither a TimedArray nor an array: "
+                raise TypeError(msg + str({type(a).__name__ for a in others}))
+            untimed = [np.asarray(a) for a in others]
+            if (timed and untimed) or len({a.aggregation for a in timed}) > 1:
+                msg = f"{self.name} yields {key!r} timed and untimed or of different "
+                raise ValueError(msg + "aggregations across events")
+            if untimed:
+                if any(not np.array_equal(a, untimed[0]) for a in untimed[1:]):
+                    msg = f"{self.name} yields untimed {key!r} differing across events"
+                    raise ValueError(msg)
+                freq = 0.0
+                out[key] = torch.from_numpy(untimed[0])
+            else:
+                # TimedArray frequency for native, else declared frequency
+                freq = float(
+                    timed[0].frequency if self.frequency == "native" else self.frequency
+                )
+                if self.aggregation != "trigger" and freq * _OVERLAP_TOL >= 0.5:
+                    msg = f"{freq=} Hz is too high for {self.name}: events overlapping "
+                    msg += f"a window by less than {_OVERLAP_TOL}s are dropped, half a "
+                    raise ValueError(msg + "sample or more here")
+                # Align and combine the data of all events in the segment, with the
+                # arrays' own aggregation if set, unless picking one event (e.g. trigger)
+                own, aggregation = timed[0].aggregation, self.aggregation
+                if own is not None and aggregation not in _PICKERS:
+                    aggregation = own
+                out[key] = self._tarrays_to_tensor(
+                    timed, start, duration, freq, aggregation
+                )
+            # Default value: last dimension is time if frequency is not 0
+            if key not in self._missing_default:
+                shape = tuple(out[key].shape[: -1 if freq else None])
+                defaults[key] = torch.zeros(shape, dtype=out[key].dtype), freq
+        # once every output succeeded; a new dict, not shared with model copies
+        self._missing_default = self._missing_default | defaults
+        if self._effective_frequency is None and "" in self._missing_default:
+            self._effective_frequency = self._missing_default[""][1]
+        return out
 
-        # Store frequency (TimedArray frequency for native, else declared frequency)
-        freq = float(
-            tarrays[0].frequency if self.frequency == "native" else self.frequency
-        )
-        if self._effective_frequency is None:
-            self._effective_frequency = freq
+    def collate(self, outputs: batch_transforms.Outputs) -> dict[str, torch.Tensor]:
+        """Batches the outputs of several segments, as samples by key, along a new
+        first dimension, through :attr:`batch_transform` if any."""
+        if self.batch_transform is not None:
+            outputs = self.batch_transform.run(outputs)
+        return {k: batch_transforms.stack(v) for k, v in outputs.items()}
 
-        # Align and combine the data of all events in the segment
-        tensor = self._tarrays_to_tensor(
-            tarrays,
-            start,
-            duration,
-            freq,
-            self.aggregation,
-        )
-
-        # Store default value
-        if self._missing_default is None:
-            # last dimension is time if frequency is not 0
-            shape = tuple(tensor.shape[: -1 if freq else None])
-            self._missing_default = torch.zeros(*shape, dtype=tensor.dtype)
-
-        return tensor
+    def _filter_events(self, events: list[Event]) -> list[Event]:
+        """The candidate events this extractor reads (all by default; e.g. those
+        matching a ``query``), in :meth:`prepare` and for each segment."""
+        return events
 
     def _get_relevant_events(
         self,
@@ -315,18 +429,20 @@ class BaseExtractor(base._Module, base.NamedModel):
 
         # make sure events is list[Event]
         ns_events = self._event_types_helper.extract(events)
+        if self.aggregation != "trigger":  # the trigger is read as is
+            ns_events = self._filter_events(ns_events)
         if ns_events and len(timelines := {e.timeline for e in ns_events}) > 1:
             msg = f"Multiple timelines {timelines} in events passed to extractor {self!r}: {ns_events}"
             raise ValueError(msg)
 
         if self.aggregation != "trigger":
-            stop = start + duration
+            lo, hi = start + _OVERLAP_TOL, start + duration - _OVERLAP_TOL
             in_window = [
-                e for e in ns_events if e.start < stop and e.start + e.duration > start
+                e for e in ns_events if e.start < hi and e.start + e.duration > lo
             ]
             # fall back to full list when nothing overlaps, so raw-data events
             # (Meg, Audio, Fmri) called outside their nominal range still reach
-            # the zero-fill in _tarrays_to_tensor (see test_first_samp).
+            # the zero-fill in _tarrays_to_tensor.
             ns_events = in_window or ns_events
 
         if self.aggregation in ("first", "trigger"):
@@ -348,7 +464,7 @@ class BaseExtractor(base._Module, base.NamedModel):
     ) -> torch.Tensor:
         """Combine a list of time array into a torch Tensor."""
         # picker modes: keep the chosen tarray and accumulate as sum
-        if aggregation in ("trigger", "first", "middle", "last"):
+        if aggregation in _PICKERS:
             if len(tarrays) != 1:
                 msg = f"Expected 1 tarray for {aggregation=!r}, got {tarrays}"
                 raise RuntimeError(msg)
@@ -392,6 +508,9 @@ class BaseStatic(BaseExtractor):
 
     frequency: float = 0.0  # FIXME should be pydantic.PositiveFloat
 
+    def _is_static(self) -> bool:
+        return True
+
     def get_static(self, event: etypes.Event) -> torch.Tensor:
         """Return a single feature vector for the given event.
 
@@ -414,7 +533,7 @@ class BaseStatic(BaseExtractor):
 
     def _get_timed_arrays(
         self, events: list[Event], start: float, duration: float
-    ) -> tp.Iterable[TimedArray]:
+    ) -> tp.Iterable[TimedArray | dict[str, TimedArray | np.ndarray]]:
         for event in events:
             embedding = self.get_static(event)
             ta = TimedArray(
@@ -424,16 +543,6 @@ class BaseStatic(BaseExtractor):
                 data=embedding.numpy(),
             )
             yield ta
-
-
-# pylint: disable=unused-argument
-def _skip_new_event_types(key, val, prev):
-    if "event_types" in key and not prev:
-        return True
-    return False
-
-
-DEFAULT_CHECK_SKIPS.append(_skip_new_event_types)
 
 
 class Pulse(BaseStatic):
@@ -476,16 +585,14 @@ class EventField(BaseStatic):
 
     def _get_field_values(
         self,
-        obj: pd.DataFrame | tp.Sequence[Event] | tp.Sequence[Segment],
+        obj: pd.DataFrame | tp.Sequence[Event] | SegmentList,
     ) -> set[tp.Any]:
         events = self._event_types_helper.extract(obj)
         if not events:
             raise ValueError(f"No events found for {self.name}")
-        return set(e._get_field_or_extra(self.event_field) for e in events)
+        return {e._get_field_or_extra(self.event_field) for e in events}
 
-    def prepare(
-        self, obj: pd.DataFrame | tp.Sequence[Event] | tp.Sequence[Segment]
-    ) -> None:
+    def prepare(self, obj: pd.DataFrame | tp.Sequence[Event] | SegmentList) -> None:
         values = self._get_field_values(obj)
 
         types = [type(v) for v in values]
@@ -579,9 +686,7 @@ class LabelEncoder(EventField):
                 msg = "Key '__missing__' is reserved when treat_missing_as_separate_class is True."
                 raise ValueError(msg)
 
-    def prepare(
-        self, obj: pd.DataFrame | tp.Sequence[Event] | tp.Sequence[Segment]
-    ) -> None:
+    def prepare(self, obj: pd.DataFrame | tp.Sequence[Event] | SegmentList) -> None:
         labels = self._get_field_values(obj)
         # Build mapping on first call; subsequent calls are no-ops if labels are known
         mapping = self._label_to_ind or self.predefined_mapping
@@ -613,15 +718,16 @@ class LabelEncoder(EventField):
             self._n_classes += 1
 
             if self.return_one_hot:
-                self._missing_default = torch.nn.functional.one_hot(
+                default = torch.nn.functional.one_hot(
                     torch.tensor([self._n_classes - 1], dtype=torch.long),
                     num_classes=self._n_classes,
                 )[0]
             else:
-                self._missing_default = torch.tensor([-1], dtype=torch.long)
+                default = torch.tensor([-1], dtype=torch.long)
+            self._missing_default = {"": (default, float(self.frequency))}
 
         events = self._event_types_helper.extract(obj)
-        self(
+        self.extract(
             events[0],
             events[0].start,
             duration=0.001,
@@ -695,3 +801,146 @@ class EventDetector(BaseExtractor):
             duration=duration,
             frequency=self.frequency,
         )
+
+
+_FLOAT, _BOOL = pydantic.TypeAdapter(float), pydantic.TypeAdapter(bool)
+
+
+class ContextWindow(base.BaseModel):
+    """Windows in which an extractor embeds long events: windows of ``duration``
+    seconds start every ``stride = (1 - overlap) * duration`` seconds, and the last
+    one ends at the event end (:func:`neuralset.utils.strided_windows`). The latents
+    kept from the windows (``#``) cover the event once, the others (``.``) are only
+    context::
+
+        causal=True: each window keeps its latents after the previous window
+        |##############################
+        |                    ..........####################
+        |                                        ..........####################
+        |<---------- duration -------->
+        |<----- stride -----><-overlap>
+
+        causal=False: each window keeps its central latents
+        |#########################.....
+        |                    .....####################.....
+        |                                        .....#########################
+
+    Every kept latent thus sees at least ``min_context`` seconds of context (fewer
+    at the edges of the event): ``overlap * duration`` of past if ``causal``, else
+    ``overlap * duration / 2`` on each side, up to the rounding of the stride to
+    the samples, tokens or words of the extractor.
+
+    Parameters
+    ----------
+    duration :
+        Duration (s) of the windows. None embeds each event at once.
+    overlap :
+        Fraction of ``duration`` shared by consecutive windows, in [0, 1)
+        (0: back-to-back windows), for ``1 / (1 - overlap)`` times the computation.
+    causal :
+        Windows keep their latents after the end of the previous window (for causal
+        models), instead of their central latents (for bidirectional ones).
+    min_context_duration :
+        Input only, exclusive with ``overlap``: ``min_context`` (s), converted to
+        ``overlap``.
+
+    Note
+    ----
+    In an extractor, the fields missing from a ``context`` input keep the values of
+    the extractor's default (see :meth:`complete`).
+    """
+
+    duration: pydantic.PositiveFloat | None = None
+    overlap: tp.Annotated[float, pydantic.Field(ge=0, lt=1)] = 0.5
+    causal: bool = False
+    # input-only alternatives to overlap -> window size they are expressed in
+    _MIN_CONTEXT: tp.ClassVar[dict[str, str]] = {"min_context_duration": "duration"}
+
+    @staticmethod
+    def _context_share(causal: bool) -> float:
+        return 1.0 if causal else 0.5  # all the overlap in the past, or half per side
+
+    @pydantic.model_validator(mode="before")
+    @classmethod
+    def _min_context_to_overlap(cls, data: tp.Any) -> tp.Any:
+        if not isinstance(data, dict):
+            return data
+        data = dict(data)
+        given = {k: data.pop(k) for k in cls._MIN_CONTEXT if k in data}
+        given = {k: v for k, v in given.items() if v is not None}
+        if not given:
+            return data
+        if len(given) > 1 or data.get("overlap") is not None:
+            options = ", ".join(["overlap", *cls._MIN_CONTEXT])
+            msg = f"Set only one of {options}, got overlap={data.get('overlap')} "
+            raise ValueError(msg + f"and {given} (overlap=None to unset a preset's)")
+        ((name, min_context),) = given.items()
+        size_name = cls._MIN_CONTEXT[name]
+        size, causal = data.get(size_name), data.get("causal")
+        if size is None or causal is None:  # extractors complete them from defaults
+            raise ValueError(f"{name}={min_context} requires {size_name} and causal")
+        # raw inputs (e.g. causal="false"), coerced as by their fields
+        size, min_context = (_FLOAT.validate_python(v) for v in (size, min_context))
+        causal = _BOOL.validate_python(causal)
+        max_context = size * cls._context_share(causal)
+        if not 0 <= min_context < max_context:
+            msg = f"{name}={min_context} must be in [0, {max_context}) with "
+            raise ValueError(msg + f"{size_name}={size} and causal={causal}")
+        data["overlap"] = min_context / max_context
+        return data
+
+    @property
+    def _size(self) -> float | None:
+        return self.duration
+
+    @property
+    def min_context(self) -> float | None:
+        """Context every kept latent sees at least, in the unit of the window size
+        (see the class docstring). None if events are embedded at once."""
+        if self._size is None:
+            return None
+        return self.overlap * self._size * self._context_share(self.causal)
+
+    def complete(self, value: tp.Any) -> tp.Any:
+        """``value`` (a ContextWindow or its dict) with the fields it does not set
+        taken from this window. Setting one of the window sizes (e.g. ``duration``)
+        unsets the others, and so does setting one of ``overlap`` and
+        ``min_context_*``. Extractors apply it to their ``context`` input."""
+        if isinstance(value, ContextWindow):
+            value = value.model_dump(include=value.model_fields_set)
+        if not isinstance(value, dict):
+            return value
+        defaults = self.model_dump()
+        for group in (set(self._MIN_CONTEXT.values()), {"overlap", *self._MIN_CONTEXT}):
+            if group & value.keys():
+                defaults = {k: v for k, v in defaults.items() if k not in group}
+        return defaults | value
+
+    def windows(self, n_samples: int, rate: float) -> list[tuple[int, int, int, int]]:
+        """(start, stop, keep_start, keep_stop) sample indices of the windows over
+        ``n_samples`` samples at ``rate`` samples per unit of the window size (e.g.
+        per second): a single window if the size is None."""
+        if self._size is None:
+            return [(0, n_samples, 0, n_samples)]
+        context = max(1, round(self._size * rate))
+        stride = max(1, round((1 - self.overlap) * context))
+        return [
+            (start, min(start + context, n_samples), keep_start, keep_stop)
+            for start, keep_start, keep_stop in utils.strided_windows(
+                n_samples, context, stride, causal=self.causal
+            )
+        ]
+
+
+class _ContextMixin(base.BaseModel):
+    """``context`` field (see :class:`ContextWindow`) of the extractors embedding
+    long events in windows (audio, ``HuggingFaceText``, ``HuggingFaceVideo``...),
+    which override its default. The fields missing from a ``context`` input keep
+    the values of the class default (see :meth:`ContextWindow.complete`)."""
+
+    context: ContextWindow = ContextWindow()
+
+    @pydantic.field_validator("context", mode="before")
+    @classmethod
+    def _complete_context(cls, value: tp.Any) -> tp.Any:
+        return cls.model_fields["context"].default.complete(value)

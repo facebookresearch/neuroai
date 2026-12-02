@@ -10,6 +10,7 @@
 # as namespace packages and shadows the installed ones — front-load real repos.
 import builtins
 import importlib
+import importlib.metadata
 import importlib.util
 import os
 import sys
@@ -35,7 +36,7 @@ for _repo in [
 project = "neuroai"
 copyright = "Meta Platforms, Inc. and affiliates"
 author = "FAIR"
-release = "0.1"
+release = importlib.metadata.version("neuralset")
 
 # -- General configuration ---------------------------------------------------
 
@@ -110,6 +111,8 @@ html_css_files = [
     "custom.css",
     "conf.css",
     "neuralbench-results-table.css",
+    "neuralbench-category-radars.css",
+    "neuralbench-model-scatter.css",
     f"{font_awesome}all.min.css",
     f"{font_awesome}fontawesome.min.css",
     f"{font_awesome}solid.min.css",
@@ -130,6 +133,8 @@ html_js_files = [
     "quickstart-axes.js",
     "sidebar-nav.js",
     "neuralbench-results-table.js",
+    "neuralbench-category-radars.js",
+    "neuralbench-model-scatter.js",
 ]
 
 html_theme_options = {
@@ -315,6 +320,7 @@ def setup(app):
     app.connect("builder-inited", _regen_code_builder_data)
     app.connect("builder-inited", _regen_neuralfetch_explore_studies)
     app.connect("missing-reference", _resolve_short_paths)
+    app.connect("html-page-context", _gallery_source_links)
 
     listeners = app.events.listeners.get("autodoc-skip-member", [])
     for i, ev in enumerate(listeners):
@@ -420,3 +426,20 @@ sphinx_gallery_conf = {
     "remove_config_comments": True,
     "within_subsection_order": "FileNameSortKey",
 }
+
+
+def _gallery_source_links(app, pagename, templatename, context, doctree):
+    """Point the theme's view/edit buttons of a gallery page at its committed example."""
+    repo = html_theme_options["source_repository"].rstrip("/")
+    branch = html_theme_options["source_branch"]
+    directory = html_theme_options["source_directory"].strip("/")
+    pairs = zip(sphinx_gallery_conf["examples_dirs"], sphinx_gallery_conf["gallery_dirs"])
+    for examples_dir, gallery_dir in pairs:
+        if not pagename.startswith(f"{gallery_dir}/"):
+            continue
+        name = pagename[len(gallery_dir) + 1 :]
+        basename = "GALLERY_HEADER.rst" if name == "index" else f"{name}.py"
+        source = f"{directory}/{examples_dir}/{basename}"
+        context["theme_source_view_link"] = f"{repo}/blob/{branch}/{source}?plain=true"
+        context["theme_source_edit_link"] = f"{repo}/edit/{branch}/{source}"
+        return

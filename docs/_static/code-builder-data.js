@@ -261,8 +261,7 @@ window.CB_DATA = {
           "is_classification": false,
           "l3_skip": "videomae+transformers ImagesKwargs(text=) compat \u2014 upstream",
           "kwargs": [
-            "frequency=\"native\"",
-            "use_audio=False",
+            "frequency=2.0",
             "aggregation=\"trigger\""
           ]
         },

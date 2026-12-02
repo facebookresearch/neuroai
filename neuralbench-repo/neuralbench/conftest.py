@@ -6,14 +6,41 @@
 
 """Shared pytest fixtures for neuralbench tests."""
 
+import json
 import typing as tp
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
 import pytest
 
 from . import config_manager
 from .data import Data
+
+
+def _install_config(
+    monkeypatch: pytest.MonkeyPatch, config: dict[str, tp.Any] | None
+) -> None:
+    monkeypatch.setattr(config_manager, "_config", config)
+    for key in config_manager._LAZY_CONFIG_KEYS:
+        monkeypatch.delattr(config_manager, key, raising=False)
+    monkeypatch.setattr(config_manager, "_initialized", False)
+
+
+@pytest.fixture(scope="session", autouse=True)
+def neuralbench_config(tmp_path_factory: pytest.TempPathFactory) -> Iterator[None]:
+    """Point ``NEURALBENCH_CONFIG`` at a throwaway config for the whole session."""
+    root = tmp_path_factory.mktemp("neuralbench")
+    config: dict[str, str] = dict.fromkeys(
+        ("USER", "ENTITY_NAME", "PROJECT_NAME"), "neuralbench"
+    )
+    for name in ("data", "cache", "save"):
+        config[f"{name.upper()}_DIR"] = str(root / name)
+    path = root / "config.json"
+    path.write_text(json.dumps(config))
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        monkeypatch.setenv("NEURALBENCH_CONFIG", str(path))
+        _install_config(monkeypatch, None)
+        yield
 
 
 @pytest.fixture
@@ -26,12 +53,7 @@ def patch_config(monkeypatch: pytest.MonkeyPatch) -> Callable[..., None]:
     """
 
     def _apply(**overrides: tp.Any) -> None:
-        base = config_manager._default_config()
-        base.update(overrides)
-        monkeypatch.setattr(config_manager, "_config", base)
-        monkeypatch.setattr(config_manager, "_initialized", False)
-        for key in config_manager._LAZY_CONFIG_KEYS:
-            monkeypatch.delattr(config_manager, key, raising=False)
+        _install_config(monkeypatch, config_manager.load_config() | overrides)
 
     return _apply
 
@@ -55,8 +77,8 @@ def build_data(
 ) -> Callable[..., Data]:
     """Factory fixture that builds a tiny ``Data`` over the ``Test2024Eeg`` study.
 
-    Returns a callable so each test can vary ``seed`` (and optionally
-    ``sampler``) without re-threading the study path or the
+    Returns a callable so each test can vary ``seed``, ``sampler``, ``target``
+    or any other ``Data`` field without re-threading the study path or the
     rest of the config.  ``event_field="subject"`` keeps all 3 subjects in
     the train split so ``compute_class_weights_from_dataset`` sees no
     class-index gaps -- a quiet workaround for a separate latent bug.
@@ -66,6 +88,8 @@ def build_data(
         *,
         seed: int | None,
         sampler: tp.Any | None = None,
+        target: dict[str, tp.Any] | None = None,
+        **overrides: tp.Any,
     ) -> Data:
         config: tp.Any = dict(
             study={
@@ -73,7 +97,8 @@ def build_data(
                 "path": test2024eeg_path,
             },
             neuro={"name": "MneRaw", "event_types": "Eeg"},
-            target={
+            target=target
+            or {
                 "name": "LabelEncoder",
                 "event_field": "subject",
                 "event_types": "Word",
@@ -89,6 +114,7 @@ def build_data(
             seed=seed,
             sampler=sampler,
         )
+        config.update(overrides)
         return Data(**config)
 
     return _factory

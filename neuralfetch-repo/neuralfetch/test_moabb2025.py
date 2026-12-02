@@ -58,4 +58,5 @@ def test_basemoabb_disables_processpool(tmp_path: Path) -> None:
         path=tmp_path,
         timelines={"infra": {"backend": "ProcessPool"}},  # type: ignore[arg-type]
     )
-    assert isinstance(study.timelines.infra, backends.Cached)
+    assert isinstance(study._body().infra, backends.Cached)
+    assert not study.path.exists(), "constructing must not create the study folder"

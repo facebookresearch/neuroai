@@ -24,8 +24,6 @@ Implementations live in cohesive submodules:
 * :mod:`.full_variability_panel`   -- the combined 2-panel figure.
 """
 
-from __future__ import annotations
-
 # ``compute_task_dataset_ranks`` is the canonical home of the rank helper
 # and lives in :mod:`neuralbench.plots.ranking`; re-exporting it here
 # preserves the legacy ``from neuralbench.plots.variability import

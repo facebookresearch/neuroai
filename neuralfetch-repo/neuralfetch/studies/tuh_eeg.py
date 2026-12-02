@@ -43,6 +43,7 @@ import numpy as np
 import pandas as pd
 
 from neuralfetch import utils
+from neuralfetch.utils.montage import set_bipolar_montage
 from neuralset.events import study
 from neuralset.events.etypes import CategoricalEvent
 from neuralset.events.study import _identify_study_subfolder
@@ -127,7 +128,7 @@ class _BaseTuhEeg(study.Study):
     )
 
     # TODO: Add download method, requires authentication
-    def _download(self) -> None:
+    def _download(self, overwrite: bool = False) -> None:
         raise NotImplementedError("Dataset not available to download yet.")
         # self._create_symbolic_links()
 
@@ -177,8 +178,8 @@ class _BaseTuhEeg(study.Study):
         raw = raw.drop_channels(to_drop)
         if to_drop:
             logger.info("Dropped %s unrecognized EEG channels: %s", len(to_drop), to_drop)
-        # XXX Double check whether this is necessary
-        raw = raw.set_montage(montage, on_missing="ignore")
+        # bipolar channels (e.g. FP1-F7) at their first electrode
+        set_bipolar_montage(raw, "standard_1005")
 
         return raw
 
@@ -187,9 +188,7 @@ class _BaseTuhEeg(study.Study):
         raw = self._fix_ch_names(raw)
         # Some files have an invalid measurement date; replacing by single date as we don't use
         # this information anyway
-        raw.info.set_meas_date(
-            datetime.datetime(2000, 1, 1, 0, 0, tzinfo=datetime.timezone.utc)
-        )
+        raw.info.set_meas_date(datetime.datetime(2000, 1, 1, 0, 0, tzinfo=datetime.UTC))
         return raw
 
     def _load_raw(self, timeline: dict[str, tp.Any]) -> mne.io.RawArray:
@@ -556,11 +555,15 @@ class Harati2015Tuev(_BaseTuhEeg):
     _info: tp.ClassVar[study.StudyInfo] = study.StudyInfo(
         num_timelines=518,
         num_subjects=370,
-        num_events_in_query=20,
+        num_events_in_query=19,
         event_types_in_query={"Eeg", "Artifact", "EpileptiformActivity"},
         data_shape=(23, 306500),
         frequency=250.0,
     )
+
+    def model_post_init(self, log__: tp.Any) -> None:
+        super().model_post_init(log__)
+        self.version = "v2"
 
     def iter_timelines(self) -> tp.Iterator[dict[str, tp.Any]]:
         """Returns a generator of all recordings"""
@@ -610,9 +613,14 @@ class Harati2015Tuev(_BaseTuhEeg):
         if condense_events:
             annots_df = self._condense_events(annots_df)
         if merge_channels:
-            groups = annots_df.groupby(["type", "start", "duration", "state"], sort=False)
-            annots_df = groups.channel.apply(
-                lambda x: "{" + ",".join([str(int(x)) for x in sorted(x)]) + "}"
+            # not keyed on duration: it varies across channels for one event
+            groups = annots_df.groupby(["type", "start", "state"], sort=False)
+            annots_df = groups.agg(
+                duration=("duration", "max"),
+                channel=(
+                    "channel",
+                    lambda ch: "{" + ",".join(str(int(c)) for c in sorted(ch)) + "}",
+                ),
             ).reset_index()
         return pd.concat([eeg_df, annots_df], ignore_index=True)
 
@@ -656,7 +664,9 @@ class Harati2015Tuev(_BaseTuhEeg):
             for t in sorted(data.stop, reverse=True):
                 stop_times -= set(np.linspace(t - 1, t - 0.1, 10).round(1))
 
-            for start_t, stop_t in zip(sorted(start_times), sorted(stop_times)):
+            for start_t, stop_t in zip(
+                sorted(start_times), sorted(stop_times), strict=True
+            ):
                 duration = stop_t - start_t
                 if duration <= 0:
                     msg = f"Duration should be strictly positive, got {duration}"
