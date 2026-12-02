@@ -148,6 +148,44 @@ Extractors — Batch transforms
    BatchNormalization
    BraindecodeAugmentation
 
+Extractors — Step pipelines (experimental)
+------------------------------------------
+
+.. currentmodule:: neuralset.extractors.steps
+
+.. autosummary::
+   :toctree: generated/
+   :nosignatures:
+
+   PipelineExtractor
+   BaseStepExtractor
+   EventSelector
+   Crop
+   Collate
+   Request
+
+Extractors — fMRI steps
+-----------------------
+
+.. currentmodule:: neuralset.extractors.steps.fmri
+
+.. autosummary::
+   :toctree: generated/
+   :nosignatures:
+
+   FmriPipeline
+   FmriRead
+   FmriClean
+   FmriResample
+   FmriPad
+   FmriMask
+   FmriUnmask
+   FmriSurface
+   FmriFsaverageSmooth
+   FmriAtlas
+   FmriGlasser
+   FmriCifti
+
 Extractors — General
 --------------------
 
@@ -180,6 +218,22 @@ Extractors — Neuro
    MegExtractor
    MneRaw
    SpikesExtractor
+
+Extractors — fMRI projections and cleaning
+------------------------------------------
+
+.. currentmodule:: neuralset.extractors.neuro
+
+.. autosummary::
+   :toctree: generated/
+   :nosignatures:
+
+   FmriCleaner
+   SurfaceProjector
+   MaskProjector
+   AtlasProjector
+   GlasserProjector
+   CiftiProjector
 
 Extractors — Channels
 ---------------------
