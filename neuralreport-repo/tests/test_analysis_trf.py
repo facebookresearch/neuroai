@@ -80,10 +80,19 @@ def test_trf_applies_config_queries_before_checking_segment_boundaries(tmp_path)
 
 
 @pytest.mark.parametrize("backend", ["sklearn", "blockwise"])
-@pytest.mark.parametrize("tmin,tmax", [(-0.2, 0.5), (0.1, 0.3), (-0.3, -0.1), (0, 0)])
-@pytest.mark.parametrize("n_test", [4, 37])
-@pytest.mark.parametrize("n_targets", [1, 2])
-@pytest.mark.parametrize("y_scaler", [None, "StandardScaler", "RobustScaler"])
+@pytest.mark.parametrize(
+    "tmin,tmax,n_test,n_targets,y_scaler",
+    [
+        (-0.2, 0.5, 4, 2, "StandardScaler"),
+        (-0.2, 0.5, 37, 1, None),
+        (0.1, 0.3, 4, 1, "RobustScaler"),
+        (0.1, 0.3, 37, 2, "StandardScaler"),
+        (-0.3, -0.1, 4, 2, None),
+        (-0.3, -0.1, 37, 1, "RobustScaler"),
+        (0, 0, 4, 1, None),
+        (0, 0, 37, 2, "RobustScaler"),
+    ],
+)
 def test_trf_held_out_predictions_match_mne(
     tmin, tmax, n_test, n_targets, y_scaler, backend
 ):

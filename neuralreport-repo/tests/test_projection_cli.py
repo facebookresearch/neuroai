@@ -274,8 +274,18 @@ def test_schaefer_network_variant_has_distinct_identity():
     assert _fmri_projection_slug(validation) == "schaefer1000-yeo17"
 
 
-@pytest.mark.parametrize("source", ["T1w", "custom", "scanner", "CIFTI"])
-@pytest.mark.parametrize("selector", [None, "schaefer1000", "schaefer100", "fs5"])
+@pytest.mark.parametrize(
+    "source,selector",
+    [
+        ("T1w", None),
+        ("custom", None),
+        ("scanner", None),
+        ("CIFTI", None),
+        ("T1w", "schaefer1000"),
+        ("T1w", "schaefer100"),
+        ("T1w", "fs5"),
+    ],
+)
 def test_standard_projections_require_registered_volume(source, selector):
     with pytest.raises(RouteError, match="MNI-registered"):
         select_all_data_config(

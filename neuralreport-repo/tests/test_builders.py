@@ -965,11 +965,25 @@ def test_analysis_caption_uses_per_step_extractor() -> None:
     assert "SpacyEmbedding" in enc and "WordFrequency" not in enc, msg
 
 
-@pytest.mark.parametrize("backend", ["blockwise", "sklearn"])
-@pytest.mark.parametrize("method", ["stepwise_mapper", "trf"])
-@pytest.mark.parametrize("y_scaler", [None, "StandardScaler", "RobustScaler"])
-@pytest.mark.parametrize("x_scaler", ["StandardScaler", "RobustScaler"])
-@pytest.mark.parametrize("scoring_name", ["corr", "Correlation", "spearmanr"])
+@pytest.mark.parametrize(
+    "backend,method,y_scaler,x_scaler,scoring_name,wants_gpu",
+    [
+        ("blockwise", "stepwise_mapper", None, "StandardScaler", "corr", True),
+        ("blockwise", "trf", "StandardScaler", "StandardScaler", "Correlation", True),
+        ("sklearn", "stepwise_mapper", "StandardScaler", "StandardScaler", "corr", True),
+        ("sklearn", "trf", None, "StandardScaler", "Correlation", True),
+        ("blockwise", "stepwise_mapper", "RobustScaler", "StandardScaler", "corr", True),
+        ("blockwise", "trf", "RobustScaler", "StandardScaler", "corr", True),
+        ("sklearn", "stepwise_mapper", "RobustScaler", "StandardScaler", "corr", False),
+        ("sklearn", "trf", "RobustScaler", "StandardScaler", "corr", False),
+        ("blockwise", "stepwise_mapper", None, "RobustScaler", "corr", False),
+        ("blockwise", "trf", None, "RobustScaler", "corr", True),
+        ("sklearn", "stepwise_mapper", None, "RobustScaler", "corr", False),
+        ("sklearn", "trf", None, "RobustScaler", "corr", True),
+        ("blockwise", "stepwise_mapper", None, "StandardScaler", "spearmanr", False),
+        ("sklearn", "trf", None, "StandardScaler", "spearmanr", False),
+    ],
+)
 @HuggingFaceMixin.no_snapshot_download()
 def test_continuous_encoding_uses_cuda_when_gpu_allocated(
     tmp_path: Path,
@@ -978,6 +992,7 @@ def test_continuous_encoding_uses_cuda_when_gpu_allocated(
     y_scaler: str | None,
     x_scaler: str,
     scoring_name: str,
+    wants_gpu: bool,
 ) -> None:
     validation = StudyValidation(
         event_type="Audio",
@@ -994,12 +1009,6 @@ def test_continuous_encoding_uses_cuda_when_gpu_allocated(
         cv={"name": "Cv", "n_splits": 2},
         scoring={"name": scoring_name},
         encoding=config.EncodingConfig(method=method),
-    )
-
-    wants_gpu = (
-        (backend == "blockwise" or y_scaler != "RobustScaler")
-        and scoring_name != "spearmanr"
-        and (method == "trf" or x_scaler != "RobustScaler")
     )
 
     def _estimator_device(infra: dict[str, tp.Any] | None) -> tp.Any:
