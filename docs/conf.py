@@ -26,6 +26,7 @@ for _repo in [
     "neuraltrain-repo",
     "neuralfetch-repo",
     "neuralbench-repo",
+    "neuralreport-repo",
 ]:
     _p = os.path.join(_repo_root, _repo)
     if _p not in sys.path:
@@ -350,6 +351,7 @@ _PACKAGE_TO_REPO = {
     "neuralfetch": "neuralfetch-repo",
     "neuraltrain": "neuraltrain-repo",
     "neuralbench": "neuralbench-repo",
+    "neuralreport": "neuralreport-repo",
 }
 
 

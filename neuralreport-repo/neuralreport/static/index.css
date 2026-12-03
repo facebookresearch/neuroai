@@ -1,0 +1,343 @@
+[x-cloak] { display: none !important; }
+.index-subtitle { font-size: 0.85rem; color: var(--color-foreground-muted); margin: -1rem 0 1.5rem; }
+.index-header-controls { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 0.6rem; margin-inline-start: auto; }
+#study-view #study-explorer { max-width: none; margin: 0; padding: 0; }
+#study-view .study-view-nav { display: none; }
+
+.study-report-filter {
+  font: inherit; font-size: var(--control-font-size); color: var(--color-foreground-primary);
+  inline-size: 8rem; min-inline-size: 0; text-overflow: ellipsis;
+  background: var(--color-background-secondary); border: 1px solid var(--color-background-border);
+  border-radius: var(--control-radius); padding: var(--control-padding-block) var(--control-padding-inline);
+}
+.index-wrap:not(:has(#study-view #panel-plot:not([hidden]) .study-point)) .study-report-filter { display: none; }
+.study-report-filter:focus-visible { outline: 2px solid var(--control-focus); }
+.index-wrap:has(#study-view #panel-plot:not([hidden]) .study-point) .study-plot-controls { flex-wrap: nowrap; }
+.study-plot-controls > .page-view-switch, .study-plot-controls > .theme-toggle { flex-shrink: 0; }
+#study-view .study-point[data-report-filtered] { display: none; }
+.study-report-filter-empty { display: none; }
+#study-view:has(#panel-plot:not([hidden]) .study-point):not(:has(#panel-plot .study-point:not([hidden], [data-report-filtered]))) .study-report-filter-empty {
+  display: block; color: var(--color-foreground-muted);
+}
+@media (max-width: 600px), (pointer: coarse) {
+  .study-report-filter { min-height: 44px; font-size: 1rem; }
+}
+@media (max-width: 360px) {
+  .study-report-filter { padding-inline: 0.35rem; font-size: 0.875rem; }
+}
+
+/* The same control inside a modal study card, one segment per tier the study
+   was validated at. Segments carry a verdict pip only when the tiers disagree
+   (see `tiersDisagree`), so a card flags the disagreement without being
+   clicked through. */
+.tier-switch-card { margin-bottom: 0.7rem; }
+.tier-switch-card .tier-seg {
+  display: inline-flex; align-items: center; gap: 5px;
+  font-size: 0.72rem; padding: 0.22rem 0.6rem;
+}
+
+.matrix-scroll { min-width: 0; max-width: 100%; overflow-x: auto; }
+.matrix-scroll:focus-visible { outline: 2px solid var(--color-brand-primary); outline-offset: 2px; }
+.scroll-hint { display: none; color: var(--color-foreground-muted); font-size: 0.85rem; }
+.matrix { border-collapse: collapse; margin: 0 0 2.5rem; width: 100%; overflow-wrap: normal; }
+.matrix thead th:first-child, .matrix th.device { position: sticky; left: 0; z-index: 1; }
+.matrix th, .matrix td {
+  border: 1px solid var(--color-background-border);
+  padding: 0; text-align: center;
+}
+.matrix thead th {
+  background: var(--color-background-secondary);
+  padding: 0.5rem 0.7rem; font-size: 0.85rem; font-weight: 700;
+  color: var(--color-foreground-secondary);
+}
+.matrix th.device {
+  background: var(--color-background-secondary);
+  padding: 0.5rem 0.9rem; text-align: left; white-space: nowrap;
+  font-size: 0.9rem; font-weight: 700;
+}
+.matrix td.empty { color: var(--color-foreground-muted); padding: 0.5rem; }
+/* `height: 1px` gives the button's `height: 100%` a definite basis to resolve
+   against; table layout stretches the cell to the row height regardless. Without
+   it the button is only as tall as its own content, so a cell in a taller row
+   shows its tint (and takes clicks) over just part of the cell. */
+.matrix td.cell { padding: 0; height: 1px; }
+/* Every cell lays out as the same three lines -- count, then a two-row tally
+   box -- anchored to the top rather than centered. Centering would float the
+   count by however many verdict rows sat under it, so the number moved from
+   cell to cell and whenever a filter changed the tally. `--tally-row` (one row
+   of marks) is declared here so both the tally and its fixed-height slot
+   inherit it. */
+.cell-btn {
+  --tally-row: 0.72rem;
+  width: 100%; height: 100%; min-width: 3rem; border: none; cursor: pointer;
+  padding: 0.45rem 0.6rem; font-family: var(--font-stack);
+  background: color-mix(in srgb, var(--color-brand-primary) 14%, transparent);
+  color: var(--color-brand-content);
+  display: flex; flex-direction: column; align-items: center;
+  justify-content: flex-start; gap: 0.3rem;
+  transition: opacity 0.15s ease;
+}
+.cell-btn:hover { filter: brightness(0.93); }
+.cell-btn.cell-dim { opacity: 0.3; }
+.cell-count { font-size: 0.95rem; font-weight: 700; line-height: 1; }
+
+/* Per-verdict count tally rendered inside each populated cell (static, not
+   interactive) and mirrored as clickable filter pills in the legend below
+   the table (see .legend-pill). */
+/* Verdict marks wrap over at most two rows, holding a cell to three lines:
+   the study count, then the tally. A cell with more verdicts than fit keeps
+   the full breakdown in its tooltip (see `tallyTitle`). */
+.tally {
+  display: flex; flex-wrap: wrap; gap: 0.2rem 0.4rem; justify-content: center;
+  font-size: var(--tally-row); font-weight: 700; line-height: 1;
+  max-height: calc(2 * var(--tally-row) + 0.2rem); overflow: hidden;
+}
+/* The slot is always those two rows tall, in every cell, whether or not it has
+   any marks to draw -- that fixed box is what puts the count at one position
+   table-wide and keeps it there through a filter change. The live tally is
+   laid over a hidden copy of the cell's widest possible one (`fullTallyFor`),
+   which reserves the column width the same way. */
+.tally-slot {
+  position: relative; display: block;
+  height: calc(2 * var(--tally-row) + 0.2rem);
+}
+.tally-ghost { visibility: hidden; }
+.tally-live { position: absolute; inset: 0; align-content: flex-start; }
+.seg { display: inline-flex; align-items: center; gap: 3px; }
+.pip {
+  width: 8px; height: 8px; border-radius: 50%; flex: none;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.18) inset;
+}
+
+.legend-pill {
+  display: inline-flex; align-items: center; gap: 5px;
+  border: none; cursor: pointer; font-family: var(--font-stack);
+  font-size: 0.8rem; font-weight: 600; line-height: 1;
+  padding: 0.25rem 0.6rem; border-radius: 999px;
+  background: var(--color-background-secondary);
+  color: var(--color-foreground-secondary);
+}
+.legend-pill:hover { filter: brightness(0.93); }
+.legend-pill:focus-visible {
+  outline: 2px solid var(--color-brand-primary); outline-offset: 1px;
+}
+.legend-pill.is-active {
+  background: var(--control-primary-bg); color: var(--control-primary-fg);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--color-brand-primary) 60%, black) inset;
+}
+.legend-pill.is-active:hover { background: var(--control-primary-hover-bg); color: var(--control-primary-fg); filter: none; }
+.pip.v-ok { background: #2e7d32; }
+.pip.v-leakage_suspect { background: #f9a825; }
+.pip.v-latency_suspect { background: #fbc02d; }
+.pip.v-alignment_suspect { background: #ef6c00; }
+.pip.v-fail { background: #c62828; }
+.pip.v-no_signal_check { background: #6b7077; }
+
+.verdict-legend {
+  display: flex; flex-wrap: wrap; gap: 0.4rem 0.6rem; align-items: center;
+  margin: -1.4rem 0 2.2rem; font-size: 0.8rem; color: var(--color-foreground-muted);
+}
+
+.all-reports { margin-top: 1rem; }
+.all-reports h2 { font-size: 1.2rem; }
+.all-reports details {
+  border: 1px solid var(--color-background-border);
+  border-radius: 6px; margin: 0.5rem 0; padding: 0.2rem 0.8rem;
+  background: var(--color-card-background);
+}
+.all-reports summary {
+  cursor: pointer; font-weight: 600; padding: 0.4rem 0;
+}
+.all-reports summary .count { color: var(--color-foreground-muted); font-weight: 400; }
+.all-reports ul { list-style: none; margin: 0.3rem 0 0.6rem; padding: 0; }
+.all-reports li { padding: 0.2rem 0; }
+.task-tag {
+  font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.04em;
+  color: var(--color-foreground-muted); margin-left: 0.4rem;
+}
+.tier-tag {
+  display: inline-block; font-size: 0.68rem; text-transform: uppercase;
+  letter-spacing: 0.04em; margin-left: 0.4rem;
+  padding: 0.05rem 0.4rem; border-radius: 999px;
+  background: color-mix(in srgb, var(--color-brand-primary) 16%, transparent);
+  color: var(--color-brand-content);
+}
+/* Multi-tier rows in the all-reports list: one chip per tier, each linking to
+   that tier's own report and carrying its verdict pip. */
+.tier-chips {
+  display: inline-flex; flex-wrap: wrap; gap: 0.3rem;
+  margin-left: 0.4rem; vertical-align: middle;
+}
+.tier-chip {
+  display: inline-flex; align-items: center; gap: 4px;
+  font-size: 0.68rem; text-transform: uppercase; letter-spacing: 0.04em;
+  padding: 0.05rem 0.4rem; border-radius: 999px; text-decoration: none;
+  background: color-mix(in srgb, var(--color-brand-primary) 16%, transparent);
+  color: var(--color-brand-content);
+}
+.tier-chip:hover { filter: brightness(0.93); }
+
+/* When the shown report was rendered: each run is its own snapshot, and only
+   the latest of each study/task/tier is listed, so this dates what is on
+   screen. */
+.snapshot-date {
+  font-size: 0.68rem; font-variant-numeric: tabular-nums;
+  color: var(--color-foreground-muted); margin-left: 0.4rem;
+}
+
+.modal {
+  inset: 0; width: 100%; height: 100%; max-width: none; max-height: none;
+  margin: 0; padding: 1.5rem; border: none; background: transparent; color: inherit;
+}
+.modal[open] { display: flex; align-items: center; justify-content: center; }
+.modal::backdrop { background: rgba(0, 0, 0, 0.55); }
+html:has(.modal[open]) { overflow: hidden; }
+.modal-card {
+  position: relative; min-width: 0;
+  background: var(--color-background-primary);
+  border: 1px solid var(--color-background-border);
+  border-radius: 10px; width: min(60rem, 100%); max-height: 88vh; max-height: 88dvh;
+  overflow-y: auto; overscroll-behavior: contain; box-shadow: 0 12px 40px rgba(0, 0, 0, 0.35);
+}
+.modal-head {
+  position: sticky; top: 0;
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 1rem; padding: 0.9rem 1.2rem;
+  border-bottom: 1px solid var(--color-background-border);
+  background: var(--color-background-primary);
+}
+.modal-head h3 { margin: 0; font-size: 1.1rem; }
+.modal-head-title { display: flex; align-items: center; gap: 0.6rem; flex-wrap: wrap; }
+.modal-filter-chip {
+  display: inline-flex; align-items: center; gap: 0.4rem;
+  border: none; cursor: pointer; font-family: var(--font-stack);
+  font-size: 0.75rem; font-weight: 600; padding: 0.2rem 0.55rem;
+  border-radius: 999px; background: var(--color-background-secondary);
+  color: var(--color-foreground-secondary);
+}
+.modal-filter-chip:hover { filter: brightness(0.93); }
+.modal-close {
+  border: none; background: transparent; cursor: pointer;
+  font-size: 1.5rem; line-height: 1; color: var(--color-foreground-secondary);
+}
+.modal-body { padding: 1.2rem; }
+.study-block {
+  border: 1px solid var(--color-background-border);
+  border-radius: 8px; padding: 0.9rem 1rem; margin-bottom: 1rem;
+}
+.study-block:last-child { margin-bottom: 0; }
+.study-head {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 1rem; margin-bottom: 0.7rem;
+}
+.study-name { font-weight: 700; }
+.report-link { font-size: 0.9rem; font-weight: 600; white-space: nowrap; }
+.preview {
+  width: 100%; border: 1px solid var(--color-background-border);
+  border-radius: 6px; background: #fff;
+}
+img.preview { height: auto; }
+iframe.preview { height: 34rem; }
+.no-preview { color: var(--color-foreground-muted); font-style: italic; margin: 0; }
+.study-return { margin: -0.5rem 0 1.5rem; font-size: 0.9rem; }
+.study-preview-actions {
+  margin-top: 1rem; padding: 1rem 1.15rem;
+  background: color-mix(in srgb, var(--control-primary-bg) 8%, var(--color-card-background));
+  border: 1px solid color-mix(in srgb, var(--control-primary-bg) 25%, var(--color-background-border));
+  border-radius: 10px; color: var(--color-foreground-primary);
+}
+.study-preview-actions.is-unavailable { background: var(--color-background-secondary); border-color: var(--color-background-border); color: var(--color-foreground-muted); }
+.study-preview-actions.is-unavailable .study-preview-brand span { color: inherit; }
+.study-preview-actions.is-unavailable .study-preview-brand img { filter: grayscale(1); opacity: 0.55; }
+.study-preview-empty { margin: 0.5rem 0 0; font-size: 0.85rem; }
+.study-preview-row,
+.study-preview-description { display: flex; align-items: center; justify-content: space-between; gap: 1rem; min-width: 0; }
+.study-preview-brand { display: flex; align-items: center; gap: 0.5rem; margin-bottom: 0.35rem; }
+.study-preview-brand span { color: var(--color-brand-content); font-size: 0.75rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.025em; }
+.study-preview-brand img { display: block; flex: none; }
+.study-preview-row strong { font-size: 1.05rem; }
+.study-preview-description p { color: var(--color-foreground-secondary); font-size: 0.85rem; margin: 0.4rem 0 0; }
+.study-preview-primary {
+  display: inline-flex; align-items: center; justify-content: center; gap: 0.25rem; flex: none;
+  min-height: 24px; padding: var(--control-padding-block) var(--control-padding-inline); border: 1px solid var(--control-primary-bg);
+  border-radius: var(--control-radius); background: var(--control-primary-bg); color: var(--control-primary-fg); font: inherit;
+  font-size: var(--control-font-size); font-weight: 600; line-height: normal; cursor: pointer;
+}
+.study-preview-primary:hover:enabled { background: var(--control-primary-hover-bg); border-color: var(--control-primary-hover-bg); }
+.study-preview-primary:disabled { background: var(--color-background-border); border-color: var(--color-background-border); color: var(--color-foreground-muted); cursor: not-allowed; }
+.preview-eye { display: block; flex: none; width: 0.875rem; height: 0.875rem; }
+.study-preview-list { color: var(--color-brand-content); font-size: 0.85rem; text-align: center; text-decoration: none; flex: none; }
+.study-preview-list:hover { text-decoration: underline; }
+.study-preview-primary:focus-visible, .study-preview-list:focus-visible, .index-action:focus-visible { outline: 2px solid var(--control-focus); outline-offset: 3px; }
+@media (max-width: 600px) {
+  .study-preview-description { flex-direction: column; align-items: stretch; gap: 0.25rem; }
+  .study-preview-list { display: flex; align-items: center; justify-content: center; min-height: 44px; }
+}
+.study-preview-status p { margin: 0 0 0.75rem; }
+
+.modal-tabs {
+  display: flex; gap: 0.25rem; padding: 0 1rem;
+  border-bottom: 1px solid var(--color-background-border);
+}
+.modal-tab {
+  border: none; background: none; color: var(--color-foreground-muted);
+  padding: 0.5rem 0.75rem; font: inherit; cursor: pointer;
+  border-bottom: 2px solid transparent; margin-bottom: -1px;
+}
+.modal-tab.is-active { color: var(--color-foreground-primary); border-bottom-color: var(--color-brand-primary); }
+.overview-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; }
+.overview-panel { margin: 0; min-width: 0; }
+.overview-panel figcaption { font-size: 0.85rem; font-weight: 600; margin-bottom: 0.4rem; }
+iframe.overview-spatial { height: 22rem; }
+.overview-chart svg { display: block; width: 100%; height: auto; }
+.chart-tooltip {
+  position: fixed; z-index: 3; pointer-events: none; visibility: hidden; max-width: 24rem;
+  padding: 0.55rem 0.7rem; border-radius: 6px;
+  color: var(--color-foreground-primary); background: var(--color-background-primary);
+  border: 1px solid var(--color-background-border); box-shadow: 0 3px 12px rgba(0, 0, 0, 0.25);
+  font-size: 0.8rem; line-height: 1.45; overflow: hidden;
+}
+.chart-tooltip > div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.chart-tooltip > div:first-child { font-weight: 700; }
+.time-course text { fill: var(--color-foreground-muted); font-size: 12px; }
+.time-course .tc-label { fill: var(--color-foreground-primary); font-size: 13px; }
+.time-course .tc-grid { stroke: var(--color-background-border); stroke-width: 0.5; }
+.time-course .tc-axis { stroke: var(--color-foreground-muted); stroke-width: 1; }
+.time-course .tc-chance { stroke: var(--color-foreground-muted); stroke-dasharray: 4 3; }
+.time-course .tc-line { fill: none; stroke-width: 1.75; }
+.time-course .tc-line:hover, .time-course .tc-line:focus-visible { stroke-width: 3.5; }
+.time-course .tc-line:focus-visible { outline: 2px solid var(--color-brand-primary); outline-offset: 3px; }
+.overview-legend { list-style: none; margin: 0.5rem 0 0; padding: 0; font-size: 0.8rem; }
+.overview-legend li { display: flex; align-items: center; gap: 0.4rem; }
+.overview-legend .swatch { width: 0.9rem; height: 0.2rem; flex: none; border-radius: 1px; }
+.overview-note { color: var(--color-foreground-muted); font-size: 0.8rem; margin: 0.4rem 0 0; }
+@media (max-width: 56rem) {
+  .overview-grid { grid-template-columns: minmax(0, 1fr); }
+  .index-header-controls { min-width: 0; flex-wrap: wrap; }
+  .scroll-hint { display: block; margin: 0.5rem 0 2.5rem; }
+  .matrix { margin-bottom: 0; }
+}
+@media (max-width: 600px) {
+  .index-header-controls { flex-basis: 100%; }
+  .tier-seg, .legend-pill, .modal-filter-chip, .modal-close,
+  .all-reports summary, .tier-chip, .report-link { min-height: 44px; }
+  .modal-close { min-width: 44px; flex: none; }
+  .modal-tab { min-height: 44px; }
+  .modal { padding: 0.5rem; }
+  .modal-card { width: 100%; max-height: calc(100vh - 1rem); max-height: calc(100dvh - 1rem); }
+  .modal-head { padding: 0.5rem 0.75rem; gap: 0.5rem; }
+  .modal-head-title { min-width: 0; }
+  .modal-body { padding: 0.75rem; }
+  .study-block { padding: 0.75rem; }
+  .study-head { flex-wrap: wrap; gap: 0.5rem; }
+  .study-name { min-width: 0; }
+  .report-link { display: flex; align-items: center; flex-basis: 100%; }
+}
+
+.preview-slot { min-height:22rem; }
+.index-action { border: 1px solid var(--color-background-border); border-radius: var(--control-radius); background: var(--color-background-secondary); color: var(--color-foreground-secondary); font: inherit; font-size: var(--control-font-size); padding: var(--control-padding-block) var(--control-padding-inline); cursor: pointer; }
+.index-action:hover { border-color: var(--control-focus); color: var(--color-brand-content); }
+@media (pointer: coarse) {
+  .tier-chip, .report-link { display: inline-flex; align-items: center; min-height: 44px; min-width: 44px; }
+  .study-preview-primary, .index-action, .legend-pill, .modal-filter-chip, .modal-close, .modal-tab { min-height: 44px; min-width: 44px; }
+}

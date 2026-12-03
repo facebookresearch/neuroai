@@ -10,6 +10,7 @@
    neuralfetch/index
    neuraltrain/index
    neuralbench/index
+   neuralreport/index
    Exca <https://facebookresearch.github.io/exca/>
 
 

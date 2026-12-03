@@ -59,6 +59,7 @@ from .neuro import (
     MaskProjector,
     MegExtractor,
     MneRaw,
+    SampleTimes,
     SpikesExtractor,
     SurfaceProjector,
 )

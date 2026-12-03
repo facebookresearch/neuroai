@@ -1,0 +1,17 @@
+# Default SLURM [infra] block stamped onto routed tier overlays.
+#
+# `cluster = "auto"` runs on SLURM where `sbatch` is reachable, else a capped
+# local process pool.  No partition / QOS / account is set here, so the routed
+# config stays site-agnostic: each job's placement is resolved when it is built,
+# from the NEURALREPORT_DEFAULT_SLURM_* env vars (see
+# `neuralreport._placement.site_slurm_defaults`), else SLURM's own defaults.
+#
+# CLI flags (e.g. --cluster local) still take precedence over everything here.
+#
+# `gpus_per_node` is NOT set here: it is derived at build time (1 iff the routed
+# config contains a GPU-bound extractor, e.g. a HuggingFace image/video model).
+
+cluster = "auto"
+timeout_min = 480
+mem_gb = 128
+cpus_per_task = 10

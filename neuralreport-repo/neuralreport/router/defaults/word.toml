@@ -1,0 +1,19 @@
+# Default analysis head for word-stimulus (reading/language) studies.
+#
+# Two feature sets for the two directions (built in build.py):
+#   * decoding (neuro -> WordFrequency scalar): a lag/alignment sanity check.
+#   * encoding (SpacyEmbedding ~300-d -> neuro): a spatial/semantic check.
+# WordFrequency and SpacyEmbedding read their language per-event
+# (event.language), so no language/model key is routed.
+#
+# This file carries only the routing taxonomy the loader reads; the concrete
+# extractors / model / scoring heads are built programmatically in build.py.
+
+family = "embedding"
+timing = "discrete"
+stimulus = "word"
+window = [-0.2, 0.6]
+event_type = "Word"
+
+# Epoch decimation applied to the decoding step.
+decoding_time_decimation = 2
