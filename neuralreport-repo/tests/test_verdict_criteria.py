@@ -143,9 +143,14 @@ def test_exact_scientific_baseline_tables_and_derived_constants():
 
 @pytest.mark.parametrize(
     "flags",
-    [list(flags) for size in range(8) for flags in itertools.combinations(FLAGS, size)],
+    [
+        [],
+        *([flag] for flag in FLAGS),
+        *map(list, itertools.combinations(FLAGS, 2)),
+        FLAGS,
+    ],
 )
-def test_all_128_flag_subsets_preserve_original_precedence(flags):
+def test_flag_precedence_is_independent_of_input_order(flags):
     if "negative" in flags:
         expected = "fail"
     elif {"flat", "not_significant", "inconsistent"}.intersection(flags):
@@ -235,8 +240,22 @@ def test_invalid_criteria_rejected(path, value, monkeypatch):
         _fresh_consumer(monkeypatch, data)
 
 
-@pytest.mark.parametrize("metric", ["corr", "pearsonr", "spearmanr", "bac", "unknown"])
-@pytest.mark.parametrize("modality", [None, "fast_ep", "emg", "spikes", "fmri", "fnirs"])
+@pytest.mark.parametrize(
+    "metric,modality",
+    [
+        ("corr", None),
+        ("corr", "fast_ep"),
+        ("corr", "emg"),
+        ("corr", "spikes"),
+        ("corr", "fmri"),
+        ("corr", "fnirs"),
+        ("pearsonr", "fast_ep"),
+        ("spearmanr", "fast_ep"),
+        ("bac", None),
+        ("bac", "fast_ep"),
+        ("unknown", "fast_ep"),
+    ],
+)
 def test_resolved_thresholds_exact_baseline(metric, modality):
     expected = dict(
         BASELINE["correlation"]

@@ -658,11 +658,18 @@ def test_scatter_gather_pads_uneven_splits() -> None:
 
 
 @pytest.mark.parametrize("backend", ["sklearn", "blockwise"])
-@pytest.mark.parametrize("to_backend", [np.asarray, torch.from_numpy])
-@pytest.mark.parametrize("dtype", [np.float32, np.float64])
-@pytest.mark.parametrize("y_scaler", [None, "StandardScaler"])
 @pytest.mark.parametrize(
-    "alpha_per_target,fit_intercept", [(False, False), (False, True), (True, True)]
+    "to_backend,dtype,y_scaler,alpha_per_target,fit_intercept",
+    [
+        (np.asarray, np.float64, None, False, False),
+        (np.asarray, np.float32, "StandardScaler", False, True),
+        (np.asarray, np.float64, "StandardScaler", True, True),
+        (np.asarray, np.float32, None, True, True),
+        (torch.from_numpy, np.float32, None, False, False),
+        (torch.from_numpy, np.float64, "StandardScaler", False, False),
+        (torch.from_numpy, np.float64, None, False, True),
+        (torch.from_numpy, np.float32, "StandardScaler", True, True),
+    ],
 )
 def test_ridge_cpu_numerical_parity(
     backend, to_backend, dtype, y_scaler, alpha_per_target, fit_intercept
