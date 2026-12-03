@@ -165,6 +165,8 @@ class _BaseMoabb(studies.Study):
     _dataset_kwargs: tp.ClassVar[dict[str, tp.Any]] = {}
     event_id: tp.ClassVar[dict[str, tp.Any]] = {}
     requirements: tp.ClassVar[tuple[str, ...]] = ("moabb>=1.7.1",)
+    # data folder the moabb/ level was inserted under (None if path already had it)
+    _data_folder: Path | None = None
 
     def _rename_numeric_descriptions(self, events_df: pd.DataFrame) -> None:
         """Auto-rename numeric descriptions inferred from event_id keys.
@@ -212,10 +214,18 @@ class _BaseMoabb(studies.Study):
             else:
                 parent = self.path
             self.path = parent / "moabb" / study_name
+            self._data_folder = parent
 
             # Update the STUDY_PATHS registry with the corrected path
             STUDY_PATHS[self.__class__.__name__] = self.path
             logger.debug("Updated MOABB path to: %s", self.path)
+
+    def _download_parent(self) -> Path:
+        # download() creates the moabb/ level inserted above; a path given with it
+        # is the data folder itself, which must exist as for any study
+        if self._data_folder is not None:
+            return self._data_folder
+        return super()._download_parent()
 
     def _body(self) -> ns.Step:
         body = super()._body()
