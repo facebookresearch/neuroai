@@ -1,0 +1,112 @@
+.. meta::
+   :description: Brain & AI research at Meta FAIR: AI models that predict and decode human brain activity, for science and medicine.
+   :property=og:title: Brain: AI for neuroscience at Meta
+   :property=og:description: AI models that predict and decode human brain activity, for science and medicine.
+
+.. toctree::
+   :hidden:
+
+   neuralset/index
+   neuralfetch/index
+   neuraltrain/index
+   neuralbench/index
+   neuralreport/index
+   Exca <https://facebookresearch.github.io/exca/>
+
+
+.. raw:: html
+   :file: _landing/header.html
+
+.. raw:: html
+
+   <section class="landing-hero" id="top">
+     <div class="landing-hero-copy">
+       <h1 class="landing-wordmark"><img src="_static/logos/brain-wordmark.svg" alt="Brain" width="2196" height="734"></h1>
+       <p class="landing-tagline"><img src="_static/logos/brain-tagline.svg" alt="ai for neuroscience" width="8412" height="754"></p>
+       <p class="landing-section-lead">Open research to predict and decode human brain activity, for science and medicine.</p>
+       <p class="landing-buttons"><a class="landing-button landing-button--primary" href="#projects">Explore the research</a><a class="landing-button landing-arrow" href="https://aidemos.atmeta.com/tribev2/">Try the TRIBE v2 demo</a></p>
+     </div>
+     <video class="landing-head" autoplay muted loop playsinline poster="https://dl.fbaipublicfiles.com/neuroai/site-media/landing/head-brain-v1.poster.webp" width="634" height="622" aria-hidden="true"><source src="https://dl.fbaipublicfiles.com/neuroai/site-media/landing/head-brain-v1.mp4" type="video/mp4"></video>
+     <a class="landing-scroll" href="#projects" aria-label="Publications"><svg viewBox="0 0 16 16" width="22" height="22" aria-hidden="true"><path d="m3 6 5 5 5-5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></a>
+   </section>
+   <section class="landing-section" id="projects">
+     <h2 class="landing-section-title"><a href="publications.html">Publications</a></h2>
+
+.. publications:: publications.yaml
+   :latest: 3
+
+.. raw:: html
+
+   </section>
+   <section class="landing-section landing-section--compact" id="blog">
+     <div class="landing-section-head">
+       <div>
+         <h2 class="landing-section-title"><a href="https://ai.meta.com/blog/">Blog posts</a></h2>
+       </div>
+       <p class="landing-buttons"><span class="landing-blog-nav" hidden><button type="button" aria-label="Newer posts"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M10 3 5 8l5 5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button><button type="button" aria-label="Older posts"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="m6 3 5 5-5 5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button></span></p>
+     </div>
+
+.. publications:: publications.yaml
+   :blog:
+
+.. raw:: html
+
+   </section>
+   <section class="landing-section landing-section--compact" id="open-source">
+     <h2 class="landing-section-title"><a href="packages.html">Packages</a></h2>
+     <div class="landing-framework">
+       <div>
+         <img src="_static/logos/neuroai-on-dark.svg" alt="neuroai" width="1805" height="512">
+         <p class="landing-section-lead">The Python suite behind our research, from raw recordings to trained and benchmarked models.</p>
+       </div>
+       <p class="landing-buttons"><a class="landing-button landing-button--primary" href="https://github.com/facebookresearch/neuroai"><i class="fab fa-github" aria-hidden="true"></i>GitHub</a></p>
+
+.. raw:: html
+   :file: _landing/packages.html
+
+.. raw:: html
+
+     </div>
+   </section>
+   <section class="landing-section" id="mission">
+     <h2 class="landing-section-title">Mission</h2>
+     <p class="landing-section-lead">Modeling the human brain for science and medicine.</p>
+     <ol class="landing-principles">
+       <li>
+         <p class="landing-principle-index">01</p>
+         <h3>Scientific advances</h3>
+         <p>We build AI models that predict and decode brain activity, to understand how the human brain processes the world and to open new paths for medicine.</p>
+       </li>
+       <li>
+         <p class="landing-principle-index">02</p>
+         <h3>Academic partnerships</h3>
+         <p>We work hand in hand with leading research institutions.</p>
+       </li>
+       <li>
+         <p class="landing-principle-index">03</p>
+         <h3>Peer-reviewed publications</h3>
+         <p>We publish our results in peer-reviewed journals and conferences.</p>
+       </li>
+       <li>
+         <p class="landing-principle-index">04</p>
+         <h3>Open source</h3>
+         <p>We release the code, models and data behind our research, so others can reproduce and build on it.</p>
+       </li>
+     </ol>
+     <ul class="landing-partners">
+       <li><a href="https://www.bcbl.eu/"><abbr title="Basque Center on Cognition, Brain and Language">BCBL</abbr></a></li>
+       <li><a href="https://www.cnrs.fr/">CNRS</a></li>
+       <li><a href="https://digitalbrainproject.org/">Digital Brain Project</a></li>
+       <li><a href="https://www.ens.psl.eu/">ENS-PSL</a></li>
+       <li><a href="https://mind.gitlabpages.inria.fr/team_page/">Inria</a></li>
+       <li><a href="https://unicog.org/">NeuroSpin (CEA)</a></li>
+       <li><a href="https://www.nyu.edu/">New York University</a></li>
+       <li><a href="https://bourdillon-titan-lab.fr/">Rothschild Foundation Hospital</a></li>
+       <li><a href="https://www.spinozacentre.nl/">Spinoza Centre for Neuroimaging</a></li>
+       <li><a href="https://www.umontreal.ca/">Université de Montréal</a></li>
+       <li><a href="https://www.nottingham.ac.uk/research/groups/spmic/index.aspx">University of Nottingham</a></li>
+     </ul>
+   </section>
+
+.. raw:: html
+   :file: _landing/footer.html

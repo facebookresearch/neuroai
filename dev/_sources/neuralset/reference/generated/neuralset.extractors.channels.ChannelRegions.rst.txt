@@ -1,0 +1,14 @@
+﻿.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`
+
+neuralset.extractors.channels.ChannelRegions
+============================================
+
+.. currentmodule:: neuralset.extractors.channels
+
+.. autopydantic_model:: ChannelRegions
+
+.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`
