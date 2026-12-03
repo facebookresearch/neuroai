@@ -1,0 +1,440 @@
+# one entry per paper (its published version), dated by its first release (preprint or blog)
+# media: a clip under https://dl.fbaipublicfiles.com/neuroai/site-media/, with its poster's size
+
+# ---------------------------------------------------------------- 2026
+- title: "RoPE is dead, long live RoPE: towards scalable data-aware positional encodings"
+  authors: Lévy et al.
+  venue: arXiv
+  date: "2026-09-28"
+  url: https://arxiv.org/abs/2609.34556
+
+- title: Accurate decoding of natural sentences from non-invasive brain recordings
+  authors: Zhang, Lévy et al.
+  venue: arXiv
+  date: "2026-06-29"
+  url: https://arxiv.org/abs/2608.18114
+  feature:
+    name: Brain2Qwerty v2
+    kicker: Brain decoding · MEG
+    pitch: Decodes natural sentences directly from continuous, non-invasive brain recordings.
+    facts: Up to 78% word accuracy (61% on average), with 10× more data per participant.
+    media: brain2qwerty/sentence-v1.mp4
+    media_size: [1088, 74]
+    media_style: light
+    alt: "A typed sentence and the sentence decoded from brain activity"
+    blog_title: "From Brain Waves to Words: Brain2Qwerty Offers a New Path to Communication Without Surgery"
+    links:
+      Website: https://facebookresearch.github.io/brain2qwerty/
+      Code: https://github.com/facebookresearch/brain2qwerty
+      Blog: https://ai.meta.com/blog/brain2qwerty-brain-ai-human-communication/
+
+- title: Boosting brain-to-image decoding with TRIBE v2 data augmentation
+  authors: Benchetrit et al.
+  venue: arXiv
+  date: "2026-06-04"
+  url: https://arxiv.org/abs/2606.06345
+
+- title: Misalignment between backpropagation and the hierarchy of brain responses to images
+  authors: Raugel et al.
+  venue: arXiv
+  date: "2026-05-27"
+  url: https://arxiv.org/abs/2605.28693
+
+- title: Polar probe linearly decodes semantic structures from LLMs
+  authors: Diego-Simón et al.
+  venue: arXiv
+  date: "2026-05-13"
+  url: https://arxiv.org/abs/2605.14125
+
+- title: "DANCE: detect and classify events in EEG"
+  authors: Lévy et al.
+  venue: arXiv
+  date: "2026-05-11"
+  url: https://arxiv.org/abs/2605.10688
+
+- title: "NeuralBench: a unifying framework to benchmark NeuroAI models"
+  authors: Banville et al.
+  venue: arXiv
+  date: "2026-05-08"
+  url: https://arxiv.org/abs/2605.08495
+  feature:
+    name: NeuralBench
+    kicker: Benchmark · EEG / MEG / fMRI
+    pitch: A unified framework to benchmark AI models of brain activity.
+    facts: "NeuralBench-EEG v1.0: 36 tasks, 94 datasets, 14 architectures; foundation models only marginally beat task-specific ones."
+    media: neuralbench/preview-v1.mp4
+    media_size: [780, 360]
+    media_style: dark
+    alt: "The 36 EEG decoding tasks of NeuralBench, in eight categories"
+    links:
+      Docs: neuralbench/index.html
+
+- title: "NeuralSet: a high-performing Python package for Neuro-AI"
+  authors: King et al.
+  venue: arXiv
+  date: "2026-05-04"
+  url: https://arxiv.org/abs/2605.03169
+
+- title: Modeling the emergence and processing of language in the human brain
+  authors: King
+  venue: JoCN Forum
+  date: "2026-05-02"
+  url: https://doi.org/10.21428/8e6ba8ef.c15ac804
+
+- title: Temporal structure of the language hierarchy within small cortical patches
+  authors: Gadonneix et al.
+  venue: arXiv
+  date: "2026-04-03"
+  url: https://arxiv.org/abs/2604.03021
+
+- title: A foundation model of vision, audition, and language for in-silico neuroscience
+  authors: d'Ascoli et al.
+  venue: arXiv
+  date: "2026-03-26"
+  url: https://arxiv.org/abs/2605.04326
+  feature:
+    name: TRIBE v2
+    kicker: Brain encoding · fMRI
+    pitch: A tri-modal foundation model that predicts brain responses to video, audio and language.
+    facts: Trained on 1,000+ hours of fMRI from 720 subjects; zero-shot on new stimuli, tasks and subjects.
+    media: tribev2/preview-v1.mp4
+    media_size: [780, 360]
+    media_style: dark
+    alt: "In-silico experiments with TRIBE v2: an example stimulus, then the predicted and the measured fMRI responses, for faces, places, body parts and characters"
+    blog_title: "Introducing TRIBE v2: A Predictive Foundation Model Trained to Understand How the Human Brain Processes Complex Stimuli"
+    links:
+      Demo: https://aidemos.atmeta.com/tribev2/
+      Code: https://github.com/facebookresearch/tribev2
+      Weights: https://huggingface.co/facebook/tribev2
+      Blog: https://ai.meta.com/blog/tribe-v2-brain-predictive-foundation-model/
+
+- title: Emergence of phonemic, syntactic, and semantic representations in artificial neural networks
+  authors: Orhan et al.
+  venue: arXiv
+  date: "2026-01-26"
+  url: https://arxiv.org/abs/2601.18617
+
+# ---------------------------------------------------------------- 2025
+- title: "From minutes to days: scaling intracranial speech decoding with supervised pretraining"
+  authors: Evanson et al.
+  venue: arXiv
+  date: "2025-12-17"
+  url: https://arxiv.org/abs/2512.15830
+
+- title: Scaling and context steer LLMs along the same computational path as the human brain
+  authors: Raugel et al.
+  venue: NeurIPS
+  date: "2025-12-01"
+  url: https://arxiv.org/abs/2512.01591
+
+- title: Disentangling the factors of convergence between brains and DINOv3
+  authors: Raugel et al.
+  venue: ICLR
+  date: "2025-08-25"
+  url: https://arxiv.org/abs/2508.18226
+  feature:
+    name: Brains and DINOv3
+    kicker: Vision · fMRI / MEG
+    pitch: Disentangles how model size, training and images make vision models brain-like.
+    facts: "The largest DINOv3 models trained on the most human-centric images align best: first with sensory, then with prefrontal cortex."
+    media: brains-dinov3/preview-v1.mp4
+    media_size: [780, 360]
+    media_style: photo
+    alt: "The layers of DINOv3 mapped onto the brain regions whose fMRI responses they best predict"
+
+- title: "Probing syntax in large language models: successes and remaining challenges"
+  authors: Diego-Simón et al.
+  venue: arXiv
+  date: "2025-08-08"
+  url: https://arxiv.org/abs/2508.03211
+
+- title: "TRIBE: TRImodal brain encoder for whole-brain fMRI response prediction"
+  authors: d'Ascoli et al.
+  venue: ICLR
+  date: "2025-07-29"
+  url: https://arxiv.org/abs/2507.22229
+
+- title: "EEG Foundation Challenge: from cross-task to cross-subject EEG decoding"
+  authors: Aristimunha et al.
+  venue: arXiv
+  date: "2025-06-23"
+  url: https://arxiv.org/abs/2506.19141
+
+- title: "Dynadiff: single-stage decoding of images from continuously evolving fMRI"
+  authors: Careil, Benchetrit & King
+  venue: arXiv
+  date: "2025-05-20"
+  url: https://arxiv.org/abs/2505.14556
+  feature:
+    name: Dynadiff
+    kicker: Brain decoding · fMRI
+    pitch: A single-stage diffusion model that reconstructs images from time-resolved fMRI.
+    facts: Outperforms previous models on time-resolved fMRI, especially on high-level semantic metrics.
+    media: dynadiff/preview-v1.mp4
+    media_size: [780, 360]
+    media_style: dark
+    alt: "Images seen by a participant and the images decoded from their time-resolved fMRI"
+
+- title: Emergence of language in the developing brain
+  authors: Evanson et al.
+  venue: arXiv
+  date: "2025-05"
+  url: https://arxiv.org/abs/2512.05718
+  feature:
+    name: Language development
+    kicker: Language · intracranial EEG
+    pitch: Maps how language representations mature in the brains of children, teenagers and adults.
+    facts: 7,400+ electrodes in 46 participants; with training, language models acquire representations found only in the adult brain.
+    media: language-development/preview-v1.mp4
+    media_size: [780, 360]
+    media_style: photo
+    alt: "Electrodes on the brain and the similarity of brain responses with Llama 3.1 over time, for children aged 2 to 5, 6 to 12 and over 12"
+    blog_title: "Sharing new breakthroughs and artifacts supporting molecular property prediction, language processing, and neuroscience"
+    links:
+      Blog: https://ai.meta.com/blog/meta-fair-science-new-open-source-releases/
+
+- title: "From thought to action: how a hierarchy of neural dynamics supports language production"
+  authors: Zhang et al.
+  venue: arXiv
+  date: "2025-02-11"
+  url: https://arxiv.org/abs/2502.07429
+
+- title: Noninvasive decoding of typed sentences from human brain activity
+  authors: Lévy, Zhang et al.
+  venue: Nature Neuroscience
+  date: "2025-02"
+  url: https://doi.org/10.1038/s41593-026-02303-2
+  feature:
+    name: Brain2Qwerty v1
+    kicker: Brain decoding · MEG / EEG
+    pitch: Decodes the sentences people type from their non-invasive brain recordings.
+    facts: 32% character error rate from MEG across 35 volunteers.
+    media: brain2qwerty/keyboard-v1.mp4
+    media_size: [488, 132]
+    media_style: light
+    alt: "Keystrokes decoded from brain activity"
+    blog_title: "Using AI to decode language from the brain and advance our understanding of human communication"
+    links:
+      Code: https://github.com/facebookresearch/brain2qwerty
+      Blog: https://ai.meta.com/blog/brain-ai-research-human-communication/
+
+- title: Scaling laws for decoding images from brain activity
+  authors: Banville et al.
+  venue: arXiv
+  date: "2025-01-25"
+  url: https://arxiv.org/abs/2501.15322
+
+# ---------------------------------------------------------------- 2024
+- title: Towards decoding individual words from non-invasive brain recordings
+  authors: d'Ascoli et al.
+  venue: Nature Communications
+  date: "2024-12-11"
+  url: https://doi.org/10.1038/s41467-025-65499-0
+  feature:
+    name: Word decoding
+    kicker: Brain decoding · MEG / EEG
+    pitch: Decodes individual words from non-invasive brain recordings.
+    facts: 723 participants and five million words, read or heard, in English, French and Dutch.
+    media: word-decoding/preview-v1.mp4
+    media_size: [780, 360]
+    media_style: dark
+    alt: "The ten most probable words given MEG activity, for target words in English and French"
+
+- title: A polar coordinate system represents syntax in large language models
+  authors: Diego-Simón et al.
+  venue: NeurIPS
+  date: "2024-12"
+  url: https://arxiv.org/abs/2412.05571
+
+- title: Modality-specific and amodal language processing by single neurons
+  authors: Lakretz et al.
+  venue: eLife
+  date: "2024-11-17"
+  url: https://doi.org/10.7554/eLife.110689
+
+- title: Multimodal assessment improves neuroprognosis performance in clinically unresponsive critical-care patients with brain injury
+  authors: Rohaut et al.
+  venue: Nature Medicine
+  date: "2024-05-30"
+  url: https://doi.org/10.1038/s41591-024-03019-1
+
+- title: Hierarchical dynamic coding coordinates speech comprehension in the human brain
+  authors: Gwilliams, Marantz, Poeppel & King
+  venue: PNAS
+  date: "2024-04-19"
+  url: https://doi.org/10.1073/pnas.2422097122
+
+- title: The detection of algebraic auditory structures emerges with self-supervised learning
+  authors: Orhan, Boubenec & King
+  venue: PLOS Computational Biology
+  date: "2024-03-14"
+  url: https://doi.org/10.1371/journal.pcbi.1013271
+
+- title: Tracking the neural codes for words and phrases during semantic composition, working-memory storage, and retrieval
+  authors: Desbordes, King & Dehaene
+  venue: Cell Reports
+  date: "2024-02-26"
+  url: https://doi.org/10.1016/j.celrep.2024.113847
+
+# ---------------------------------------------------------------- 2023
+- title: Sample-efficient decoding of visual stimuli from fMRI through inter-individual functional alignment
+  authors: Thual et al.
+  venue: TMLR
+  date: "2023-12-11"
+  url: https://arxiv.org/abs/2312.06467
+
+- title: "Brain decoding: toward real-time reconstruction of visual perception"
+  authors: Benchetrit, Banville & King
+  venue: ICLR
+  date: "2023-10"
+  url: https://arxiv.org/abs/2310.19812
+  feature:
+    name: Image decoding
+    kicker: Brain decoding · MEG
+    pitch: Reconstructs the images people see from their brain activity, millisecond by millisecond.
+    facts: 7x better image retrieval than linear decoders; late brain responses are best decoded with DINOv2.
+    media: image-decoding/preview-v1.mp4
+    media_size: [780, 360]
+    media_style: dark
+    alt: "An image seen by a participant and the image decoded from their MEG as the brain response unfolds, at a quarter of real speed"
+    blog_title: "Toward a real-time decoding of images from brain activity"
+    links:
+      Blog: https://ai.meta.com/blog/brain-ai-image-decoding-meg-magnetoencephalography/
+
+- title: "Language acquisition: do children and language models follow similar learning stages?"
+  authors: Evanson, Lakretz & King
+  venue: Findings of ACL
+  date: "2023-06-06"
+  url: https://doi.org/10.18653/v1/2023.findings-acl.773
+
+- title: "Dimensionality and ramping: signatures of sentence integration in the dynamics of brains and deep language models"
+  authors: Desbordes et al.
+  venue: Journal of Neuroscience
+  date: "2023-03-01"
+  url: https://doi.org/10.1523/JNEUROSCI.1163-22.2023
+
+# ---------------------------------------------------------------- 2022
+- title: Negation mitigates rather than inverts the neural representations of adjectives
+  authors: Zuanazzi et al.
+  venue: PLOS Biology
+  date: "2022-10-18"
+  url: https://doi.org/10.1371/journal.pbio.3002622
+
+- title: Decoding speech perception from non-invasive brain recordings
+  authors: Défossez et al.
+  venue: Nature Machine Intelligence
+  date: "2022-08"
+  url: https://doi.org/10.1038/s42256-023-00714-5
+  feature:
+    name: Speech decoding
+    kicker: Brain decoding · MEG / EEG
+    pitch: Identifies the speech a person hears from non-invasive brain recordings.
+    facts: From 3 s of MEG, up to 41% accuracy among 1,000+ segments; 175 volunteers.
+    media: speech-decoding/preview-v1.mp4
+    media_size: [780, 360]
+    media_style: dark
+    alt: "Words decoded from two participants' MEG as they hear 'thank you for coming, Ed': the larger the word, the more probable; the heard word in blue"
+    blog_title: "Using AI to decode speech from brain activity"
+    links:
+      Code: https://github.com/facebookresearch/brainmagick
+      Blog: https://ai.meta.com/blog/ai-speech-brain-activity/
+
+- title: Toward a realistic model of speech processing in the brain with self-supervised learning
+  authors: Millet, Caucheteux et al.
+  venue: NeurIPS
+  date: "2022-06"
+  url: https://arxiv.org/abs/2206.01685
+  feature:
+    name: Self-supervised speech
+    kicker: Speech · fMRI
+    pitch: A self-supervised speech model learns brain-like representations from raw audio.
+    facts: 600 hours of unlabelled speech suffice; compared with the fMRI of 412 English, French and Mandarin listeners.
+    media: self-supervised-speech/preview-v1.mp4
+    media_size: [780, 360]
+    media_style: dark
+    alt: "The layers of a self-supervised speech model mapped onto the brain regions whose fMRI responses they best predict"
+
+- title: Top-down information shapes lexical processing when listening to continuous speech
+  authors: Gwilliams, Marantz, Poeppel & King
+  venue: Language, Cognition and Neuroscience
+  date: "2022-05-31"
+  url: https://doi.org/10.1080/23273798.2023.2171072
+
+# ---------------------------------------------------------------- 2021
+- title: Evidence of a predictive coding hierarchy in the human brain listening to speech
+  authors: Caucheteux, Gramfort & King
+  venue: Nature Human Behaviour
+  date: "2021-11-28"
+  url: https://doi.org/10.1038/s41562-022-01516-2
+  feature:
+    name: Predictive coding
+    kicker: Language · fMRI
+    pitch: Language models map better onto the brain when they also predict distant and abstract words.
+    facts: fMRI of 304 participants listening to stories; fronto-parietal regions forecast further ahead than temporal ones.
+    media: predictive-coding/preview-v1.mp4
+    media_size: [780, 360]
+    media_style: photo
+    alt: "Cortical regions whose language predictions are deep and long-range, and those whose predictions are shallow and short-range"
+    links:
+      Blog: https://ai.meta.com/blog/studying-the-brain-to-build-ai-that-processes-language-as-people-do/
+
+- title: Model-based analysis of brain activity reveals the hierarchy of language in 305 subjects
+  authors: Caucheteux, Gramfort & King
+  venue: EMNLP
+  date: "2021-10-12"
+  url: https://arxiv.org/abs/2110.06078
+
+- title: Deep language algorithms predict semantic comprehension from brain activity
+  authors: Caucheteux, Gramfort & King
+  venue: Scientific Reports
+  date: "2021-04-21"
+  url: https://doi.org/10.1038/s41598-022-20460-9
+
+- title: "Deep Recurrent Encoder: an end-to-end network to model magnetoencephalography at scale"
+  authors: Chehab, Défossez et al.
+  venue: NBDT
+  date: "2021-03"
+  url: https://doi.org/10.51628/001c.38668
+
+- title: Disentangling syntax and semantics in the brain with deep networks
+  authors: Caucheteux, Gramfort & King
+  venue: ICML
+  date: "2021-03"
+  url: https://arxiv.org/abs/2103.01620
+
+- title: Inductive biases, pretraining and fine-tuning jointly account for brain responses to speech
+  authors: Millet & King
+  venue: arXiv
+  date: "2021-02-25"
+  url: https://arxiv.org/abs/2103.01032
+
+# ---------------------------------------------------------------- 2020
+- title: Brains and algorithms partially converge in natural language processing
+  authors: Caucheteux & King
+  venue: Communications Biology
+  date: "2020-07-03"
+  url: https://doi.org/10.1038/s42003-022-03036-1
+  feature:
+    name: Brains and algorithms
+    kicker: Language · fMRI / MEG
+    pitch: Deep language models partially converge towards brain-like representations of sentences.
+    facts: The better a model predicts words from context, the more brain-like it becomes (102 participants).
+    media: brains-algorithms/preview-v1.mp4
+    media_size: [780, 360]
+    media_style: photo
+    alt: "MEG correlations with the visual, lexical and compositional representations of deep networks, unfolding over the cortex after each word"
+    blog_title: "Studying the brain to build AI that processes language as people do"
+    links:
+      Blog: https://ai.meta.com/blog/studying-the-brain-to-build-ai-that-processes-language-as-people-do/
+
+- title: Neural dynamics of phoneme sequences reveal position-invariant code for content and order
+  authors: Gwilliams, King, Marantz & Poeppel
+  venue: Nature Communications
+  date: "2020-04-04"
+  url: https://doi.org/10.1038/s41467-022-34326-1
+
+- title: "Back-to-back regression: disentangling the influence of correlated factors from multivariate observations"
+  authors: King, Charton, Lopez-Paz & Oquab
+  venue: NeuroImage
+  date: "2020-03-06"
+  url: https://doi.org/10.1016/j.neuroimage.2020.117028
