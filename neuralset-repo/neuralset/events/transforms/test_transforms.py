@@ -237,6 +237,8 @@ def test_sentence_to_word_standard() -> None:
     assert df.iloc[2].sentence == "he runs. "
     assert df.iloc[-1].sentence == "she eats"
     assert (df[df.type == "Sentence"].language == "english").all()
+    df = _make_sentence_events("he runs. yes", "he runs yes".split())
+    assert df[df.type == "Sentence"].text.tolist() == ["he runs. ", "yes"]
 
     # tokenization
     words = "I don't run".split()
