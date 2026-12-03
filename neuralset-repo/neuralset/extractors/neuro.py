@@ -2392,6 +2392,10 @@ class CiftiProjector(_RoiSubsetProjector):
         If set, randomly sample this many nodes from each selected ROI.
     subset_seed : int
         Random seed for subset sampling.
+    standard_order : bool
+        Before caching, sort each subcortical structure's voxels by k, then j,
+        then i, as HCP's and recent fMRIPrep's files do (fMRIPrep 20.2 sorts them
+        by i, then j, then k), so that a row is the same voxel in every file.
 
     Examples
     --------
@@ -2399,7 +2403,35 @@ class CiftiProjector(_RoiSubsetProjector):
     >>> CiftiProjector(selected_rois={"V1", "thalamus_left"})
     """
 
+    standard_order: bool = False
     _roi_noun: tp.ClassVar[str] = "CIFTI regions"
+
+    def standard_rows(self, filepath: str) -> np.ndarray | None:
+        """Rows of the CIFTI 91k file ``filepath`` in the ``standard_order``;
+        None without it."""
+        if not self.standard_order:
+            return None
+        import nibabel
+
+        brain_models = nibabel.load(filepath).header.get_axis(1)  # type: ignore[attr-defined]
+        structures = [rows for _, rows, _ in brain_models.iter_structures()]
+        layout = [s.indices(len(brain_models))[:2] for s in structures]
+        expected = [
+            (s.start, s.stop)
+            for name, s in _CIFTI_91K_STRUCTURES.items()
+            if name != "subcortical"
+        ]
+        if layout != expected:
+            raise ValueError(
+                f"{filepath} does not hold the CIFTI 91k grayordinates: structures "
+                f"at rows {layout}, expected {expected}"
+            )
+        rows = np.arange(HCP_CIFTI_91K_SIZE)
+        for structure in structures[2:]:  # after the two cortices
+            voxels = brain_models.voxel[structure]
+            order = np.lexsort((voxels[:, 0], voxels[:, 1], voxels[:, 2]))
+            rows[structure] = structure.start + order
+        return rows
 
     @classmethod
     def available_rois(cls) -> list[str]:
@@ -2741,6 +2773,10 @@ class FmriExtractor(BaseExtractor):
             data = self.projection.apply(rec)
             if isinstance(self.projection, SurfaceProjector):
                 header["space"] = self.projection.mesh
+            elif isinstance(self.projection, CiftiProjector):
+                rows = self.projection.standard_rows(str(event.filepath))
+                if rows is not None:
+                    data = data[rows]
         else:
             data = rec.get_fdata(dtype=np.float32)
             if space_dims == 3:

@@ -6,6 +6,7 @@
 
 import functools
 import json
+import operator
 import pickle
 import sys
 import threading
@@ -1638,6 +1639,55 @@ def test_cifti_projector(monkeypatch: pytest.MonkeyPatch) -> None:
         CP(selected_rois={"V1", "thalamus_left"}).apply_after_cache(data),
         data[np.r_[0:3, thalamus_left], :],
     )
+
+
+def test_cifti_projector_standard_order(tmp_path: Path) -> None:
+    # fMRIPrep 20.2 sorts each subcortical structure's voxels by i, j, k
+    names = {"brainstem": "brain_stem", "diencephalon_left": "diencephalon_ventral_left"}
+    names["diencephalon_right"] = "diencephalon_ventral_right"
+    axes: list[nib.cifti2.BrainModelAxis] = []
+    start = 0
+    for name, structure in neuro._CIFTI_91K_STRUCTURES.items():
+        size = structure.stop - structure.start
+        label = f"CIFTI_STRUCTURE_{names.get(name, name).upper()}"
+        if name.startswith("cortex"):
+            axes.append(
+                nib.cifti2.BrainModelAxis.from_surface(np.arange(size), 32492, label)
+            )
+        elif name != "subcortical":
+            mask = np.zeros(91 * 109 * 91, dtype=bool)
+            mask[start : start + size] = True
+            start += size
+            mask_3d = mask.reshape(91, 109, 91)
+            axes.append(nib.cifti2.BrainModelAxis.from_mask(mask_3d, label, np.eye(4)))
+    brain = functools.reduce(operator.add, axes)
+    values = np.arange(neuro.HCP_CIFTI_91K_SIZE, dtype=np.float32)
+    path = tmp_path / "sub-01_space-fsLR_den-91k_bold.dtseries.nii"
+    series = nib.cifti2.SeriesAxis(start=0, step=1, size=2)
+    nib.save(nib.Cifti2Image(np.stack([values, values]), header=(series, brain)), path)
+    event = etypes.Fmri(
+        start=0,
+        duration=2,
+        frequency=1,
+        timeline="t",
+        subject="s",
+        space="fsLR",
+        filepath=path,
+    )
+    projection: tp.Any = {
+        "name": "CiftiProjector",
+        "selected_rois": ["cortex", "subcortical"],
+        "standard_order": True,
+    }
+    extractor = ns.extractors.FmriExtractor(projection=projection, cleaning=None)
+    read = extractor(event, 0, 2)[:, 0].numpy().astype(int)
+    for _, structure, _ in brain.iter_structures():
+        if structure.start >= 59412:
+            voxels = brain.voxel[read[structure]]
+            order = np.lexsort((voxels[:, 0], voxels[:, 1], voxels[:, 2]))
+            np.testing.assert_array_equal(
+                order, np.arange(len(voxels)), err_msg="k, j, i"
+            )
 
 
 def test_fmri_mesh_from_2d() -> None:
