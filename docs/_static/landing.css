@@ -822,7 +822,19 @@ body:has(.landing-page) :is(.content, .article-container, article) {
     transform: translateY(-3px);
 }
 
+/* the whole card opens the paper, as its name does; the pills stay on top */
+.landing-latest .project-card-name a::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+}
+
+.landing-latest .landing-pills {
+    position: relative;
+}
+
 .landing-latest .project-card-name {
+    position: static; /* custom.css: relative, which would confine the link below */
     margin-top: 0.5rem;
 }
 
