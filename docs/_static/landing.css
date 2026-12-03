@@ -1000,7 +1000,7 @@ body:has(.landing-page) :is(.content, .article-container, article) {
     margin: 0;
 }
 
-.landing-internal {
+.landing-links {
     display: flex;
     flex-wrap: wrap;
     gap: 0.5rem 1.5rem;
