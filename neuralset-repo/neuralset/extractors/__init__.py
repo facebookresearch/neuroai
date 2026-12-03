@@ -64,6 +64,7 @@ from .neuro import (
     SurfaceProjector,
 )
 from .omni import QwenOmni
+from .steps.fmri import FmriPipeline
 from .text import (
     BaseText,
     HuggingFaceSentence,
