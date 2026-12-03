@@ -41,7 +41,7 @@
    <section class="landing-section landing-section--compact" id="blog">
      <div class="landing-section-head">
        <div>
-         <h2 class="landing-section-title"><a href="https://ai.meta.com/blog/">Blog</a></h2>
+         <h2 class="landing-section-title"><a href="https://ai.meta.com/blog/">Blog posts</a></h2>
        </div>
        <p class="landing-buttons"><span class="landing-blog-nav" hidden><button type="button" aria-label="Newer posts"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M10 3 5 8l5 5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button><button type="button" aria-label="Older posts"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="m6 3 5 5-5 5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button></span></p>
      </div>

@@ -10,7 +10,6 @@ body:has(.landing-page) {
     --color-background-hover: #0b0d11;
     --landing-soft: #cbd5e1;
     --landing-blue: linear-gradient(135deg, #0064e0 0%, #0082fb 100%); /* Meta blue */
-    --landing-display: "Optimistic Display", "Optimistic Text", system-ui, sans-serif;
     --landing-xl: clamp(1.75rem, 3vw, 2.5rem);
     --landing-l: clamp(1.125rem, 1.8vw, 1.5rem);
     --landing-s: 0.9375rem;
@@ -46,7 +45,7 @@ body:has(.landing-page) :is(.content, .article-container, article) {
     max-width: 1120px;
     margin: 0 auto;
     padding: 0 1.5rem;
-    font-family: "Optimistic Text", system-ui, -apple-system, "Segoe UI", Helvetica, Arial, sans-serif;
+    font-family: system-ui, -apple-system, "Segoe UI", Helvetica, Arial, sans-serif;
     font-size: 1rem;
     line-height: 1.5;
     color: var(--color-foreground-primary);
@@ -68,7 +67,6 @@ body:has(.landing-page) :is(.content, .article-container, article) {
 .landing-page :where(h1, h2, h3) {
     margin: 0;
     padding: 0;
-    font-family: var(--landing-display);
     font-weight: 500;
     background: none !important;
     color: var(--color-foreground-primary) !important;
@@ -280,17 +278,22 @@ body:has(.landing-page) :is(.content, .article-container, article) {
     color: var(--landing-soft);
 }
 
-.landing-page .landing-arrow {
+.landing-page :is(.landing-arrow, .landing-jump) {
     font-size: var(--landing-s);
     color: var(--landing-soft);
 }
 
-.landing-page .landing-arrow:hover {
+.landing-page :is(.landing-arrow, .landing-jump):hover {
     color: var(--color-foreground-primary);
 }
 
 .landing-arrow::after {
     content: " ↗";
+    color: var(--color-foreground-muted);
+}
+
+.landing-jump::after {
+    content: " →";
     color: var(--color-foreground-muted);
 }
 
@@ -309,7 +312,6 @@ body:has(.landing-page) :is(.content, .article-container, article) {
     padding: 0 1.4rem;
     border: 1px solid rgba(255, 255, 255, 0.3);
     border-radius: 999px;
-    font-family: var(--landing-display);
     font-size: 0.9375rem;
     color: var(--color-foreground-primary);
     white-space: nowrap;
@@ -352,7 +354,6 @@ body:has(.landing-page) :is(.content, .article-container, article) {
 
 .landing-principle-index,
 .landing-principles h3 {
-    font-family: var(--landing-display);
     font-size: 1.25rem;
     line-height: 1.3;
     font-variant-numeric: tabular-nums;
@@ -383,7 +384,6 @@ body:has(.landing-page) :is(.content, .article-container, article) {
 }
 
 .landing-partners a {
-    font-family: var(--landing-display);
     color: var(--color-foreground-secondary);
     transition: color 0.2s;
 }
@@ -472,7 +472,6 @@ body:has(.landing-page) :is(.content, .article-container, article) {
 
 .landing-strip b {
     display: block;
-    font-family: var(--landing-display);
     font-size: 0.875rem;
     font-weight: 500;
     line-height: 1.25;
@@ -929,7 +928,6 @@ body:has(.landing-page) :is(.content, .article-container, article) {
 }
 
 .landing-blog b {
-    font-family: var(--landing-display);
     font-size: 1.25rem;
     font-weight: 500;
     line-height: 1.3;
@@ -1002,10 +1000,19 @@ body:has(.landing-page) :is(.content, .article-container, article) {
     margin: 0;
 }
 
+.landing-internal {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem 1.5rem;
+    margin-top: 1.5rem;
+    font-size: var(--landing-s);
+    color: var(--color-foreground-muted);
+}
+
 /* ---- packages: custom.css package cards as one hairline grid ---- */
 .landing-section .packages-cards {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+    grid-template-columns: repeat(3, minmax(0, 1fr)); /* 6 packages: 3 x 2, 2 x 3 on phones */
     align-items: stretch;
     gap: 1px;
     margin: 2rem 0 0;
@@ -1195,7 +1202,11 @@ body:has(.landing-page) :is(.content, .article-container, article) {
     }
 
     .landing-section .package-card {
-        padding: 1.1rem 1rem;
+        padding: 1.1rem 0.75rem;
+    }
+
+    .landing-section .package-card-name {
+        font-size: 0.9375rem;
     }
 
     .landing-section .package-card:last-child:nth-child(odd) {
