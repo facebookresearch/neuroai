@@ -68,6 +68,14 @@ def test_physionet_study_download_root(tmp_path: Path) -> None:
     ) == (expected_root / "Subject01_1.edf")
 
 
+@pytest.mark.parametrize("name", sorted(ns.Study.catalog()))
+def test_download_parent_is_the_data_folder(tmp_path: Path, name: str) -> None:
+    # on a fresh data folder, download() requires exactly that folder and creates the
+    # levels below it (the study folder, plus moabb/ for MOABB studies)
+    study = ns.Study.catalog()[name](path=tmp_path)
+    assert study._download_parent() == tmp_path  # noqa: SLF001
+
+
 #: Studies of this repository with Word, Sentence or Phoneme events.
 LANGUAGE_STUDIES = [
     name

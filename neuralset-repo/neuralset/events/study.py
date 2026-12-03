@@ -446,6 +446,15 @@ class Study(patterns.Scatter, base.Step):  # type: ignore[misc]
         """
         raise NotImplementedError("Dataset not available to download yet.")
 
+    def _download_parent(self) -> Path:
+        """Folder that must already exist for :meth:`download` to create ``path``.
+
+        The configured data folder, so a mistyped one fails instead of being
+        created.  Studies that nest ``path`` deeper below it (e.g. MOABB's
+        ``moabb/`` level) return it here; the levels in between are created.
+        """
+        return self.path.parent
+
     @tp.final
     def download(self, **kwargs: tp.Any) -> None:
         # ``**kwargs`` (notably ``overwrite``) is forwarded verbatim to
@@ -456,10 +465,11 @@ class Study(patterns.Scatter, base.Step):  # type: ignore[misc]
         # The study subfolder is settled in ``model_post_init`` (see there), so
         # ``download()`` never reassigns ``self.path`` and is safe to call on a
         # frozen post-``run()`` instance.
-        if not self.path.parent.exists():
-            msg = f"Parent folder {self.path.parent} of {type(self).__name__}.path"
+        root = self._download_parent()
+        if not root.exists():
+            msg = f"Data folder {root} of {type(self).__name__}.path={self.path}"
             raise RuntimeError(f"{msg} must exist first.")
-        self.path.mkdir(exist_ok=True)
+        self.path.mkdir(parents=True, exist_ok=True)
         self._download(**kwargs)
         if not self.path.exists():
             raise RuntimeError(f"Path does not exist: {self.path}")
