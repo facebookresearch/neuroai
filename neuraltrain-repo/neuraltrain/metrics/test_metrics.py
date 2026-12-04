@@ -296,6 +296,34 @@ def test_topk_acc_from_scores(topk: int, true_labels) -> None:
     assert out == 1.0
 
 
+def test_topk_acc_from_scores_diagonal_ranks_within_row() -> None:
+    # the true score of query i is scores[i, i] and is ranked within row i
+    scores = torch.tensor(
+        [
+            [0.9, 0.1, 0.2],  # best of its row: rank 0
+            [0.8, 0.5, 0.7],  # worst of its row: rank 2
+            [0.1, 0.6, 0.3],  # second of its row: rank 1
+        ]
+    )
+    metric = metrics.TopkAccFromScores(true_labels="diagonal")
+    assert metric._compute_ranks(scores).tolist() == [0.0, 2.0, 1.0]
+    for topk, expected in [(1, 1 / 3), (2, 2 / 3), (3, 1.0)]:
+        out = metrics.TopkAccFromScores(topk, true_labels="diagonal")(scores)
+        assert out.item() == pytest.approx(expected)
+    # extra candidates without a query only act as negatives
+    wide = torch.cat([scores, torch.tensor([[0.95], [0.0], [0.0]])], dim=1)
+    assert metric._compute_ranks(wide).tolist() == [1.0, 2.0, 1.0]
+
+
+@pytest.mark.parametrize("topk", [1, 5])
+def test_topk_acc_from_scores_diagonal_matches_topk_acc(topk: int) -> None:
+    torch.manual_seed(0)
+    x, y = torch.randn(16, 8), torch.randn(16, 8)
+    scores = metrics.Rank._compute_sim(x, y)
+    out = metrics.TopkAccFromScores(topk, true_labels="diagonal")(scores)
+    assert out == metrics.TopkAcc(topk)(x, y)
+
+
 @pytest.mark.parametrize(
     "reduction,expected",
     [(None, {"0": 1.0, "1": 0.5, "2": 0.0}), ("mean", 0.5), ("std", 0.5)],
