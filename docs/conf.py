@@ -175,7 +175,9 @@ html_static_path = ["_static"]
 html_title = "neuroai"
 html_short_title = "neuroai"
 html_show_sourcelink = False
-html_favicon = "_static/favicon.ico"
+html_favicon = (
+    "https://dl.fbaipublicfiles.com/neuroai/site-media/logos/neuroai-favicon-v1.ico"
+)
 
 # Sphinx copybutton config
 copybutton_prompt_text = ">>> "
