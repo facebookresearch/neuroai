@@ -36,4 +36,7 @@ class Hdf5DataArray:
     def __load_from_info__(cls, ctx: DumpContext, filename: str) -> tp.Any:
         import xarray as xr
 
-        return xr.open_dataarray(ctx.folder / filename, engine="h5netcdf").load()
+        # closed once loaded: xarray >= 2026.12 shares open read handles by path, so a
+        # handle left open would keep serving this file after it is rewritten
+        with xr.open_dataarray(ctx.folder / filename, engine="h5netcdf") as array:
+            return array.load()
