@@ -21,8 +21,8 @@
 
    <section class="landing-hero" id="top">
      <div class="landing-hero-copy">
-       <h1 class="landing-wordmark"><img src="_static/logos/brain-wordmark.svg" alt="Brain" width="2196" height="734"></h1>
-       <p class="landing-tagline"><img src="_static/logos/brain-tagline.svg" alt="ai for neuroscience" width="8412" height="754"></p>
+       <h1 class="landing-wordmark"><img src="https://dl.fbaipublicfiles.com/neuroai/site-media/logos/brain-wordmark.svg" alt="Brain" width="2196" height="734"></h1>
+       <p class="landing-tagline"><img src="https://dl.fbaipublicfiles.com/neuroai/site-media/logos/brain-tagline.svg" alt="ai for neuroscience" width="8412" height="754"></p>
        <p class="landing-section-lead">Open research to predict and decode human brain activity, for science and medicine.</p>
        <p class="landing-buttons"><a class="landing-button landing-button--primary" href="#projects">Explore the research</a><a class="landing-button landing-arrow" href="https://aidemos.atmeta.com/tribev2/">Try the TRIBE v2 demo</a></p>
      </div>
@@ -56,10 +56,10 @@
      <h2 class="landing-section-title"><a href="packages.html">Packages</a></h2>
      <div class="landing-framework">
        <div>
-         <img src="_static/logos/neuroai-on-dark.svg" alt="neuroai" width="1805" height="512">
+         <img src="https://dl.fbaipublicfiles.com/neuroai/site-media/logos/neuroai-on-dark.svg" alt="neuroai" width="1805" height="512">
          <p class="landing-section-lead">The Python suite behind our research, from raw recordings to trained and benchmarked models.</p>
        </div>
-       <p class="landing-buttons"><a class="landing-button landing-button--primary" href="https://github.com/facebookresearch/neuroai"><i class="fab fa-github" aria-hidden="true"></i>GitHub</a></p>
+       <p class="landing-buttons"><a class="landing-button landing-button--primary" href="https://github.com/facebookresearch/neuroai"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M6.766 11.328c-2.063-.25-3.516-1.734-3.516-3.656 0-.781.281-1.625.75-2.188-.203-.515-.172-1.609.063-2.062.625-.078 1.468.25 1.968.703.594-.187 1.219-.281 1.985-.281.765 0 1.39.094 1.953.265.484-.437 1.344-.765 1.969-.687.218.422.25 1.515.046 2.047.5.593.766 1.39.766 2.203 0 1.922-1.453 3.375-3.547 3.64.531.344.89 1.094.89 1.954v1.625c0 .468.391.734.86.547C13.781 14.359 16 11.53 16 8.03 16 3.61 12.406 0 7.984 0 3.563 0 0 3.61 0 8.031a7.88 7.88 0 0 0 5.172 7.422c.422.156.828-.125.828-.547v-1.25c-.219.094-.5.156-.75.156-1.031 0-1.64-.562-2.078-1.609-.172-.422-.36-.672-.719-.719-.187-.015-.25-.093-.25-.187 0-.188.313-.328.625-.328.453 0 .844.281 1.25.86.313.452.64.655 1.031.655s.641-.14 1-.5c.266-.265.47-.5.657-.656"/></svg>GitHub</a></p>
 
 .. raw:: html
    :file: _landing/packages.html
