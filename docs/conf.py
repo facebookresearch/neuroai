@@ -31,6 +31,7 @@ for _repo in [
     _p = os.path.join(_repo_root, _repo)
     if _p not in sys.path:
         sys.path.insert(0, _p)
+sys.path.insert(0, os.path.join(_docs_root, "_ext"))
 
 
 # -- Project information -----------------------------------------------------
@@ -54,6 +55,7 @@ extensions = [
     "sphinx_design",
     "sphinx_gallery.gen_gallery",
     "sphinxcontrib.autodoc_pydantic",
+    "publications",
 ]
 
 # autodoc-pydantic: needed to document pydantic fields (``extra``, ``start``,
@@ -111,6 +113,7 @@ font_awesome = "https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/"
 html_css_files = [
     "custom.css",
     "conf.css",
+    "landing.css",
     "neuralbench-results-table.css",
     "neuralbench-category-radars.css",
     "neuralbench-model-scatter.css",

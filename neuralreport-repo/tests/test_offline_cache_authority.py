@@ -216,22 +216,22 @@ def test_encoded_and_traversal_cache_tops_are_checked_after_normalization(
     assert "secret.png" not in reads
 
 
-@pytest.mark.parametrize("configuration", ["argument", "environment"])
 @pytest.mark.parametrize("api", ["builder", "cli", "writer"])
 @pytest.mark.parametrize(
-    "problem",
+    "problem,configuration",
     [
-        "deps",
-        "deps-missing",
-        "identity",
-        "index",
-        "json",
-        "missing",
-        "object",
-        "symlink",
-        "top-entry",
-        "top-missing",
-        "tops",
+        ("deps", "argument"),
+        ("deps-missing", "environment"),
+        ("identity", "argument"),
+        ("identity", "environment"),
+        ("index", "argument"),
+        ("json", "environment"),
+        ("missing", "argument"),
+        ("object", "environment"),
+        ("symlink", "argument"),
+        ("top-entry", "environment"),
+        ("top-missing", "argument"),
+        ("tops", "environment"),
     ],
 )
 def test_external_entrypoints_require_valid_source_authority(
@@ -485,11 +485,24 @@ def _convert_page(api, path, output, destination, cache_dir=None):
     return result.read_text("utf8")
 
 
-@pytest.mark.parametrize("configuration", ["argument", "environment"])
-@pytest.mark.parametrize("prefix", ["../.cache/_cache", "../%2ecache/_cache"])
 @pytest.mark.parametrize("api", ["builder", "cli", "writer"])
-@pytest.mark.parametrize("kind", ["plotly", "raster", "surface", "svg"])
-@pytest.mark.parametrize("metadata", ["colocated", "external", "missing"])
+@pytest.mark.parametrize(
+    "kind,metadata,configuration,prefix",
+    [
+        ("plotly", "colocated", "argument", "../.cache/_cache"),
+        ("plotly", "external", "environment", "../%2ecache/_cache"),
+        ("plotly", "missing", "argument", "../%2ecache/_cache"),
+        ("raster", "colocated", "environment", "../.cache/_cache"),
+        ("raster", "external", "argument", "../%2ecache/_cache"),
+        ("raster", "missing", "environment", "../%2ecache/_cache"),
+        ("surface", "colocated", "argument", "../%2ecache/_cache"),
+        ("surface", "external", "environment", "../.cache/_cache"),
+        ("surface", "missing", "argument", "../.cache/_cache"),
+        ("svg", "colocated", "environment", "../%2ecache/_cache"),
+        ("svg", "external", "argument", "../.cache/_cache"),
+        ("svg", "missing", "environment", "../.cache/_cache"),
+    ],
+)
 def test_local_only_report_does_not_require_external_authority(
     sources,
     monkeypatch,

@@ -1,0 +1,9 @@
+{#- root page title: furo gives it the bare project name -#}
+{% extends "!page.html" %}
+{%- block htmltitle -%}
+  {%- if pagename == master_doc -%}
+    <title>Brain: AI for neuroscience at Meta</title>
+  {%- else -%}
+    {{ super() }}
+  {%- endif -%}
+{%- endblock -%}

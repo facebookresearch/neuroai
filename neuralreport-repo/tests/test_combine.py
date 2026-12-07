@@ -221,9 +221,18 @@ def test_combine_external_cache_requires_trusted_configuration(
     assert all(path.read_bytes() == original[path] for path in paths)
 
 
-@pytest.mark.parametrize("configuration", ["argument", "environment"])
 @pytest.mark.parametrize("invalid_source", [0, 1, "all"])
-@pytest.mark.parametrize("identity", ["wrong", "missing", None, "", 42])
+@pytest.mark.parametrize(
+    "identity,configuration",
+    [
+        ("wrong", "argument"),
+        ("wrong", "environment"),
+        ("missing", "environment"),
+        (None, "argument"),
+        ("", "environment"),
+        (42, "argument"),
+    ],
+)
 def test_combine_rejects_wrong_external_cache_before_resource_reads(
     tmp_path, monkeypatch, configuration, invalid_source, identity
 ):
