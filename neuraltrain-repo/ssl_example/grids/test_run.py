@@ -54,7 +54,7 @@ def debug_config() -> dict:
             {
                 "name": "ChunkEvents",
                 "event_type_to_chunk": "Eeg",
-                "max_duration": 24.0,
+                "max_duration": 60.0,
                 "tiling": "equal",
             },
             # the extractor preprocesses every chunk asked of it, so dropping all
