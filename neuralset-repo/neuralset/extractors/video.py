@@ -25,8 +25,6 @@ from . import hf
 from . import image as image_extractors
 
 logger = logging.getLogger(__name__)
-# activate with:
-# logging.getLogger("neuralset").setLevel(logging.DEBUG)
 
 _VideoImage = image_extractors._VideoImage
 
@@ -238,7 +236,7 @@ class HuggingFaceVideo(
                 msg + f"{self.model_name!r}, use one of {self.SUPPORTED_MODELS}"
             )
         if config.model_type in ("vivit", "timesformer"):
-            hidden_states = hidden_states[:, 1:]  # CLS token
+            hidden_states = hidden_states[:, 1:]  # drop the CLS token
         n_layers, _, dim = hidden_states.shape
         n_times = self._n_temporal_tokens()
         if config.model_type == "timesformer":  # tokens are ordered space-major

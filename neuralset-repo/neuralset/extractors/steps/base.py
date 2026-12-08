@@ -53,7 +53,8 @@ class Crop(base.Step):
     Parameters
     ----------
     offset : float
-        Shift of the event start against the recording.
+        Delay of the recording against the event, in seconds: the window at ``t``
+        reads the recording at ``t + offset``.
     static : bool
         Declares that the incoming data has no time axis, so there is
         nothing to slice: the value is positioned at the event instead.

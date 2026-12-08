@@ -17,12 +17,12 @@ from .omni import QwenOmni, _media_tokens, _round, _windows
 def test_windows() -> None:
     windows = _windows(37.3, context=30.0, stride=10.0, token_rate=25.0, causal=True)
     assert windows == [(0, 30, 0, 30), (10, 37.3, 30, 37.3)]
-    # the last window is shifted back on the grid of gcd(context, stride) = 10 s
     windows = _windows(55.0, context=30.0, stride=20.0, token_rate=13.0, causal=True)
-    assert windows == [(0, 30, 0, 30), (20, 50, 30, 50), (30, 55.0, 50, 55.0)]
-    # bidirectional windows split their overlaps in the middle, off the 10 s grid
+    expected = [(0, 30, 0, 30), (20, 50, 30, 50), (30, 55.0, 50, 55.0)]
+    assert windows == expected, "last window shifted back onto the 10 s gcd grid"
     windows = _windows(55.0, context=30.0, stride=20.0, token_rate=13.0, causal=False)
-    assert windows == [(0, 30, 0, 25), (20, 50, 25, 40), (30, 55.0, 40, 55.0)]
+    expected = [(0, 30, 0, 25), (20, 50, 25, 40), (30, 55.0, 40, 55.0)]
+    assert windows == expected, "overlaps split in the middle, off the 10 s grid"
     windows = _windows(25.0, context=30.0, stride=10.0, token_rate=25.0, causal=True)
     assert windows == [(0, 25.0, 0, 25.0)]
 
@@ -43,7 +43,7 @@ def test_windows_partition(
         assert keep_stop == keep_start
     margin = context - stride if causal else (context - stride) / 2
     for start, stop, keep_start, keep_stop in windows:
-        assert start % 10 == 0  # on the grid of gcd(context, stride)
+        assert start % 10 == 0, f"{start=} must be on the gcd(context, stride) grid"
         assert start <= keep_start < keep_stop <= stop <= start + context
         assert keep_start - start >= min(keep_start, margin)
         if causal:
@@ -53,8 +53,7 @@ def test_windows_partition(
 
 
 def test_media_tokens() -> None:
-    # sequence as built by Qwen2_5OmniProcessor with use_audio_in_video=True:
-    # text, then 2 s chunks of (2 video steps x 4 spatial tokens, 50 audio tokens)
+    # Qwen2_5OmniProcessor, audio in video: text, 2 s chunks of 2x4 video + 50 audio
     text, video, audio = 0, 1, 2
     n_video, n_space, n_audio = 5, 4, 125
     ids, values = [text] * 3, [-1.0] * 3

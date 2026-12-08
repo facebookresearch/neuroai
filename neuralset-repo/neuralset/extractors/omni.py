@@ -106,9 +106,9 @@ class QwenOmni(BaseExtractor, hf.HuggingFaceMixin, _ContextMixin):
     that a single extractor covers studies with and without videos. Likewise,
     the frames of videos without soundtrack are fed alone, and their audio
     latents cached as NaNs. Image events are fed as a static video step (the
-    image repeated over two frames, as in ``HuggingFaceVideo``), and their video
-    latents cached as a (1, dim) array, returned as static over the image
-    duration.
+    image repeated over its two frames, as ``HuggingFaceVideo`` repeats it over
+    a clip), and their video latents cached as a (1, dim) array, returned as
+    static over the image duration.
 
     Outputs always have the shape of those of videos with sound: zeros stand
     for a missing modality, so that its contribution is the same with or

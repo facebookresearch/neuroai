@@ -444,7 +444,7 @@ def test_duplicate_full_pipeline(recwarn: pytest.WarningsRecorder) -> None:
     df = _transf.AssignSentenceSplit(max_unmatched_ratio=0.02)(df)
     df = _transf.AddAlignedTexts()(df)
     ws = [x.message for x in recwarn if "removed in Pydantic V3" not in str(x.message)]
-    assert not ws  # e.g. setting an item of incompatible dtype
+    assert not ws, f"unexpected warnings (e.g. incompatible dtype on setitem): {ws}"
     # the duplicate is left out, without shifting the following words:
     (aligned,) = ns.events.utils.extract_events(df, types="AlignedText")
     assert isinstance(aligned, etypes.AlignedText)
@@ -642,7 +642,6 @@ def test_event_aligner(
         etypes.Word(start=1, duration=2, text="blublu", timeline="tl1", **extra),
         etypes.Image(start=2, duration=1, filepath=fp, timeline="tl1", **extra),
         etypes.Word(start=4, duration=1, text="other", timeline="tl1", **extra),
-        #
         etypes.Meg(
             start=0, duration=10, filepath=fp, timeline="tl2", frequency=10, subject="s1"
         ),

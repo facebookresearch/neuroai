@@ -99,7 +99,7 @@ def test_approx_match_sample_specific_case2() -> None:
             14210, 14600, 14750, 16420, 16480, 16890,
             17060, 17210, 17930, 18120, 18600, 19090, 19640, 19830]
     # fmt: on
-    # should work (but not by matching 0 with 0 as one is an offset that disappears later)
+    # must match, though not 0 with 0 (one is an offset that disappears later)
     _ = utils.approx_match_samples(seq0, seq1, abs_tol=10, max_missing=3)
 
 
@@ -140,7 +140,6 @@ def test_event_types_helper() -> None:
 def test_get_spacy_model_language_resolution(
     mocker: tp.Any, kwargs: dict, expected: str
 ) -> None:
-    """Language names/ISO codes resolve to the right (vector-bearing) spaCy model."""
     loader = mocker.patch.object(utils, "_get_model", side_effect=lambda m: m)
     assert utils.get_spacy_model(**kwargs) == expected
     loader.assert_called_once_with(expected)
@@ -152,7 +151,6 @@ def test_get_spacy_model_unknown_language() -> None:
 
 
 def test_spacy_model_name_resolves_without_loading(mocker: tp.Any) -> None:
-    """Resolution alone never loads or installs a model."""
     loader = mocker.patch.object(utils, "_get_model")
     installer = mocker.patch.object(utils, "install_spacy_model")
     assert utils.spacy_model_name(language="de") == "de_core_news_lg"

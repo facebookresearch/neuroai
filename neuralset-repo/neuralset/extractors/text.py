@@ -82,13 +82,13 @@ class WordLength(BaseText):
 
     # pylint: disable=unused-argument
     def get_embedding(self, text: str, language: str = "") -> np.ndarray:
-        # return array of float for aggregation=averaging case in TimedArray
+        # float, for aggregation='mean'
         return np.array([len(text)], dtype=float)
 
 
 class WordFrequency(BaseText):
     """
-    Get word frequency from wordfreq package.
+    Get the Zipf frequency of words from the wordfreq package.
     """
 
     event_types: tp.Literal["Word"] = "Word"
@@ -106,10 +106,7 @@ class WordFrequency(BaseText):
     def get_embedding(self, text: str, language: str = "") -> np.ndarray:
         from wordfreq import zipf_frequency  # noqa
 
-        # The per-event language wins (it is the ground truth for the data),
-        # falling back to the extractor's `language` only when the event carries
-        # none -- same precedence as SpacyEmbedding. Lowercase so both names and
-        # 2-letter codes resolve (wordfreq needs lowercase).
+        # event language wins, as in SpacyEmbedding; lowercase as LANGUAGES and wordfreq
         lang = (language or self.language or "").lower()
         if not lang:
             raise ValueError(
@@ -149,7 +146,7 @@ class TfidfEmbedding(BaseText):
     # pylint: disable=unused-argument
     def get_embedding(self, text: str, language: str = "") -> np.ndarray:
         if self._vectorizer is None:
-            msg = "The vectorizer is not fitted. Please call the prepare method before."
+            msg = f"{self.name} vectorizer is not fitted: call prepare first"
             raise ValueError(msg)
         vector = self.vectorizer.transform([text]).toarray()
         return vector.squeeze(0)
@@ -164,10 +161,9 @@ class SpacyEmbedding(BaseText):
         Explicit spacy model name (e.g. ``"en_core_web_sm"``).
         Mutually exclusive with ``language``.
     language : str
-        Language name or ISO code (e.g. ``"english"``, ``"fr"``).
-        Resolved to a default spacy model via :func:`~neuralset.utils.get_spacy_model`.
-        Mutually exclusive with ``model_name``.
-        If neither is set, language is read from events.
+        Language name or ISO code (e.g. ``"english"``, ``"fr"``) for events carrying
+        none (an event's own language wins), resolved to a default spacy model via
+        :func:`~neuralset.utils.get_spacy_model`. Mutually exclusive with ``model_name``.
     """
 
     event_types: tp.Literal["Word"] = "Word"
@@ -184,11 +180,7 @@ class SpacyEmbedding(BaseText):
             )
 
     def prepare(self, obj: DataframeOrEventsOrSegments) -> None:
-        # Install every model the *uncached* events need once, here in the
-        # submitting process, so cluster workers sharing this environment find
-        # them instead of each pip-installing the same model concurrently.  A
-        # fully cached run installs nothing, as before.  An unsupported language
-        # also fails here rather than in every worker.
+        # models of uncached events, installed once here, not concurrently by workers
         events: list[_ev.etypes.Word]
         events = self._event_types_helper.extract(obj)  # type: ignore
         to_compute = self._uncached(events)
@@ -204,12 +196,7 @@ class SpacyEmbedding(BaseText):
         super().prepare(events)
 
     def _uncached(self, events: list[_ev.etypes.Word]) -> list[_ev.etypes.Word]:
-        """Events whose embedding ``_get_data`` will actually compute.
-
-        A read-only check mirroring ``MapInfra``'s own cache lookup: every event
-        without a cache folder or under ``mode="force"``, none under
-        ``mode="read-only"`` (which never computes), else the cache misses.
-        """
+        """Events ``_get_data`` will compute, mirroring ``MapInfra``'s cache lookup."""
         infra = self.infra
         if infra.mode == "force":
             return list(events)
@@ -248,7 +235,24 @@ class SonarEmbedding(BaseText):
         "fairseq2",
         "sonar-space",
     )
-    LANGUAGES: tp.ClassVar[dict[str, str]] = dict(en="eng_Latn", english="eng_Latn")
+    # FLORES-200 codes of the languages of utils.spacy_model_name, by ISO code and name
+    LANGUAGES: tp.ClassVar[dict[str, str]] = {
+        name: code
+        for code, names in {
+            "cat_Latn": ("ca", "catalan"),
+            "eng_Latn": ("en", "english"),
+            "fra_Latn": ("fr", "french"),
+            "spa_Latn": ("es", "spanish"),
+            "jpn_Jpan": ("ja", "japanese"),
+            "zho_Hans": ("zh", "chinese"),
+            "nld_Latn": ("nl", "dutch"),
+            "deu_Latn": ("de", "german"),
+            "ita_Latn": ("it", "italian"),
+            "por_Latn": ("pt", "portuguese"),
+            "ell_Grek": ("el", "greek"),
+        }.items()
+        for name in names
+    }
 
     @property
     def model(self) -> nn.Module:
@@ -261,12 +265,11 @@ class SonarEmbedding(BaseText):
             self._model.eval()
         return self._model
 
-    # pylint: disable=unused-argument
     @torch.no_grad()
-    def get_embedding(self, text: str) -> np.ndarray:
-        vector = self.model.predict(
-            [text], source_lang=self.LANGUAGES.get(self.language, self.language)
-        )  # type: ignore
+    def get_embedding(self, text: str, language: str = "") -> np.ndarray:
+        lang = language or self.language
+        code = self.LANGUAGES.get(lang.lower(), lang)  # else: a FLORES-200 code
+        vector = self.model.predict([text], source_lang=code)  # type: ignore
         return vector.squeeze(0).cpu().numpy()
 
 
@@ -352,7 +355,7 @@ class _HuggingFaceStaticText(BaseStatic, _HuggingFaceLanguageModel):
         gpus_per_node=1,
         cpus_per_task=10,
         min_samples_per_job=4096,
-        version="2",  # special tokens added (no BOS before)
+        version="2",  # texts read with special tokens (e.g. BOS)
     )
     batch_size: int = 32
 
@@ -433,7 +436,6 @@ class _HuggingFaceStaticText(BaseStatic, _HuggingFaceLanguageModel):
                     if np.isnan(out).any():
                         raise ValueError(f"NaN in the embedding of {text!r}")
                     yield out
-                # free memory
                 del hidden_states, states, outputs, inputs
                 if device.type == "cuda":
                     torch.cuda.empty_cache()
@@ -638,7 +640,7 @@ class HuggingFaceText(BaseExtractor, _HuggingFaceLanguageModel, _ContextMixin):
     @pydantic.model_validator(mode="before")
     @classmethod
     def _reject_previous_api(cls, data: tp.Any) -> tp.Any:
-        # in neuralset 0.4, HuggingFaceText embedded Word and Sentence events
+        # neuralset 0.4 API (Word and Sentence events) -> migration error
         if not isinstance(data, dict):
             return data
         if "contextualized" in data or data.get("event_types", "AlignedText") not in (
@@ -679,13 +681,11 @@ class HuggingFaceText(BaseExtractor, _HuggingFaceLanguageModel, _ContextMixin):
         )
 
     def prepare(self, obj: tp.Any) -> None:
-        # the extracted events are of event_types, i.e. AlignedText
         events = tp.cast(
             list[_ev.etypes.AlignedText], self._event_types_helper.extract(obj)
         )
         # a previous call (e.g. on another split) may have set the output shape
         if not events and not self._missing_default:
-            # Words left unaligned: AddAlignedTexts is missing from the events chain
             if _ev.etypes.EventTypesHelper("Word").extract(obj):
                 raise ValueError(
                     f"{self.name} found Word events but no AlignedText events to "

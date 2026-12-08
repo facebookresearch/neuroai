@@ -143,8 +143,7 @@ class _PositionOptions(pydantic.BaseModel):
     zero_unknown: bool = False
     unknown_recordings: bool = False
 
-    # Value to use for channels that are not found in the layout
-    INVALID_VALUE: tp.ClassVar[float] = -0.1
+    INVALID_VALUE: tp.ClassVar[float] = -0.1  # channels without a position, and padding
 
     @pydantic.field_validator("normalize", mode="before")
     @classmethod
@@ -173,30 +172,29 @@ class _PositionOptions(pydantic.BaseModel):
                 layout = mne.find_layout(ta.to_info())
             except RuntimeError as err:
                 msg = "No valid layout found. Please specify a layout to load with argument "
-                msg += "`layout_name` or explicitly set a montage in the study class (e.g. with "
-                msg += "`raw.set_montage()`)."
+                msg += "`layout_or_montage_name` or explicitly set a montage in the "
+                msg += "study class (e.g. with `raw.set_montage()`)."
                 raise ValueError(msg) from err
 
         mapping = {name: pos[:2].tolist() for name, pos in zip(layout.names, layout.pos)}
         return mapping
 
     def _get_ch_locs(self, ta: MneTimedArray) -> np.ndarray:
-        """Channel ``loc`` arrays of a cached recording, of shape ``(n_channels, 12)``, with MEG
-        sensors in the frame set by ``coord_frame``."""
+        """Channel ``loc`` arrays of a cached recording, of shape ``(n_channels, 12)``,
+        with MEG sensors in the frame set by ``coord_frame``."""
         ch_locs = np.array(ta.header["ch_locs"], dtype=np.float64)
         if self.coord_frame == "device":
             return ch_locs
-        # MNE stores the loc of MEG sensors in the device frame, and that of other
-        # channels in the head frame; [0, 0, 0] positions are unknown
-        known = ~np.all(ch_locs[:, :3] == 0, axis=1)
+        # MNE: MEG sensor locs in the device frame, others in the head frame
+        known = ~np.all(ch_locs[:, :3] == 0, axis=1)  # [0, 0, 0]: unknown
         moved = np.isin(ta.ch_types, ("mag", "grad", "ref_meg")) & known
         if moved.any():
             if "dev_head_t" not in ta.header:
                 raise ValueError(
-                    "The cached header of this MEG recording has no dev_head_t, likely "
-                    "because it was written before neuralset stored it, so its sensors "
-                    "cannot be mapped to the head frame. Recompute the neuro extractor "
-                    "cache (e.g. by changing its infra.version), or set "
+                    "The cached header of this MEG recording has no dev_head_t (cache "
+                    "written by a neuralset version that did not store it), so its "
+                    "sensors cannot be mapped to the head frame. Recompute the neuro "
+                    "extractor cache (e.g. by changing its infra.version), or set "
                     'coord_frame="device".'
                 )
             if ta.header["dev_head_t"] is None and self.coord_frame == "mni":
@@ -228,15 +226,12 @@ class _PositionOptions(pydantic.BaseModel):
     def _get_positions_from_ch_locs(
         self, ta: MneTimedArray, ch_locs: np.ndarray | None = None
     ) -> dict[str, list[float]]:
-        """Extract 3D channel positions from cached ch_locs, filtering out zero positions."""
+        """3D channel positions from cached ch_locs, without the zero (unknown) ones."""
         if ch_locs is None:
             ch_locs = self._get_ch_locs(ta)
         mapping: dict[str, list[float]] = {}
         for i, name in enumerate(ta.ch_names):
             loc = ch_locs[i, :3]
-            # [0, 0, 0] means the position is unknown. This shouldn't happen for
-            # MEG sensors or when ch_locs are properly set, but we filter
-            # defensively for robustness.
             if not np.all(loc == 0):
                 mapping[name] = loc.tolist()
         if not mapping and not self.unknown_recordings:
@@ -255,8 +250,7 @@ class _PositionOptions(pydantic.BaseModel):
             if self.coord_frame == "mni":
                 trans = fsaverage_head_to_mni() @ trans
             ch_pos = montage.get_positions()["ch_pos"]
-            # Standard montages shouldn't contain [0, 0, 0] positions, but we
-            # filter defensively for consistency with _get_positions_from_ch_locs.
+            # [0, 0, 0] = unknown, as for ch_locs; none expected in standard montages
             mapping = {
                 name: mne.transforms.apply_trans(trans, pos).tolist()
                 for name, pos in ch_pos.items()
@@ -273,7 +267,7 @@ class _PositionOptions(pydantic.BaseModel):
     def _compute_positions(
         self, ta: MneTimedArray, ch_locs: np.ndarray | None = None
     ) -> torch.Tensor:
-        """Get scaled channel positions from a cached MneTimedArray.
+        """Scaled channel positions of a cached MneTimedArray.
 
         Parameters
         ----------
@@ -286,11 +280,10 @@ class _PositionOptions(pydantic.BaseModel):
         -------
         torch.Tensor :
             Positions for each channel of the recording, in the order of ``ta.ch_names``,
-            of shape (n_channels, n_spatial_dims). When including
-            reference channel (self.include_ref_eeg is True), output shape is
-            (n_channels, n_spatial_dims * 2) where each row contains the coordinates of the cathode
-            channel followed by the coordinates of the anode. Likewise with source then detector
-            when self.include_optodes is True.
+            of shape (n_channels, n_spatial_dims). With ``include_ref_eeg``, of shape
+            (n_channels, n_spatial_dims * 2): each row holds the coordinates of the first
+            channel of a bipolar name ``"P3-Cz"`` (``P3``), then of its reference
+            (``Cz``). Likewise with source then detector with ``include_optodes``.
         """
         if self.include_optodes:
             ch_locs = self._get_ch_locs(ta) if ch_locs is None else ch_locs
@@ -363,8 +356,8 @@ class _PositionOptions(pydantic.BaseModel):
 
         if len(valid_inds) < 0.1 * len(ch_names):
             unique_invalid_names = set(invalid_names)
-            msg = f"Fewer than 10% of the channels have valid positions: {unique_invalid_names}."
-            logger.warning(msg)
+            msg = "Fewer than 10% of the channels have valid positions; without one: "
+            logger.warning(msg + f"{unique_invalid_names}.")
 
         return np.array(
             [
@@ -399,24 +392,24 @@ class ChannelPositions(_PerChannelStatic, _PositionOptions):
     ----------
     neuro:
         Extractor that defines the preprocessing steps applied to the Raw objects.
-        This can either be specified in the config, or built with the `build` method.
+        This can either be specified in the config, or built with the ``build`` method.
     n_spatial_dims: int
         Number of spatial dimensions (i.e. coordinates) to extract for each channel. For
-        `n_spatial_dims=2`, the 2D projection of the channel positions as obtained through
-        `mne.Layout` will be used. For `n_spatial_dims=3`, the 3D positions are extracted from
-        a standard `mne.Montage` or from the recording's channel locations.
+        ``n_spatial_dims=2``, the 2D projection of the channel positions as obtained
+        through ``mne.Layout`` will be used. For ``n_spatial_dims=3``, the 3D positions
+        are extracted from a standard ``mne.Montage`` or from the recording's channel
+        locations.
     layout_or_montage_name:
-        Name of the Layout or Montage to use. See `mne.channels.read_layout()` for a list of valid
-        layouts and `mne.channels.get_builtin_montages()` for standard montages. If not provided,
-        the function will look for a layout in the `Raw.info` object or for a montage in the `Raw`
-        object.
-        **Note**: MNE's standard montages are only for EEG systems; MEG montages must be loaded from
-        the raw data.
+        Name of the Layout or Montage to use. See ``mne.channels.read_layout()`` for a
+        list of valid layouts and ``mne.channels.get_builtin_montages()`` for standard
+        montages. If not provided, the function will look for a layout in the
+        ``Raw.info`` object or for a montage in the ``Raw`` object. MNE's standard
+        montages are only for EEG systems; MEG montages must be loaded from the raw data.
     include_ref_eeg:
-        If True, additionally try to extract the position of the anode of bipolar EEG channel (e.g.
-        for the channel name "P3-Cz", return position of both "P3" and "Cz"), yielding and output
-        of shape (n_channels, n_spatial_dims * 2). If True, `event_types` must be one of
-        Eeg or Ieeg.
+        If True, additionally extract the position of the reference of bipolar EEG
+        channels (e.g. for the channel name "P3-Cz", return the positions of "P3" then
+        "Cz"), yielding an output of shape (n_channels, n_spatial_dims * 2). If True,
+        ``event_types`` must be one of Eeg or Ieeg.
     include_optodes:
         If True, return the source then the detector position of each fNIRS channel instead
         of its midpoint, yielding an output of shape (n_channels, 6). Requires Fnirs events
@@ -473,7 +466,7 @@ class ChannelPositions(_PerChannelStatic, _PositionOptions):
         if self.neuro is not None:
             eegs = {"Eeg", "Ieeg"}
             if self.include_ref_eeg and self.neuro.event_types not in eegs:
-                msg = "include_ref_eeg=True is only supported for events_types "
+                msg = "include_ref_eeg=True is only supported for event_types "
                 msg += f"Eeg and Ieeg, got {self.event_types}."
                 raise ValueError(msg)
             if self.include_optodes and (
@@ -489,9 +482,7 @@ class ChannelPositions(_PerChannelStatic, _PositionOptions):
                     "center_on_montage=True requires include_optodes=True and normalize=None"
                 )
             if self.n_spatial_dims == 2 and isinstance(self.neuro, MegExtractor):
-                raise NotImplementedError(
-                    "n_spatial_dims=2 is not supported for MEG data. "
-                )
+                raise NotImplementedError("n_spatial_dims=2 is not supported for MEG")
 
     def build(self, neuro: MneRaw) -> tp.Self:
         config = self.model_dump()
@@ -541,8 +532,8 @@ class MegChannelPositions(ChannelPositions):
     :class:`ChannelPositions`. Channels without a valid position get
     ``INVALID_VALUE`` on the whole row (with ``unknown_recordings``, the sensors of a
     recording without any position get 0 instead, their coil class and no direction);
-    channels with a valid position but no
-    finite coil orientation, or a type outside :attr:`COIL_CLASSES`, raise.
+    channels with a valid position but no finite coil orientation, or a type outside
+    :attr:`COIL_CLASSES`, raise.
     """
 
     event_types: tp.Literal["Meg"] = "Meg"
@@ -550,8 +541,7 @@ class MegChannelPositions(ChannelPositions):
     normalize: tp.Literal["min_max", "center_and_scale"] | None = "center_and_scale"
     coil_class_source: tp.Literal["channel_type", "coil_type"] = "channel_type"
 
-    # MNE channel types of MEG head sensors. CTF and KIT axial gradiometers are
-    # typed "mag", so they count as magnetometers here.
+    # MNE types of MEG head sensors (CTF and KIT axial gradiometers are typed "mag")
     COIL_CLASSES: tp.ClassVar[tuple[str, ...]] = ("mag", "grad")
     FEATURE_LAYOUT: tp.ClassVar[dict[str, int]] = {
         "position": 3,
@@ -658,7 +648,7 @@ class ChannelType(_PerChannelStatic):
     ----------
     neuro:
         Extractor that defines the preprocessing steps applied to the Raw objects.
-        This can either be specified in the config, or built with the `build` method.
+        This can either be specified in the config, or built with the ``build`` method.
     """
 
     CH_TYPES: tp.ClassVar[tuple[str, ...]] = (
@@ -762,7 +752,7 @@ class ChannelRegions(_PerChannelStatic):
     ----------
     neuro:
         Extractor that defines the preprocessing steps applied to the Raw objects.
-        This can either be specified in the config, or built with the `build` method.
+        This can either be specified in the config, or built with the ``build`` method.
     atlas:
         Every label a study may name; a channel labeled ``atlas[i]`` is coded
         ``i``, and ``INVALID_VALUE`` where the study names no label. Defaults
@@ -903,10 +893,7 @@ class ChannelSpectra(_PerChannelStatic):
         yield from self._rows(events)
 
     def _per_recording(self, event: etypes.MneRaw, ta: MneTimedArray) -> torch.Tensor:
-        # all of a channel's frames at once (a median is no running sum): blocks of
-        # channels, each gathered from time slices of all channels, the only contiguous
-        # reads of the time-first cache (one pass over it per block); float32 (the cache
-        # holds no more), as the models' own spectrograms
+        # whole channels (a median has no running sum), via slices of the time-first cache
         n_chans, n_times = ta.data.shape
         block = max(1, self._READ_SAMPLES // n_times)
         step = max(1, self._READ_SAMPLES // n_chans)  # samples per time slice

@@ -109,11 +109,9 @@ class FmriFsaverageSmooth(base.Step):
     Parameters
     ----------
     support_radius_mm : float
-        Target smoothing radius in millimeters, estimated using the mean
-        distance between neighboring vertices on the midthickness surface.
-        Smoothing proceeds in one or more discrete neighbor-averaging steps.
-        The requested radius is mapped to the nearest radius supported by these
-        steps, with ties favoring fewer steps.
+        Target smoothing radius in mm, rounded to the nearest whole number of
+        neighbor-averaging steps (at least one, ties to fewer), each step counting
+        as the mean distance between neighboring midthickness vertices.
     """
 
     support_radius_mm: pydantic.PositiveFloat
@@ -449,7 +447,7 @@ def _flat_surface() -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     codes = nibabel.nifti1.intent_codes
     points: list[np.ndarray] = []
     faces: list[np.ndarray] = []
-    # read in memory, so that parallel workers never load a half-extracted file
+    # in memory: parallel workers never see a half-extracted file
     with tarfile.open(archive) as stream:
         for hemi in ("lh", "rh"):
             file = stream.extractfile(f"32k_fs_LR/surfaces/flat_{hemi}.gii")
@@ -472,8 +470,7 @@ def _flat_surface() -> tuple[np.ndarray, np.ndarray, np.ndarray]:
 def _flat_inside(
     vertices: np.ndarray, faces: np.ndarray, shape: tuple[int, int]
 ) -> np.ndarray:
-    """Pixels (rows, columns) whose corner falls in one of the triangles, searched in each
-    triangle's bounding box."""
+    """``shape`` mask of the pixels whose upper-left corner falls in a triangle."""
     xmin, _, _, ymax = FmriFlatMap._RECT
     size = FmriFlatMap._PIXEL
     corners = vertices[faces]  # (triangles, 3 corners, x and y)
@@ -645,7 +642,8 @@ class FmriPipeline(steps.PipelineExtractor):
         :class:`~neuralset.extractors.steps.PipelineExtractor`.
     select : EventSelector
         Its ``query`` selects one fMRI space when the events carry
-        several (e.g. ``'space == "MNI"'``); a mix without a query is an error.
+        several (e.g. ``'space == "MNI"'``); selected events in several spaces are
+        an error.
     infra : Backend | None
         Backend for the whole pre-``crop`` phase, one item per event — see
         :class:`~neuralset.extractors.steps.PipelineExtractor`.

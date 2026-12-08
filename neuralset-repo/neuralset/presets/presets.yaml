@@ -5,10 +5,9 @@
 # LICENSE file in the root directory of this source tree.
 
 # Preset extractor and study configs, to share cached features across projects
-# (see presets.py).
-# Each preset id is its own entry in the shared cache, which only pays off if
-# several projects use it: add a preset only for an actual use case. Any change
-# to a field entering the cache uid creates new entries in the shared cache.
+# (see presets.py). Each preset id is its own entry in the shared cache, which only
+# pays off if several projects use it: add a preset only for an actual use case.
+# Any change to a field entering the cache uid creates new entries in the shared cache.
 
 infra:
   neuro: &neuro_infra
@@ -74,7 +73,7 @@ extractors:
   # referencing (bipolar, common average) is montage-dependent so left to projects
   ieeg_250hz: &ieeg_250hz
     name: IeegExtractor
-    # Include DBS-lead LFP channels.
+    # IeegExtractor's default channel types, DBS-lead LFP included
     picks: [seeg, ecog, dbs]
     frequency: 250.0
     filter: [0.1, 100.0]

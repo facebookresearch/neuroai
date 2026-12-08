@@ -5,7 +5,7 @@
 # LICENSE file in the root directory of this source tree.
 
 """Opt-in per-segment benchmark for the step-based extractors."""
-# This is a temporary file that will be removed once the transition is over.
+# temporary: delete once the transition to step extractors is over
 
 import cProfile
 import os

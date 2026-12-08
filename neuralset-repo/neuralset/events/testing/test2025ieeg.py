@@ -96,16 +96,11 @@ class Test2025Ieeg(_BaseTest2025Ieeg):
 
     def _load_raw(self, timeline: dict[str, tp.Any]) -> mne.io.RawArray:
         raw = super()._load_raw(timeline)
-
-        # Set bads
         raw.info["bads"] = ["INVALID_CHANNEL"]
-
-        # Add random montage
-        xyz_coords = np.random.randn(len(raw.ch_names), 3)  # convert from mm to meters
+        # random montage
+        xyz_coords = np.random.randn(len(raw.ch_names), 3)
         ch_pos = dict(zip(raw.ch_names, xyz_coords))
-        ch_pos["INVALID_CHANNEL"] = np.array(
-            [np.nan, np.nan, np.nan]
-        )  # Add dummy channel
+        ch_pos["INVALID_CHANNEL"] = np.array([np.nan, np.nan, np.nan])  # no position
         montage = mne.channels.make_dig_montage(ch_pos=ch_pos, coord_frame="mni_tal")
         raw = raw.set_montage(montage, on_missing="raise")
 

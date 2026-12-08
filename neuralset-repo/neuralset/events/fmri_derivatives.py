@@ -46,11 +46,11 @@ _MAX_DEPTH = 4  # folders below a scan root
 _MAX_RUN_DEPTH = 4  # below a subject folder (DeepPrep: BOLD/sub-*/ses-*/func)
 _SUBJECT_DIR = re.compile(r"sub-[A-Za-z0-9]+")
 _EXTENSIONS = (".dtseries.nii", ".func.gii", ".nii.gz", ".nii")
-# Entities preprocessing adds to the raw run's in its output names.
+# file name entities preprocessing adds to those of the raw run
 _ADDED_ENTITIES = frozenset(
     {"space", "res", "den", "desc", "hemi", "extension", "suffix"}
 )
-# Event fields describing a file, not copied from a raw BOLD event to its derivatives.
+# fields describing a file, not copied from a raw BOLD event to its derivatives
 _FILE_FIELDS = frozenset(
     {
         "type",
@@ -199,9 +199,10 @@ def augment_events(
 
     Each match is a copy of the raw event (``start``, ``frequency``, ``split``,
     ...) with its own file fields. Missing or unfetched (datalad / git-annex)
-    files are skipped, and ``duration`` is read from the raw BOLD header so
-    surface and CIFTI files are not loaded to infer it. Events that already
-    include a derivative are returned unchanged: the study selects its own.
+    files are skipped, and a missing ``duration`` is read from the raw BOLD
+    header (given ``frequency``) so surface and CIFTI files are not loaded to
+    infer it. Events that already include a derivative are returned unchanged:
+    the study selects its own.
     """
     if not has_raw_bold(events):
         return events

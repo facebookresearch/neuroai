@@ -91,22 +91,15 @@ def test_frequency_exca() -> None:
 
 
 def test_data(test_data_path: Path) -> None:
-    # List all events of a study as a dataframe
     events = ns.Study(name="Test2023Meg", path=test_data_path).run()
-
-    # Build a list of segments time-locked to specific events
     dset = list_segments(
         events, triggers=events.type == "Image", start=-0.3, duration=0.5
     )
     assert dset
-
-    # List all events of a study as a dataframe
     events = ns.Study(
         name="Test2023Fmri",
         path=test_data_path,
     ).run()
-
-    # Build a list of segments time-locked to specific events
     dset = list_segments(
         events,
         triggers=events.type == "Word",
@@ -129,11 +122,11 @@ def test_strict_overlap() -> None:
         for i in range(3)
     ]
     events_df = pd.DataFrame(events)  # type : ignore
-    # string overlap is now always True
     segments = list_segments(
         events_df, triggers=events_df.type == "Word", start=0.0, duration=1
     )
-    assert [len(s.events) for s in segments] == [1, 1, 1]
+    msg = "events only touching a segment boundary must be excluded"
+    assert [len(s.events) for s in segments] == [1, 1, 1], msg
 
 
 @pytest.mark.parametrize(
@@ -146,7 +139,7 @@ def test_timed_array(aggreg: str, expected: list[int]) -> None:
     fill += d
     assert fill.data.shape == (2, 12)
     np.testing.assert_array_equal(fill.data[0, :5], [0, 0, 1, 1, 1])
-    # more for aggregation
+    # repeated overlapping adds: aggregation
     d = base.TimedArray(
         data=3 * np.ones((2, 3)),
         start=9,
@@ -346,12 +339,11 @@ def test_timed_array_dump(
     np.testing.assert_array_equal(loaded.data, ta.data)
     for attr in ("frequency", "start", "duration", "aggregation", "header"):
         assert getattr(loaded, attr) == getattr(ta, attr), attr
-    # data must be backed by ContiguousMemmap (file-IO proxy over memmap)
-    assert isinstance(loaded.data, contiguous.ContiguousMemmap)
+    msg = "data must be backed by ContiguousMemmap (file-IO proxy over memmap)"
+    assert isinstance(loaded.data, contiguous.ContiguousMemmap), msg
 
 
 def test_timed_array_iadd_contiguous_memmap(tmp_path: Path) -> None:
-    """__iadd__ must work when self and/or other data is ContiguousMemmap."""
     data = np.ones((2, 10), dtype=np.float32)
     mm = _timed_array_dump_roundtrip(
         tmp_path, base.TimedArray(data=data, start=0, frequency=1)
@@ -378,7 +370,6 @@ def test_timed_array_copy_checks_aggregation_counts() -> None:
 
 
 def test_mne_timed_array_roundtrip(tmp_path: Path) -> None:
-    """MneTimedArray must survive a dump/load cycle as MneTimedArray, not TimedArray."""
     ta = neuro.MneTimedArray(
         data=np.random.rand(3, 100).astype(np.float32),
         frequency=100.0,
@@ -409,12 +400,10 @@ def test_unset_start() -> None:
         data=data, frequency=5.0, start=base._UNSET_START, duration=2.0, header=meta
     )
     assert unset.start == base._UNSET_START
-    # copy(start=) resolves the sentinel and shares data/header
     resolved = unset.copy(start=1.5)
-    assert resolved.start == 1.5
-    assert resolved.data is unset.data
-    assert resolved.header is unset.header
-    # overlap and iadd both reject unset start
+    assert resolved.start == 1.5, "copy(start=) must resolve the sentinel"
+    assert resolved.data is unset.data, "copy(start=) must share the data"
+    assert resolved.header is unset.header, "copy(start=) must share the header"
     with pytest.raises(RuntimeError, match="unset start"):
         unset.overlap(0.0, 1.0)
     good = base.TimedArray(data=data, frequency=5.0, start=0.0, duration=2.0)

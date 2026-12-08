@@ -26,10 +26,13 @@ from .hf import HuggingFaceConfig, HuggingFaceMixin
 
 
 class BaseAudio(BaseExtractor, _ContextMixin):
-    """Audio extractor
+    """Base class of the audio extractors, reading ``Audio`` events and the soundtracks
+    of ``Video`` events (zeros for silent videos).
 
     Parameters
     ----------
+    norm_audio : bool, default=True
+        Z-score the mono waveform of each event.
     context : ContextWindow, default=ContextWindow()
         Windows of audio processed at once, to bound the memory of the model on
         long events (instead of chunking them with ``ChunkEvents``). Each event is
@@ -42,9 +45,9 @@ class BaseAudio(BaseExtractor, _ContextMixin):
 
     Note
     ----
-    Default frequency is derived from event duration and computed latent dimension
-    after the first call. Note that this can be slightly off due to sampling, so you
-    should provide the frequency yourself if you want consistency.
+    With ``frequency="native"``, the frequency of each event is its number of latent
+    frames over its duration, which can vary slightly across events: set
+    ``frequency`` for a consistent rate.
     Below the frame rate of the latents, each output sample is the average of the
     latent frames overlapping its ``1 / frequency`` seconds (``area`` interpolation,
     instead of the nearest frame, which aliases); above it, frames are repeated.
@@ -55,7 +58,6 @@ class BaseAudio(BaseExtractor, _ContextMixin):
         "julius>=0.2.7",
         "pillow>=9.2.0",
     )
-    # frequency derived from sampling rate of the produced extractor
     frequency: tp.Literal["native"] | float = "native"
     norm_audio: bool = True
     context: ContextWindow = ContextWindow()
@@ -106,8 +108,7 @@ class BaseAudio(BaseExtractor, _ContextMixin):
             window = wav[start:stop]
             latents = self._process_wav(window)
             n_frames, n_samples = latents.shape[-1], len(window)
-            # latent frames are assumed to evenly span the window; rounding half
-            # up (unlike round) is consistent across windows on the frame grid
+            # frames span the window evenly; round half up (not round()) to align windows
             first, last = (
                 (2 * (sample - start) * n_frames + n_samples) // (2 * n_samples)
                 for sample in (keep_start, keep_stop)
@@ -198,12 +199,8 @@ class BaseAudio(BaseExtractor, _ContextMixin):
 
 class MelSpectrum(BaseAudio):
     """
-    Compute the Mel spectrogram representation of an audio waveform.
-
-    This feature extracts a Mel-scaled power spectrogram from raw waveform data,
-    converting time-domain audio into a frequency-domain representation that
-    emphasizes perceptually relevant frequency bands. The resulting tensor can
-    optionally be log-scaled for improved numerical stability and interpretability.
+    Mel spectrogram of the waveform: power in frequency bands spaced as perceived
+    pitch, optionally log-scaled.
 
     Parameters
     ----------
@@ -212,7 +209,7 @@ class MelSpectrum(BaseAudio):
     n_fft : int, default=512
         Size of the FFT window used to compute the short-time Fourier transform (STFT).
     hop_length : int or None, default=None
-        Number of samples between successive frames. Defaults to ``n_fft // 4`` if not set.
+        Number of samples between successive frames; ``None``: ``n_fft // 4``.
     normalized : bool, default=True
         If True, normalize the spectrogram output.
     use_log_scale : bool, default=True
@@ -224,11 +221,10 @@ class MelSpectrum(BaseAudio):
 
     n_mels: int = 40
     n_fft: int = 512
-    hop_length: int | None = None  # defaults to n_fft // 4
+    hop_length: int | None = None
     normalized: bool = True
     use_log_scale: bool = True
     log_scale_eps: float = 1e-5
-    # internal
     _transform: tp.Any = pydantic.PrivateAttr()
     requirements: tp.ClassVar[tuple[str, ...]] = ("torchaudio",)
 
@@ -250,10 +246,10 @@ class MelSpectrum(BaseAudio):
         )
 
     def _process_wav(self, wav: torch.Tensor) -> torch.Tensor:
-        """Returns the wav at the processing frequency (default wav frequency)"""
+        """Mel spectrogram ``(n_mels, n_frames)``, log10-scaled if ``use_log_scale``."""
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
-            melspec = self._transform(wav)[:, :-1]  # remove one extra sample
+            melspec = self._transform(wav)[:, :-1]  # drop one extra frame
         if self.use_log_scale:
             melspec = torch.log10(melspec + self.log_scale_eps)
         return melspec
@@ -290,20 +286,12 @@ class SpeechEnvelope(BaseAudio):
         return 16_000.0
 
     def _process_wav(self, wav: torch.Tensor) -> torch.Tensor:
-        """
-        Extract the amplitude envelope from the audio waveform.
-
-        Returns
-        -------
-        torch.Tensor
-            1D tensor containing the envelope timeseries with shape [time_points].
-        """
+        """Amplitude envelope, ``(1, n_times)``."""
         import scipy.signal
 
         analytic_signal = scipy.signal.hilbert(wav.numpy())
         envelope = np.abs(analytic_signal)
 
-        # Apply optional lowpass filtering to smooth the envelope
         if self.lowpass_freq is not None:
             nyquist = self._input_frequency / 2
             normalized_cutoff = self.lowpass_freq / nyquist
@@ -323,27 +311,21 @@ class SpeechEnvelope(BaseAudio):
 
 class SonarAudio(BaseAudio):
     """
-    Extract deep audio embeddings from waveforms using the Sonar speech encoder.
-
-    SONAR stands for Sentence-level multimOdal and laNguage-Agnostic Representations
-
-    This extractor leverages the `sonar_speech_encoder_eng` model to produce speech sentence embeddings.
+    Speech sentence embeddings from the SONAR (Sentence-level multimOdal and
+    laNguage-Agnostic Representations) encoder ``sonar_speech_encoder_eng``, which
+    reads 16 kHz audio.
 
     Parameters
     ----------
-    sampling_rate : int, default=16_000
-        The input sampling rate expected by the Sonar model.
     layer : float, default=0.5
-        The relative layer from which to extract the embedding (0=first layer, 1.= last layer).
+        Fraction of the encoder layers run: the first ``int(layer * n_layers)``
+        (0: frontend only, 1: all layers).
     """
 
     requirements: tp.ClassVar[tuple[str, ...]] = ("sonar-space", "fairseq2")
 
-    sampling_rate: int = 16_000
-    # use hidden_states for transformer layers and extract_features for convolutional layers
     layer: float = 0.5
 
-    # internal
     _model: nn.Module
     _feature_extractor: nn.Module
 
@@ -390,15 +372,8 @@ class HuggingFaceAudioConfig(HuggingFaceConfig):
 
 class HuggingFaceAudio(BaseAudio, HuggingFaceMixin):
     """
-    Base class for extracting audio features from Hugging Face models.
-
-    This class provides a unified interface to load and process pretrained
-    Hugging Face audio models such as Wav2Vec2, HuBERT, or XLS-R. It supports
-    both convolutional and transformer layer outputs and handles feature
-    extraction, model management, and layer aggregation automatically.
-
-    Some model types should be used through their subclasses as special
-    handling is required (e.g., Whisper, SeamlessM4T, or Wav2VecBert).
+    Audio features from pretrained Hugging Face models (e.g. Wav2Vec2, HuBERT,
+    XLS-R). Whisper, SeamlessM4T and Wav2Vec2-BERT models need their subclass.
 
     Parameters
     ----------
@@ -407,9 +382,8 @@ class HuggingFaceAudio(BaseAudio, HuggingFaceMixin):
     normalized : bool, default=True
         Whether to normalize the input waveform before feature extraction.
     layer_type : {'transformer', 'convolution'}, default='transformer'
-        Which internal representation to extract from the model:
-        - ``'transformer'`` returns hidden states from transformer layers.
-        - ``'convolution'`` returns convolutional feature maps.
+        ``'transformer'``: hidden states of the transformer layers;
+        ``'convolution'``: convolutional feature maps.
     context : ContextWindow, default=ContextWindow(duration=30.0)
         Windowing of long events (see ``BaseAudio``), bounding the GPU memory of
         the attention (quadratic in the window length).
@@ -502,12 +476,11 @@ class HuggingFaceAudio(BaseAudio, HuggingFaceMixin):
 
 class Wav2Vec(HuggingFaceAudio):
     """
-    Extract speech embeddings using a pretrained Wav2Vec 2.0 model from Hugging Face.
+    Speech embeddings from a pretrained Wav2Vec 2.0 model from Hugging Face.
 
-    The Wav2Vec 2.0 architecture learns contextualized speech representations from raw
-    audio waveforms using self-supervised pretraining on large multilingual audio corpora,
-    and is widely used for tasks such as automatic speech recognition (ASR), speaker verification,
-    and speech classification.
+    Wav2Vec 2.0 learns contextualized speech representations from raw waveforms by
+    self-supervised pretraining; the default checkpoint (XLSR-53) is pretrained on
+    53 languages.
 
     Parameters
     ----------
@@ -521,17 +494,16 @@ class Wav2Vec(HuggingFaceAudio):
 
 class Wav2VecBert(HuggingFaceAudio):
     """
-    Extract speech embeddings using the pretrained Wav2Vec2-BERT model from Hugging Face.
+    Speech embeddings from a pretrained Wav2Vec2-BERT model from Hugging Face.
 
-    Wav2Vec2-BERT is a self-supervised speech representation
-    model that integrates Wav2Vec 2.0's contrastive pretraining with a BERT-style
-    masked language modeling objective. The model produces deep, contextualized audio embeddings
-    suitable for a wide range of downstream speech and audio understanding tasks.
+    Wav2Vec2-BERT is a self-supervised speech model combining Wav2Vec 2.0's
+    contrastive pretraining with a BERT-style masked prediction objective.
 
     Parameters
     ----------
     model_name : str
-        The Hugging Face model identifier to load. Defaults to ``"facebook/w2v-bert-2.0"``.
+        The Hugging Face model identifier to load. Defaults to
+        ``"facebook/w2v-bert-2.0"``.
     """
 
     model_name: str = "facebook/w2v-bert-2.0"
@@ -542,13 +514,10 @@ class Wav2VecBert(HuggingFaceAudio):
 
 class SeamlessM4T(HuggingFaceAudio):
     """
-    Extract speech embeddings using the pretrained Seamless M4T model from Hugging Face.
+    Speech embeddings from the speech encoder of a pretrained Seamless M4T model
+    from Hugging Face, a multilingual and multimodal (speech, text) translation model.
 
-    Seamless M4T is a multilingual, multimodal transformer that includes a dedicated speech encoder.
-    It converts raw audio waveforms into high-level embeddings suitable for speech
-    understanding, translation, and other downstream tasks.
-
-    Attributes
+    Parameters
     ----------
     model_name : str
         The Hugging Face model identifier to load. Defaults to
@@ -568,14 +537,10 @@ class SeamlessM4T(HuggingFaceAudio):
 
 class Whisper(HuggingFaceAudio):
     """
-    Extract speech embeddings using the pretrained Whisper model from Hugging Face.
+    Speech embeddings from the encoder of a pretrained Whisper model from Hugging
+    Face, a multilingual speech recognition and translation model.
 
-    Whisper is a multilingual speech recognition and translation model that includes
-    a dedicated encoder for audio processing. This class provides an interface to
-    convert raw audio waveforms into high-level embeddings suitable for automatic
-    speech recognition (ASR), speech translation, and other downstream tasks.
-
-    Attributes
+    Parameters
     ----------
     model_name : str
         The Hugging Face model identifier to load. Defaults to
