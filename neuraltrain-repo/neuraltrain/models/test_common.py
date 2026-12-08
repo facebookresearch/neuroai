@@ -18,6 +18,8 @@ from .common import (
     ChannelMergerModel,
     FourierEmb,
     FourierEmbModel,
+    LowRankSubjectLayers,
+    LowRankSubjectLayersModel,
     Mean,
     Mlp,
     NormDenormScaler,
@@ -141,6 +143,42 @@ def test_subject_layers_dropout(
     out = layer(fake_meg, subjects)
     assert out.shape == (batch_size, 2, n_times)
     assert layer.weights.shape[0] == n_subjects + 1
+
+
+@pytest.mark.parametrize("shared_rank", [None, 3])
+@pytest.mark.parametrize("mode", ["gather", "for_loop"])
+@pytest.mark.parametrize("average_subjects", [False, True])
+def test_low_rank_subject_layers_match_dense(
+    fake_meg: torch.Tensor,
+    shared_rank: int | None,
+    mode: tp.Literal["gather", "for_loop"],
+    average_subjects: bool,
+) -> None:
+    batch_size, in_channels, _ = fake_meg.shape
+    kwargs: dict[str, tp.Any] = dict(
+        n_subjects=4, subject_dropout=0.5, average_subjects=average_subjects, mode=mode
+    )
+    config = LowRankSubjectLayers(shared_rank=shared_rank, subject_rank=2, **kwargs)
+    layer = config.build(in_channels, 5).eval()
+    assert isinstance(layer, LowRankSubjectLayersModel)
+    dense = SubjectLayersModel(in_channels, 5, **kwargs).eval()
+    assert layer.subject_layers.bias is not None and dense.bias is not None
+    nn.init.normal_(layer.subject_layers.weights)
+    nn.init.normal_(layer.subject_layers.bias)
+    shared = (
+        layer.shared_in
+        if layer.shared_out is None
+        else layer.shared_in @ layer.shared_out
+    )
+    dense.weights.data = (
+        shared + layer.subject_in @ layer.subject_layers.weights
+    ).detach()
+    dense.bias.data = layer.subject_layers.bias.data
+    subjects = torch.arange(batch_size) % 4
+    for x in [fake_meg, fake_meg[:, :5], fake_meg.mean(dim=2)]:
+        torch.testing.assert_close(layer(x, subjects), dense(x, subjects))
+    with pytest.raises(ValueError, match="init_id"):
+        LowRankSubjectLayers(init_id=True)
 
 
 def test_fourier_emb() -> None:
