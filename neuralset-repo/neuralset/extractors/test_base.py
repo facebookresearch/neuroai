@@ -435,12 +435,15 @@ def test_event_field(event_field: str) -> None:
         frequency=10,
         event_types="Word",
         event_field=event_field,
+        allow_missing=True,
     )
 
     if event_field in ["duration", "int_field", "float_field"]:
         extractor.prepare(pd.DataFrame([event]))
         out = extractor.get_static(ns.events.Event.from_dict(event))
         assert np.allclose(out.item(), event[event_field])  # type: ignore
+        missing = extractor([], start=0.0, duration=1.0)
+        assert missing.shape == (1, 10) and not missing.any(), "default from prepare"
     else:
         with pytest.raises(
             ValueError,

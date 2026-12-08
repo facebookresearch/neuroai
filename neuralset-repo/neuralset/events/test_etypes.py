@@ -336,6 +336,8 @@ def test_event_type_list() -> None:
         "Image",
         "_VideoImage",
         "Video",
+        # other recordings
+        "Kinematics",
         # audio
         "Audio",
         # text

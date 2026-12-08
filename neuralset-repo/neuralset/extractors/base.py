@@ -593,7 +593,8 @@ class EventField(BaseStatic):
         return {e._get_field_or_extra(self.event_field) for e in events}
 
     def prepare(self, obj: pd.DataFrame | tp.Sequence[Event] | SegmentList) -> None:
-        values = self._get_field_values(obj)
+        events = self._event_types_helper.extract(obj)
+        values = self._get_field_values(events)
 
         types = [type(v) for v in values]
         if len(set(types)) > 1:
@@ -608,6 +609,7 @@ class EventField(BaseStatic):
             msg = f"Field {self.event_field} has type {types[0]}, which is not supported."
             raise ValueError(msg)
         self._dtype = torch.float32 if types[0] in float_types else torch.long
+        self.extract(events[0], events[0].start, duration=0.001, trigger=events[0])
 
     def get_static(self, event: etypes.Event) -> torch.Tensor:
         if self._dtype is None:
