@@ -437,3 +437,14 @@ def test_character_error_rates_perfect_predictions():
     metric = metrics.CharacterErrorRates(blank_idx=null_class)
     metric.update(torch.log_softmax(y_pred, dim=-1), y_true)
     assert float(metric.compute()) == 0.0
+
+
+def test_rank_nan_prediction_at_chance() -> None:
+    torch.manual_seed(0)
+    x, y = torch.randn(50, 8), torch.randn(5, 8)  # queries >> candidates
+    x_labels, y_labels = torch.randint(0, 5, (50,)).tolist(), list(range(5))
+    valid = metrics.InverseNormalizedRank("mean")(x[10:], y, x_labels[10:], y_labels)
+    x[:10] = float("nan")
+    with pytest.warns(RuntimeWarning, match="NaN score"):
+        out = metrics.InverseNormalizedRank("mean")(x, y, x_labels, y_labels)
+    assert torch.isclose(out, (10 * 0.5 + 40 * valid) / 50)

@@ -10,7 +10,6 @@ import functools
 import itertools
 import math
 import os
-import re
 import typing as tp
 import warnings
 from pathlib import Path
@@ -65,11 +64,9 @@ def match_list(A, B, on_replace="delete"):
         elif type_ == "delete":
             A_sel[val_a] = np.nan
         elif on_replace == "delete":
-            # print('delete replace')
             A_sel[val_a] = np.nan
             B_sel[val_b] = np.nan
         elif on_replace == "keep":
-            # print('keep replace')
             pass
         else:
             raise NotImplementedError
@@ -316,33 +313,6 @@ def get_bids_filepath(
             )
         )
     return file_path
-
-
-def get_bids_files(
-    root_path: str | Path,
-    task: str,
-    filetype: tp.Literal["bold", "bold_mask", "bold_raw", "meg", "events"] | str,
-    space: str | None = None,
-    ses_suffix: str = "",
-) -> tp.Iterator[dict[str, str]]:
-    root_path = Path(root_path)
-
-    suffix = _get_bids_file_suffix(filetype, space)
-
-    for bids_file in root_path.glob(f"**/*task-{task}*{suffix}"):
-        match = re.match(
-            r"sub-(\d{2})_ses-"
-            + f"{ses_suffix}"
-            + r"(\d{2})"
-            + f"_task-{task}"
-            + r"_run-(\d{2})"
-            + suffix,
-            bids_file.name,
-        )
-        if match:
-            yield dict(subject=match.group(1), session=match.group(2), run=match.group(3))
-        else:
-            raise ValueError(f"BIDS file {bids_file} does not match BIDS format")
 
 
 def _get_bids_file_suffix(
