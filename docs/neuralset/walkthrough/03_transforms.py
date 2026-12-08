@@ -17,9 +17,9 @@ train/test, linking text context, etc.  Transforms sit between a
 #
 # Load events from a study, then apply a transform.
 # :class:`~neuralset.events.transforms.QueryEvents` is the most common
-# one — it filters events after the study has been fully loaded and
-# cached.  (Compare with ``Study(query=...)`` which filters *timelines*
-# before loading — coarser but avoids building unwanted timelines.)
+# one — it filters events after the study is loaded.  (Compare with
+# ``Study(query=...)`` which filters *timelines* before loading — coarser
+# but avoids building unwanted timelines.)
 # Because it's fast, ``QueryEvents`` itself doesn't need caching:
 
 import neuralset as ns
@@ -89,16 +89,20 @@ print(f"Chain: {len(events)} events, types: {events.type.unique().tolist()}")
 #      - Guarantee ``Text`` events exist (reconstruct from Words if needed)
 #    * - :class:`~neuralset.events.transforms.AddSentenceToWords`
 #      - Match words to sentences, create ``Sentence`` events
-#    * - :class:`~neuralset.events.transforms.AddContextToWords`
-#      - Build a causal ``context`` field for each word
-#    * - :class:`~neuralset.events.transforms.AssignWordSplitAndContext`
-#      - Full pipeline: sentence assignment + split + context
+#    * - :class:`~neuralset.events.transforms.AddAlignedTexts`
+#      - Group the Words of each Text into an ``AlignedText`` event, for
+#        contextual word embeddings
+#    * - :class:`~neuralset.events.transforms.AddSummary`
+#      - Summarize ``Text`` events with an LLM, as ``Summary`` events
 #    * - :class:`~neuralset.events.transforms.AssignSentenceSplit`
 #      - Train/val/test splitting by sentence (prevents data leakage)
 #    * - :class:`~neuralset.events.transforms.AssignKSplits`
 #      - K-fold splitting
+#    * - :class:`~neuralset.events.transforms.SklearnSplit`
+#      - Train/val/test splitting by a column (e.g. ``subject``), with
+#        scikit-learn
 #    * - :class:`~neuralset.events.transforms.ChunkEvents`
-#      - Split long media events into fixed-duration chunks
+#      - Split long recordings into chunks, e.g. at train/val/test boundaries
 #    * - :class:`~neuralset.events.transforms.ConfigureEventLoader`
 #      - Modify loading parameters for events with dynamic filepaths
 #    * - :class:`~neuralset.events.transforms.ExtractAudioFromVideo`
@@ -120,8 +124,7 @@ print(f"Chain: {len(events)} events, types: {events.type.unique().tolist()}")
 #    )
 #    events = ns.Chain(steps=[study, transform]).run()
 #
-# See `exca <https://github.com/facebookresearch/exca>`_ for all
-# caching options.
+# See :doc:`/neuralset/caching_and_cluster` for all caching options.
 
 # %%
 # Advanced: Alignment and Chunking
@@ -150,18 +153,21 @@ print(f"Chain: {len(events)} events, types: {events.type.unique().tolist()}")
 #    )
 #
 # **Chunking** —
-# :class:`~neuralset.events.transforms.ChunkEvents` splits long media
-# events (``Audio``, ``Video``) into shorter segments, both to avoid
-# out-of-memory errors and to prevent data leakage when extractors
-# (e.g. transformer models) see more context than the segment window:
+# :class:`~neuralset.events.transforms.ChunkEvents` splits long recordings
+# (``Meg``, ``Fmri``, ``Audio``, …) into shorter events.  Its typical use
+# is cutting them at train/val/test boundaries, so that no chunk mixes
+# two splits:
 #
 # .. code-block:: python
 #
 #    transforms.ChunkEvents(
-#        event_type_to_chunk="Audio",
-#        max_duration=5.0,        # seconds
-#        min_duration=2.0,        # avoid tiny leftover chunks
+#        event_type_to_chunk="Meg",
+#        event_type_to_split_by="Word",  # boundaries from its "split" column
+#        max_duration=30.0,              # seconds
 #    )
+#
+# To keep long ``Audio`` or ``Video`` events within memory, use the
+# extractor's ``context`` windows instead.
 
 # %%
 # Create Your Own
@@ -190,7 +196,7 @@ demo_events = ns.events.standardize_events(
     )
 )
 
-filtered = DropShortEvents(min_duration=0.1)._run(demo_events)
+filtered = DropShortEvents(min_duration=0.1)(demo_events)
 print(f"{len(demo_events)} -> {len(filtered)} events")
 
 # %%

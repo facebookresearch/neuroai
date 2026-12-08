@@ -43,7 +43,7 @@ code you can run and modify.
            <a class="pipeline-sub-link" href="01_events.html">Tutorial</a>
          </div>
          <div class="pipeline-accordion-panel" id="acc-events">
-           <pre><code>from neuralset.events import Event&#10;evt = Event(type="Word", start=1.0,&#10;            duration=0.3, timeline="sub-01")&#10;print(evt)           # pydantic model&#10;print(evt.model_dump())  # dict</code></pre>
+           <pre><code>from neuralset.events import etypes&#10;word = etypes.Word(start=1.0, duration=0.3,&#10;                   timeline="sub-01", text="hello")&#10;print(word)              # pydantic model&#10;print(word.to_dict())    # dict</code></pre>
            <div class="accordion-footer"><a href="01_events.html">Open full tutorial &#x2192;</a></div>
          </div>
        </div>
@@ -77,7 +77,7 @@ code you can run and modify.
            <a class="pipeline-sub-link" href="04_extractors.html">Tutorial</a>
          </div>
          <div class="pipeline-accordion-panel" id="acc-extractors">
-           <pre><code>meg = ns.extractors.MegExtractor(frequency=100.0)&#10;freq = ns.extractors.WordFrequency(language="english")&#10;sample = meg(events, start=0.0, duration=1.0)&#10;print(f"MEG shape: {sample.shape}")</code></pre>
+           <pre><code>meg = ns.extractors.MegExtractor(frequency=100.0)&#10;sample = meg(events, start=0.0, duration=1.0)&#10;print(f"MEG shape: {sample.shape}")</code></pre>
            <div class="accordion-footer"><a href="04_extractors.html">Open full tutorial &#x2192;</a></div>
          </div>
        </div>
