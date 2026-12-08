@@ -33,6 +33,7 @@ from .image import (
     ColorHistogram,
     HuggingFaceImage,
 )
+from .kinematics import KinematicsExtractor
 from .meta import (
     AggregatedExtractor,
     ContinuousPCA,

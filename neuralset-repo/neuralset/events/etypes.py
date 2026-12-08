@@ -191,6 +191,53 @@ class Video(BaseSplittableEvent):
         return clip
 
 
+class Kinematics(BaseSplittableEvent):
+    """Kinematics timeseries.
+
+    This event is intentionally generic: `filepath` is expected to be a
+    :class:`~neuralset.events.study.SpecialLoader` JSON produced by the study.
+    The study-side loader must return an ordered dict mapping measurement names to float arrays of shape
+      ``(time, n_features_for_measurement)``.
+
+    The event applies cropping based on ``offset``/``duration`` using the
+    provided ``frequency`` (Hz).
+    """
+
+    def model_post_init(self, log__: tp.Any) -> None:
+        super().model_post_init(log__)
+        if self._missing_duration_or_frequency():
+            raise ValueError(
+                "Kinematics requires `frequency` and `duration` to be non-zero (Hz) "
+                f"to support time-to-sample cropping. Got {self.frequency} and {self.duration}."
+            )
+
+    def _read(self) -> tp.Any:
+        filepath = str(self.filepath)
+        if filepath.endswith(".npz"):
+            return dict(np.load(filepath))
+        raise RuntimeError(
+            "Kinematics expects `filepath` to be a SpecialLoader JSON created by the study "
+            "(so the loader can handle dataset-specific .mat/.h5py parsing) or a .npz file "
+            f"containing the data. Got {self.filepath}"
+        )
+
+    def read(self) -> dict[str, np.ndarray]:
+        data = super().read()
+        assert isinstance(data, dict), (
+            f"Kinematics expects `filepath` to resolve to an ordered dict of measurement arrays, got {type(data).__name__}."
+        )
+        out: dict[str, np.ndarray] = {
+            k: np.asarray(v, dtype=np.float32) for k, v in data.items()
+        }
+        sr = Frequency(self.frequency)
+        start_ind = sr.to_ind(self.offset)
+        n_ind = sr.to_ind(self.duration)
+        end_ind = start_ind + n_ind
+        for k, arr in out.items():
+            out[k] = arr[start_ind:end_ind]
+        return out
+
+
 class BaseText(Event):
     """Base class for text-based events.
 

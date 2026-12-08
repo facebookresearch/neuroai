@@ -67,6 +67,7 @@ Events
    Ieeg
    Image
    Keystroke
+   Kinematics
    Meg
    MneRaw
    Phoneme
@@ -213,6 +214,17 @@ Extractors — General
    EventField
    LabelEncoder
    Pulse
+
+Extractors — Kinematics
+-----------------------
+
+.. currentmodule:: neuralset.extractors.kinematics
+
+.. autosummary::
+   :toctree: generated/
+   :nosignatures:
+
+   KinematicsExtractor
 
 Extractors — Neuro
 -------------------
