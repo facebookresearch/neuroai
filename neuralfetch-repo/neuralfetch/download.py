@@ -500,28 +500,37 @@ class BaseDownload(_Module):
         study = self.study
         return self._dl_dir / f"{cls_name}_{study}_success_download.txt"
 
-    @tp.final
-    def download(self, overwrite: bool = False) -> None:
-        success_file = self.get_success_file()
-        selection = json.dumps(
+    def _selection_marker(self) -> str:
+        return json.dumps(
             {"exclude": sorted(set(self.exclude)), "include": sorted(set(self.include))}
         )
-        if not overwrite and success_file.exists():
-            marker = success_file.read_text()
-            legacy_complete = (
-                marker == "success"
-                and self._accept_legacy_success
-                and not self.include
-                and not self.exclude
-            )
-            if marker == selection or legacy_complete:
-                return
-        success_file.unlink(missing_ok=True)
+
+    def _is_download_complete(self) -> bool:
+        success_file = self.get_success_file()
+        if not success_file.exists():
+            return False
+        marker = success_file.read_text(encoding="utf8")
+        return marker == self._selection_marker() or (
+            marker == "success"
+            and self._accept_legacy_success
+            and not self.include
+            and not self.exclude
+        )
+
+    def _invalidate_success_file(self) -> None:
+        self.get_success_file().unlink(missing_ok=True)
+
+    @tp.final
+    def download(self, overwrite: bool = False) -> None:
+        selection = self._selection_marker()
+        if not overwrite and self._is_download_complete():
+            return
+        self._invalidate_success_file()
         self._check_requirements()
         print(f"Downloading {Path(self.dset_dir).name} to {self._dl_dir}...")
 
         self._download(overwrite=overwrite)
-        success_file.write_text(selection)
+        self.get_success_file().write_text(selection, encoding="utf8")
         print("Done!")
 
     @abstractmethod
@@ -1547,29 +1556,147 @@ class Openneuro(BaseDownload):
     parallel (forwarded to ``openneuro.download`` as
     ``max_concurrent_downloads``). The openneuro-py default is 5; raise it to
     speed up datasets with many files when network bandwidth allows.
+
+    ``tag`` pins an OpenNeuro snapshot; None keeps the latest-release behavior.
+    Pinned downloads require ``dataset_description.json`` with the snapshot DOI,
+    including when selecting files with ``include``. Their success markers are
+    tag-specific and record include/exclude selection. Matching completion
+    markers can be reused without a transfer; legacy or unmarked local data
+    require explicit ``overwrite=True`` verification.
+    Different snapshots must use separate target directories. Snapshot identity
+    is recorded in ``openneuro_<study>_snapshot_tag.txt`` before a pinned transfer
+    and survives failures or success-marker deletion; it does not prove completion.
+    A matching identity or pinned success marker allows ``overwrite=True`` to
+    repair missing or malformed metadata. Unknown unrecorded data require a
+    separate target. Recorded pinned targets cannot be reused unpinned.
     """
 
     requirements: tp.ClassVar[tuple[str, ...]] = ("openneuro-py>=2026.7.1",)
     nworkers: int = 5
+    tag: str | None = pydantic.Field(
+        default=None, pattern=r"^[A-Za-z0-9][A-Za-z0-9._-]*$"
+    )
+
+    def get_success_file(self) -> Path:
+        marker = super().get_success_file()
+        if self.tag is None:
+            return marker
+        return marker.with_name(
+            f"openneuro_{self.study}_tag-{self.tag}_success_download.txt"
+        )
+
+    def _is_download_complete(self) -> bool:
+        self._check_target_tag()
+        complete = super()._is_download_complete()
+        if complete and self.tag is not None:
+            self._check_snapshot()
+            self._record_snapshot()
+        return complete
+
+    def _invalidate_success_file(self) -> None:
+        self._check_target_tag()
+        if self.tag is not None and (
+            self.get_success_file().is_file() or self._get_snapshot_file().is_file()
+        ):
+            self._check_snapshot(allow_unknown=True)
+            self._record_snapshot()
+        super()._invalidate_success_file()
+
+    def _get_snapshot_file(self) -> Path:
+        return self._dl_dir / f"openneuro_{self.study}_snapshot_tag.txt"
+
+    def _check_target_tag(self) -> None:
+        identity = self._get_snapshot_file()
+        if identity.exists() or identity.is_symlink():
+            recorded_tag = identity.read_text("utf8")
+            if self.tag != recorded_tag:
+                raise RuntimeError(
+                    f"OpenNeuro target {self._dl_dir} records snapshot {recorded_tag!r}, "
+                    f"not {self.tag!r}; keep its tag or use a separate dset_dir."
+                )
+        if self.tag is not None:
+            return
+        prefix = f"openneuro_{self.study}_tag-"
+        if any(
+            path.name.startswith(prefix) and path.name.endswith("_success_download.txt")
+            for path in self._dl_dir.iterdir()
+        ):
+            raise RuntimeError(
+                f"Pinned OpenNeuro snapshot markers exist in {self._dl_dir}; keep "
+                "the snapshot tag or use a separate dset_dir for an unpinned download."
+            )
+
+    def _record_snapshot(self) -> None:
+        try:
+            with self._get_snapshot_file().open("x", encoding="utf8") as stream:
+                stream.write(tp.cast(str, self.tag))
+        except FileExistsError:
+            self._check_target_tag()
+
+    def _check_snapshot(self, *, allow_unknown: bool = False) -> None:
+        description = self._dl_dir / "dataset_description.json"
+        try:
+            metadata = json.loads(description.read_text("utf8"))
+        except (FileNotFoundError, json.JSONDecodeError, UnicodeDecodeError):
+            metadata = None
+        doi = metadata.get("DatasetDOI") if isinstance(metadata, dict) else None
+        if not doi:
+            if allow_unknown:
+                return
+            raise RuntimeError(
+                f"Pinned OpenNeuro downloads require valid snapshot metadata in "
+                f"{description}. Use overwrite=True to repair a previously marked "
+                "snapshot; otherwise use a separate empty dset_dir when provenance "
+                "is unknown."
+            )
+        expected = f"10.18112/openneuro.{self.study}.v{self.tag}"
+        actual = (
+            str(doi)
+            .removeprefix("doi:")
+            .removeprefix("https://doi.org/")
+            .removeprefix("http://doi.org/")
+        )
+        if actual != expected:
+            raise RuntimeError(
+                f"Expected OpenNeuro {self.study} snapshot {self.tag}, got {doi!r} "
+                f"in {description}. Use a separate dset_dir for a different snapshot."
+            )
 
     def _download(self, overwrite: bool = False) -> None:
+        self._check_target_tag()
         import openneuro as on
 
-        # Rechecking a nonempty target can modify existing files in place.
-        if not overwrite and self._has_local_data():
+        has_data = self._has_local_data()
+        if self.tag is not None and has_data:
+            self._check_snapshot(
+                allow_unknown=overwrite
+                and (
+                    self.get_success_file().is_file()
+                    or self._get_snapshot_file().is_file()
+                )
+            )
+        if not overwrite and has_data:
             raise RuntimeError(
                 "Openneuro cannot safely resume or change a selection in a nonempty "
                 "download directory without rechecking existing files. Use a new "
                 "dset_dir, or overwrite=True only if you intend to recheck those files."
             )
+        if self.tag is not None:
+            self._record_snapshot()
+            self.get_success_file().unlink(missing_ok=True)
+            super().get_success_file().unlink(missing_ok=True)
 
+        tag_kwargs: dict[str, tp.Any] = {"tag": self.tag} if self.tag is not None else {}
         on.download(
             dataset=self.study,
             target_dir=self._dl_dir,
             include=self.include or None,
             exclude=self.exclude or None,
             max_concurrent_downloads=self.nworkers,
+            **tag_kwargs,
         )
+        if self.tag is not None:
+            self._check_snapshot()
 
     def _has_local_data(self) -> bool:
         """True if the target dir already holds downloaded files.
@@ -1579,8 +1706,12 @@ class Openneuro(BaseDownload):
         """
         if not self._dl_dir.exists():
             return False
-        marker = self.get_success_file()
-        return any(child != marker for child in self._dl_dir.iterdir())
+        markers = {
+            self.get_success_file(),
+            super().get_success_file(),
+            self._get_snapshot_file(),
+        }
+        return any(child not in markers for child in self._dl_dir.iterdir())
 
 
 class OpenneuroMixin:
@@ -1595,22 +1726,34 @@ class OpenneuroMixin:
 
         class MyMegStudy(download.OpenneuroMixin, bids.BidsMeg):
             dataset_name: tp.ClassVar[str] = "ds005810"
+            dataset_tag: tp.ClassVar[str | None] = "1.0.0"
 
     Declare study-specific overrides as ``ClassVar`` attributes. Set
-    ``dataset_name`` to the accession and optionally override ``nworkers``.
+    ``dataset_name`` to the accession, ``dataset_tag`` to pin a snapshot (None
+    selects the latest release), and optionally override ``nworkers`` and
+    ``download_exclude``: dataset-relative globs of files the study never reads
+    and never downloads (e.g. ``"sourcedata/**"``; see :class:`Openneuro`).
+    Snapshot selection is distinct from the Study's cache ``version`` field.
     BIDS discovery and event loading are provided by the BIDS base.
     """
 
     path: Path
     dataset_name: tp.ClassVar[str]
+    dataset_tag: tp.ClassVar[str | None] = None
     requirements: tp.ClassVar[tuple[str, ...]] = ("openneuro-py>=2026.4.0",)
     nworkers: tp.ClassVar[int] = 5
+    download_exclude: tp.ClassVar[tuple[str, ...]] = ()
 
     def _download(self, overwrite: bool = False) -> None:
+        tag_kwargs: dict[str, tp.Any] = (
+            {"tag": self.dataset_tag} if self.dataset_tag is not None else {}
+        )
         Openneuro(
             study=self.dataset_name,
             dset_dir=self.path,
             nworkers=self.nworkers,
+            exclude=list(self.download_exclude),
+            **tag_kwargs,
         ).download(overwrite=overwrite)
 
 
