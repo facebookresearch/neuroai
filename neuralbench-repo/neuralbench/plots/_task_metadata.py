@@ -23,8 +23,7 @@ Public helpers
 * :func:`iter_task_yamls` -- the shared filesystem walker.
 * :func:`build_task_split_map` -- ``{(task, study): SplitKind}``.
 * :func:`build_task_n_examples_map` -- ``{(task, study): n_examples}``
-  derived from the sibling ``brainai`` package's
-  ``neuralbench_stats.json``.
+  derived from ``neuralbench_stats.json``.
 * :func:`default_studies_per_task` --
   ``{task: [device-default-study, ...]}``.
 * :func:`default_study_names` -- a flat ``{task: study}`` view for
@@ -297,39 +296,21 @@ def classify_split_yaml(yaml_text: str) -> SplitKind:
 
 
 def _find_neuralbench_stats_path() -> Path | None:
-    """Best-effort lookup for ``neuralbench_stats.json``.
-
-    Tries, in order: the ``NEURALBENCH_STATS_JSON`` env var, the
-    sibling ``brainai-repo/brainai/bench/plots/neuralbench_stats.json``
-    (standard Meta-internal layout), and the importable
-    ``brainai.bench.plots`` package location.  Returns ``None`` if
-    nothing is found; callers must then gracefully omit the
-    example-count badge.
-    """
+    """``neuralbench_stats.json`` from the ``NEURALBENCH_STATS_JSON`` env var, else
+    the first ``plots/neuralbench_stats.json`` of neuralbench or of a
+    ``neuralbench.tasks`` plugin, else ``None`` (no example-count badge)."""
     env = os.environ.get("NEURALBENCH_STATS_JSON")
     if env and Path(env).exists():
         return Path(env)
+    from neuralbench import registry
 
-    here = Path(__file__).resolve()
-    sibling = (
-        here.parent.parent.parent.parent
-        / "brainai-repo"
-        / "brainai"
-        / "bench"
-        / "plots"
-        / "neuralbench_stats.json"
-    )
-    if sibling.exists():
-        return sibling
-
-    try:
-        import brainai.bench.plots as _bp  # type: ignore[import-not-found]
-
-        pkg_path = Path(_bp.__file__).resolve().parent / "neuralbench_stats.json"
-        if pkg_path.exists():
-            return pkg_path
-    except ImportError:
-        pass
+    plugins = [
+        d / "plots" for d in registry._discover_entry_point_dirs("neuralbench.tasks")
+    ]
+    for plots_dir in [Path(__file__).resolve().parent, *plugins]:
+        path = plots_dir / "neuralbench_stats.json"
+        if path.exists():
+            return path
     return None
 
 

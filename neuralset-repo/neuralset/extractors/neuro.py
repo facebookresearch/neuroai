@@ -12,8 +12,10 @@ import logging
 import os
 import secrets
 import socket
+import tempfile
 import time
 import typing as tp
+import urllib.request
 import warnings
 from collections import defaultdict
 from difflib import get_close_matches
@@ -37,7 +39,7 @@ from tqdm import tqdm
 import neuralset as ns
 from neuralset import base, quantize, utils
 from neuralset.base import TimedArray
-from neuralset.events import etypes, eventquery
+from neuralset.events import etypes, eventquery, fmri_derivatives
 
 from . import batch_transforms
 from .base import BaseExtractor
@@ -536,7 +538,16 @@ class MneRaw(_ChannelSlots, BaseExtractor):
         design longer than the recording (its longest segment between ``EDGE`` /
         ``BAD_ACQ_SKIP`` annotations), so the output would be dominated by edge
         artifacts: ``"raise"`` raises a ``ValueError``; ``"drop"`` warns and
-        skips only the offending cutoff(s), applying the other one.
+        skips only the offending cutoff(s), applying the other one. Only for
+        ``filter_method="fir"``.
+    filter_method : {"fir", "iir"}, default="fir"
+        ``"fir"``: MNE's default FIR design. ``"iir"``: a zero-phase IIR
+        (forward-backward, MNE ``phase="zero"``) designed from ``iir_params``,
+        which needs no minimum recording length, so every recording gets the same
+        cutoffs.
+    iir_params : dict, optional
+        MNE ``iir_params`` for ``filter_method="iir"``, e.g. ``{"order": 3,
+        "ftype": "butter", "output": "sos"}`` (MNE's default when None: order 4).
     apply_hilbert : bool, default=False
         If True, applies the Hilbert transform to extract the signal envelope.
     notch_filter : float or list of float, optional
@@ -614,6 +625,8 @@ class MneRaw(_ChannelSlots, BaseExtractor):
     apply_proj: bool = False
     filter: tuple[float | None, float | None] | None = None
     on_filter_too_long: tp.Literal["raise", "drop"] = "raise"
+    filter_method: tp.Literal["fir", "iir"] = "fir"
+    iir_params: dict[str, tp.Any] | None = None
     apply_hilbert: bool = False
     notch_filter: float | list[float] | None = None
     drop_bads: bool = False
@@ -741,7 +754,14 @@ class MneRaw(_ChannelSlots, BaseExtractor):
 
         if self.filter is not None:
             raw.load_data()
-            raw = self._band_filter(raw, self.filter, event)
+            raw = self._band_filter(
+                raw,
+                self.filter,
+                self.on_filter_too_long,
+                self.mne_cpus,
+                self.filter_method,
+                self.iir_params,
+            )
 
         if self.apply_hilbert:
             raw.load_data()
@@ -846,7 +866,7 @@ class MneRaw(_ChannelSlots, BaseExtractor):
 
     @staticmethod
     def _notch_filter(
-        raw: mne.io.Raw, notch_filter: float | list[float], mne_cpus: int
+        raw: mne.io.Raw, notch_filter: float | list[float], mne_cpus: int | None
     ) -> mne.io.Raw:
         notch_filter = [notch_filter] if isinstance(notch_filter, float) else notch_filter
         notch_freqs: list[float] = []
@@ -868,11 +888,14 @@ class MneRaw(_ChannelSlots, BaseExtractor):
             )
         return raw
 
+    @staticmethod
     def _band_filter(
-        self,
         raw: mne.io.Raw,
         freqs: tuple[float | None, float | None],
-        event: etypes.MneRaw,
+        on_too_long: tp.Literal["raise", "drop"],
+        mne_cpus: int | None,
+        method: tp.Literal["fir", "iir"],
+        iir_params: dict[str, tp.Any] | None,
     ) -> mne.io.Raw:
         l_freq, h_freq = freqs
         sfreq = raw.info["sfreq"]
@@ -885,6 +908,21 @@ class MneRaw(_ChannelSlots, BaseExtractor):
             h_freq = None
         # raw.filter filters each span between these annotations separately
         skip_by_annotation = ("edge", "bad_acq_skip")
+        if method == "iir":
+            if l_freq is None and h_freq is None:
+                return raw
+            # zero-phase (forward-backward) IIR: no minimum length, no dropped cutoff
+            return raw.filter(
+                l_freq,
+                h_freq,
+                picks="all",
+                method="iir",
+                iir_params=None if iir_params is None else dict(iir_params),
+                phase="zero",
+                skip_by_annotation=skip_by_annotation,
+                n_jobs=mne_cpus,
+                verbose=False,
+            )
         onsets, ends = _annotations_starts_stops(raw, skip_by_annotation, invert=True)
         n_times = (ends - onsets).max(initial=0)
         # bandpass FIR length is the max of the two one-sided lengths
@@ -897,11 +935,11 @@ class MneRaw(_ChannelSlots, BaseExtractor):
             culprits = ", ".join(
                 f"{side} ({n / sfreq:.1f} s FIR)" for side, n in too_long.items()
             )
-            if self.on_filter_too_long == "raise":
+            if on_too_long == "raise":
                 raise ValueError(
                     f"filter=({l_freq}, {h_freq}): {culprits} longer than the "
                     f"{n_times / sfreq:.1f} s longest contiguous segment of "
-                    f"{event!r}; the result would be dominated by edge artifacts. "
+                    f"{raw!r}; the result would be dominated by edge artifacts. "
                     f"Move the highpass cutoff away from 0 or the lowpass cutoff "
                     f"away from Nyquist, or set on_filter_too_long='drop' to skip "
                     f"them."
@@ -912,7 +950,7 @@ class MneRaw(_ChannelSlots, BaseExtractor):
                 culprits,
                 l_freq,
                 h_freq,
-                event,
+                raw,
                 n_times / sfreq,
             )
             if "highpass" in too_long:
@@ -928,7 +966,7 @@ class MneRaw(_ChannelSlots, BaseExtractor):
             h_freq,
             picks="all",
             skip_by_annotation=skip_by_annotation,
-            n_jobs=self.mne_cpus,
+            n_jobs=mne_cpus,
             verbose=False,
         )
 
@@ -1427,6 +1465,9 @@ class FnirsExtractor(MneRaw):
     distance_threshold: float | None, default=None
         Minimum source-detector distance for channel selection. Channels with
         distances below this threshold will be excluded.
+    max_distance: float | None, default=None
+        Maximum source-detector distance for channel selection. Channels with
+        distances above it are excluded; with ``distance_threshold``, a band.
     compute_optical_density: bool, default=False
         Whether to convert raw intensity data to optical density.
     scalp_coupling_index_threshold: float | None, default=None
@@ -1452,6 +1493,7 @@ class FnirsExtractor(MneRaw):
     picks: tuple[str, ...] = pydantic.Field(("fnirs",), min_length=1)
 
     distance_threshold: float | None = None
+    max_distance: float | None = None
     compute_optical_density: bool = False
     scalp_coupling_index_threshold: float | None = None
     apply_tddr: bool = False  # Apply temporal derivative distribution repair
@@ -1491,12 +1533,20 @@ class FnirsExtractor(MneRaw):
             raw.load_data()
             raw = raw.drop_channels(raw.info["bads"])
 
-        if self.distance_threshold is not None:
+        # no fill before optical density: a constant intensity sample gives an
+        # infinite optical density, which TDDR spreads over the whole channel
+
+        if self.distance_threshold is not None or self.max_distance is not None:
             dists = mne.preprocessing.nirs.source_detector_distances(raw.info)
             if np.isnan(dists).any():
                 msg = "Some or all distances are nan, please fix montage information."
                 raise ValueError(msg)
-            picks = compress(raw.ch_names, dists > self.distance_threshold)
+            keep = np.ones(len(dists), dtype=bool)
+            if self.distance_threshold is not None:
+                keep &= dists > self.distance_threshold
+            if self.max_distance is not None:
+                keep &= dists < self.max_distance
+            picks = compress(raw.ch_names, keep)
             raw = raw.pick(list(picks))
 
         if self.compute_optical_density:
@@ -1517,7 +1567,14 @@ class FnirsExtractor(MneRaw):
 
         if self.filter is not None:
             raw.load_data()
-            raw = self._band_filter(raw, self.filter, event)
+            raw = self._band_filter(
+                raw,
+                self.filter,
+                self.on_filter_too_long,
+                self.mne_cpus,
+                self.filter_method,
+                self.iir_params,
+            )
 
         if self.enhance_negative_correlation:
             import mne_nirs
@@ -1533,6 +1590,9 @@ class FnirsExtractor(MneRaw):
             raw.load_data()
             scaler = getattr(sklearn.preprocessing, self.scaler)()
             raw._data = scaler.fit_transform(raw._data.T).T
+
+        # non-finite intensities, or zero ones, leave non-finite channels
+        self._fill_non_finite(raw, event)
 
         ta = MneTimedArray.from_native(raw)
         ta.header.update(_scaler_header(scaler))
@@ -1562,6 +1622,10 @@ class FmriCleaner(pydantic.BaseModel):
         Filter to use: "butterworth" or "cosine".
     ensure_finite: bool
         Whether to replace non-finite values (NaN, +/-Inf) with 0.
+    confounds: tp.Literal["friston24"] | None
+        Head-motion regressors removed with the cleaning: C-PAC's 24 (Friston-24), from
+        the motion parameters next to the BOLD file (its confounds table, or HCP's
+        ``Movement_Regressors.txt``).
     """
 
     model_config = pydantic.ConfigDict(extra="forbid")
@@ -1571,6 +1635,7 @@ class FmriCleaner(pydantic.BaseModel):
     low_pass: float | None = None
     filter: tp.Literal["butterworth", "cosine"] | None = None
     ensure_finite: bool = True
+    confounds: tp.Literal["friston24"] | None = None
 
     @pydantic.model_validator(mode="after")
     def _require_filter_for_bandpass(self) -> "FmriCleaner":
@@ -1586,30 +1651,74 @@ class FmriCleaner(pydantic.BaseModel):
             )
         return self
 
-    def clean(self, data: np.ndarray, t_r: float) -> np.ndarray:
+    def clean(
+        self, data: np.ndarray, t_r: float, event: etypes.Fmri | None = None
+    ) -> np.ndarray:
+        """``nilearn.signal.clean`` of ``data`` (features x time); ``confounds`` needs the
+        recording's ``event``.
+        """
+        confounds = None
+        if self.confounds is not None:
+            if event is None:
+                raise ValueError(
+                    f"confounds={self.confounds!r} needs the recording's event"
+                )
+            confounds = _friston24(
+                fmri_derivatives.motion_filepath(event), data.shape[-1]
+            )
+        filter_, high_pass = self.filter, self.high_pass
         if (
             self.detrend
             or self.standardize
             or self.ensure_finite
             or (self.high_pass is not None)
             or (self.low_pass is not None)
+            or (confounds is not None)
         ):
             import nilearn.signal
 
+            if confounds is not None and filter_ == "cosine" and high_pass is not None:
+                # nilearn drops all its cosine terms if one resembles a confound
+                frame_times = np.arange(data.shape[-1]) * t_r
+                drift = nilearn.signal.create_cosine_drift(high_pass, frame_times)
+                confounds = np.hstack([confounds, drift[:, :-1]])  # minus the constant
+                filter_, high_pass = None, None
             data = data.T  # set time as first dim
             shape = data.shape
             data = nilearn.signal.clean(
                 data.reshape(shape[0], -1),
                 t_r=t_r,
                 standardize=self.standardize,
-                high_pass=self.high_pass,
+                high_pass=high_pass,
                 low_pass=self.low_pass,
-                filter=self.filter if self.filter is not None else False,
+                filter=filter_ if filter_ is not None else False,
                 detrend=self.detrend,
                 ensure_finite=self.ensure_finite,
+                confounds=confounds,
             )
             data = data.reshape(shape).T
         return data
+
+
+# the 6 rigid-body parameters in a confounds table
+_MOTION_COLUMNS = ["trans_x", "trans_y", "trans_z", "rot_x", "rot_y", "rot_z"]
+
+
+def _friston24(filepath: Path, n_volumes: int) -> np.ndarray:
+    """C-PAC's 24 motion regressors (volumes x 24): the 6 rigid-body parameters x(t),
+    x(t)^2, x(t-1), x(t-1)^2, with x(-1) = 0. HCP's rotations are in degrees and
+    the confounds tables' in radians: a scale, which regression ignores.
+    """
+    if filepath.suffix == ".tsv":
+        motion = pd.read_csv(filepath, sep="\t")[_MOTION_COLUMNS].to_numpy(float)
+    else:
+        motion = np.loadtxt(filepath, ndmin=2)[:, :6]
+    if motion.shape != (n_volumes, 6) or not np.isfinite(motion).all():
+        raise ValueError(
+            f"{filepath}: {motion.shape} motion parameters for {n_volumes} volumes"
+        )
+    lagged = np.vstack([np.zeros((1, 6)), motion[:-1]])
+    return np.hstack([motion, motion**2, lagged, lagged**2])
 
 
 _DOWNLOAD_LOCK_TIMEOUT_S = 600.0
@@ -2465,6 +2574,38 @@ class CiftiProjector(_RoiSubsetProjector):
 
 
 # ---------------------------------------------------------------------------
+# CIFTI -> parcels
+# ---------------------------------------------------------------------------
+
+_PARCELLATION_CACHE = base.CACHE_FOLDER / "parcellations"
+
+
+def _fetch_atlas_file(url: str, filename: str) -> str:
+    """Download a pinned atlas file once into the parcellation cache."""
+    _PARCELLATION_CACHE.mkdir(parents=True, exist_ok=True)
+    destination = _PARCELLATION_CACHE / filename
+    if not destination.exists():
+        logger.info("Fetching atlas %s -> %s", url, destination)
+        with tempfile.NamedTemporaryFile(
+            dir=destination.parent,
+            prefix=f".{destination.name}.",
+            suffix=".part",
+            delete=False,
+        ) as stream:
+            temporary = Path(stream.name)
+        try:
+            urllib.request.urlretrieve(url, temporary)
+            temporary.replace(destination)
+        except OSError as exc:
+            temporary.unlink(missing_ok=True)
+            raise ValueError(
+                f"Failed to download atlas from {url}. "
+                f"Pre-fetch it into {_PARCELLATION_CACHE} on a networked node."
+            ) from exc
+    return str(destination)
+
+
+# ---------------------------------------------------------------------------
 # FmriExtractor
 # ---------------------------------------------------------------------------
 
@@ -2784,7 +2925,7 @@ class FmriExtractor(BaseExtractor):
 
         # --- signal cleaning ---
         if self.cleaning is not None:
-            data = self.cleaning.clean(data, t_r=1 / event.frequency)
+            data = self.cleaning.clean(data, t_r=1 / event.frequency, event=event)
 
         # --- temporal resampling ---
         if self.frequency not in ("native", event.frequency):

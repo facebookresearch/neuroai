@@ -17,7 +17,7 @@ Usage:
         --device Eeg --task thingseeg \\
         --infra-cluster slurm \\
         --infra-folder /tmp/bids_jobs \\
-        --infra-slurm-partition learnfair \\
+        --infra-slurm-partition <partition> \\
         --infra-slurm-time-min 60
 
     # With anonymization:
@@ -121,7 +121,7 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
         "--infra-slurm-partition",
         default=None,
         dest="infra_slurm_partition",
-        help="SLURM partition for per-timeline jobs (e.g. learnfair). Only used with --infra-cluster slurm.",
+        help="SLURM partition for per-timeline jobs. Only used with --infra-cluster slurm.",
     )
     parser.add_argument(
         "--infra-slurm-time-min",

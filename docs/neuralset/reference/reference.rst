@@ -194,6 +194,11 @@ Extractors — fMRI steps
    FmriAtlas
    FmriGlasser
    FmriCifti
+   FrameStandardize
+   FmriFlip
+   FmriCropOrPad
+   FmriFlatMap
+   FmriFlatUnmask
 
 Extractors — General
 --------------------
@@ -269,6 +274,7 @@ Extractors — Channels
 
    ChannelPositions
    ChannelRegions
+   ChannelSpectra
    ChannelType
    MegChannelPositions
 

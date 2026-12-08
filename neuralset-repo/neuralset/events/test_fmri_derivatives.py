@@ -30,6 +30,12 @@ def _tree(
         (func / f"{RUN}_{name}").touch()
 
 
+def test_confounds_filepath() -> None:
+    bold = "sub-01_task-a_echo-2_space-MNIPediatricAsym_cohort-1_desc-preproc_bold.nii.gz"
+    expected = Path("sub-01_task-a_desc-confounds_timeseries.tsv")
+    assert fmri_derivatives.confounds_filepath(bold) == expected
+
+
 def test_discovery(tmp_path: Path) -> None:
     volume = "space-T1w_desc-preproc_bold.nii.gz"
     surface = [
