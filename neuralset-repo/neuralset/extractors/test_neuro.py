@@ -2576,3 +2576,25 @@ def test_fmri_cleaner_bandpass_without_filter_raises() -> None:
     assert ns.extractors.FmriCleaner(high_pass=0.01, filter="butterworth").filter == (
         "butterworth"
     )
+
+
+def test_fmri_cleaner_confounds(tmp_path: Path) -> None:
+    rng = np.random.default_rng(0)
+    t = np.arange(300)
+    cos1, cos5 = (np.cos(np.pi * (t + 0.5) * k / 300) for k in (1, 5))  # DCT terms
+    motion = rng.normal(size=(300, 6))
+    motion[:, 0] = cos1  # like a cosine term of the high-pass: both must still apply
+    table = pd.DataFrame(motion, columns=neuro._MOTION_COLUMNS)
+    table.to_csv(tmp_path / "sub-01_desc-confounds_timeseries.tsv", sep="\t")
+    bold = tmp_path / "sub-01_space-MNI152NLin6Asym_desc-preproc_bold.nii.gz"
+    bold.touch()
+    event = etypes.Fmri(
+        start=0, timeline="t", subject="s", filepath=bold, frequency=1, duration=300
+    )
+    signal = np.sin(t / 2)
+    data = signal + motion @ rng.normal(size=6) + 2 * cos5  # + motion + slow drift
+    cleaner = ns.extractors.FmriCleaner(
+        confounds="friston24", filter="cosine", high_pass=0.01
+    )
+    cleaned = cleaner.clean(data[None], 1, event)
+    assert np.corrcoef(cleaned[0], signal)[0, 1] > 0.9
