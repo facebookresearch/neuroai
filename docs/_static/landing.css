@@ -153,7 +153,7 @@ body:has(.landing-page) :is(.sidebar-toggle, .overlay, .skip-to-content, .mobile
     align-items: center;
     column-gap: 3rem;
     min-height: min(calc(100svh - 13.5rem), 52rem);
-    background: radial-gradient(closest-side at 78% 45%, rgba(0, 100, 224, 0.24), transparent); /* closest-side: no clipped edge */
+    background: radial-gradient(closest-side at 76% 58%, rgba(0, 100, 224, 0.16), transparent); /* closest-side: no clipped edge; below the brain, the dome stays dark */
 }
 
 .landing-hero-copy {
@@ -829,6 +829,64 @@ body:has(.landing-page) :is(.sidebar-toggle, .overlay, .skip-to-content, .mobile
     margin-top: 0.5rem;
 }
 
+/* ---- landing: models, one lockup per tile ---- */
+/* the tile SVGs share one canvas with Brain's row left empty: the shared wordmark lies there, dim, and lights up
+   left to right on hover, so at rest each model's own words lead */
+.landing-models {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.landing-latest .landing-model-mark {
+    justify-content: center;
+    aspect-ratio: 4 / 3;
+}
+
+.landing-lockup {
+    position: relative;
+    width: 66%;
+}
+
+.landing-lockup img {
+    display: block;
+    width: 100%;
+    height: auto;
+}
+
+.landing-lockup .landing-lockup-brain {
+    position: absolute;
+    top: 24.8%; /* 176.32 / 711, Brain's row in the tile canvas */
+    left: 0;
+    opacity: 0.18;
+    filter: brightness(0) invert(1); /* one grey, "ai" included */
+}
+
+.landing-lockup .landing-lockup-lit {
+    opacity: 1;
+    filter: none;
+    clip-path: inset(0 100% 0 0);
+    transition: clip-path 0.7s cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+
+.landing-models .project-card:is(:hover, :focus-within) .landing-lockup-lit {
+    clip-path: inset(0);
+}
+
+@media (hover: none) {
+    .landing-lockup .landing-lockup-lit {
+        clip-path: none;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .landing-lockup .landing-lockup-lit {
+        transition: none;
+    }
+}
+
+.landing-models .project-card-name {
+    margin-top: 0;
+}
+
 .project-card .landing-pills {
     display: flex;
     flex-wrap: wrap;
@@ -1117,7 +1175,7 @@ body:has(.landing-page) :is(.sidebar-toggle, .overlay, .skip-to-content, .mobile
         row-gap: 1.5rem;
         min-height: 0;
         padding-top: 2rem;
-        background-image: radial-gradient(closest-side at 50% 22%, rgba(0, 100, 224, 0.24), transparent);
+        background-image: radial-gradient(closest-side at 50% 26%, rgba(0, 100, 224, 0.16), transparent);
     }
 
     /* centred under the head */
@@ -1142,7 +1200,7 @@ body:has(.landing-page) :is(.sidebar-toggle, .overlay, .skip-to-content, .mobile
     }
 
     .landing-hero .landing-section-lead {
-        margin-top: 1.5rem;
+        display: none; /* the tagline says it on a phone screen */
     }
 
     /* one card per screen, sliding like the blog row */

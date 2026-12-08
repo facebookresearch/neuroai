@@ -1,6 +1,6 @@
 .. meta::
    :description: Brain & AI research at Meta FAIR: AI models that predict and decode human brain activity, for science and medicine.
-   :property=og:title: Brain: AI for neuroscience at Meta
+   :property=og:title: Brain: AI models for neuroscience at Meta
    :property=og:description: AI models that predict and decode human brain activity, for science and medicine.
 
 .. toctree::
@@ -22,12 +22,27 @@
    <section class="landing-hero" id="top">
      <div class="landing-hero-copy">
        <h1 class="landing-wordmark"><img src="https://dl.fbaipublicfiles.com/neuroai/site-media/logos/brain-wordmark.svg" alt="Brain" width="2196" height="734"></h1>
-       <p class="landing-tagline"><img src="https://dl.fbaipublicfiles.com/neuroai/site-media/logos/brain-tagline.svg" alt="ai for neuroscience" width="8412" height="754"></p>
+       <p class="landing-tagline"><img src="https://dl.fbaipublicfiles.com/neuroai/site-media/logos/brain-tagline-v2.svg" alt="ai models for neuroscience" width="11945" height="754"></p>
        <p class="landing-section-lead">Open research to predict and decode human brain activity, for science and medicine.</p>
        <p class="landing-buttons"><a class="landing-button landing-button--primary" href="#projects">Explore the research</a><a class="landing-button landing-arrow" href="https://aidemos.atmeta.com/tribev2/">Try the TRIBE v2 demo</a></p>
      </div>
-     <video class="landing-head" autoplay muted loop playsinline poster="https://dl.fbaipublicfiles.com/neuroai/site-media/landing/head-brain-v1.poster.webp" width="634" height="622" aria-hidden="true"><source src="https://dl.fbaipublicfiles.com/neuroai/site-media/landing/head-brain-v1.mp4" type="video/mp4"></video>
+     <video class="landing-head" autoplay muted loop playsinline poster="https://dl.fbaipublicfiles.com/neuroai/site-media/landing/head-brain-v2.poster.webp" width="634" height="622" aria-hidden="true"><source src="https://dl.fbaipublicfiles.com/neuroai/site-media/landing/head-brain-v2.mp4" type="video/mp4"></video>
      <a class="landing-scroll" href="#projects" aria-label="Publications"><svg viewBox="0 0 16 16" width="22" height="22" aria-hidden="true"><path d="m3 6 5 5 5-5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></a>
+   </section>
+   <section class="landing-section" id="models">
+     <h2 class="landing-section-title">Models</h2>
+     <ol class="landing-latest landing-models">
+       <li class="landing-pub project-card">
+         <h3 class="project-card-name"><a href="https://aidemos.atmeta.com/tribev2/"><span class="project-card-media landing-model-mark"><span class="landing-lockup"><img src="https://dl.fbaipublicfiles.com/neuroai/site-media/logos/trimodal-brain-encoder-v2-tile-words.svg" alt="Trimodal Brain Encoder v2" width="1000" height="711"><img class="landing-lockup-brain" src="https://dl.fbaipublicfiles.com/neuroai/site-media/logos/brain-wordmark.svg" alt="" width="2196" height="734"><img class="landing-lockup-brain landing-lockup-lit" src="https://dl.fbaipublicfiles.com/neuroai/site-media/logos/brain-wordmark.svg" alt="" width="2196" height="734"></span></span></a></h3>
+         <p class="project-card-kicker">Encoding · fMRI</p>
+         <p class="project-card-pitch">TRIBE v2: a tri-modal foundation model that predicts brain responses to video, audio and language.</p>
+       </li>
+       <li class="landing-pub project-card">
+         <h3 class="project-card-name"><a href="https://facebookresearch.github.io/brain2qwerty/"><span class="project-card-media landing-model-mark"><span class="landing-lockup"><img src="https://dl.fbaipublicfiles.com/neuroai/site-media/logos/brain2qwerty-v2-tile-words.svg" alt="Brain2Qwerty v2" width="1000" height="711"><img class="landing-lockup-brain" src="https://dl.fbaipublicfiles.com/neuroai/site-media/logos/brain-wordmark.svg" alt="" width="2196" height="734"><img class="landing-lockup-brain landing-lockup-lit" src="https://dl.fbaipublicfiles.com/neuroai/site-media/logos/brain-wordmark.svg" alt="" width="2196" height="734"></span></span></a></h3>
+         <p class="project-card-kicker">Decoding · MEG</p>
+         <p class="project-card-pitch">Decodes natural sentences directly from continuous, non-invasive brain recordings.</p>
+       </li>
+     </ol>
    </section>
    <section class="landing-section" id="projects">
      <h2 class="landing-section-title"><a href="publications.html">Publications</a></h2>
