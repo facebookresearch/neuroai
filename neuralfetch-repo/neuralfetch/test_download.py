@@ -726,27 +726,28 @@ def test_download_failed_rerun_invalidates_marker(
     assert fetch.call_count == 3
 
 
-def test_openneuro_changed_selection_cannot_claim_success(tmp_path: Path) -> None:
-    obj = download.Openneuro(study="s", dset_dir=tmp_path / "s", include=["sub-01"])
-    existing = obj._dl_dir / "sub-01/a.bin"
-
-    def fetch(**kwargs: tp.Any) -> None:
-        existing.parent.mkdir(parents=True, exist_ok=True)
-        existing.write_bytes(b"original")
-
-    client = MagicMock()
-    client.download.side_effect = fetch
-    with (
-        patch.dict(sys.modules, {"openneuro": client}),
-        patch.object(download.Openneuro, "_check_requirements"),
-    ):
+@pytest.mark.parametrize("tag", [None, "1.3.0"])
+def test_openneuro_changed_selection_cannot_claim_success(
+    tmp_path: Path, openneuro_client: Mock, tag: str | None
+) -> None:
+    obj = download.Openneuro(study="ds000000", tag=tag, dset_dir=tmp_path / "study")
+    if tag is not None:
+        openneuro_client.side_effect = lambda **kwargs: (
+            obj._dl_dir / "dataset_description.json"
+        ).write_text(
+            '{"DatasetDOI": "doi:10.18112/openneuro.ds000000.v1.3.0"}', encoding="utf8"
+        )
+    obj.download()
+    payload = obj._dl_dir / "data.bin"
+    payload.write_bytes(b"unchanged recording")
+    before = payload.stat().st_mtime_ns
+    obj.include = ["sub-02"]
+    with pytest.raises(RuntimeError, match="cannot safely resume"):
         obj.download()
-        obj.include = ["sub-01", "sub-02"]
-        with pytest.raises(RuntimeError, match="cannot safely resume or change"):
-            obj.download()
-    client.download.assert_called_once()
-    assert existing.read_bytes() == b"original"
+    assert openneuro_client.call_count == 1
     assert not obj.get_success_file().exists()
+    assert payload.read_bytes() == b"unchanged recording"
+    assert payload.stat().st_mtime_ns == before
 
 
 def test_donders_keeps_complete_old_marker(tmp_path: Path) -> None:
@@ -982,7 +983,9 @@ def test_download_api_has_no_permission_options():
 
 class _OpenNeuroRequirementsMeg(download.OpenneuroMixin, bids.BidsMeg):
     dataset_name: tp.ClassVar[str] = "ds000000"
+    dataset_tag: tp.ClassVar[str | None] = "1.3.0"
     nworkers: tp.ClassVar[int] = 3
+    download_exclude: tp.ClassVar[tuple[str, ...]] = ("stimuli/**",)
 
 
 class _OpenNeuroRequirementsFmri(download.OpenneuroMixin, bids.BidsFmri):
@@ -1027,7 +1030,285 @@ def test_openneuro_download_delegates(
     instance = cls(path=tmp_path)
     instance._download(overwrite=overwrite)
     factory.assert_called_once_with(
-        study=cls.dataset_name, dset_dir=instance.path, nworkers=cls.nworkers
+        study=cls.dataset_name,
+        dset_dir=instance.path,
+        nworkers=cls.nworkers,
+        exclude=list(cls.download_exclude),
+        **({"tag": cls.dataset_tag} if cls.dataset_tag is not None else {}),
     )
     factory.return_value.download.assert_called_once_with(overwrite=overwrite)
     assert not instance.path.exists()
+    assert instance.version == ""
+    assert "dataset_tag" not in type(instance).model_fields
+
+
+@pytest.fixture
+def openneuro_client(monkeypatch: pytest.MonkeyPatch) -> Mock:
+    client = Mock()
+    monkeypatch.setitem(sys.modules, "openneuro", types.SimpleNamespace(download=client))
+    monkeypatch.setattr(download.Openneuro, "_check_requirements", Mock())
+    return client
+
+
+@pytest.fixture
+def pinned_openneuro(tmp_path: Path, openneuro_client: Mock) -> download.Openneuro:
+    obj = download.Openneuro(study="ds000000", tag="1.3.0", dset_dir=tmp_path / "study")
+    openneuro_client.side_effect = lambda **kwargs: (
+        obj._dl_dir / "dataset_description.json"
+    ).write_text(
+        '{"DatasetDOI": "doi:10.18112/openneuro.ds000000.v1.3.0"}', encoding="utf8"
+    )
+    return obj
+
+
+def test_openneuro_unpinned_behavior(tmp_path: Path, openneuro_client: Mock) -> None:
+    obj = download.Openneuro(
+        study="ds000000",
+        dset_dir=tmp_path / "study",
+        nworkers=3,
+        include=["sub-01"],
+        exclude=["derivatives"],
+    )
+    marker = obj.get_success_file()
+    assert marker.name == "openneuro_ds000000_success_download.txt"
+    obj.download()
+    openneuro_client.assert_called_once_with(
+        dataset="ds000000",
+        target_dir=obj._dl_dir,
+        include=["sub-01"],
+        exclude=["derivatives"],
+        max_concurrent_downloads=3,
+    )
+    (obj._dl_dir / "dataset_description.json").write_text(
+        '{"DatasetDOI": "doi:10.18112/openneuro.ds000000.v1.3.0"}',
+        encoding="utf8",
+    )
+    pinned = download.Openneuro(
+        study=obj.study,
+        tag="1.3.0",
+        dset_dir=obj.dset_dir,
+        include=obj.include,
+        exclude=obj.exclude,
+    )
+    before = {path.name: path.read_bytes() for path in obj._dl_dir.iterdir()}
+    with pytest.raises(RuntimeError, match="cannot safely resume"):
+        pinned.download()
+    assert not pinned._get_snapshot_file().exists()
+    assert {path.name: path.read_bytes() for path in obj._dl_dir.iterdir()} == before
+    obj.download()
+    marker.unlink()
+    (obj._dl_dir / "data.txt").write_text("synthetic", encoding="utf8")
+    with pytest.raises(RuntimeError, match="cannot safely resume"):
+        obj.download()
+    assert openneuro_client.call_count == 1
+    obj.download(overwrite=True)
+    assert openneuro_client.call_count == 2
+
+
+def test_openneuro_pinned_markers_and_repair(
+    pinned_openneuro: download.Openneuro, openneuro_client: Mock
+) -> None:
+    obj = pinned_openneuro
+    marker = obj.get_success_file()
+    legacy = obj._dl_dir / "openneuro_ds000000_success_download.txt"
+    fetched = openneuro_client.side_effect
+    assert marker.name == "openneuro_ds000000_tag-1.3.0_success_download.txt"
+    obj.download()
+    obj.download()
+    assert marker.exists() and openneuro_client.call_count == 1
+    obj._get_snapshot_file().unlink()
+    obj.download()
+    assert obj._get_snapshot_file().read_text("utf8") == "1.3.0"
+    assert openneuro_client.call_count == 1, "backfill identity without re-downloading"
+    marker.unlink()
+    (obj._dl_dir / "dataset_description.json").unlink()
+    openneuro_client.reset_mock()
+    legacy.write_text("success", encoding="utf8")
+
+    def partial(**kwargs: tp.Any) -> None:
+        fetched(**kwargs)
+        raise RuntimeError("synthetic failure")
+
+    openneuro_client.side_effect = partial
+    with pytest.raises(RuntimeError, match="synthetic failure"):
+        obj.download()
+    assert not legacy.exists() and not marker.exists()
+    with pytest.raises(RuntimeError, match="overwrite=True"):
+        obj.download()
+    assert not marker.exists() and not legacy.exists()
+    openneuro_client.assert_called_once_with(
+        dataset="ds000000",
+        tag="1.3.0",
+        target_dir=obj._dl_dir,
+        include=None,
+        exclude=None,
+        max_concurrent_downloads=5,
+    )
+    openneuro_client.side_effect = fetched
+    obj.download(overwrite=True)
+    obj.download()
+    marker.unlink()
+    legacy.write_text("success", encoding="utf8")
+    with pytest.raises(RuntimeError, match="cannot safely resume"):
+        obj.download()
+    assert not marker.exists() and openneuro_client.call_count == 2
+    openneuro_client.side_effect = RuntimeError("synthetic failure")
+    with pytest.raises(RuntimeError, match="synthetic failure"):
+        obj.download(overwrite=True)
+    assert not marker.exists() and not legacy.exists()
+    with pytest.raises(RuntimeError, match="overwrite=True"):
+        obj.download()
+    assert openneuro_client.call_count == 3
+    openneuro_client.side_effect = fetched
+    obj.download(overwrite=True)
+    assert marker.exists()
+    description = obj._dl_dir / "dataset_description.json"
+    for prefix in ("doi:", "https://doi.org/", "http://doi.org/"):
+        description.write_text(
+            '{"DatasetDOI": "' + prefix + '10.18112/openneuro.ds000000.v1.3.0"}',
+            encoding="utf8",
+        )
+        obj.download()
+    assert openneuro_client.call_count == 4, (
+        "normalized DOI reuse must not download again"
+    )
+    for overwrite in (False, True):
+        other = download.Openneuro(study=obj.study, tag="1.4.0", dset_dir=obj.dset_dir)
+        with pytest.raises(RuntimeError, match="separate dset_dir"):
+            other.download(overwrite=overwrite)
+        assert not other.get_success_file().exists()
+    (obj._dl_dir / "dataset_description.json").write_text(
+        '{"DatasetDOI": "doi:10.18112/openneuro.ds000000.v1.4.0"}', encoding="utf8"
+    )
+    for overwrite in (False, True):
+        with pytest.raises(RuntimeError, match="separate dset_dir"):
+            obj.download(overwrite=overwrite)
+    assert openneuro_client.call_count == 4
+
+
+@pytest.mark.parametrize(
+    "metadata", [None, "{}", '{"DatasetDOI": "doi:10.18112/openneuro.ds000000.v1.4.0"}']
+)
+def test_openneuro_invalid_fetched_snapshot(
+    pinned_openneuro: download.Openneuro, openneuro_client: Mock, metadata: str | None
+) -> None:
+    obj = pinned_openneuro
+    openneuro_client.side_effect = lambda **kwargs: (
+        (obj._dl_dir / "dataset_description.json").write_text(metadata, encoding="utf8")
+        if metadata is not None
+        else None
+    )
+    with pytest.raises(RuntimeError):
+        obj.download()
+    assert not obj.get_success_file().exists()
+
+
+def test_openneuro_tag_is_a_safe_marker_component(tmp_path: Path) -> None:
+    for tag in ("", "../1.3.0", "a/b", "1.3.0\n", "1.3.0?x"):
+        with pytest.raises(ValueError):
+            download.Openneuro(study="ds000000", tag=tag, dset_dir=tmp_path / "study")
+        assert not (tmp_path / "study").exists()
+
+
+@pytest.mark.parametrize("metadata", [None, "not JSON", "{}"])
+def test_openneuro_marked_metadata_repair(
+    pinned_openneuro: download.Openneuro, openneuro_client: Mock, metadata: str | None
+) -> None:
+    obj = pinned_openneuro
+    obj.download()
+    marker = obj.get_success_file()
+    description = obj._dl_dir / "dataset_description.json"
+    (obj._dl_dir / "data.bin").write_bytes(b"synthetic recording")
+
+    def corrupt() -> None:
+        if metadata is None:
+            description.unlink()
+        else:
+            description.write_text(metadata, encoding="utf8")
+
+    corrupt()
+    with patch.object(
+        obj, "_check_snapshot", side_effect=AssertionError("getter validates")
+    ):
+        assert obj.get_success_file() == marker
+        obj._has_local_data()
+    with pytest.raises(RuntimeError, match="valid snapshot metadata"):
+        obj.download()
+    assert openneuro_client.call_count == 1
+    obj._get_snapshot_file().unlink()
+    obj.download(overwrite=True)
+    assert marker.exists()
+    assert openneuro_client.call_count == 2
+    corrupt()
+    openneuro_client.side_effect = RuntimeError("synthetic repair failure")
+    with pytest.raises(RuntimeError, match="synthetic repair failure"):
+        obj.download(overwrite=True)
+    assert not marker.exists()
+    assert obj._get_snapshot_file().read_text("utf8") == obj.tag
+    with pytest.raises(RuntimeError, match="valid snapshot metadata"):
+        obj.download()
+    assert openneuro_client.call_count == 3
+    obj._get_snapshot_file().unlink()
+    with pytest.raises(RuntimeError, match="valid snapshot metadata"):
+        obj.download(overwrite=True)
+    assert openneuro_client.call_count == 3
+
+
+def test_openneuro_pinned_target_cannot_be_certified_unpinned(
+    pinned_openneuro: download.Openneuro, openneuro_client: Mock
+) -> None:
+    pinned = pinned_openneuro
+    pinned.download()
+    unpinned = download.Openneuro(study=pinned.study, dset_dir=pinned.dset_dir)
+    marker = unpinned.get_success_file()
+    before = {p.name: p.read_bytes() for p in pinned._dl_dir.iterdir()}
+    for existing_generic_marker in (False, True):
+        if existing_generic_marker:
+            marker.write_text("synthetic legacy marker", encoding="utf8")
+            before[marker.name] = marker.read_bytes()
+        for overwrite in (False, True):
+            with pytest.raises(RuntimeError, match="separate dset_dir"):
+                unpinned.download(overwrite=overwrite)
+            assert {p.name: p.read_bytes() for p in pinned._dl_dir.iterdir()} == before
+        assert marker.exists() is existing_generic_marker
+    assert openneuro_client.call_count == 1
+
+
+@pytest.mark.parametrize(
+    "state", ["failed-before-metadata", "failed-after-metadata", "deleted-success-marker"]
+)
+def test_openneuro_snapshot_identity_survives_incomplete_transfers(
+    pinned_openneuro: download.Openneuro, openneuro_client: Mock, state: str
+) -> None:
+    pinned = pinned_openneuro
+    fetched = openneuro_client.side_effect
+    if state == "deleted-success-marker":
+        pinned.download()
+        pinned.get_success_file().unlink()
+    else:
+
+        def partial(**kwargs: tp.Any) -> None:
+            if state == "failed-after-metadata":
+                fetched(**kwargs)
+            raise RuntimeError("synthetic partial transfer")
+
+        openneuro_client.side_effect = partial
+        with pytest.raises(RuntimeError, match="synthetic partial transfer"):
+            pinned.download()
+    identity = pinned._get_snapshot_file()
+    assert identity.read_text("utf8") == "1.3.0"
+    assert not pinned.get_success_file().exists()
+    before = {p.name: p.read_bytes() for p in pinned._dl_dir.iterdir()}
+    for tag in (None, "1.4.0"):
+        other = download.Openneuro(study=pinned.study, tag=tag, dset_dir=pinned.dset_dir)
+        for overwrite in (False, True):
+            with pytest.raises(RuntimeError, match="separate dset_dir"):
+                other.download(overwrite=overwrite)
+            assert {p.name: p.read_bytes() for p in pinned._dl_dir.iterdir()} == before
+        assert not other.get_success_file().exists()
+    assert openneuro_client.call_count == 1
+    openneuro_client.side_effect = fetched
+    pinned.download(overwrite=True)
+    assert identity.read_text("utf8") == "1.3.0"
+    assert pinned.get_success_file().exists()
+    assert openneuro_client.call_count == 2
