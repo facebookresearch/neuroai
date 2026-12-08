@@ -1,6 +1,12 @@
-/* index.rst landing page: dark in any theme, furo chrome hidden */
+/* landing pages (_landing/header.html): dark, furo's markup hidden; conf.py loads no other stylesheet here */
+
+html:has(.landing-page) {
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+}
 
 body:has(.landing-page) {
+    margin: 0;
     --color-background-primary: #000;
     --color-background-border: rgba(255, 255, 255, 0.1);
     --color-foreground-primary: #fff;
@@ -19,22 +25,13 @@ body:has(.landing-page) {
     overflow-x: clip; /* full-bleed rows */
 }
 
-body:has(.landing-page) :is(.mobile-header, .sidebar-drawer, .toc-drawer, .content-icon-container,
-    .back-to-top, .content > footer, .toctree-wrapper) {
+body:has(.landing-page) :is(.sidebar-toggle, .overlay, .skip-to-content, .mobile-header, .sidebar-drawer,
+    .toc-drawer, .content-icon-container, .back-to-top, .content > footer, .toctree-wrapper) {
     display: none;
 }
 
-body:has(.landing-page) :is(.page, .main) {
-    display: block;
-}
-
-/* !important: custom.css widens .content with !important; overflow: furo scrolls .content on phones, which unsticks the top bar */
-body:has(.landing-page) :is(.content, .article-container, article) {
-    width: auto !important;
-    max-width: none !important;
+.landing-page button {
     margin: 0;
-    padding: 0 !important;
-    overflow: visible;
 }
 
 /* the footer stays at the bottom of short pages */
@@ -63,26 +60,24 @@ body:has(.landing-page) :is(.content, .article-container, article) {
     text-decoration: none;
 }
 
-/* :where(): later single-class rules win; !important: custom.css gradient headings */
+/* :where(): later single-class rules win */
 .landing-page :where(h1, h2, h3) {
     margin: 0;
-    padding: 0;
     font-weight: 500;
-    background: none !important;
-    color: var(--color-foreground-primary) !important;
-    -webkit-text-fill-color: currentColor !important;
-}
-
-.landing-page :where(h1, h2, h3)::before,
-.landing-page :where(h1, h2, h3)::after {
-    display: none;
+    line-height: 1.25;
 }
 
 .landing-page :where(p) {
     margin: 0;
 }
 
-.project-card-kicker,
+.project-card-kicker {
+    margin: 0.25rem 0;
+    font-size: var(--landing-s);
+    letter-spacing: 0.2em;
+    text-transform: uppercase;
+    color: var(--color-foreground-secondary);
+}
 
 .landing-subhead {
     margin: 4rem 0 0.5rem;
@@ -144,9 +139,8 @@ body:has(.landing-page) :is(.content, .article-container, article) {
     color: var(--color-foreground-primary);
 }
 
-.landing-topbar nav i {
+.landing-topbar nav svg {
     display: block;
-    font-size: 22px;
 }
 
 /* ---- hero: claim and calls to action, the head on the right ---- */
@@ -667,7 +661,6 @@ body:has(.landing-page) :is(.content, .article-container, article) {
     text-underline-offset: 3px;
 }
 
-/* two classes: outranks furo's li > p:last-child */
 .landing-pub .landing-pub-meta {
     margin-top: 0.15rem;
     font-size: var(--landing-s);
@@ -833,11 +826,9 @@ body:has(.landing-page) :is(.content, .article-container, article) {
 }
 
 .landing-latest .project-card-name {
-    position: static; /* custom.css: relative, which would confine the link below */
     margin-top: 0.5rem;
 }
 
-/* two classes: outranks furo's li > p:last-child */
 .project-card .landing-pills {
     display: flex;
     flex-wrap: wrap;
@@ -1009,7 +1000,7 @@ body:has(.landing-page) :is(.content, .article-container, article) {
     color: var(--color-foreground-muted);
 }
 
-/* ---- packages: custom.css package cards as one hairline grid ---- */
+/* ---- packages: cards as one hairline grid ---- */
 .landing-section .packages-cards {
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr)); /* 6 packages: 3 x 2, 2 x 3 on phones */
@@ -1023,32 +1014,20 @@ body:has(.landing-page) :is(.content, .article-container, article) {
 }
 
 .landing-section .package-card {
-    width: auto;
-    min-width: 0;
-    max-width: none;
-    margin: 0;
-    align-items: stretch;
+    display: flex;
+    flex-direction: column;
     gap: 0.3rem;
     padding: 1.4rem 1.25rem;
-    border: 0;
-    border-radius: 0;
     background: var(--color-background-primary);
-    text-align: left;
     transition: background 0.2s;
 }
 
 .landing-section .package-card:hover {
     background: var(--color-background-hover);
-    box-shadow: none;
-    transform: none;
 }
 
 .landing-section .package-card-icon {
     margin-bottom: 0.6rem;
-}
-
-.landing-section .package-card:hover .package-card-icon {
-    transform: none;
 }
 
 .landing-section .package-card-icon img {
@@ -1059,11 +1038,11 @@ body:has(.landing-page) :is(.content, .article-container, article) {
 
 .landing-section .package-card-name {
     font-size: 1rem;
+    font-weight: 700;
 }
 
 .landing-section .package-card-tagline {
     font-size: var(--landing-s);
-    font-weight: 400;
     line-height: 1.5;
     color: var(--color-foreground-secondary);
 }
@@ -1079,7 +1058,7 @@ body:has(.landing-page) :is(.content, .article-container, article) {
 
 /* ---- footer ---- */
 .landing-page .landing-footer {
-    flex-direction: row; /* furo: column */
+    display: flex;
     flex-wrap: wrap;
     justify-content: space-between;
     align-items: center;
