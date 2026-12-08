@@ -12,8 +12,10 @@ import logging
 import os
 import secrets
 import socket
+import tempfile
 import time
 import typing as tp
+import urllib.request
 import warnings
 from collections import defaultdict
 from difflib import get_close_matches
@@ -2569,6 +2571,38 @@ class CiftiProjector(_RoiSubsetProjector):
         if self.selected_rois <= structures.keys():
             return structures
         return self._cifti_nodes()
+
+
+# ---------------------------------------------------------------------------
+# CIFTI -> parcels
+# ---------------------------------------------------------------------------
+
+_PARCELLATION_CACHE = base.CACHE_FOLDER / "parcellations"
+
+
+def _fetch_atlas_file(url: str, filename: str) -> str:
+    """Download a pinned atlas file once into the parcellation cache."""
+    _PARCELLATION_CACHE.mkdir(parents=True, exist_ok=True)
+    destination = _PARCELLATION_CACHE / filename
+    if not destination.exists():
+        logger.info("Fetching atlas %s -> %s", url, destination)
+        with tempfile.NamedTemporaryFile(
+            dir=destination.parent,
+            prefix=f".{destination.name}.",
+            suffix=".part",
+            delete=False,
+        ) as stream:
+            temporary = Path(stream.name)
+        try:
+            urllib.request.urlretrieve(url, temporary)
+            temporary.replace(destination)
+        except OSError as exc:
+            temporary.unlink(missing_ok=True)
+            raise ValueError(
+                f"Failed to download atlas from {url}. "
+                f"Pre-fetch it into {_PARCELLATION_CACHE} on a networked node."
+            ) from exc
+    return str(destination)
 
 
 # ---------------------------------------------------------------------------
