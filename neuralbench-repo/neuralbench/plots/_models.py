@@ -13,12 +13,12 @@ This module is the single source of truth for per-model metadata used by:
   ``FMRI_CLASSIC_DISPLAY``, ``MEEG_FM_DISPLAY``, ``FMRI_FM_DISPLAY``,
   ``CLASSIC_DISPLAY``, ``FM_DISPLAY`` and the registry portion of
   ``MODEL_DISPLAY_NAMES`` from :data:`MODELS`.
-* ``brainai-repo/brainai/bench/scripts/count_model_params.py``, which
+* ``scripts/count_model_params.py``, which
   iterates :data:`MODELS` to instantiate each model via its
   :attr:`ModelEntry.builder`, applies :attr:`ModelEntry.backbone_subtract`,
   and writes the resulting integer counts to
   ``neuralbench/plots/model_params.json``.
-* ``brainai-repo/brainai/bench/scripts/generate_model_table.py``, which
+* ``scripts/generate_model_table.py``, which
   iterates :data:`MODELS` filtered by ``family`` / ``device`` to render the
   paper LaTeX tables.
 
@@ -87,7 +87,7 @@ class ModelEntry:
         ``"shallow_fbcsp_net"``).  Used to derive
         :data:`neuralbench.registry.CLASSIC_MODELS` /
         :data:`neuralbench.registry.FM_MODELS` and the model dicts in
-        ``brainai-repo/brainai/bench/scripts/generate_results_json.py``.
+        ``scripts/generate_results_json.py``.
     variant
         Foundation-model variant label for the LaTeX table (e.g. ``"Base"``,
         ``"Large"``, ``"---"``).

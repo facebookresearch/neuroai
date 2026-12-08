@@ -19,7 +19,7 @@ update = {
     "infra": {
         "cluster": "auto",
         "folder": SAVEDIR,
-        "slurm_partition": "learnfair",
+        "slurm_partition": "<partition>",  # replace with a partition you can submit to
         "timeout_min": 60,
         "gpus_per_node": 1,
         "cpus_per_task": 10,

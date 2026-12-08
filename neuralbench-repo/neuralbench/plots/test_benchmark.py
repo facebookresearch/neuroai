@@ -64,7 +64,7 @@ def test_every_run_writes_one_folder_per_strategy(
     monkeypatch.setattr(benchmark, "_core_full_steps", fake_steps)
     monkeypatch.setattr(benchmark, "plot_core_rank_boxplot", lambda df, d, **_: record(d))
     monkeypatch.setattr(benchmark, "plot_adaptation_comparison", lambda df, d: record(d))
-    monkeypatch.setattr(benchmark, "_load_optional_scaling", lambda: (None, None))
+    monkeypatch.setattr(benchmark, "_plugin_scaling_modules", list)
 
     results = [_row("EEGNet", "default")] + [_row("NtReve", m) for m in fm_modes]
     benchmark.plot_all_results(results, _MAPPING, tmp_path)

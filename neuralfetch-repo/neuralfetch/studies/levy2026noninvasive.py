@@ -704,7 +704,7 @@ class Levy2026NoninvasiveMeg(_Levy2026Noninvasive):
             # '10_3660/231020/block2-1.fif',
             # '10_3660/231023/block1.fif',
             # '10_3660/231023/block1-1.fif',
-            # added due to log file missing (robintibor@meta.com)
+            # added due to log file missing
             "03_11123/230327/03_11123_block1.fif",
             "04_3660/230405/Emptyroom.fif",
             "05_3660/230405/block2.fif",
