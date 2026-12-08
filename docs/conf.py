@@ -17,6 +17,8 @@ import sys
 import typing
 from typing import Dict  # noqa
 
+from docutils import nodes
+
 builtins.Any = typing.Any
 
 _docs_root = os.path.dirname(os.path.abspath(__file__))
@@ -173,7 +175,9 @@ html_static_path = ["_static"]
 html_title = "neuroai"
 html_short_title = "neuroai"
 html_show_sourcelink = False
-html_favicon = "_static/favicon.ico"
+html_favicon = (
+    "https://dl.fbaipublicfiles.com/neuroai/site-media/logos/neuroai-favicon-v1.ico"
+)
 
 # Sphinx copybutton config
 copybutton_prompt_text = ">>> "
@@ -325,6 +329,7 @@ def setup(app):
     app.connect("builder-inited", _regen_neuralfetch_explore_studies)
     app.connect("missing-reference", _resolve_short_paths)
     app.connect("html-page-context", _gallery_source_links)
+    app.connect("html-page-context", _landing_assets)
 
     listeners = app.events.listeners.get("autodoc-skip-member", [])
     for i, ev in enumerate(listeners):
@@ -448,3 +453,14 @@ def _gallery_source_links(app, pagename, templatename, context, doctree):
         context["theme_source_view_link"] = f"{repo}/blob/{branch}/{source}?plain=true"
         context["theme_source_edit_link"] = f"{repo}/edit/{branch}/{source}"
         return
+
+
+def _landing_assets(app, pagename, templatename, context, doctree):
+    """Pages including _landing/header.html keep landing.css only."""
+    raws = doctree.findall(nodes.raw) if doctree is not None else []
+    if not any(r.get("source", "").endswith("_landing/header.html") for r in raws):
+        return
+    context["css_files"] = [
+        c for c in context["css_files"] if c.filename.endswith("landing.css")
+    ]
+    context["script_files"] = []
