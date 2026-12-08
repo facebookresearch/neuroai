@@ -358,6 +358,98 @@ class SubjectLayersModel(nn.Module):
         return f"SubjectLayersModel({C}, {D}, {S})"
 
 
+class LowRankSubjectLayers(SubjectLayers):
+    """:class:`SubjectLayers` factorized as RaBBIT's shared-idiosyncratic decomposition
+    (Moussa & Toneva, 2026, arXiv:2607.05171). For an input ``x`` of subject ``s``::
+
+        y = x @ W_shared + (x @ A) @ D[s] + b[s]
+
+    - ``W_shared``: (in_channels, out_channels), shared across subjects; factorized as
+      (in_channels, shared_rank) @ (shared_rank, out_channels) if ``shared_rank`` is set
+    - ``A``: (in_channels, subject_rank), shared across subjects
+    - ``D[s]``: (subject_rank, out_channels) and ``b[s]``: (out_channels,), per subject
+      and initialized to zero
+
+    Per-subject parameters thus scale with ``n_subjects * subject_rank * out_channels``
+    instead of ``n_subjects * in_channels * out_channels``.
+
+    Parameters
+    ----------
+    shared_rank : int or None
+        Rank of ``W_shared``, or None for a full-rank one.
+    subject_rank : int
+        Rank of each subject's deviation ``A @ D[s]``.
+    """
+
+    shared_rank: int | None = None
+    subject_rank: int = 64
+
+    def model_post_init(self, __context: tp.Any) -> None:
+        if self.init_id:
+            raise ValueError("init_id is not supported by LowRankSubjectLayers.")
+        super().model_post_init(__context)
+
+    def build(self, in_channels: int, out_channels: int) -> nn.Module:
+        kwargs = self.model_dump()
+        del kwargs["name"], kwargs["init_id"]
+        return LowRankSubjectLayersModel(in_channels, out_channels, **kwargs)
+
+
+class LowRankSubjectLayersModel(nn.Module):
+    """Per subject linear projection ``y = x @ W_shared + (x @ A) @ D[s] + b[s]`` (see
+    :class:`LowRankSubjectLayers`): ``W_shared`` is ``shared_in`` (``@ shared_out``),
+    ``A`` is ``subject_in``, and ``D`` and ``b`` are the weights and bias of
+    ``subject_layers``, a :class:`SubjectLayersModel` that takes the other keyword
+    arguments.
+    """
+
+    def __init__(
+        self,
+        in_channels: int,
+        out_channels: int,
+        *,
+        shared_rank: int | None = None,
+        subject_rank: int = 64,
+        **kwargs: tp.Any,
+    ):
+        super().__init__()
+        shared_dim = out_channels if shared_rank is None else shared_rank
+        self.shared_in = nn.Parameter(
+            torch.randn(in_channels, shared_dim) / in_channels**0.5
+        )
+        self.shared_out = (
+            None
+            if shared_rank is None
+            else nn.Parameter(torch.randn(shared_rank, out_channels) / shared_rank**0.5)
+        )
+        self.subject_in = nn.Parameter(
+            torch.randn(in_channels, subject_rank) / in_channels**0.5
+        )
+        self.subject_layers = SubjectLayersModel(subject_rank, out_channels, **kwargs)
+        self.subject_layers.weights.data.zero_()
+        if self.subject_layers.bias is not None:
+            self.subject_layers.bias.data.zero_()
+
+    def forward(
+        self,
+        x: torch.Tensor,  # (batch_size, in_channels) or (batch_size, in_channels, n_times)
+        subjects: torch.Tensor,  # (batch_size,)
+    ) -> (
+        torch.Tensor
+    ):  # (batch_size, out_channels) or (batch_size, out_channels, n_times)
+        C, max_channels = x.shape[1], self.shared_in.shape[0]
+        if C > max_channels:
+            raise ValueError(
+                f"Input has {C} channels but the layer was built for at most "
+                f"{max_channels}; build it with the widest input's channel count."
+            )
+        shared = torch.einsum("bc...,ck->bk...", x, self.shared_in[:C])
+        if self.shared_out is not None:
+            shared = torch.einsum("bk...,kd->bd...", shared, self.shared_out)
+        coeffs = torch.einsum("bc...,cr->br...", x, self.subject_in[:C])
+        return shared + self.subject_layers(coeffs, subjects)
+
+
 class FourierEmb(model_base.BaseModelConfig):
     """Configuration for Fourier positional embedding.
 
