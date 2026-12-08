@@ -605,6 +605,46 @@ def test_eeg_filter_longer_than_recording(
     assert (ta.header["highpass"], ta.header["lowpass"]) == expected
 
 
+def test_iir_filter_has_no_minimum_length(tmp_path: Path) -> None:
+    # the 0.1 Hz highpass needs a 33 s FIR, longer than both segments: an IIR
+    # filters them anyway, with the same cutoffs for every recording
+    sfreq = 200.0
+    info = mne.create_info(["Fz", "Cz"], sfreq=sfreq, ch_types="eeg")
+    fif = tmp_path / "short-raw.fif"
+    rng = np.random.default_rng(0)
+    raws = [
+        mne.io.RawArray(rng.standard_normal((2, int(d * sfreq))) + 1.0, info)
+        for d in (5, 1)
+    ]
+    mne.concatenate_raws(raws).save(fif)  # EDGE annotation: 5 s + 1 s segments
+    event = etypes.Eeg.from_dict(
+        dict(
+            start=0.0,
+            duration=6.0,
+            timeline="foo",
+            filepath=str(fif),
+            type="Eeg",
+            subject="janedoe",
+        )
+    )
+    iir = {"order": 3, "ftype": "butter", "output": "sos"}
+    extractor = ns.extractors.EegExtractor(
+        filter=(0.1, 40.0), filter_method="iir", iir_params=iir
+    )
+    ta = next(iter(extractor._get_data([event])))
+    assert (ta.header["highpass"], ta.header["lowpass"]) == (0.1, 40.0)
+    data = np.asarray(ta.data)
+    assert np.isfinite(data).all()
+    # the 1.0 offset is gone: the highpass ran on both segments
+    assert abs(data.mean()) < 0.1
+    # MNE's zero-phase (forward-backward) Butterworth, on each segment
+    raw = mne.io.read_raw_fif(fif, preload=True, verbose=False)
+    seg = raw.get_data()[:, : int(5 * sfreq)]
+    kw = {"method": "iir", "iir_params": dict(iir), "phase": "zero", "verbose": False}
+    expected = mne.filter.filter_data(seg, sfreq, 0.1, 40.0, **kw)
+    np.testing.assert_allclose(data[:, : seg.shape[1]], expected, atol=1e-5)
+
+
 @pytest.mark.parametrize(
     "start,tmin,tmax",
     [
@@ -969,6 +1009,8 @@ def test_base_meg(tmp_path: Path) -> None:
         "apply_hilbert",
         "notch_filter",
         "on_filter_too_long",
+        "filter_method",
+        "iir_params",
         "event_types",
         "scale_factor",
         "reference",
@@ -2440,6 +2482,40 @@ def test_fill_non_finite_before_filtering() -> None:
     ta = extractor._preprocess_raw(raw, SimpleNamespace(frequency=sfreq))  # type: ignore
     assert np.isfinite(ta.data).all()
     assert (ta.data[0] == 0).mean() < 0.01  # was 100% before the fix
+
+
+def test_fnirs_fill_non_finite() -> None:
+    sfreq = 10.0
+    ch_names = [f"S{i}_D1 {chromo}" for i in (1, 2) for chromo in ("hbo", "hbr")]
+    info = mne.create_info(ch_names, sfreq, ["hbo", "hbr"] * 2)
+    data = np.random.default_rng(0).normal(size=(4, int(60 * sfreq))) * 1e-6
+    data[0] = np.nan  # a channel the montage does not use
+    raw = mne.io.RawArray(data, info, verbose=False)
+    for fill, finite in ((None, False), (0.0, True)):
+        extractor = ns.extractors.FnirsExtractor(
+            frequency=sfreq, baseline=None, scaler="RobustScaler", fill_non_finite=fill
+        )
+        ta = extractor._preprocess_raw(raw.copy(), SimpleNamespace(frequency=sfreq))  # type: ignore
+        assert np.isfinite(ta.data).all() == finite
+    assert (ta.data[0] == 0).all() and np.isfinite(ta.data[1:]).all()
+
+
+def test_fnirs_distance_band() -> None:
+    sfreq = 10.0
+    distances = (0.01, 0.028, 0.045)  # m: a short, a long and a longer channel
+    ch_names = [f"S{i}_D{i} {wl}" for i in (1, 2, 3) for wl in (760, 850)]
+    info = mne.create_info(ch_names, sfreq, "fnirs_cw_amplitude")
+    for ch in info["chs"]:
+        ch["loc"][3:6] = 0.0  # source
+        ch["loc"][6:9] = (distances[int(ch["ch_name"][1]) - 1], 0.0, 0.0)  # detector
+        ch["loc"][9] = float(ch["ch_name"].split()[1])
+    raw = mne.io.RawArray(np.ones((6, int(30 * sfreq))), info, verbose=False)
+    for low, high, kept in ((0.02, None, 4), (None, 0.03, 4), (0.02, 0.03, 2)):
+        extractor = ns.extractors.FnirsExtractor(
+            frequency=sfreq, baseline=None, distance_threshold=low, max_distance=high
+        )
+        ta = extractor._preprocess_raw(raw.copy(), SimpleNamespace(frequency=sfreq))  # type: ignore
+        assert ta.data.shape[0] == kept, (low, high)
 
 
 # ---------------------------------------------------------------------------

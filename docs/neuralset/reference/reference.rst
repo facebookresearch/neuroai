@@ -247,6 +247,7 @@ Extractors — Channels
 
    ChannelPositions
    ChannelRegions
+   ChannelSpectra
    ChannelType
    MegChannelPositions
 
