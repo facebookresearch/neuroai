@@ -283,7 +283,7 @@ class TinyFm(nn.Module):
 #            "data.neuro.baseline": None,
 #            "data.neuro.scaler": "StandardScaler",
 #            "data.neuro.clamp": 15,
-#            # metres in the frame of REVE's position bank, not normalised
+#            # meters in the frame of REVE's position bank, not normalized
 #            "data.channel_positions.normalize": False,
 #            "data.channel_positions.coord_frame": "mni",
 #        },

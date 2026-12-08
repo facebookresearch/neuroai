@@ -405,7 +405,7 @@ def _globs_match(patterns: list[str], relpath: str) -> bool:
 
     ``relpath`` is a dataset-relative POSIX path. ``*``/``?``/``**`` follow
     ``fnmatch`` semantics (``*`` spans ``/`` as well, matching openneuro-py's
-    documented behaviour, so a pattern like ``sub-1/**/*run-01*`` keeps working).
+    documented behavior, so a pattern like ``sub-1/**/*run-01*`` keeps working).
     A pattern that names a directory (e.g. ``sub-01`` or ``sub-*``) also selects
     everything beneath it: each ancestor prefix of ``relpath`` is tested, so
     ``sub-01`` matches ``sub-01/eeg/x.set``.
@@ -792,7 +792,7 @@ class Gin(Datalad):
     This backend works around the limitation by:
 
     1. Cloning the repo with the ``datalad`` API (same as :class:`Datalad`;
-       only pointer files are materialised).
+       only pointer files are materialized).
     2. Scanning the selected files (per the inherited ``include``/``exclude``
        globs) for git-annex pointers, in either representation: unlocked
        in-tree pointer files or locked symlinks into ``.git/annex/objects``.
@@ -919,7 +919,7 @@ class Gin(Datalad):
 
         logging.getLogger("datalad").setLevel(logging.WARNING)
         repo_root = self._dl_dir / self.repo_name
-        # clone only materialises pointer files: GIN's HTTPS remote is
+        # clone only materializes pointer files: GIN's HTTPS remote is
         # annex-ignored, so datalad get would no-op (see class docstring).
         dlad.clone(source=self.repo_url, path=repo_root)
         annex = AnnexRepo(str(repo_root))
@@ -1476,7 +1476,7 @@ class Huggingface(BaseDownload):
         Dataset repository name (e.g. ``"allen-bold"``).  The full repo ID
         used will be ``org/study``.
     org : str
-        Hugging Face organisation or user that owns the dataset
+        Hugging Face organization or user that owns the dataset
         (e.g. ``"BrainAI"`` or ``"openai"``).  Combined with *study* to
         form ``repo_id``.
     include, exclude : list of str

@@ -115,7 +115,7 @@ class _BidsMixin:
 
         Raises when the layout holds several raw roots (one dataset per
         acquisition site or accession number): there is no single root to
-        return, and silently picking one would analyse a fraction of the data.
+        return, and silently picking one would analyze a fraction of the data.
         Use :meth:`_bids_roots` for those, or override this to name the root
         that study-level files (``participants.tsv``, ``stimuli/``, ...) live
         under.
@@ -428,7 +428,7 @@ class _BidsMneBase(_MneBidsMixin, study.Study):
         """Return ``raw.first_time`` (``first_samp / sfreq``) for *fpath*.
 
         Some acquisition systems (e.g. Elekta/Neuromag FIF with continuous head
-        localisation) start the recording at ``first_samp > 0``. BIDS
+        localization) start the recording at ``first_samp > 0``. BIDS
         ``_events.tsv`` onsets are relative to the first *data* sample, so
         studies that place the device row on the absolute axis
         (``start="auto"`` → ``first_samp / sfreq``) add this offset to their

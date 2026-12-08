@@ -605,7 +605,7 @@ class ChannelRegions(_PerChannelStatic):
         Extractor that defines the preprocessing steps applied to the Raw objects.
         This can either be specified in the config, or built with the `build` method.
     atlas:
-        Every label a study may name; a channel labelled ``atlas[i]`` is coded
+        Every label a study may name; a channel labeled ``atlas[i]`` is coded
         ``i``, and ``INVALID_VALUE`` where the study names no label. Defaults
         to :data:`DKT_ATLAS`, whose order the codes a model learns depend on.
     """
@@ -637,7 +637,7 @@ class ChannelRegions(_PerChannelStatic):
             labels.append(regions[anodes[-1]] if anodes else "")
         if not any(labels):
             logger.warning(
-                f"No channel of {event.study_relative_path()} is labelled, so all get "
+                f"No channel of {event.study_relative_path()} is labeled, so all get "
                 f"INVALID_VALUE: channels {ta.ch_names[:5]}, labels for "
                 f"{list(regions)[:5]}. The study should write "
                 '{"ch_regions": {channel: label}} as JSON to raw.info["description"], '

@@ -231,7 +231,7 @@ def test_channel_type_pads_to_channel_map(
 def test_channel_regions(test_data_path: Path, caplog) -> None:
     atlas = ns.extractors.ChannelRegions().atlas
     assert (atlas.index("ctx-lh-insula"), atlas.index("Left-Hippocampus")) == (31, 72), (
-        "a moved label remaps every region embedding a model learnt"
+        "a moved label remaps every region embedding a model learned"
     )
     assert set(atlas) <= set(mne.read_freesurfer_lut()[0]), "not a FreeSurfer label"
     with pytest.raises(ValueError, match="distinct, non-empty labels"):

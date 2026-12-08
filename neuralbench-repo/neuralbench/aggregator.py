@@ -107,7 +107,7 @@ def _experiment_variant(experiment: Experiment) -> str:
 
 
 class BenchmarkAggregator(ns.BaseModel):
-    """Orchestrate multiple :class:`Experiment` runs and visualise results.
+    """Orchestrate multiple :class:`Experiment` runs and visualize results.
 
     Experiments are submitted (possibly via Slurm) with :meth:`prepare`,
     collected with :meth:`_collect_results`, and plotted/tabled via the

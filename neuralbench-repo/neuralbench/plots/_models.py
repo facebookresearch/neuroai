@@ -221,7 +221,7 @@ def _build_simpleconv_time_agg() -> torch.nn.Module:
         n_spatial_locations=_REPR_N_CHANS,
         n_outputs=_REPR_N_OUTPUTS,
     )
-    # Materialise lazy layers via a forward pass.
+    # Materialize lazy layers via a forward pass.
     with torch.no_grad():
         model.eval()
         x = torch.randn(1, _REPR_N_CHANS, _REPR_N_TIMES)

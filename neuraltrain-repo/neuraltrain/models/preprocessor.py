@@ -44,7 +44,7 @@ class OnTheFlyPreprocessor(BaseModelConfig):
     min_temporal_samples :
         If provided, right-pad the time axis with zeros up to this length. Models
         whose patch size is fixed by a pretrained checkpoint (e.g. REVE's
-        ``Linear(200, 512)``) cannot tokenise a shorter window at all; padding on
+        ``Linear(200, 512)``) cannot tokenize a shorter window at all; padding on
         the right leaves the trigger aligned with the patch start. Applied after
         scaling, so the padding stays at zero rather than being recentred, and
         the real samples keep the statistics they were scaled by. No-op when the

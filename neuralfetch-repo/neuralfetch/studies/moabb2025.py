@@ -152,7 +152,7 @@ def find_dataset_in_moabb(
             init_params = inspect.signature(dataset_cls.__init__).parameters
             if "accept" in init_params and "accept" not in kwargs:
                 # MOABB only checks it before downloading: data already on disk loads
-                # either way. Set MOABB_ACCEPT_LICENCE=1 to accept the licence.
+                # either way. Set MOABB_ACCEPT_LICENCE=1 to accept the license.
                 kwargs["accept"] = accept
             if dataset_name.startswith("Castillos"):
                 _copy_castillos2023_labels()
@@ -2819,7 +2819,7 @@ class Reichert2020Impact(_ChannelFixMoabb):
 
     We override :meth:`_load_timeline_events` to reconstruct per-stimulus
     events directly from ``bciexp.stim``: each trial yields 10 stimulus
-    events labelled ``Target`` if the participant's attended hemifield is
+    events labeled ``Target`` if the participant's attended hemifield is
     contralateral to ``PO7`` (i.e. attended-right) and ``NonTarget``
     otherwise.  This brings the per-subject event count from 120 to ~1200
     and restores the canonical N2pc trial structure.
@@ -3762,7 +3762,7 @@ class Tangermann2012Review(_BaseMoabb):
 class Thielen2015Broad(_TemplatePositionsMoabb, _BaseCvepTrialMoabb):
     """Subset of MOABB: Thielen2015
 
-    Trials are labelled by the modulated Gold code they flashed (0-64), not by
+    Trials are labeled by the modulated Gold code they flashed (0-64), not by
     their grid cell: each participant's 36 cells show their own subset and layout
     of the 65 codes, so a cell flashes a different code for every participant.
     """
@@ -3805,7 +3805,7 @@ class Thielen2015Broad(_TemplatePositionsMoabb, _BaseCvepTrialMoabb):
 
     def model_post_init(self, log__: tp.Any) -> None:
         super().model_post_init(log__)
-        self.version = "codes"  # trials labelled by their code, not their cell
+        self.version = "codes"  # trials labeled by their code, not their cell
 
     def _load_timeline_events(self, timeline: dict[str, tp.Any]) -> pd.DataFrame:
         events = super()._load_timeline_events(timeline)

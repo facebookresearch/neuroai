@@ -20,7 +20,7 @@ Experimental Design:
 
 Download Requirements:
     - Public release: Hugging Face dataset ``bcbl190626/SpanishBCBL`` (DECOMEG),
-      licensed CC-BY-NC-4.0 (licence acceptance prompted at download time).
+      licensed CC-BY-NC-4.0 (license acceptance prompted at download time).
     - polyglot, pyicu, pycld2, morfessor, huggingface_hub
 """
 

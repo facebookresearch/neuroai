@@ -85,7 +85,7 @@ def _make_fnirs(folder, fname, n_chans, sfreq, rng):
     if fp.exists():
         return
     n_samples = int(sfreq * _DURATION_S)
-    # fNIRS raw amplitude is positive (light intensity), not a centred signal.
+    # fNIRS raw amplitude is positive (light intensity), not a centered signal.
     data = rng.rand(n_samples, n_chans).astype("float64") * 0.1 + 0.5
     time = np.arange(n_samples, dtype="float64") / sfreq
     n_optodes = max(1, n_chans // 2)

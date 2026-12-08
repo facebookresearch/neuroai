@@ -79,7 +79,7 @@ results programmatically.
 #
 # The ``audiovisual_stimulus`` task uses the single-subject MNE-Python
 # sample dataset (~1.5 GB), which is downloaded automatically. We use it
-# both as a quick sanity-check task and as a probe of model behaviour in
+# both as a quick sanity-check task and as a probe of model behavior in
 # very-low-data regimes (288 trials, 4-class classification).
 #
 # Debug mode
@@ -109,7 +109,7 @@ results programmatically.
 # - **Changing any config parameter** — model, seed, preprocessing
 #   option, loss, etc. — produces a different UID, so it will run
 #   from scratch.
-# - The ``--force`` flag (or ``-f``) overrides this behaviour and
+# - The ``--force`` flag (or ``-f``) overrides this behavior and
 #   **re-executes** every experiment regardless of cache.
 #
 # Data preparation (``--prepare``) also benefits from caching:

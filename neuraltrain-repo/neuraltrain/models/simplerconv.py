@@ -151,7 +151,7 @@ class SimplerConvModel(nn.Module):
         subject_ids : Tensor or None
             Per-example subject indices, shape ``(B,)``.
         channel_positions : Tensor or None
-            Normalised electrode coordinates, shape ``(B, C, D)``.
+            Normalized electrode coordinates, shape ``(B, C, D)``.
         """
         if self.merger is not None:
             x = self.merger(x, subject_ids, channel_positions)

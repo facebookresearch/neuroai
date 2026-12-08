@@ -247,12 +247,12 @@ def download_things_images(
 
     logger.warning(f"THINGS-images not found at expected location: {things_images_path}")
 
-    # Licence gate: only required once we actually need to download (an
+    # License gate: only required once we actually need to download (an
     # already-present dataset above short-circuits before this).
     password = os.environ.get(THINGS_PASSWORD_ENV)
     if not password:
         raise RuntimeError(
-            "THINGS-images requires accepting a licence agreement.\n"
+            "THINGS-images requires accepting a license agreement.\n"
             f"Please export {THINGS_PASSWORD_ENV}=<pwd> where the password can be found "
             "in password_images.txt at https://osf.io/jum2f/files/52wrx"
         )

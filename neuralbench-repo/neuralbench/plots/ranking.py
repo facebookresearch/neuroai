@@ -135,7 +135,7 @@ def compute_row_rank_stats(
 
     Used by the per-row marginal "mean rank" bar plot in the core and
     full bar-chart grids.  Ranks are computed only over the supplied
-    *row_tasks* so each marginal exactly summarises the bars shown on
+    *row_tasks* so each marginal exactly summarizes the bars shown on
     its row.  Set *by_dataset* to ``True`` for the full-benchmark chart,
     where each subplot is one ``(task, dataset)`` cell -- the per-cell
     ranks are then averaged across all cells in the row's task(s).

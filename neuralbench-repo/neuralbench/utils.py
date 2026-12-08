@@ -238,7 +238,7 @@ def load_checkpoint(
         if model_dict[k].size() != v.size():
             logger.warning(
                 f"Size mismatch for {k}: checkpoint has shape {v.size()}, model has "
-                f"{model_dict[k].size()}. Keeping the randomly initialised weights; "
+                f"{model_dict[k].size()}. Keeping the randomly initialized weights; "
                 f"check that the model config matches the one the checkpoint was "
                 f"trained with."
             )
@@ -295,12 +295,12 @@ def get_targets_from_dataset(dataset: SegmentDataset) -> torch.Tensor:
 def get_neuro_and_targets_from_dataset(
     dataset: SegmentDataset,
 ) -> tuple[torch.Tensor, torch.Tensor]:
-    """Materialise ``(neuro, target)`` tensors for the whole dataset.
+    """Materialize ``(neuro, target)`` tensors for the whole dataset.
 
     Used by fit-once baselines (e.g. :class:`SklearnBaseline`) that need
     the full training set as a single NumPy array rather than mini-batches.
     Other extractors (e.g. ``channel_positions``, ``subject_id``) are
-    dropped to minimise memory and load time.
+    dropped to minimize memory and load time.
     """
     feat_dataset = copy(dataset)
     feat_dataset.extractors = {

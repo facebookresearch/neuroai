@@ -176,7 +176,7 @@ def plot_bar_chart(
             row_layouts.append(tasks_in_row)
             row_cat_spans.append(spans)
 
-    # Panels are built per category, so an uncategorised task would otherwise
+    # Panels are built per category, so an uncategorized task would otherwise
     # vanish here while still appearing in the tables built off the same frame.
     uncategorised = sorted(set(available) - {t for row in row_layouts for t in row})
     if uncategorised:

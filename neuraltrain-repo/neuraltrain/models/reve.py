@@ -34,7 +34,7 @@ class _ReveWrapper(nn.Module):
     * **Channel positions** -- when the build named every channel,
       *bank_positions* wins: those are the coordinates REVE was pretrained
       with, and using them keeps a result independent of how the montage was
-      digitised.  Otherwise the batch's ``channel_positions`` become REVE's
+      digitized.  Otherwise the batch's ``channel_positions`` become REVE's
       ``pos``; they must be in the bank's frame (standard_1005's native frame,
       ``coord_frame: mni`` in REVE's configs), each moved to its nearest
       *snap_bank* entry when one is given, and channels the montage could
