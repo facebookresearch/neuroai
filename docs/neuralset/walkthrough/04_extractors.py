@@ -237,8 +237,7 @@ print(f"MegExtractor(frequency=100): shape {sample.shape}  (channels x time)")
 # Additional parameters: ``query`` to select the fMRI variant
 # (e.g. ``"space == 'MNI152NLin2009cAsym'"``), ``cleaning`` for signal
 # cleaning (detrending, standardization, filtering, head-motion
-# regression), and ``offset`` to
-# account for hemodynamic delay.
+# regression), and ``offset`` to account for hemodynamic delay.
 
 fmri_study = ns.Study(
     name="Test2023Fmri",  # synthetic study: random volumes (.5Hz, 20s)
