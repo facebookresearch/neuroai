@@ -27,7 +27,24 @@ logger = logging.getLogger(__name__)
 
 
 class AssignSentenceSplit(EventsTransform):
-    """Assign a train/val/test split to each sentence in a deterministic fashion."""
+    """Assign a train/val/test split to the Words of each group of sentences, from
+    a hash of the group's text.
+
+    Consecutive sentences of a timeline form a group until the next one starts at
+    least ``min_duration`` after the group's first and the group holds at least
+    ``min_words`` words (each condition if set; neither: one sentence per group).
+    A sentence found in groups of different
+    splits, and a Word without sentence, get the ``"undefined"`` split.
+
+    Parameters
+    ----------
+    ratios : tuple of float
+        Train, val and test ratios, summing to 1.
+    seed : int
+        Seed of the hash.
+    max_unmatched_ratio : float
+        Maximum ratio of Words without sentence; raises above it.
+    """
 
     min_duration: float | None = None
     min_words: int | None = None
@@ -99,7 +116,12 @@ class AssignSentenceSplit(EventsTransform):
 
 
 class AssignKSplits(EventsTransform):
-    """Assign k splits to events."""
+    """Label the Words with ``k`` contiguous splits (``"<hash>-ksplit<n>/<k>"``)
+    cut at Sentence ends.
+
+    With several timelines, ``k`` is distributed across them (at least 1 each);
+    with ``groupby``, each group of that column gets ``k`` splits.
+    """
 
     k: int
     groupby: str | None = None
@@ -170,13 +192,13 @@ class SklearnSplit(EventsTransform):
     Parameters
     ----------
     split_by : str
-        Column name to use for splitting by (e.g., 'timeline' or 'subject'). If set to "_index" and
-        "_index" is not in the events dataframe, the events dataframe will be reset to have a new
-        column with row indices, named "_index".
+        Column whose values are the groups (e.g. ``timeline`` or ``subject``).
+        ``"_index"``, if not a column, splits individual rows (the index is reset
+        into an ``_index`` column).
     valid_split_ratio : float
-        Ratio of the full dataset to use for validation.
+        Ratio of the groups to use for validation.
     test_split_ratio : float
-        Ratio of the full dataset to use for testing.
+        Ratio of the groups to use for testing.
     valid_random_state : int
         Random state for validation split.
     test_random_state : int
@@ -220,10 +242,11 @@ class SklearnSplit(EventsTransform):
             cols.append(self.stratify_by)
         groups = events[cols].dropna().drop_duplicates()
         if self.stratify_by is not None and groups[self.split_by].duplicated().sum() != 0:
-            raise ValueError("Stratified splitting requires unique values in `split_by`.")
-        # assign groups by value, not by order of appearance: otherwise reordering
-        # the events (e.g. a Study.query, which sorts timelines by subject) or
-        # adding a group before others reshuffles every group's split
+            raise ValueError(
+                "Stratified splitting requires unique values in split_by: each "
+                f"{self.split_by!r} value must have a single {self.stratify_by!r} value"
+            )
+        # by value, not appearance: reordering the events must not reshuffle splits
         groups = groups.sort_values(self.split_by, key=_sort_key, kind="stable")
 
         inds_train_valid, inds_test = train_test_split(
@@ -260,24 +283,22 @@ class SklearnSplit(EventsTransform):
 
 
 class SimilaritySplitter(base.BaseModel):
-    """A class used to split events based on similarity clustering of static extractors.
-    The class uses agglomerative clustering on precomputed embeddings of the events
-    to ensure that same and similar events remain in the same split to avoid data leaking.
+    """Split events so that identical and similar events share a split, to avoid
+    data leakage, from an agglomerative clustering of their static embeddings.
 
     Parameters
     ----------
     extractor : BaseStatic
-        A static feature extraction model that defines the type of event
-        and provides methods to extract embeddings from events.
-    ratios : Dict[str, float]
-        A dictionary defining the proportion of events for each split.
-        The sum of all ratios must equal 1.
+        Static extractor whose event types are split and whose embeddings are
+        clustered.
+    ratios : dict[str, float]
+        Proportion of events of each split, all positive and summing to 1.
     threshold : float
-        The threshold for the distance used in the agglomerative clustering.
-        Events with a distance below this threshold are grouped into clusters.
+        Cosine distance threshold of the (complete-linkage) agglomerative clustering:
+        clusters closer than it are merged.
     norm_feats : bool
-        If True, the extractor embeddings are normalized before computing
-        the cosine similarity matrix.
+        If True, the embeddings are layer-normalized before computing the cosine
+        similarity matrix.
 
     """
 
@@ -298,19 +319,7 @@ class SimilaritySplitter(base.BaseModel):
             raise ValueError(msg)
 
     def _similarity_clustering(self, embeddings) -> list[int]:
-        """Perform similarity-based clustering on the similarity matrix.
-
-        Parameters
-        ----------
-        similarity_matrix: np.ndarray
-            Precomputed cosine similarity matrix of dimension (number of events, number of events).
-
-
-        Returns
-        -------
-        List[int]
-            Clusters of indices.
-        """
+        """Cluster id of each row of ``embeddings`` (shape: (n_events, n_features))."""
 
         from sklearn.cluster import AgglomerativeClustering
         from sklearn.metrics.pairwise import cosine_similarity
@@ -332,24 +341,9 @@ class SimilaritySplitter(base.BaseModel):
         return [label.item() for label in clustering.fit_predict(distance_matrix)]
 
     def _cluster_assignment(self, clusters: list[int]) -> list[str]:
-        """Assigns clusters to predefined splits (e.g., 'train', 'val', 'test') based on the
-        ratios specified in `self.ratios`. Each cluster is assigned to a split such that
-        the number of clusters in each split respects the specified ratio, and clusters are
-        entirely allocated to a single split (no partial assignments).
-
-        Parameters
-        ----------
-        clusters: list[int]
-            A list of cluster IDs, where each cluster is represented by an integer,
-            and the list contains the clusters to be assigned to splits.
-
-        Returns
-        -------
-        list[str]
-            A list of split labels ('train', 'val', 'test', etc.), corresponding
-            to the same length as `clusters`, where each element indicates the split
-            assignment for the corresponding cluster in the `clusters` input.
-        """
+        """Split of each event, given its cluster id: whole clusters fill the splits
+        up to their ratio of the events, smallest ratio first; a cluster that fits
+        nowhere goes to the largest split."""
         cluster_count = Counter(clusters)
         total_count = len(clusters)
         sorted_splits = sorted(self.ratios.items(), key=lambda x: x[1])
@@ -397,14 +391,14 @@ class SimilaritySplitter(base.BaseModel):
                 f"but achieved ratios={ {k: f'{achieved[k]:.2f}' for k in self.ratios} }."
             )
             msg += (
-                "Consider lowering the clustering threshold or rebalancing the dataset."
+                " Consider lowering the clustering threshold or rebalancing the dataset."
             )
             logger.warning(msg)
 
         return assigned_splits
 
     def compute_clusters(self, events: pd.DataFrame) -> pd.DataFrame:
-        """Filter events by the event types defined in the extractor and compute cluster assignments."""
+        """Events of the extractor's event types, with their ``cluster_id``."""
         self.extractor.prepare(events)
         splitted_events = events[
             events["type"].isin(ev.EventTypesHelper(self.extractor.event_types).names)
@@ -428,21 +422,8 @@ class SimilaritySplitter(base.BaseModel):
         return splitted_events
 
     def __call__(self, events: pd.DataFrame) -> pd.DataFrame:
-        """Splits a given DataFrame based on similarity clustering.
-
-        Parameters
-        ----------
-        events: pd.DataFrame
-            A DataFrame containing event data, with each row representing
-            a single event and columns representing the event's attributes.
-
-        Returns
-        -------
-        pd.DataFrame
-            A copy of the input DataFrame with an additional 'split' column, which
-            indicates the assigned split for each event.
-
-        """
+        """Copy of ``events`` with a ``split`` column (``""`` for the events of
+        other types than the extractor's)."""
         splitted_events = self.compute_clusters(events)
         cluster_assignment = self._cluster_assignment(
             splitted_events["cluster_id"].tolist()

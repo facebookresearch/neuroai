@@ -67,7 +67,7 @@ def parse_text(text: str, language: str = "") -> tp.Any:
 
 
 def _extract_sentences(events) -> list[ev.Sentence]:
-    """Extract sentence events from the words with sentence annotations"""
+    """Sentence events built from the Words' sentence annotations."""
     wtypes = ev.EventTypesHelper("Word")
     rows = events.loc[events.type.isin(wtypes.names), :].itertuples(index=False)
     sentences = []
@@ -147,6 +147,7 @@ class TextWordMatcher:
     """Match annotated words to character positions in a spaCy-parsed text.
 
     Two-phase strategy:
+
     1. Token-level Levenshtein alignment (spaCy tokens vs input words).
     2. Character-level fallback for unmatched words, using the raw text
        spans between surrounding matched tokens.
@@ -372,9 +373,9 @@ def _merge_sentences(
     min_duration: float | None = None,
     min_words: int | None = None,
 ) -> list[list[ev.Sentence]]:
-    """Merge consecutive sequences into groups so that there is a span of
-    at least min_duration between the start of each group
-    """
+    """Group consecutive sentences: a new group starts at a timeline change, or
+    at a sentence starting at least ``min_duration`` after the group's first one
+    once the group holds at least ``min_words`` words (each condition if set)."""
     out: list[list[ev.Sentence]] = []
     for s in sentences:
         new = True

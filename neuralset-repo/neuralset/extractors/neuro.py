@@ -91,9 +91,7 @@ def _overlap(
     start2: float,
     duration2: float,
 ) -> tuple[float, float]:
-    """
-    Computes the overlap times between two windows
-    """
+    """Start and duration of the overlap of two windows (duration 0 if disjoint)."""
     starts = (start1, start2)
     stops = tuple(s + d for s, d in zip(starts, (duration1, duration2)))
     start = max(starts)
@@ -122,7 +120,8 @@ def _scaler_header(scaler: tp.Any) -> dict[str, np.ndarray | None]:
 class MneTimedArray(TimedArray):
     """TimedArray subclass for MNE data with convenience accessors for channel info.
 
-    Replaces MneRawFif: avoids 1-3s FIF open overhead per recording (seek/decompress).
+    Cached in place of a FIF, avoiding its 1-3 s open overhead per recording
+    (seek/decompress).
     """
 
     header: dict[str, tp.Any]  # always set by from_native / __load_from_info__
@@ -133,8 +132,8 @@ class MneTimedArray(TimedArray):
 
         Parameters
         ----------
-        raw: mne.io.Raw
-        start: optional float
+        raw : mne.io.Raw
+        start : float, optional
             Timeline start. Defaults to ``raw.first_samp / sfreq``.
         """
         data = raw.get_data().astype(np.float32)
@@ -253,11 +252,9 @@ class BaseReference(DiscriminatedModel, discriminator_key="name"):
 class BipolarReference(BaseReference):
     """Bipolar reference via explicit or auto-derived anode/cathode pairs.
 
-    If ``anodes`` and ``cathodes`` are provided, they are used directly via
-    ``mne.set_bipolar_reference``. If omitted, pairs are auto-derived from
-    adjacent contacts on the same probe — only valid when every picked channel
-    is sEEG. Cross-probe pairs are skipped; if a neighboring contact is missing
-    the next available one is used.
+    Explicit ``anodes`` and ``cathodes`` go to ``mne.set_bipolar_reference`` as
+    given; without them, pairs are derived from adjacent contacts on the same probe
+    (see Notes).
 
     Parameters
     ----------
@@ -273,17 +270,17 @@ class BipolarReference(BaseReference):
 
     Notes
     -----
-    Auto-derivation (no anodes/cathodes) can only be applied to sEEG channels
-    and nothing else: pairs are derived from every channel of ``ch_types``, so
-    mixed types (e.g. sEEG + ECoG) would pair across them whenever the
-    names share a nonnumeric prefix. It expects that ``raw.ch_names`` are
-    ordered by probe with ascending contact numbers, and that each name
-    consists of the probe label followed by the contact position, e.g.::
+    Auto-derivation (no anodes/cathodes) requires sEEG-only channels: pairs are
+    derived from every channel of ``ch_types``, so mixed types (e.g. sEEG + ECoG)
+    would pair across them whenever the names share a nonnumeric prefix. It expects
+    ``raw.ch_names`` ordered by probe with ascending contact numbers, each name
+    being the probe label followed by the contact position, e.g.::
 
         ['OF1', 'OF2', ..., 'OF14', 'H1', 'H2', ..., 'H15', ...]
 
-    If the neighboring contact is missing (e.g. rejected before referencing),
-    the next available contact on the same probe is used instead.
+    Cross-probe pairs are skipped; if the neighboring contact is missing (e.g.
+    rejected before referencing), the next available contact on the same probe is
+    used instead.
     """
 
     anodes: list[str] | None = None
@@ -325,21 +322,17 @@ class BipolarReference(BaseReference):
             )
         logger.info("Applying bipolar reference")
         logger.warning(
-            "Assumes raw.ch_names are ordered by probe, with ascending order for each probe, "
-            "and the names consists of the probe name followed by the probe position."
+            "Bipolar pairs assume raw.ch_names ordered by probe with ascending contact "
+            "numbers, each name being the probe label followed by the contact number."
         )
         logger.warning(
-            "WATCH-OUT: Taking the closest electrode on the probe... If the neighboring "
-            "electrode is missing (e.g., rejected before applying the reference) then the "
-            "next electrode will be used as the reference."
+            "Bipolar pairs take the closest remaining contact on the probe: a missing "
+            "neighbor (e.g. rejected before referencing) is replaced by the next one."
         )
         anodes = reference_ch[0:-1]
         cathodes = reference_ch[1:]
         to_del = []
-        # allow constructions that are on the same probe
-        #  (e.g., HA 5-HA 6 or HA 5-HA 7 if contact HA 6 is turned off)
-        # don't allow constructions across probes
-        #  (e.g., HA 5 with FA 6, or RT2c 2 with RT1c 1)
+        # same probe only: HA 5-HA 7 if HA 6 is off, not HA 5-FA 6 or RT2c 2-RT1c 1
         for i, (a, c) in enumerate(zip(anodes, cathodes)):
             if a.rstrip("0123456789") != c.rstrip("0123456789"):
                 to_del.append(i)
@@ -394,8 +387,7 @@ class CommonAverageReference(BaseReference):
                 f"got {sorted(present_types)}."
             )
         logger.info("Applying CAR reference per channel type: %s", eligible)
-        # Per-type loop, not ch_type=eligible: list ch_type with projection=False
-        # applies a union average (https://github.com/mne-tools/mne-python/issues/13913).
+        # per type, not ch_type=eligible: a list averages the union (mne-python#13913)
         for ch_type in eligible:
             raw, _ = mne.set_eeg_reference(
                 raw,
@@ -450,9 +442,9 @@ class _ChannelSlots:
         try:
             channel_idx = [channels[ch] for ch in ch_names]
         except KeyError as e:
-            msg = f"Channel {e} not found in the channel mapping, likely because "
-            msg += "this dataset contains recordings with different sets of channel "
-            msg += "names. Try calling self.prepare on the whole events dataframe."
+            msg = f"Channel {e} not in the channel mapping: its recording has channels "
+            msg += "unseen by prepare. Call prepare on all the events, or set "
+            msg += "channel_order='per_recording'."
             raise KeyError(msg) from e
         return channel_idx
 
@@ -484,12 +476,10 @@ class _ChannelSlots:
 
 class MneRaw(_ChannelSlots, BaseExtractor):
     """
-    Feature extractor for raw MNE data files.
+    Feature extractor for continuous MNE raw recordings.
 
-    This class handles loading, preprocessing, and caching of continuous MNE
-    raw recordings. Extractor preparation and caching are executed with extractor.prepare()
+    Preprocessing steps, if specified, run in this order:
 
-    The steps of preprocessing, if specified, are ordered as follows:
     1. Channel selection
     2. Drop bad channels
     3. Replacing non-finite values (``fill_non_finite``)
@@ -500,32 +490,33 @@ class MneRaw(_ChannelSlots, BaseExtractor):
     8. Hilbert transform
     9. Resampling
     10. Scaling
-    11. Baseline correction (applied on segments)
-    12. Clamp (applied on segments)
+    11. Scale factor (applied on segments)
+    12. Baseline correction (applied on segments)
+    13. Clamp (applied on segments)
 
     Parameters
     ----------
     baseline : tuple of float, optional
-        If provided as a tuple ``(start, end)``, defines the start and end
-        times (in seconds) relative to the **beginning of the analysis window**
-        — note this differs from MNE's convention, which defines baseline
-        relative to the epoch onset. Used for baseline correction.
+        Baseline correction window ``(start, end)``, in seconds relative to the
+        **beginning of the analysis window**, unlike MNE's baseline, which is
+        relative to the epoch onset.
     baseline_mode : {"mean", "ratio", "logratio", "percent", "zscore", "zlogratio"}, default="mean"
         Baseline correction mode passed to ``mne.baseline.rescale`` when
-        ``baseline`` is provided. ``"mean"`` preserves the historical behavior
-        and is appropriate for signed EEG/MEG. ``"ratio"`` and ``"logratio"``
-        are commonly used for non-negative power or amplitude envelopes, such
-        as iEEG high-gamma with ``apply_hilbert=True``.
-    picks : str or tuple of str
-        Channels to pick from the raw data. Can be channel types (e.g. `'meg'`,
-        `'eeg'`), channel names (e.g. `'MEG 0111'`), `"all"` for all channels,
-        or `"data"` for data channels. Regular expressions are supported for
-        selecting channel names automatically (e.g. `'MEG ...1'`).
+        ``baseline`` is provided. ``"mean"`` suits signed EEG/MEG; ``"ratio"``
+        and ``"logratio"`` suit non-negative power or amplitude envelopes, such as
+        iEEG high-gamma with ``apply_hilbert=True``.
+    picks : str or tuple of str, default=("data",)
+        Channels to pick: channel types (e.g. ``"meg"``, ``"eeg"``), channel names
+        (e.g. ``"MEG 0111"``), ``"all"`` for all channels, or ``"data"`` for data
+        channels. A single string other than ``"all"``, ``"data"``, ``"meg"``,
+        ``"ref_meg"`` or a channel type is a regular expression on channel names
+        (e.g. ``"MEG ...1"``).
     frequency : "native" or float, default="native"
-        Target sampling frequency. If `"native"`, uses the frequency of the
+        Target sampling frequency. If ``"native"``, uses the frequency of the
         input recording.
     offset : float, default=0.0
-        Time offset (in seconds) to apply to the event (typically for aligning with the response)
+        Time offset (in seconds) applied to the segment window (typically to align
+        with the response).
     apply_proj : bool, default=False
         Whether to apply projectors stored in the MNE raw object. They are defined on the
         sensor signals, so they are applied right after channel selection, before any
@@ -551,23 +542,23 @@ class MneRaw(_ChannelSlots, BaseExtractor):
     apply_hilbert : bool, default=False
         If True, applies the Hilbert transform to extract the signal envelope.
     notch_filter : float or list of float, optional
-        Frequencies (in Hz) to apply a notch filter at. For a single frequency (as
-        float) or a list of frequencies (as list of float), all harmonics of specified
-        frequencies up to 300 Hz will be filtered out.
+        Notch frequencies (in Hz): each one and its harmonics up to 300 Hz (and
+        below Nyquist) are filtered out.
     drop_bads : bool, default=False
         Whether to drop channels marked as bad in the MNE info structure.
     mne_cpus : int, default=-1
         Number of CPUs to use for multiprocessing in MNE operations.
     scaler : {"RobustScaler", "StandardScaler"}, optional
-        Optional scaling strategy to normalize channel data using scikit-learn
-        scalers. The fitted stats are cached in the header as ``scaler_center``
-        and ``scaler_scale`` (``x = x_cached * scale + center``; exact only
-        without ``apply_proj``, and before post-load steps like ``scale_factor``).
+        scikit-learn scaler normalizing each channel. The fitted stats are cached
+        in the header as ``scaler_center`` and ``scaler_scale``
+        (``x = x_cached * scale + center``; exact only without
+        ``MegExtractor.whitening``, and before post-load steps like
+        ``scale_factor``).
     store_dtype : {"float32", "float16"}, default="float32"
         Cache dtype. Reads always return float32.
     scale_factor : float, optional
-        Optional multiplicative factor applied to the data after scaling, but before clamping. E.g,
-        can be used to convert from V to mV or uV.
+        Multiplicative factor applied after scaling, before baseline correction
+        and clamping, e.g. to convert from V to mV or uV.
     clamp : float, optional
         Maximum absolute value for clamping the data after preprocessing.
     fill_non_finite : float or None, optional
@@ -577,21 +568,11 @@ class MneRaw(_ChannelSlots, BaseExtractor):
         samples), and again after preprocessing.
         If None (the default), no replacement is performed.
     reference : BaseReference | list of BaseReference | None, default=None
-        Optional referencing scheme applied after channel selection and bad
-        channel dropping. Use ``BipolarReference(anodes=[...], cathodes=[...])``
-        for explicit bipolar referencing, ``BipolarReference()`` for auto-derived
-        adjacent-contact bipolar pairs (sEEG-only picks), or
-        ``CommonAverageReference()`` for common-average referencing.
-        ``CommonAverageReference`` is not supported on ``MegExtractor``,
-        ``EmgExtractor``, or ``FnirsExtractor``.
-        A list is applied in order, e.g. bipolar sEEG and CAR ECoG::
-
-            [
-                BipolarReference(ch_types=("seeg",)),
-                CommonAverageReference(ch_types=("ecog",)),
-            ]
-
-        Each entry must set ``ch_types``, without overlap across entries.
+        Referencing scheme: ``BipolarReference(anodes=[...], cathodes=[...])`` for
+        explicit bipolar pairs, ``BipolarReference()`` for auto-derived
+        adjacent-contact pairs (sEEG-only picks), or :class:`CommonAverageReference`.
+        A list is applied in order, each entry setting ``ch_types`` without overlap
+        across entries (example in :class:`IeegExtractor`).
     channel_order : {"unique", "per_recording"}, default="unique"
         How each recording's channels are laid out on the channel axis.
 
@@ -666,7 +647,6 @@ class MneRaw(_ChannelSlots, BaseExtractor):
 
     def model_post_init(self, log__: tp.Any) -> None:
         super().model_post_init(log__)
-        # check baseline
         if self.baseline is not None:
             issue = len(self.baseline) != 2
             issue |= not all(isinstance(b, float) for b in self.baseline)
@@ -693,9 +673,8 @@ class MneRaw(_ChannelSlots, BaseExtractor):
         return self.reference if isinstance(self.reference, list) else [self.reference]
 
     def prepare(self, obj: DataframeOrEventsOrSegments) -> None:
-        """Specify how to load and preprocess the event.
-        Can be overridden by user.
-        """
+        """Cache the preprocessed recordings, register their channels and record the
+        output shape."""
         events: list[etypes.MneRaw]
         events = self._event_types_helper.extract(obj)  # type: ignore
         for ta in self._get_data(events):
@@ -824,7 +803,7 @@ class MneRaw(_ChannelSlots, BaseExtractor):
     ) -> TimedArray:
         start += self.offset
 
-        # Extend window in case of disjoint baseline
+        # extend window to a disjoint baseline
         window_start, window_stop = start, start + duration
         if self.baseline is not None:
             if self.baseline[0] >= self.baseline[1]:
@@ -838,8 +817,7 @@ class MneRaw(_ChannelSlots, BaseExtractor):
 
         ta = ta.copy(start=event.start)
         tdata = ta.overlap(start=window_start, duration=window_stop - window_start)
-        # exca caches return ContiguousMemmap which needs
-        # materializing to operate upon:
+        # exca caches return a ContiguousMemmap: materialize
         tdata.data = np.asarray(tdata.data)
         if self.scale_factor is not None:
             tdata.data = tdata.data * self.scale_factor
@@ -899,7 +877,6 @@ class MneRaw(_ChannelSlots, BaseExtractor):
     ) -> mne.io.Raw:
         l_freq, h_freq = freqs
         sfreq = raw.info["sfreq"]
-        # Ignore lowpass filter if cutoff is higher than Nyquist frequency
         if h_freq is not None and h_freq >= sfreq / 2:
             logger.warning(
                 "Lowpass filter cutoff frequency is higher than or equal to the Nyquist frequency. "
@@ -979,7 +956,8 @@ class Whitening(base.BaseModel):
     ----------
     shrinkage : float, default=1e-3
         Shrinkage of the covariance towards its mean variance, in (0, 1]: it bounds
-        the amplification of the weakest spatial patterns (smaller is stronger).
+        the amplification of the weakest spatial patterns (smaller shrinkage,
+        stronger amplification).
     duration : "all" or float, default="all"
         Part of the recording on which the covariance is computed: all of it, or
         its first seconds (e.g. a calibration period).
@@ -995,12 +973,12 @@ class MegExtractor(MneRaw):
 
     Parameters
     ----------
-    picks: default = ("meg",)
-        pick "meg" channels by default. On systems whose files carry
-        gradient-compensation information (CTF, but not Elekta or KIT), MNE
-        resolves ``"meg"`` to the reference channels as well: 300 rather than
-        272 on a CTF-275. Those sit away from the head and measure the room,
-        so pass ``("mag", "grad")`` to get head sensors only on every system.
+    picks : str or tuple of str, default=("meg",)
+        On systems whose files carry gradient-compensation information (CTF, but
+        not Elekta or KIT), MNE resolves ``"meg"`` to the reference channels as
+        well: 300 rather than 272 on a CTF-275. Those sit away from the head and
+        measure the room, so pass ``("mag", "grad")`` to get head sensors only on
+        every system.
     apply_sss : bool or "maxshield", default=False
         Detect bad channels and apply Maxwell filtering (SSS) before any other
         preprocessing, on Elekta/MEGIN recordings only: on all of them (True),
@@ -1016,8 +994,8 @@ class MegExtractor(MneRaw):
         systems. It needs the reference channels, which ``("mag", "grad")``
         picks then drop.
     whitening : Whitening or dict, optional
-        Spatial whitening of each recording after the other preprocessing steps
-        (see ``Whitening``); ``{}`` uses its defaults.
+        Spatial whitening of each recording after scaling, before the steps
+        applied on segments (see :class:`Whitening`); ``{}`` uses its defaults.
     """
 
     event_types: tp.Literal["Meg"] = "Meg"
@@ -1070,13 +1048,10 @@ class MegExtractor(MneRaw):
         ]
         if not any(ch["coil_type"] // 1000 == 3 for ch in meg):
             return False
-        # Skip recordings already Maxwell-filtered (e.g. by MaxFilter at
-        # acquisition), which MNE records in the processing history.
+        # already Maxwell-filtered (e.g. by MaxFilter at acquisition), per proc_history
         if any(p.get("max_info", {}).get("sss_info") for p in info["proc_history"]):
             return False
-        # Some exports drop the processing history (e.g. LibriBrain), so also
-        # check the data rank: SSS output spans ~80 dimensions out of 306
-        # sensors, while unfiltered data is full rank.
+        # proc_history may be dropped (e.g. LibriBrain): SSS output has rank ~80/306
         picks = mne.pick_types(info, meg=True, exclude="bads")
         stop = min(raw.n_times, int(10 * info["sfreq"]))
         if stop <= len(picks):
@@ -1118,8 +1093,7 @@ class EegExtractor(MneRaw):
 
     Parameters
     ----------
-    picks: default = ("eeg",)
-        pick "eeg" channels by default.
+    picks : tuple of str, default=("eeg",)
     """
 
     event_types: tp.Literal["Eeg"] = "Eeg"
@@ -1132,8 +1106,7 @@ class EmgExtractor(MneRaw):
 
     Parameters
     ----------
-    picks: default = ("emg",)
-        pick "emg" channels by default.
+    picks : tuple of str, default=("emg",)
     """
 
     event_types: tp.Literal["Emg"] = "Emg"
@@ -1154,14 +1127,13 @@ class EcgExtractor(MneRaw):
 
     Parameters
     ----------
-    event_types: default = "Ecg"
-        set ``"Eeg"`` or ``"Ieeg"`` when the cardiac lead is an auxiliary
+    event_types : {"Ecg", "Eeg", "Ieeg"}, default="Ecg"
+        Set ``"Eeg"`` or ``"Ieeg"`` when the cardiac lead is an auxiliary
         channel of an EEG/PSG or iEEG recording, which is how most studies carry
-        it -- the study then emits no event of its own for the lead.
-    picks: default = ("ecg",)
-        pick "ecg" channels by default. A study that leaves its cardiac
-        channel typed as ``eeg`` will not be picked up -- fix the channel type
-        in the study rather than naming the channel here.
+        it: the study then emits no event of its own for the lead.
+    picks : tuple of str, default=("ecg",)
+        A cardiac channel that its study leaves typed as ``eeg`` is not picked:
+        fix the channel type in the study rather than naming the channel here.
     """
 
     event_types: tp.Literal["Ecg", "Eeg", "Ieeg"] = "Ecg"
@@ -1174,22 +1146,19 @@ class IeegExtractor(MneRaw):
 
     Parameters
     ----------
-    picks: default = ("seeg", "ecog", "dbs")
-        pick "seeg", "ecog" and "dbs" (DBS-lead LFP) channels by default.
+    picks : tuple of str, default=("seeg", "ecog", "dbs")
+        ``"dbs"``: DBS-lead LFP channels.
     reference : BaseReference | list of BaseReference | None, default=None
-        Referencing scheme. Use ``BipolarReference()`` for auto-derived
-        adjacent-contact bipolar pairs, which requires ``picks=("seeg",)`` or
-        ``ch_types=("seeg",)``, ``BipolarReference(anodes=[...], cathodes=[...])``
-        for explicit pairs, or ``CommonAverageReference()`` for common-average
-        referencing. A list is applied in order, e.g. with
-        ``picks=("seeg", "ecog")``::
+        As in :class:`MneRaw`; an auto-derived ``BipolarReference()`` requires
+        ``picks=("seeg",)`` or ``ch_types=("seeg",)``. A list is applied in
+        order, e.g. with ``picks=("seeg", "ecog")``::
 
             [
                 BipolarReference(ch_types=("seeg",)),
                 CommonAverageReference(ch_types=("ecog",)),
             ]
 
-        See ``BipolarReference`` for assumptions on channel ordering.
+        See :class:`BipolarReference` for assumptions on channel ordering.
     """
 
     event_types: tp.Literal["Ieeg"] = "Ieeg"
@@ -1227,24 +1196,26 @@ class SpikesExtractor(_ChannelSlots, BaseExtractor):
     - **MNE** (``mne.io.RawArray``): pre-binned continuous data; resampled with
       :meth:`mne.io.Raw.resample` when ``raw.info["sfreq"]`` differs from ``frequency``.
 
-    The preprocessing steps, if specified, are ordered as follows:
+    Preprocessing steps, if specified, run in this order:
+
     1. Spike binning or resampling to target frequency
     2. Scaling
-    3. Baseline correction (applied on segments)
-    4. Clamp (applied on segments)
+    3. Scale factor (applied on segments)
+    4. Baseline correction (applied on segments)
+    5. Clamp (applied on segments)
 
     Parameters
     ----------
     frequency : "native" or float, default="native"
-        Target sampling frequency (Hz). If ``"native"``, uses the frequency
-        declared in the Spikes event (NWB) or ``raw.info["sfreq"]`` (MNE).
+        Target sampling frequency (Hz). If ``"native"``, uses the Spikes event's
+        ``frequency``, for both formats.
     offset : float, default=0.0
         Time offset (in seconds) applied to the segment window.
     baseline : tuple of float, optional
-        If provided as ``(start, end)``, defines the baseline correction
-        window in seconds relative to the segment start.
+        Baseline window ``(start, end)``, in seconds relative to the segment start,
+        whose per-channel mean is subtracted.
     scaler : {"RobustScaler", "StandardScaler"}, optional
-        Scaling strategy to normalize channel data using scikit-learn scalers.
+        scikit-learn scaler normalizing each channel.
     store_dtype : {"float32", "float16"}, default="float32"
         Cache dtype. Reads always return float32.
     scale_factor : float, optional
@@ -1440,11 +1411,9 @@ class FnirsExtractor(MneRaw):
     """
     Functional Near-Infrared Spectroscopy (fNIRS) feature extractor.
 
-    Provides preprocessing and handling of fNIRS data using functions from mne.preprocessing.nirs,
-    including channel selection, optical density conversion, haemodynamic response computation,
-    and signal enhancement.
+    Preprocessing uses ``mne.preprocessing.nirs`` and runs, if specified, in this
+    order:
 
-    The order of preprocessing, if specified, is as follows:
     1. Channel selection
     2. Drop bad channels
     3. Exclude channels based on source-detector distance
@@ -1456,37 +1425,32 @@ class FnirsExtractor(MneRaw):
     9. Enhance negatively correlated signals
     10. Resampling
     11. Scaling
-    All steps executed with extractor.prepare()
 
     Parameters
-    -----
-    picks: default=("fnirs",)
-        Channels to select for analysis, picks "fnirs" channels by default.
-    distance_threshold: float | None, default=None
-        Minimum source-detector distance for channel selection. Channels with
-        distances below this threshold will be excluded.
-    max_distance: float | None, default=None
-        Maximum source-detector distance for channel selection. Channels with
-        distances above it are excluded; with ``distance_threshold``, a band.
-    compute_optical_density: bool, default=False
+    ----------
+    picks : tuple of str, default=("fnirs",)
+    distance_threshold : float | None, default=None
+        Minimum source-detector distance (in meters): channels at or below it
+        are excluded.
+    max_distance : float | None, default=None
+        Maximum source-detector distance (in meters): channels at or above it
+        are excluded; with ``distance_threshold``, a band.
+    compute_optical_density : bool, default=False
         Whether to convert raw intensity data to optical density.
-    scalp_coupling_index_threshold: float | None, default=None
+    scalp_coupling_index_threshold : float | None, default=None
         Minimum scalp coupling index for channel inclusion. Requires
-        `compute_optical_density=True`.
-    apply_tddr: bool, default=False
-        Whether to apply Temporal Derivative Distribution Repair to reduce motion artifacts.
-    compute_heamo_response: bool, default=False
-        Whether to compute haemodynamic responses from optical density. Requires
-        `compute_optical_density=True`.
-    partial_pathlength_factor: float, default=0.1
-        Partial pathlength factor used in the Beer-Lambert law for haemodynamic response calculation.
-    enhance_negative_correlation: bool, default=False
-        Whether to enhance negatively correlated signals. Requires
-        `compute_heamo_response=True`.
-
-    Notes
-    -----
-    - Filtering, resampling, scaling are applied if `filter` or `frequency` attributes are set (see parent class).
+        ``compute_optical_density=True``.
+    apply_tddr : bool, default=False
+        Whether to apply Temporal Derivative Distribution Repair to reduce motion
+        artifacts.
+    compute_heamo_response : bool, default=False
+        Whether to compute hemodynamic responses from optical density. Requires
+        ``compute_optical_density=True``.
+    partial_pathlength_factor : float, default=0.1
+        Partial pathlength factor of the Beer-Lambert law (hemodynamic responses).
+    enhance_negative_correlation : bool, default=False
+        Whether to enhance negatively correlated signals (``mne_nirs``). Requires
+        ``compute_heamo_response=True``.
     """
 
     event_types: tp.Literal["Fnirs"] = "Fnirs"
@@ -1496,7 +1460,7 @@ class FnirsExtractor(MneRaw):
     max_distance: float | None = None
     compute_optical_density: bool = False
     scalp_coupling_index_threshold: float | None = None
-    apply_tddr: bool = False  # Apply temporal derivative distribution repair
+    apply_tddr: bool = False
     compute_heamo_response: bool = False
     partial_pathlength_factor: float = 0.1
     enhance_negative_correlation: bool = False
@@ -1511,8 +1475,13 @@ class FnirsExtractor(MneRaw):
                 "CommonAverageReference is not supported for fNIRS; CAR is a reference "
                 "manipulation for EEG-like data (eeg, ecog, seeg, dbs)."
             )
+        fields = ("apply_proj", "apply_hilbert", "notch_filter", "reference")
+        unsupported = [f for f in fields if getattr(self, f) not in (None, False)]
+        if unsupported:
+            msg = f"FnirsExtractor does not apply {unsupported}: unset them"
+            raise ValueError(msg)
 
-        # Ensure preprocessing steps are consistent with one another
+        # step prerequisites
         if self.compute_heamo_response and not self.compute_optical_density:
             msg = "Computing haemodynamic response requires computing optical density first."
             raise ValueError(msg)
@@ -1533,13 +1502,11 @@ class FnirsExtractor(MneRaw):
             raw.load_data()
             raw = raw.drop_channels(raw.info["bads"])
 
-        # no fill before optical density: a constant intensity sample gives an
-        # infinite optical density, which TDDR spreads over the whole channel
-
+        # no fill before OD: constant intensity sample -> infinite OD, spread by TDDR
         if self.distance_threshold is not None or self.max_distance is not None:
             dists = mne.preprocessing.nirs.source_detector_distances(raw.info)
             if np.isnan(dists).any():
-                msg = "Some or all distances are nan, please fix montage information."
+                msg = f"NaN source-detector distances for {event!r}: fix the montage."
                 raise ValueError(msg)
             keep = np.ones(len(dists), dtype=bool)
             if self.distance_threshold is not None:
@@ -1607,22 +1574,21 @@ class FnirsExtractor(MneRaw):
 class FmriCleaner(pydantic.BaseModel):
     """Configuration for fMRI signal cleaning.
 
-
     Parameters
     ----------
-    standardize : str | bool
+    standardize : {"zscore_sample", "zscore", "psc"} or bool, default="zscore_sample"
         Standardization method forwarded to ``nilearn.signal.clean``.
-    detrend : bool
+    detrend : bool, default=True
         Whether to remove linear trends.
     low_pass : float | None
         Low-pass filter cutoff in Hz.
     high_pass : float | None
         High-pass filter cutoff in Hz.
-    filter: tp.Literal["butterworth", "cosine"] | None
-        Filter to use: "butterworth" or "cosine".
-    ensure_finite: bool
+    filter : {"butterworth", "cosine"} | None
+        Filter for ``high_pass``/``low_pass``, required by them.
+    ensure_finite : bool, default=True
         Whether to replace non-finite values (NaN, +/-Inf) with 0.
-    confounds: tp.Literal["friston24"] | None
+    confounds : {"friston24"} | None
         Head-motion regressors removed with the cleaning: C-PAC's 24 (Friston-24), from
         the motion parameters next to the BOLD file (its confounds table, or HCP's
         ``Movement_Regressors.txt``).
@@ -1639,15 +1605,13 @@ class FmriCleaner(pydantic.BaseModel):
 
     @pydantic.model_validator(mode="after")
     def _require_filter_for_bandpass(self) -> "FmriCleaner":
-        # ``filter=None`` maps to nilearn ``filter=False`` (no filtering), so a
-        # high_pass/low_pass cutoff without an explicit filter would be silently
-        # dropped.  Fail fast instead of losing the bandpass.
         if self.filter is None and (
             self.high_pass is not None or self.low_pass is not None
         ):
             raise ValueError(
-                "high_pass/low_pass require an explicit filter "
-                "('butterworth' or 'cosine'); filter=None disables bandpass."
+                f"high_pass={self.high_pass}/low_pass={self.low_pass} require an "
+                "explicit filter ('butterworth' or 'cosine'); filter=None disables "
+                "bandpass filtering."
             )
         return self
 
@@ -1794,9 +1758,6 @@ def _nilearn_download_lock() -> tp.Iterator[None]:
 class BaseFmriProjector(DiscriminatedModel, discriminator_key="name"):
     """Base class for spatial projection sub-configs.
 
-    Uses ``name`` as the pydantic discriminator key, following the
-    ``NamedModel`` convention used throughout the codebase.
-
     Subclasses must implement :meth:`apply`.
     """
 
@@ -1809,7 +1770,7 @@ class BaseFmriProjector(DiscriminatedModel, discriminator_key="name"):
             NIfTI-like recording (4-D volumetric or 2-D surface), or a 2-D
             surface array when no image geometry is involved.
         **kwargs
-            Subclass-specific options (e.g. ``standardize`` for atlas maskers).
+            Subclass-specific options (none in the built-in projectors).
 
         Returns
         -------
@@ -1920,7 +1881,7 @@ class SurfaceProjector(BaseFmriProjector):
 
     def apply(self, rec: tp.Any, **kwargs: tp.Any) -> np.ndarray:
         if len(rec.shape) == 4:
-            # 4-D volume data → use nilearn.surface.vol_to_surf
+            # 4-D volume
             mesh = self.get_mesh()
             from nilearn.surface import vol_to_surf
 
@@ -1957,7 +1918,10 @@ class SurfaceProjector(BaseFmriProjector):
             # 2-D surface data → downsample to target mesh resolution
             n_vertices = rec.shape[0] // 2
             if n_vertices not in list(FSAVERAGE_SIZES.values()) or rec.shape[0] % 2:
-                msg = f"The detected number of vertices ({rec.shape[0]}) is not in {list(FSAVERAGE_SIZES.values())}"
+                msg = (
+                    f"Surface data has {rec.shape[0]} rows, expected 2 x one of the "
+                    f"fsaverage sizes {list(FSAVERAGE_SIZES.values())} (left + right)"
+                )
                 raise ValueError(msg)
             n_vertices_resampled = FSAVERAGE_SIZES.get(self.mesh)
             data = rec.get_fdata() if hasattr(rec, "get_fdata") else np.asarray(rec)
@@ -1980,17 +1944,19 @@ class SurfaceProjector(BaseFmriProjector):
 
 
 class MaskProjector(BaseFmriProjector):
-    """Apply a mask to volumetric images.
-    This converts the volumetric data of shape [x, y, z, time] to [n_voxels, time];
+    """Apply a mask to volumetric images: [x, y, z, time] -> [n_voxels, time];
     :meth:`unmask` rebuilds the volume.
 
     Parameters
     ----------
-    mask: str
-        Mask to load from nilearn.datasets, or ``MNI152NLin6Asym``: the brain mask
-        of this TemplateFlow template (requires ``templateflow``).
-    resolution: int
-        Resolution of the mask in millimeters. Must be 1 or 2.
+    mask : str, default="mni152_gm"
+        ``"mni152_brain"``, ``"mni152_gm"`` or ``"mni152_wm"``: nilearn's
+        ``load_<mask>_mask``; ``"subcortical"``: the Harvard-Oxford subcortical
+        atlas (``sub-maxprob-thr50``) without cortex, white matter, brainstem and
+        ventricles; ``"MNI152NLin6Asym"``: the brain mask of this TemplateFlow
+        template (requires ``templateflow``).
+    resolution : {1, 2}, default=2
+        Resolution of the mask in millimeters.
     """
 
     mask: tp.Literal[
@@ -2056,9 +2022,9 @@ class MaskProjector(BaseFmriProjector):
 
 
 class AtlasProjector(BaseFmriProjector):
-    """Project to atlas parcels via a nilearn masker.
-    This converts volumetric data of shape [x, y, z, time] to [n_parcels, time],
-    where each parcel is a weighted sum of voxels from the volumetric data.
+    """Project to atlas parcels via a nilearn masker: [x, y, z, time] ->
+    [n_parcels, time], with ``NiftiLabelsMasker`` for deterministic atlases and
+    ``NiftiMapsMasker`` for probabilistic ones.
 
     Parameters
     ----------
@@ -2072,7 +2038,7 @@ class AtlasProjector(BaseFmriProjector):
         ``"data"`` (default) resamples the atlas down to each scan's grid, so a
         small parcel can vanish and the parcel count varies between scans.
         ``"labels"`` resamples each scan onto the fixed atlas grid, so every scan
-        yields the same parcels -- required to stack ROI features across subjects
+        yields the same parcels: required to stack ROI features across subjects
         (e.g. connectivity); pair with a low-resolution atlas (``resolution_mm=2``)
         to keep the resample affordable.
 
@@ -2252,9 +2218,7 @@ class _RoiSubsetProjector(BaseFmriProjector):
         return rec.get_fdata()
 
 
-# Visual/"dynamic" Glasser ROI preset (HCP-MMP1.0): the 41 visual areas from
-# Fosco et al., ECCV 2024. Pass it as ``selected_rois`` to a projector, e.g.
-# ``GlasserProjector(selected_rois=DYNAMIC_ROIS)``.
+# visual/"dynamic" HCP-MMP1.0 ROIs of Fosco et al., ECCV 2024 (supplement):
 # https://blahner.github.io/BrainNetflixECCV/images/BrainGen_ECCV_2024_supplement.pdf
 DYNAMIC_ROIS: frozenset[str] = frozenset(
     {
@@ -2308,10 +2272,8 @@ def _with_bare_roi_names(
 ) -> dict[str, np.ndarray]:
     """Add a bare (both-hemisphere) alias for every ``..._left``/``..._right`` name.
 
-    Given a per-hemisphere ``name -> node indices`` map following the
-    ``_left``/``_right`` naming convention, return it augmented so that e.g.
-    ``"V1_left"`` and ``"V1_right"`` also yield a bare ``"V1"`` covering both.
-    Hemisphere-less names (e.g. ``"brainstem"``) are passed through unchanged.
+    E.g. ``"V1_left"`` and ``"V1_right"`` also yield ``"V1"`` covering both;
+    hemisphere-less names (e.g. ``"brainstem"``) pass through unchanged.
     """
     bare: defaultdict[str, list[np.ndarray]] = defaultdict(list)
     for name, idx in hemi_nodes.items():
@@ -2321,20 +2283,18 @@ def _with_bare_roi_names(
 
 
 class GlasserProjector(_RoiSubsetProjector):
-    """Subset HCP grayordinates or fsaverage vertices to Glasser ROIs.
+    """Subset HCP grayordinates or fsaverage7 vertices to Glasser ROIs.
 
-    Applies a spatial mask to keep only vertices belonging to the selected
-    Glasser ROIs from the HCP MMP1.0 parcellation.
-    CIFTI/HCP grayordinate inputs use the existing ``hcp_utils`` path;
-    fsaverage surface inputs use the MNE HCP-MMP annotation.  Expects 2-D input
-    of shape ``(nodes, time)``.
+    Keeps only the nodes of the selected ROIs of the HCP MMP1.0 parcellation, from
+    2-D ``(nodes, time)`` input: CIFTI 91k grayordinates (via ``hcp_utils``) or the
+    stacked fsaverage7 hemispheres (via the MNE HCP-MMP annotation).
 
     Important
     ---------
-    This projector masks vertices/grayordinates; it does **not** aggregate each
-    ROI to a single time series.  The number of output features therefore
-    depends on the input space and resolution.  For example, the same ROI can
-    contain more vertices on fsaverage7 than grayordinates in HCP CIFTI space.
+    Except with ``mode="mean"``, this projector masks vertices/grayordinates; it
+    does **not** aggregate each ROI to a single time series. The number of output
+    features therefore depends on the input space: e.g. the same ROI can contain
+    more vertices on fsaverage7 than grayordinates in HCP CIFTI space.
 
     Parameters
     ----------
@@ -2365,7 +2325,7 @@ class GlasserProjector(_RoiSubsetProjector):
         "neuro": {
             "name": "FmriExtractor",
             "projection": {"name": "GlasserProjector", "selected_rois": ["V1", "V2"]},
-            "from_space": "fsLR",
+            "query": "space == 'fsLR'",
         }
     """
 
@@ -2451,8 +2411,7 @@ class GlasserProjector(_RoiSubsetProjector):
 
         keys_by_name: defaultdict[str, list[int]] = defaultdict(list)
         for key, label in hcp.mmp.labels.items():
-            # hcp.mmp.labels also includes background/subcortical labels;
-            # keep only cortical HCP-MMP parcels here.
+            # cortical parcels only, not the background/subcortical labels
             if label.startswith(("R_", "L_")):
                 keys_by_name[cls._hemi_roi_name(label)].append(key)
         hemi_nodes = {
@@ -2478,9 +2437,9 @@ class CiftiProjector(_RoiSubsetProjector):
     """Subset a CIFTI's grayordinates to Glasser cortical ROIs and/or CIFTI
     structures (cortex, subcortical, or a single subcortical structure).
 
-    CIFTI-only; expects 2-D ``(nodes, time)`` input.  Nodes are masked, not
-    aggregated, so the output feature count depends on the selection. Glasser
-    ROI names require ``hcp_utils``; structure names do not.
+    CIFTI-only; expects 2-D ``(nodes, time)`` input. Except with ``mode="mean"``,
+    nodes are masked, not aggregated, so the output feature count depends on the
+    selection. Glasser ROI names require ``hcp_utils``; structure names do not.
 
     Parameters
     ----------
@@ -2490,7 +2449,7 @@ class CiftiProjector(_RoiSubsetProjector):
         hemispheres) or a ``_left``/``_right`` suffix (``"V1_left"``,
         ``"thalamus_left"``); the hemisphere-less ``"brainstem"`` and
         ``"subcortical"`` (all non-cortical grayordinates, including brainstem and
-        cerebellum) are bare only.  See :meth:`available_rois`, or pass the
+        cerebellum) are bare only. See :meth:`available_rois`, or pass the
         :data:`DYNAMIC_ROIS` cortical preset (41 visual areas).
     mode : "drop" | "zero" | "mean"
         ``"drop"`` returns only selected nodes; ``"zero"`` keeps the input shape
@@ -2614,60 +2573,52 @@ class FmriExtractor(BaseExtractor):
     """fMRI feature extraction with optional projection, signal cleaning,
     and caching to a NumPy memmap.
 
-    Input: a volumetric image of shape [x, y, z, time] or a surface image of shape [n_vertices, time].
+    Input: a volumetric image of shape [x, y, z, time] or a surface image of shape
+    [n_vertices, time].
 
     Preprocessing pipeline (each step is optional):
 
-    1. **Spatial smoothing** (``fwhm``):
-       If active, smooths the image with an isotropic Gaussian kernel.
-
-    2. **Spatial projection** (``projection``):
-       If active, projects the data to an array [n_features, time].
-       There are three projection types: SurfaceProjector (-> [n_vertices, time]),
-       MaskProjector (-> [n_voxels, time]), and AtlasProjector (-> [n_parcels, time]).
-
-    3. **Signal cleaning** (``cleaning``):
-       If active, cleans the data using ``nilearn.signal.clean``.
-
-    4. **Temporal resampling** (``frequency``):
-       If active, resamples the data to the target frequency, using np.interp.
+    1. **Spatial smoothing** (``fwhm``): isotropic Gaussian kernel.
+    2. **Spatial projection** (``projection``): to an array [n_features, time].
+    3. **Signal cleaning** (``cleaning``): ``nilearn.signal.clean``.
+    4. **Temporal resampling** (``frequency``): ``np.interp``.
 
     Parameters
     ----------
     offset : float
-        Seconds to shift TRs forward to align delayed BOLD response.
+        Delay (in seconds) of the BOLD response: a segment starting at ``t`` reads
+        the volumes acquired from ``t + offset``.
     projection : BaseFmriProjector | None
         Spatial projection config — one of:
 
-        * ``SurfaceProjector(mesh="fsaverage5")``
-        * ``MaskProjector(mask="mni152_gm", resolution=2)``
+        * ``SurfaceProjector(mesh="fsaverage5")`` (-> [n_vertices, time])
+        * ``MaskProjector(mask="mni152_gm", resolution=2)`` (-> [n_voxels, time])
         * ``AtlasProjector(atlas="schaefer_2018", atlas_kwargs={"n_rois": 400})``
+          (-> [n_parcels, time])
         * ``CiftiProjector(selected_rois={"cortex"})``
+        * ``GlasserProjector(selected_rois={"V1"})``
         * ``None`` — keep raw volumetric / surface data
     cleaning : FmriCleaner | None
         Signal cleaning config, passed to ``nilearn.signal.clean``.
         ``None`` skips all cleaning.
     frequency : ``"native"`` | float
-        Target sampling frequency.
+        Target sampling frequency; ``"native"`` keeps the recording's.
     padding : int | ``"auto"`` | None
-        Pad 1-D+T data to a uniform voxel count across subjects.
+        Zero-pad the feature axis of 2-D (features, time) data to this size, or with
+        ``"auto"`` to the largest over the events passed to :meth:`prepare`.
     query : Query | None
-        Per-event predicate selecting which fMRI variant(s) to load, evaluated
-        directly on ``Fmri`` event objects. This is a deliberate subset of the
-        pandas ``QueryEvents`` dialect: it supports ``space``, ``preproc``, and
-        ``study`` string conditions with ``==``, ``!=``, ``in``, and ``not in``
-        combined with ``and``/``or``/``not``. Referenced names are validated at
-        construction, so typos fail fast — including in short-circuited
-        branches. For richer filters, use a
-        ``QueryEvents`` transform upstream.
+        Per-event predicate selecting which fMRI variant(s) to load, evaluated on
+        ``Fmri`` events: a subset of the ``QueryEvents`` dialect, with ``space``,
+        ``preproc`` and ``study`` string conditions using ``==``, ``!=``, ``in``
+        and ``not in``, combined with ``and``/``or``/``not``. Referenced names are
+        validated at construction, including in short-circuited branches. For
+        richer filters, use a ``QueryEvents`` transform upstream.
     from_space, from_preproc
-        Deprecated compatibility aliases for older configs. Prefer ``query``;
-        legacy selector fields remain in cache UIDs so old configs can keep
-        using their existing cache namespace while they migrate.
-        ``from_space="auto"`` additionally re-enables the deprecated
-        projection-aware space selection (SurfaceProjector prefers fsaverage,
-        GlasserProjector prefers fsLR, others prefer MNI); it has no ``query``
-        equivalent and will be removed in a future release.
+        Deprecated aliases of ``query``; they stay in the cache uid, so configs
+        using them keep their cache. ``from_space="auto"`` also enables the
+        deprecated projection-aware space selection (SurfaceProjector prefers
+        fsaverage, GlasserProjector prefers fsLR, Cifti projectors require fsLR,
+        others prefer MNI), which has no ``query`` equivalent.
     fwhm : float | None
         Full width at half maximum (in mm) for isotropic spatial smoothing
         via ``nilearn.image.smooth_img``. Applied after masking and before
@@ -2685,8 +2636,8 @@ class FmriExtractor(BaseExtractor):
     padding: int | tp.Literal["auto"] | None = None
     query: base.Query | None = None
     _QUERY_FIELDS: tp.ClassVar[frozenset[str]] = frozenset({"space", "preproc", "study"})
-    from_space: str | None = None
-    from_preproc: str | tuple[str, ...] | None = None
+    from_space: str | None = None  # deprecated
+    from_preproc: str | tuple[str, ...] | None = None  # deprecated
     fwhm: float | None = None
     store_dtype: tp.Literal["float32", "float16"] = "float32"
     infra: MapInfra = MapInfra(
@@ -2835,9 +2786,7 @@ class FmriExtractor(BaseExtractor):
         all_events: list[etypes.Fmri] = self._event_types_helper.extract(obj)  # type: ignore[assignment]
         events = self._filter_fmri_events(all_events)
         if self.padding == "auto":
-            # for padding, we first need everything to be preprocessed
-            # but we need on an object without padding since missing_default filling
-            # will apply the extractor on 1 event, and we'll need the padding length for that
+            # cache via a padding=None clone: self's 1-event extract needs _padding
             self.infra.clone_obj(padding=None).prepare(events)
             feature_counts = (
                 (
@@ -2848,19 +2797,16 @@ class FmriExtractor(BaseExtractor):
                 for ta in self._get_data(events)  # type: ignore
             )
             self._padding = max(feature_counts)
-            # (recompute prepare to just fill the missing default value)
-        super().prepare(events)
+        super().prepare(events)  # data cached: only records the output shape
 
     @staticmethod
     def _resample_trs(
         data: np.ndarray, orig_tr: float, new_tr: float
     ) -> tuple[np.ndarray, np.ndarray]:
-        """Resample TRs (i.e. in the time dimension) using np.interp.
+        """Resample the last (time) axis with ``np.interp``.
 
-        Since np.interp does not extrapolate, we cannot resample beyond the original time range.
-        This means we likely lose one TR (or a few) at the very end of the timeline. These
-        "invalid" TRs repeat the last original TR to keep the output data shape consistent
-        with the original duration.
+        Without extrapolation, new TRs past the last original one repeat it (with a
+        warning), so the output spans the original duration.
         """
         voxel_dims, n_trs = data.shape[:-1], data.shape[-1]
 
@@ -2874,7 +2820,7 @@ class FmriExtractor(BaseExtractor):
         )
         resamp_data = resamp_data.reshape(*voxel_dims, -1)
 
-        # Evaluate how many TRs were dropped at the end because of no extrapolation
+        # TRs past the last original one (no extrapolation)
         n_new_trs_without_extrapolation = int(trs[-1] / new_tr) + 1
         dropped_trs = len(new_trs) - n_new_trs_without_extrapolation
         if dropped_trs > 0:
@@ -2960,10 +2906,7 @@ class FmriExtractor(BaseExtractor):
             raise RuntimeError("Fmri.prepare needs to be called to compute auto padding")
         for event, ta in zip(events, self._get_data(events)):
             out = ta.copy(start=event.start - self.offset)
-            # memmap I/O: time-crop before row-mask projection, with a one-volume
-            # margin: overlap() snaps the crop to the volume grid, so cropping to
-            # the exact window could leave the segment tensor (which rounds the
-            # window again) one volume short, zero-filling its last slot
+            # crop first (memmap I/O); margin: double rounding can drop the last volume
             margin = 1 / out.frequency
             out = out.overlap(start - margin, duration + 2 * margin)
             if self.projection is not None:
@@ -2971,7 +2914,7 @@ class FmriExtractor(BaseExtractor):
             if self._padding is not None:
                 shape = out.data.shape
                 if out.data.ndim != 2:
-                    raise ValueError(f"Only 1D+T FMRI can be padded, got {shape=}")
+                    raise ValueError(f"Only 1D+T fMRI can be padded, got {shape=}")
                 pad = self._padding - shape[0]
                 if pad < 0:
                     raise ValueError(f"Padding to {self._padding} but got {shape=}")
@@ -2985,11 +2928,11 @@ class SampleTimes(BaseExtractor):
     The time counterpart of :class:`~neuralset.extractors.ChannelPositions`: it lets a
     model place each sample at its own time, also when recordings of different
     rates share a batch (``frequency="native"`` over studies with different TRs).
-    ``neuro`` is an :class:`FmriExtractor` for now, set in the config or with
-    :meth:`build`. ``frequency`` and ``allow_missing`` must be ``neuro``'s, and
-    ``neuro`` needs a ``Padding()`` batch transform when windows of different lengths
-    share a batch. Without ``neuro``, at a float ``frequency``, every sample of the
-    segment is real, whatever its events: the times of an extractor reading segments
+    ``neuro`` is an :class:`FmriExtractor`, set in the config or with :meth:`build`.
+    ``frequency`` and ``allow_missing`` must be ``neuro``'s, and ``neuro`` needs a
+    ``Padding()`` batch transform when windows of different lengths share a batch.
+    Without ``neuro``, ``frequency`` must be a float and every sample of the segment
+    is flagged real, whatever its events: the times of an extractor reading segments
     of several durations at that rate (e.g. stimuli), padded at collation.
 
     A segment gives a ``(time, 2)`` tensor, one row per sample of ``neuro``'s output:
@@ -3095,20 +3038,19 @@ class SampleTimes(BaseExtractor):
 
 
 class HrfConvolve(BaseExtractor):
-    """
-    Convolve the output of an extractor by the Hemodynamic Response Function.
+    """Convolve the output of an extractor with the SPM hemodynamic response function.
 
-    Note that this extractor does not support timelines with events.start < 0.
-    Note that this is stored by timeline. If the events change in a timeline,
-    e.g. by using different transform with a similar, then there will be a silent
-    bug.
+    Events with ``start < 0`` are not supported. Results are cached per timeline:
+    if a timeline's events change (e.g. through a different transform), the stale
+    cache is used silently.
 
     Parameters
     ----------
-    extractor: BaseExtractor
-        the extractor used for feature extraction
-    frequency: Literal["native"]
-        The frequency of the cropped extractor. Must be "native". Never used
+    extractor : BaseExtractor
+        Extractor whose output is convolved.
+    frequency : float
+        Frequency assigned to the output, which is computed at ``extractor``'s
+        frequency without resampling: set it to that frequency.
     """
 
     event_types: str | tuple[str, ...] = "Event"
@@ -3136,24 +3078,14 @@ class HrfConvolve(BaseExtractor):
     def prepare(self, obj: tp.Any) -> None:
         from neuralset.events.utils import extract_events
 
-        # Prepare low-level extractors
         self.extractor.prepare(obj)
-
-        # Group events by timeline
         events = extract_events(obj, types=self._event_types_helper)
         timelines_dict = defaultdict(list)
         for event in events:
             timelines_dict[event.timeline].append(event)
         timelines = list(timelines_dict.values())
-
-        # Cache prepare each hrf-convolved timeline
-        self._get_data(timelines)
-
-        # Populate shape
-        self.extract(timelines[0], 0, duration=0.001, trigger=timelines[0][0])
-
-        # TODO store somewhere a hash of the timeline events to avoid
-        # silent bugs, e.g. on subset of the timeline events?
+        self._get_data(timelines)  # computes and caches every timeline
+        self.extract(timelines[0], 0, duration=0.001, trigger=timelines[0][0])  # shape
 
     @infra.apply(item_uid=lambda tl_events: tl_events[0].timeline)
     def _get_data(self, timelines: list[list[etypes.Event]]) -> tp.Iterator[TimedArray]:
@@ -3169,46 +3101,40 @@ class HrfConvolve(BaseExtractor):
         for events in timelines:
             from nilearn.glm.first_level.hemodynamic_models import spm_hrf
 
-            # Get timeline duration
+            # timeline duration
             duration = 0.0
             for event in events:
                 event_stop = event.start + event.duration
                 if event_stop > duration:
                     duration = event_stop
 
-            # get all dynamic extractors
             TIME_LENGTH = 32.0
+            # whole timeline + the HRF length, so the last events' responses are complete
             feature_data = self.extractor(
                 events, 0, duration + TIME_LENGTH, trigger=None
             ).float()
 
-            # shapes
             *batch_dims, n_times = feature_data.shape
             feature_flat = feature_data.reshape(-1, n_times)  # (N, n_times)
 
-            # compute HRF (numpy array)
             dt = 1.0 / (self.extractor._effective_frequency)
             hrf = spm_hrf(dt, oversampling=1, time_length=TIME_LENGTH)
 
-            # hrf amplitude
             kernel = torch.from_numpy(hrf).float().view(1, 1, len(hrf))
-            kernel = torch.flip(kernel, dims=[2])  # pytorch compute corr not conv
+            kernel = torch.flip(kernel, dims=[2])  # conv1d is a cross-correlation
 
             device = self._device
             if device == "auto":
                 device = "cuda" if torch.cuda.is_available() else "cpu"
 
-            # full convolution: pad on left by len(hrf) - 1
+            # full causal convolution, output k from inputs <= k
             conv = torch.nn.functional.conv1d(
                 feature_flat.unsqueeze(1).to(device),  # (N, 1, n_times)
                 kernel.to(device),
                 padding=len(hrf) - 1,
             )  # (N, 1, n_times + len(hrf) - 1)
 
-            # crop back to original time
-            data = conv.squeeze(1)  # (N, n_times)
-
-            # restore original batch dims
+            data = conv.squeeze(1)  # (N, n_times + len(hrf) - 1)
             yield TimedArray(
                 frequency=self.frequency,
                 start=0,

@@ -34,7 +34,7 @@ def test_extract_events(tmp_path: Path) -> None:
     # type filtering: missing type returns empty, EventTypesHelper equivalent
     assert not utils.extract_events(out, types="Stimulus")
     assert len(etypes.EventTypesHelper("Action").extract(out)) == len(actions)
-    # extract from a segment built via list_segments
+    # from a single segment
     seg0 = segs[0]
     seg0_events = utils.extract_events(seg0)
     assert len(seg0_events) >= 1
@@ -45,7 +45,7 @@ def test_special_loader_kwargs(tmp_path: Path) -> None:
     study = FakeData2025(**params)
     study._add_offset = 1
     df = study.run()
-    # def read data
+    # filepath: serialized SpecialLoader call, kwargs included
     image = etypes.Image.from_dict(next(iter(df.loc[df.type == "Image"].itertuples())))
     s = '{"cls":"FakeData2025","kwargs":{"offset":1},"method":"_get_img","timeline":{"run":0,"subject":12,"task":"motor"}}'
     assert image.filepath == s

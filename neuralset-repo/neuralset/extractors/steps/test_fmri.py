@@ -138,7 +138,7 @@ def test_volume_pipeline_rebuilds_the_volume(
     volume = fmri.FmriPipeline(pipeline=patch)([event], start=0.0, duration=4.0)
 
     assert volume.shape == (4, 5, 6, 4)
-    assert not volume[0].any()  # background is zeros
+    assert not volume[0].any(), "voxels outside the mask must be zeros"
 
 
 def test_flip_and_crop_or_pad() -> None:
@@ -148,7 +148,7 @@ def test_flip_and_crop_or_pad() -> None:
     widths = [(1, 1), (0, 0), (-1, 0)]
     out = fmri.FmriCropOrPad(widths=widths)._run(flipped).data
     assert out.shape == (6, 5, 5, 2)
-    assert not out[0].any() and not out[-1].any()  # padding is zeros
+    assert not out[0].any() and not out[-1].any(), "padding must be zeros"
     np.testing.assert_array_equal(out[1:-1], data[::-1, :, 1:])
 
 

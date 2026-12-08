@@ -164,10 +164,10 @@ def test_extractor_pca(tmp_path: Path) -> None:
     assert len(feat.infra.cache_dict) == 4
     out = feat(events[0], 0, 1)
     assert out.shape == (2,)
-    # now on a different dataset
+    # different dataset
     feat = meta.ExtractorPCA(extractor=fparams, n_components=2)
     feat.prepare(events[:3])
-    assert len(feat.infra.cache_dict) in (6, 7)  # depends if "world" was repeated
+    assert len(feat.infra.cache_dict) in (6, 7)  # depends on whether "world" is repeated
     out = feat(events[0], 0, 1)
     assert out.shape == (2,)
 
@@ -224,13 +224,12 @@ def test_hf_pca(tmp_path: Path) -> None:
     fparams["layers"] = 0.1
     feat = meta.HuggingFacePCA(extractor=fparams, n_components=2, allow_missing=True)
     feat.prepare(events)
-    assert feat.infra.uid_folder() == folder  # should be unchanged
+    assert feat.infra.uid_folder() == folder, "layers must not rekey the cache"
     np.testing.assert_array_equal(feat([], 0, 1), np.zeros(2))  # shape set by prepare
     out = feat(events[0], 0, 1)
     assert out.shape == (2,)
-    # check tmp cache folder is removed
     dirs = [type(f).__name__ for f in tmp_path.iterdir()]
-    assert len(dirs) == 1
+    assert len(dirs) == 1, "the staging folder must be removed"
     dirs = [f.name for f in folder.parent.iterdir()]
     assert len(dirs) == 1
     # same folder as above: layers is excluded from the cached uid
@@ -265,25 +264,29 @@ def test_hf_pca_text(tmp_path: Path) -> None:
     )
     cached = next(iter(feat._get_data([feat._to_uid(event)])))
     assert cached.shape == (len(event.word_starts), 3, 4)
-    msg = "one PCA per cached layer, fitted on the words of HuggingFaceText"
+    msg = "expected one PCA per cached layer, fit on the words of HuggingFaceText"
     np.testing.assert_allclose(cached, expected, atol=1e-4, err_msg=msg)
     duration = float(events.stop.max())
     with mock.patch.object(text.HuggingFaceText, "_get_data", return_value=[expected]):
         ref_out = ref(event, start=0, duration=duration)
     out = feat(event, start=0, duration=duration)
     assert out.shape == ref_out.shape == (4, int(10 * duration))
-    msg = "words placed as by HuggingFaceText, fed the PCA'd words"
+    msg = "words must be placed as by HuggingFaceText fed the PCA'd words"
     np.testing.assert_allclose(out, ref_out, atol=1e-4, err_msg=msg)
     inner_static: tp.Any = {**inner, "frequency": 0}
     static = meta.HuggingFacePCA(extractor=inner_static, n_components=4)
-    assert static.infra.uid_folder() == feat.infra.uid_folder(), "static shares the cache"
+    assert static.infra.uid_folder() == feat.infra.uid_folder(), (
+        "static must share the cache"
+    )
     static.prepare(events)
     out = static(event, start=0.0, duration=2.0)  # first 2 words, layer 1 of 3
-    msg = "static sums the segment's words"
+    msg = "static must sum the (layer-aggregated) words of the segment"
     np.testing.assert_allclose(out, expected[:2, 1].sum(axis=0), atol=1e-4, err_msg=msg)
     np.testing.assert_array_equal(static(event, start=0.65, duration=0.3), np.zeros(4))
     sub = meta.HuggingFacePCA(extractor=inner, n_components=4, max_fit_samples=10)
-    assert sub.infra.uid_folder() != feat.infra.uid_folder(), "subsampled fit: own cache"
+    assert sub.infra.uid_folder() != feat.infra.uid_folder(), (
+        "max_fit_samples must rekey the cache"
+    )
     sub.prepare(events)
     assert next(iter(sub._get_data([sub._to_uid(event)]))).shape == cached.shape
 
@@ -325,9 +328,9 @@ def test_crop_extractor(
     elif offset != 0:
         assert out["crop"].size(-1) == (3.0 - offset) * meg_params["frequency"]
 
-        # test that the crop matches the meg at the right offset
         ind = int(offset * meg_params["frequency"])
-        assert torch.all(out["crop"][:, :, 0] == out["meg"][:, :, ind])
+        msg = "crop must match the meg at the offset"
+        assert torch.all(out["crop"][:, :, 0] == out["meg"][:, :, ind]), msg
 
     with pytest.raises(ValueError):
         out = crop_extractor(events, start=0.0, duration=0.5)  # type: ignore

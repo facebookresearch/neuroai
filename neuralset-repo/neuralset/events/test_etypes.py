@@ -368,9 +368,8 @@ def test_event_type_list() -> None:
         if cls.__module__.startswith(("neuralset", "neuralfetch", "neuraltrain"))
     }
     msg = (
-        f"Missing or additional event class detected, please update the list in {__file__} "
-        "if this is an intended change, so as to reference existing event classes "
-        "(but check beforehand if there is not already an existing equivalent class :) )"
+        f"event classes changed: {sorted(set(existing) ^ registered)}; if intended, "
+        f"update the list in {__file__} (after checking no equivalent class exists)"
     )
     assert set(existing) == registered, msg
 
@@ -450,7 +449,7 @@ def test_normalize_rejects_nan_duration() -> None:
         ns.events.standardize_events(pd.DataFrame([nan_dur]), auto_fill=False)
 
 
-# --- Fmri helpers (shared with extractors/test_neuro.py) ---
+# Fmri helpers, imported by other test modules
 
 FMRI_SHAPE_4D = (2, 3, 4, 10)
 

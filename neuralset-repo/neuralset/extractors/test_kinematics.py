@@ -97,12 +97,17 @@ def test_missing_frames(tmp_path: Path) -> None:
     filled = KinematicsExtractor(standardize=True, fill_non_finite=0.0)
     data = filled._preprocess(event).data
     np.testing.assert_array_equal(data[0, [7, 120]], 0.0)
-    # out of the statistics too
     np.testing.assert_allclose(data[1], expected[:, 1], atol=1e-5)
-    np.testing.assert_allclose(data[0, :7], expected[:7, 0], atol=1e-5)
-    # filled before resampling, which would spread the NaNs
+    np.testing.assert_allclose(
+        data[0, :7],
+        expected[:7, 0],
+        atol=1e-5,
+        err_msg="filled frames must stay out of the statistics",
+    )
     resampled = filled.model_copy(update={"frequency": _NATIVE / 2})
-    assert np.isfinite(resampled._preprocess(event).data).all()
+    assert np.isfinite(resampled._preprocess(event).data).all(), (
+        "fill must happen before resampling, which spreads the NaNs"
+    )
 
 
 def test_query_and_degrees(tmp_path: Path) -> None:
@@ -133,8 +138,12 @@ def test_query_and_degrees(tmp_path: Path) -> None:
     assert out.shape == (4, 200), "x, y, cos, sin"
     radians = np.deg2rad(direction[:, 0])
     np.testing.assert_allclose(out[2:], [np.cos(radians), np.sin(radians)], atol=1e-6)
-    # angles alone
     np.savez(tmp_path / "angles.npz", direction=direction)
     alone = events[0].model_copy(update={"filepath": tmp_path / "angles.npz"})
     angles = KinematicsExtractor(degrees=["direction"])._preprocess(alone).data
-    np.testing.assert_allclose(angles, out[2:], atol=1e-6)
+    np.testing.assert_allclose(
+        angles,
+        out[2:],
+        atol=1e-6,
+        err_msg="a degrees-only recording must give the same cos/sin",
+    )

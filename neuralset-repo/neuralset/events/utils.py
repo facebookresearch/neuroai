@@ -33,28 +33,24 @@ TypesParam = str | tp.Sequence[str] | type[Event] | EventTypesHelper
 
 _VALIDATED = "neuralset_validated"  # DataFrame.attrs flag
 
-# Standard BIDS entity columns enforced on all events DataFrames
-# (not fields on Event classes -- managed at the DataFrame level)
+# BIDS entity columns of every events DataFrame (DataFrame-level, not Event fields)
 BIDS_ENTITIES = ("subject", "session", "task", "run")
 BIDS_ENTITY_DEFAULT = ""
 
 
 def extract_events(obj: tp.Any, types: TypesParam | None = None) -> list[Event]:
-    """Returns a list of neuralset events extracted from the input parameter.
+    """Events of a dataframe, event, dict/row, list of events, Segment or SegmentList.
 
     Parameters
     ----------
-    obj: dataframe, event, list of events, segment or SegmentList
-        the object to extract the list of events from, generally a dataframe or a
-        SegmentList
-    types: optional str/list of str/ Event type/EventTypesHelper
-        filters only the provided type(s)
+    obj : DataFrame, Event, dict, pandas.Series, list of Event, Segment or SegmentList
+        The object to extract events from, generally a dataframe or a SegmentList.
+    types : str, sequence of str, Event class or EventTypesHelper, optional
+        Keep only events of these types (subclasses included).
 
     Returns
     -------
     list of Event
-        the list of events extracted from the input object, possibly filtered by the
-        provided type
     """
     from neuralset import segments  # lazy to avoid circular imports
 
@@ -63,7 +59,7 @@ def extract_events(obj: tp.Any, types: TypesParam | None = None) -> list[Event]:
         helper = types
     elif types is not None:
         helper = EventTypesHelper(types)
-    # fast track for lists as it's the most common
+    # fast path: list of events, the most common input
     if isinstance(obj, (list, tuple)):
         if not obj:
             return []
@@ -78,7 +74,7 @@ def extract_events(obj: tp.Any, types: TypesParam | None = None) -> list[Event]:
         if unknown:
             logger.warning("Ignoring unknown event types: %s", unknown)
             obj = obj.loc[~obj.type.isin(unknown), :]
-        # skip itertuple if only one/two event :) (pandas is slooow)
+        # iloc beats itertuples for up to 2 rows
         num = len(obj)
         iterable = (obj.iloc[k, :] for k in range(num)) if num <= 2 else obj.itertuples()
         out = [Event.from_dict(r) for r in iterable]
@@ -167,9 +163,7 @@ def expand_bids_fmri(
             "preproc": preproc,
             "type": "Fmri",
         }
-        if "left" in parts:
-            # Only the left-hemi path is stored; Fmri._read() derives
-            # the right hemisphere by replacing hemi-L with hemi-R.
+        if "left" in parts:  # left path only: Fmri._read derives the hemi-R one
             kw.update(filepath=parts["left"])
         elif "data" in parts:
             kw.update(filepath=parts["data"])
@@ -245,8 +239,7 @@ def _propagate_bids(df: pd.DataFrame) -> pd.DataFrame:
     Mutates ``df`` in place.
     """
     invariants = BIDS_ENTITIES + ("study",)
-    # Fast path: skip factorize when every column is fully populated or
-    # fully empty (nothing to propagate in either case).
+    # fast path: nothing to propagate if each column is all filled or all empty
     any_work = False
     for col in invariants:
         if col not in df.columns:
@@ -267,8 +260,7 @@ def _propagate_bids(df: pd.DataFrame) -> pd.DataFrame:
         has = codes != empty_code
         if not has.any():
             continue
-        # First non-empty index per timeline: reverse-assign so smallest wins
-        # (equivalent to groupby(timeline)[col].first() but vectorized).
+        # vectorized groupby(timeline).first(): reverse-assign so the smallest index wins
         first_idx = np.full(n_tls, -1, dtype=np.int64)
         wh = np.flatnonzero(has)
         first_idx[tl_codes[wh[::-1]]] = wh[::-1]
@@ -367,7 +359,6 @@ def standardize_events(
             f"Events DataFrame contains {n} row(s) with NaN timeline. "
             "All events must have a valid 'timeline' value."
         )
-    # Sort by (timeline, start ASC, duration DESC) preserving first-seen timeline order
     tl_order = pd.Categorical(
         df["timeline"], categories=df["timeline"].unique(), ordered=True
     )
@@ -400,7 +391,7 @@ def _validate_events(events: pd.DataFrame) -> pd.DataFrame:
         else:
             utils.warn_once(
                 f'Unexpected type "{name}". Support for new event types can be added '
-                "by creating new `Event` classes in `neuralset.events`."
+                "by creating new `Event` subclasses."
             )
         parts.append(part)
     return pd.concat(parts).sort_index().infer_objects()  # rows back in input order
@@ -453,20 +444,19 @@ def _column_validator(cls: type[Event], name: str) -> pydantic.TypeAdapter[tp.An
 
 @DumpContext.register
 class ValidatedParquet(ParquetPandasDataFrame):
-    """Parquet cache type that coerces events before dumping and
-    normalizes on load.
+    """Parquet cache type of events dataframes, normalized on dump and load.
 
-    Dump: coerces each event through its pydantic model (safety net),
-    strips the derived ``stop`` column before writing.
-    Load: normalizes (re-sorts, fills BIDS columns, recomputes ``stop``).
+    Dump: :func:`standardize_events` (validating frames not yet validated),
+    without the derived ``stop`` column.
+    Load: :func:`standardize_events` without validation (re-sorts, fills BIDS
+    columns, recomputes ``stop``).
     """
 
     @classmethod
     def __dump_info__(cls, ctx: DumpContext, value: tp.Any) -> dict[str, tp.Any]:
         value = standardize_events(value)
         value = value.drop(columns=["stop"], errors="ignore")
-        # Cast object-dtype columns with mixed types (e.g. int + str) to str
-        # so pyarrow can serialize them without ArrowInvalid errors.
+        # mixed-type object columns (e.g. int + str) -> str, else ArrowInvalid
         for col in value.columns:
             if value[col].dtype == object:
                 types = {type(v) for v in value[col].dropna()}
@@ -481,16 +471,16 @@ class ValidatedParquet(ParquetPandasDataFrame):
 
 
 class SpecialLoader:
-    """Loader for special methods that need to be serialized and called later.
+    """Loader for study methods, serialized (:meth:`to_json`) as an event filepath.
 
     Parameters
     ----------
-    method: method
-        method to use for loading
-    timeline: dict[str, Any]
-        parameters defining the timeline (subject, task etc)
-    **kwargs: Any
-        any additional (json-able) parameters used to call the method
+    method : bound method of a Study
+        Method to use for loading.
+    timeline : dict[str, Any]
+        Parameters defining the timeline (subject, task, etc.).
+    **kwargs : Any
+        Additional (JSON-able) parameters used to call the method.
 
     Example
     -------

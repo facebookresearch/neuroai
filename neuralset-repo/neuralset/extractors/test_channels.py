@@ -195,8 +195,7 @@ def test_channel_spectra_frames_match_mapa_frontend(
 ) -> None:
     mapa = pytest.importorskip("braindecode.models.mapa")
     torchaudio = pytest.importorskip("torchaudio")
-    # braindecode MAPA's spectrogram (its frontend, normalization="none"), as set on
-    # #3914: 2048 Hz, centered frames every 64 samples, unscaled magnitudes
+    # MAPA spectrogram (normalization="none"): 2048 Hz, centered 64-sample hops, unscaled
     config: dict[str, tp.Any] = dict(
         sample_rate=2048.0,
         nperseg=[1024, 256, 128],
@@ -330,7 +329,8 @@ def test_channel_positions_include_ref() -> None:
     )
     positions = ch_pos._compute_positions(ta)
     assert positions.shape == (4, 4)
-    assert (positions[-1, -2:] == ch_pos.INVALID_VALUE).all(), "Oz has no explicit anode"
+    msg = "Oz, not bipolar, must have no reference position"
+    assert (positions[-1, -2:] == ch_pos.INVALID_VALUE).all(), msg
     no_layout = ns.extractors.ChannelPositions(
         neuro=eeg, layout_or_montage_name=None, include_ref_eeg=True
     )
@@ -469,7 +469,7 @@ def test_channel_positions_unknown_recordings() -> None:
     )
     invalid = ns.extractors.ChannelPositions.INVALID_VALUE
     default = ns.extractors.ChannelPositions(**kwargs)._compute_positions(ta)
-    assert (default == invalid).all()  # as padding channels
+    assert (default == invalid).all(), "unknown recordings read as padding channels"
     unknown = ns.extractors.ChannelPositions(unknown_recordings=True, **kwargs)
     torch.testing.assert_close(unknown._compute_positions(ta), torch.zeros(2, 3))
 
@@ -513,8 +513,7 @@ def test_meg_channel_positions(tmp_path: Path) -> None:
     head_locs = locs.copy()
     for i in range(2):
         head_locs[i] = _coil_trans_to_loc(trans @ _loc_to_coil_trans(locs[i]))
-    # MNI: positions and coil orientations of the head frame, through fsaverage's
-    # head-to-MRI transform
+    # MNI: head-frame positions and orientations through fsaverage's head-to-MRI transform
     mni_locs = head_locs.copy()
     for i in range(2):
         mni_locs[i] = _coil_trans_to_loc(

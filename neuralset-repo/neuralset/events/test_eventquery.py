@@ -38,27 +38,25 @@ def test_event_query_supported_behavior() -> None:
     for expr in supported_true:
         assert run(expr, event) is True, expr
 
-    # Regression: boolean operators must short-circuit before resolving names.
-    assert run("space == 'T1w' or missing == 'x'", event) is True
-    assert run("space == 'Nope' and missing == 'x'", event) is False
+    msg = "boolean operators must short-circuit before resolving names"
+    assert run("space == 'T1w' or missing == 'x'", event) is True, msg
+    assert run("space == 'Nope' and missing == 'x'", event) is False, msg
 
-    # fields= validates known names at compile time while still allowing
-    # the reduced fMRI variant selector grammar.
     pred = eventquery.compile_event_query(
         "space == 'T1w' and preproc in ['fmriprep']",
         fields={"space", "preproc"},
     )
-    assert pred(event) is True
+    assert pred(event) is True, "fields= must accept a selector over declared names"
 
 
 def test_event_query_rejects_unsafe_or_invalid_queries() -> None:
     event = make_event(space="T1w", preproc="fmriprep")
 
-    # Evaluated missing fields still fail fast.
+    # no fields=: an unknown name fails when evaluated
     with pytest.raises(ValueError, match="unknown field 'missing'; queryable fields:"):
         run("missing == 'x'", event)
 
-    # fields= catches typos early, even inside branches that would short-circuit.
+    # fields=: a typo fails at compile time, even in a short-circuited branch
     with pytest.raises(ValueError, match="unknown field 'spaace'; queryable fields:"):
         eventquery.compile_event_query(
             "space == 'T1w' or spaace == 'x'", fields={"space"}

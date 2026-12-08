@@ -19,33 +19,28 @@ T = tp.TypeVar("T", bound=torch.Tensor | np.ndarray)
 
 
 class HuggingFaceConfig(base.BaseModel):
-    """Common HuggingFace model construction options.
-
-    This config is shared by text, audio, image, and video extractors so that
-    HuggingFace models are instantiated consistently across modalities.
+    """HuggingFace model construction options, shared by the text, audio, image and
+    video extractors.
 
     Parameters
     ----------
     model_cls_name : str, default="AutoModel"
-        Name of the model class to load from ``transformers``. Use this for a
-        specific extractor instance when ``AutoModel`` is not the right class.
+        Name of the model class to load from ``transformers``, when ``AutoModel`` is
+        not the right class.
     processor_cls_name : str, default="AutoProcessor"
-        Name of the processor class to load from ``transformers``. Use this for
-        a specific extractor instance when ``AutoProcessor`` is not the right class.
+        Name of the processor class to load from ``transformers``, when
+        ``AutoProcessor`` is not the right class.
     model_kwargs : dict | None, default=None
         Extra keyword arguments forwarded to model construction for
         non-standard HuggingFace models.
     processor_kwargs : dict | None, default=None
-        Extra keyword arguments forwarded to processor construction. These are
-        forwarded to processor construction for non-standard HuggingFace
-        processors.
+        Extra keyword arguments forwarded to processor construction for
+        non-standard HuggingFace processors.
 
     Notes
     -----
-    Non-standard HuggingFace model or processor classes can be specified with
-    ``hf_config=HuggingFaceConfig(model_cls_name="...",
-    processor_cls_name="...")``. Modality-specific configs may define
-    ``HF_CLASS_DEFAULTS`` as a mapping from model-name patterns to class defaults.
+    Modality-specific configs may define ``HF_CLASS_DEFAULTS``, mapping lowercase
+    model-name substrings to defaults of the class-name fields not set explicitly.
     """
 
     model_cls_name: str = "AutoModel"
@@ -108,51 +103,49 @@ _NO_SNAPSHOT_DOWNLOAD = contextvars.ContextVar("_NO_SNAPSHOT_DOWNLOAD", default=
 
 
 class HuggingFaceMixin(base.BaseModel):
-    """Mixin for extractors that use a HuggingFace model.
-    These extractors all return a tensor of shape (n_layers, n_tokens, *embedding_shape).
-    This mixin determines how to aggregate the layers and tokens.
+    """Mixin for extractors using a HuggingFace model: loading, and aggregation of
+    the layers and tokens of its ``(n_layers, n_tokens, *embedding_shape)`` activations.
 
     Parameters
     ----------
-    model_name: str
+    model_name : str
         Name of the model to use.
-    hf_config: HuggingFaceConfig
+    hf_config : HuggingFaceConfig
         Shared HuggingFace loading options such as model and processor classes,
         plus extra model and processor kwargs.
-    device: {"auto", "cpu", "cuda", "accelerate"}, default="auto"
+    device : {"auto", "cpu", "cuda", "accelerate"}, default="auto"
         Device strategy for model placement. ``"auto"`` resolves to CUDA when
         available, otherwise CPU, when the model is loaded (i.e. on the worker
         running the extraction, not where the extractor is built).
         ``"accelerate"`` forwards ``device_map="auto"`` to HuggingFace Accelerate.
-    dtype: {"auto", "float16", "float32", "float64", "bfloat16"} | None, default=None
+    dtype : {"auto", "float16", "float32", "float64", "bfloat16"} | None, default=None
         Optional dtype forwarded to ``from_pretrained`` as ``torch_dtype``.
         If ``None``, Transformers chooses its default dtype.
-    pretrained: bool
+    pretrained : bool
         If True, load pretrained model weights. If False, instantiate from the
         pretrained config without loading pretrained weights.
-    layers: float | list[float] | "all"
-        Specifies the layers to keep.
-        - "all": keep all layers
-        - a float between 0 and 1 (or list of): the relative depth of the layer(s) to use,
-        where 0 stands for the first layer and 1 for the last layer.
-        Selects the nearest hidden state, including the embedding output.
-    cache_n_layers: None, int
-        if provided, n equidistributed layers will be cached
-        If None, only cache the output of the layers specified by `layers`.
-    layer_aggregation: str
-        How to aggregate the layers (first dimension of the tensor of activations).
-        Can be "mean", "sum", "group_mean" or None (in which case we keep the original dimension).
-        "group_mean" will average the layers by groups defined by the layers parameter,
-        e.g. with layers=[0, 0.5, 1] and 10 hidden states,
-        the groups are [0:4] and [4:10].
-    token_aggregation: str
-        How to aggregate the tokens (second dimension of the tensor of activations).
-        Can be "first", "last", "mean", "sum", "max", "cat", or None (in which case we
-        keep the original dimension). "cat" flattens the token and embedding dimensions
+    layers : float | list[float] | "all"
+        Layers to keep: ``"all"``, or a float between 0 and 1 (or a list of them),
+        the relative depth of the layer(s) to use, where 0 stands for the first
+        layer and 1 for the last layer. Selects the nearest hidden state, including
+        the embedding output.
+    cache_n_layers : int | None
+        If provided, ``cache_n_layers`` evenly spaced layers are cached.
+        If None, only the output of the layers specified by ``layers`` is cached.
+    layer_aggregation : str | None
+        How to aggregate the layers (first dimension of the tensor of activations):
+        ``"mean"``, ``"sum"``, ``"group_mean"`` or None (dimension kept).
+        ``"group_mean"`` averages the layers by groups bounded by ``layers``,
+        e.g. with ``layers=[0, 0.5, 1]`` and 10 hidden states,
+        the groups are ``[0:4]`` and ``[4:10]``.
+    token_aggregation : str | None
+        How to aggregate the tokens (second dimension of the tensor of activations):
+        ``"first"``, ``"last"``, ``"mean"``, ``"sum"``, ``"max"``, ``"cat"`` or None
+        (dimension kept). ``"cat"`` flattens the token and embedding dimensions
         into a single feature vector per layer.
 
-    Requires `transformers` and `huggingface_hub`. You can install them manually
-    or via `pip install "neuralset[all]"`.
+    Requires ``transformers`` and ``huggingface_hub``, e.g. via
+    ``pip install "neuralset[all]"``.
     """
 
     requirements: tp.ClassVar[tuple[str, ...]] = (
@@ -188,7 +181,8 @@ class HuggingFaceMixin(base.BaseModel):
         if self.layers != "all":
             layers = self.layers if isinstance(self.layers, list) else [self.layers]
             if not all(isinstance(layer, float) and 0 <= layer <= 1 for layer in layers):
-                raise ValueError(f"The layers must be floats between 0 and 1 for {name}")
+                msg = f"The layers must be floats between 0 and 1 for {name}, "
+                raise ValueError(msg + f"got {self.layers!r}")
         if self.cache_n_layers == 1:
             msg = f"Set {name}.cache_n_layers=None instead of 1"
             raise ValueError(msg)
@@ -272,8 +266,7 @@ class HuggingFaceMixin(base.BaseModel):
         return self._model
 
     def _torch_device(self) -> str:
-        # must stay lazy: extractors are often built on a CPU node, then
-        # pickled to GPU workers
+        # must stay lazy: often built on a CPU node, then pickled to GPU workers
         if self.device in ("auto", "accelerate"):
             return "cuda" if torch.cuda.is_available() else "cpu"
         return self.device
@@ -358,16 +351,17 @@ class HuggingFaceMixin(base.BaseModel):
         )
 
     def _aggregate_layers(self, latents: np.ndarray) -> np.ndarray:
-        """
-        Input:
-            a tensor of activations of shape (n_model_layers, *embedding_shape)
-        Output:
-            a tensor of activations of following shape:
-            - (len(self.layers), *embedding_shape) if layer_aggregation is None,
-            - (len(self.layers)-1, *embedding_shape) if layer_aggregation is "group_mean",
-            - (*embedding_shape) if layer_aggregation is "mean" or "sum".
-        This function should be called before caching to reduce the size of the cached tensors,
-        except if cache_n_layers > 1, in which case it should be called after caching.
+        """Select the ``layers`` of ``(n_model_layers, *embedding_shape)`` latents
+        and aggregate them, into:
+
+        - ``(n_layers, *embedding_shape)`` if ``layer_aggregation`` is None,
+        - ``(n_layers - 1, *embedding_shape)`` if it is ``"group_mean"``,
+        - ``embedding_shape`` if it is ``"mean"`` or ``"sum"``,
+
+        with ``n_layers`` the number of distinct selected layers; a single one is
+        kept as is (with a first dimension of 1 if ``layer_aggregation`` is None).
+        Call it before caching to reduce the size of the cached tensors, unless
+        ``cache_n_layers`` is set: then after caching.
         """
         n_model_layers = latents.shape[0]
         if self.layers == "all":
@@ -407,15 +401,10 @@ class HuggingFaceMixin(base.BaseModel):
         return latents[selected, ...]  # type: ignore
 
     def _aggregate_tokens(self, latents: T) -> T:
-        """Aggregate tokens and subselects the layers
-
-        Input:
-            a tensor of activations of shape (layer_idx, token_idx, *embedding_shape)
-        Output:
-            a tensor of activations with possibly downsampled number of layers, and token
-            dimension removed through the aggregation method (if not None)
-        This function should always be called before caching, to reduce the size
-        of the cached tensors.
+        """Keep ``cache_n_layers`` (if set) evenly spaced layers of ``(n_layers, n_tokens,
+        *embedding_shape)`` latents, and aggregate their tokens with
+        ``token_aggregation``. Call it before caching, to reduce the size of the
+        cached tensors.
         """
         latents = self._layer_subselection(latents)
         match self.token_aggregation:
@@ -428,7 +417,6 @@ class HuggingFaceMixin(base.BaseModel):
                 if isinstance(latents, torch.Tensor):
                     out = out.values  # type: ignore[union-attr]
             case "first":
-                # np.take in numpy, torch.select in torch
                 out = latents[:, 0, ...]
             case "last":
                 out = latents[:, -1, ...]

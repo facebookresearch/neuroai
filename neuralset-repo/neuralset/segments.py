@@ -94,13 +94,11 @@ class _EventBucket:
         if len(self.starts) <= 150:
             mask = (self.starts < stop) & (self.stops > start)
             return list(itertools.compress(events, mask))
-        # O(log N + k) searchsorted — widen lo by max_dur so we don't
-        # miss long events that start early but extend into the window
+        # O(log N + k) searchsorted; lo widened by max_dur: long events may start earlier
         lo = int(np.searchsorted(self.starts, start - self.max_dur))
         hi = int(np.searchsorted(self.starts, stop))
         if lo >= hi:
             return []
-        # Filter candidates whose actual end time overlaps the query start
         mask = self.stops[lo:hi] > start
         return list(itertools.compress(events[lo:hi], mask))
 
@@ -209,15 +207,14 @@ class _EventStore:
         """Windows of the ``triggers`` events of the store (see :func:`list_segments`)."""
         if not len(triggers):
             raise ValueError("Empty trigger events")
-        # Two triggers of the same type starting at the same time on the same
-        # timeline (e.g. two Fmri events differing only by metadata) define
-        # ambiguous/duplicate segments and can corrupt train/test splits.
         keys = ["type", "timeline", "start"]
         collisions = triggers[triggers.duplicated(subset=keys, keep=False)]
         if len(collisions):
             raise ValueError(
                 f"{len(collisions)} triggers of the same type start at the same time "
-                f"on the same timeline:\n{collisions[keys]}\nNarrow the `triggers` mask."
+                "on the same timeline (e.g. Fmri events differing only by metadata), "
+                "defining duplicate segments that can corrupt train/test splits:\n"
+                f"{collisions[keys]}\nNarrow the `triggers` mask."
             )
         positions = self._index.get_indexer(triggers.index)
         if (positions < 0).any():
@@ -268,13 +265,7 @@ class Segment:
 
     @property
     def stop(self) -> float:
-        """End time of the segment.
-
-        Returns
-        -------
-        float
-            The stop time, calculated as ``start + duration``.
-        """
+        """End time of the segment, ``start + duration``."""
         return self.start + self.duration
 
     @property
@@ -293,14 +284,8 @@ class Segment:
 
     @property
     def events(self) -> pd.DataFrame:
-        """Events occurring within the segment.
-
-        Returns
-        -------
-        pd.DataFrame
-            DataFrame containing all events in this segment, with the
-            original indices preserved.
-        """
+        """Events overlapping the segment (:attr:`ns_events`) as a DataFrame,
+        indexed by their original indices."""
         return _events_frame(self.ns_events)
 
     def _to_extractor(self) -> dict[str, tp.Any]:
@@ -319,7 +304,7 @@ class Segment:
         }
 
     def copy(self, offset: float = 0.0, duration: float | None = None) -> Segment:
-        """Create a copy of the current segment with optional offset and duration."""
+        """Return a copy shifted by ``offset``, with ``duration`` if given."""
         duration = self.duration if duration is None else duration
         return dataclasses.replace(self, start=self.start + offset, duration=duration)
 
@@ -387,7 +372,7 @@ class SegmentList(tp.Sequence[Segment]):
         )
 
     def copy(self, offset: float = 0.0, duration: float | None = None) -> SegmentList:
-        """Copy with windows shifted by ``offset`` and, if given, of ``duration``."""
+        """Return a copy shifted by ``offset``, with ``duration`` if given."""
         durations = self.durations
         if duration is not None:
             durations = np.full(len(self), float(duration))
@@ -495,29 +480,31 @@ def list_segments(
     stride : float, optional
         Step size (in seconds) for sliding window segmentation. Default is None.
     stride_drop_incomplete : bool, optional
-        If True and stride is not None, drop segments not fully contained within
-        the valid time range. Default is True.
+        If True and stride is not None, keep only the strided windows ending before
+        the trigger event's stop (else those starting before it). Default is True.
 
     Returns
     -------
     SegmentList
-        Segments with populated :attr:`ns_events` field and :attr:`trigger`
-        containing the event that triggered the segment.
+        Segments, whose :attr:`Segment.ns_events` and :attr:`Segment.trigger` are
+        resolved on access.
 
     Notes
     -----
     Two segmentation modes are supported:
 
-    1. Single window: each event specified by `triggers` yields a single segment.
-    2. Sliding window: for each event specified by `triggers`, create strided
-       windows of duration `duration` and step size `stride`.
+    1. Single window: each event specified by ``triggers`` yields a single segment.
+    2. Sliding window: for each event specified by ``triggers``, create strided
+       windows of duration ``duration`` and step size ``stride``.
 
     Examples
     --------
     Single window segmentation:
+
     >>> seg = list_segments(events, triggers=events.type == "Image", start=-0.5, duration=2.0)
 
     Sliding window segmentation:
+
     >>> seg = list_segments(events, triggers=events.type == "Meg", stride=1, duration=3)
     """
     if not isinstance(triggers, pd.Series):
@@ -560,8 +547,9 @@ def _window_counts(
     :code:`chunk_duration`), else those starting before it."""
     span = (stops - duration if drop_incomplete else stops) - starts
     if (span < -1e-10).any():
-        msg = f"Dropping all windows as asking window duration {duration} on shorter "
-        msg += f"overall window duration {np.min(stops - starts)} and {drop_incomplete=}"
+        span_min = np.min(stops - starts)
+        msg = f"No strided window fits: {duration=} with {drop_incomplete=}, while the "
+        msg += f"shortest span from window start to trigger stop is {span_min}"
         raise RuntimeError(msg)
     ratio = span / stride
     counts = np.floor(ratio + 1e-9) + 1 if drop_incomplete else np.ceil(ratio - 1e-9)
@@ -614,7 +602,7 @@ def find_incomplete_segments(
     """Find segments missing required event types.
 
     Returns indices of segments that do not contain at least one event of each
-    specified event type (or their subclasses).
+    specified event type (or of a subclass).
 
     Parameters
     ----------
@@ -638,12 +626,6 @@ def find_incomplete_segments(
     >>> from neuralset.events.etypes import Image, Audio
     >>> incomplete = find_incomplete_segments(segments, [Image, Audio])
     >>> complete_segments = [s for i, s in enumerate(segments) if i not in incomplete]
-
-    Notes
-    -----
-    An event type's subclasses also count as valid. For example, if checking for
-    :class:`~neuralset.events.Image`, segments containing :class:`~neuralset.events.NaturalImage`
-    would also be considered complete.
     """
     missing = np.zeros(len(segments), dtype=bool)
     for event_type in event_types:

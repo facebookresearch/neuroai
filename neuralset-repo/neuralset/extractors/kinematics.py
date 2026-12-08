@@ -26,19 +26,16 @@ class KinematicsExtractor(BaseExtractor):
     """Feature extractor for continuous kinematics timeseries.
 
     Reads a ``Kinematics`` event whose ``read()`` returns an ordered dict mapping
-    measurement names to float arrays of shape ``(time, n_features_for_that_measurement)``.
-
-    The data is transposed to ``(n_features, time)`` to match neuralset's
-    ``TimedArray`` convention (last dim = time) and then cropped /
-    resampled like any other extractor.
+    measurement names to float arrays of shape ``(time,)`` or ``(time, n_features)``,
+    and outputs ``(n_features, time)``.
 
     Parameters
     ----------
     frequency : ``"native"`` or float
-        Target sampling frequency.  ``"native"`` keeps the event frequency.
+        Target sampling frequency. ``"native"`` keeps the event frequency.
     feature : sequence of str or None
         Measurement keys to concatenate (in the provided order). If None, all
-        keys are concatenated in the dict insertion order.
+        keys but the ``degrees`` ones are concatenated in the dict insertion order.
     standardize : bool
         Z-score each feature over the event, so devices with different units or
         gains become comparable.
@@ -149,16 +146,15 @@ class KinematicsExtractor(BaseExtractor):
                 ],
                 axis=0,
             )
-            # Evaluate how many timestamps were dropped at the end because of no extrapolation
             n_new_timestamps_without_extrapolation = int(timestamps[-1] * new_freq) + 1
             dropped_timestamps = (
                 len(new_timestamps) - n_new_timestamps_without_extrapolation
             )
             if dropped_timestamps > 0:
                 msg = (
-                    f"{dropped_timestamps} invalid timestamps at the end of the timeline due to resampling without"
-                    f" interpolation from f={orig_freq:0.2f}Hz to f={new_freq:0.2f}Hz. These invalid timestamps "
-                    "have been filled with NaNs."
+                    f"{dropped_timestamps} timestamps past the last sample, from "
+                    f"resampling {orig_freq:0.2f}Hz to {new_freq:0.2f}Hz without "
+                    "extrapolation, hold the last value."
                 )
                 logger.warning(msg)
         return TimedArray(

@@ -284,11 +284,11 @@ def test_study_caching(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     timelines: tp.Any = {"infra": {"backend": "Cached", "folder": tmp_path}}
     study = FakeData2025(path=tmp_path / "data", timelines=timelines)
     study.run()
-    assert len(loaded) == 4  # one load per timeline
+    assert len(loaded) == 4, "one load per timeline"
     loaded.clear()
     queried = FakeData2025(path=tmp_path / "data", timelines=timelines, query="run==1")
     df = queried.run()
-    assert len(df) == 4  # 2 selected timelines x 2 events
+    assert len(df) == 4, "2 selected timelines x 2 events"
     assert not loaded, "a query reloaded the timelines"
     filtered = queried.clone({"exclude_events": "Action"}).run()
     assert filtered.type.tolist() == ["Image", "Image"]

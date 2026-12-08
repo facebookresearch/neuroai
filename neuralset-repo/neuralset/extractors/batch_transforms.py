@@ -6,15 +6,14 @@
 
 """Transforms applied per extractor at collation time.
 
-Each transform receives and returns the extractor's outputs by key
-(:data:`Outputs`, ``""`` for the main output) and updates those it is about.
+Each transform receives the extractor's outputs by key (:data:`Outputs`, ``""``
+for the main output) and returns them with those it transforms replaced.
 Outputs are lists of unbatched samples or assembled batch tensors. Lists are
 stacked along a new batch axis; tensors keep theirs. Pad ragged samples
 before stacking. Steps run uncached.
 
-A list of transforms is automatically converted to a :class:`~neuralset.Chain`.
 ``dim`` parameters index the extractor output, i.e. the batch dimension is not
-counted.  Stochastic transforms (e.g. augmentations) always act: configure
+counted. Stochastic transforms (e.g. augmentations) always act: configure
 them only on the extractors of the training dataset.
 
 Note
@@ -35,12 +34,11 @@ Outputs = dict[str, list[torch.Tensor] | torch.Tensor]
 
 
 def stack(tensors: list[torch.Tensor] | torch.Tensor) -> torch.Tensor:
-    """Stack unbatched samples along a new batch dimension; pass a batch through.
-    Stacks with torch's ``default_collate``: in a DataLoader worker, straight into
-    shared memory, so that the batch reaches the main process without another copy."""
+    """Stack unbatched samples along a new batch dimension; pass a batch through."""
     if isinstance(tensors, torch.Tensor):
         return tensors
     try:
+        # not torch.stack: in a DataLoader worker, collates into shared memory (no copy)
         return torch.utils.data.default_collate(tensors)
     except RuntimeError as e:
         shapes = [tuple(t.shape) for t in tensors]
@@ -77,18 +75,19 @@ def _pad_dim(
 
 
 class Padding(Step):
-    """Pad all samples to a target length along ``dim``, for the main output and
-    every output of its ndim and size along ``dim`` in each sample.
+    """Pad the main output to a target length along ``dim``, and every other output
+    whose samples match the main ones in ndim and in size along ``dim``.
 
     Parameters
     ----------
     dim
-        Dimension of the extractor output to pad (batch dimension excluded),
-        e.g. ``-1`` for time, ``0`` for voxels of a 1D+T fMRI extractor.
+        Dimension of the extractor output to pad, e.g. ``-1`` for time, ``0`` for
+        voxels of a 1D+T fMRI extractor.
     length
         Target size (in samples) along the padded dimension, or ``"max"``
-        to use the longest tensor in the batch.  Note that ``"max"`` is
-        computed per batch, so the padded size can vary across batches.
+        to use the longest tensor in the batch. ``"max"`` is computed per batch,
+        so the padded size can vary across batches. Longer samples are cropped,
+        with a warning.
     value
         Value of the padded entries.
     """
@@ -147,9 +146,7 @@ class BatchNormalization(Step):
 class BraindecodeAugmentation(Step):
     """Apply a braindecode augmentation to the main output of the batch.
 
-    The augmentation runs on every batch it receives, so it should only be
-    set on the extractors of the training dataset.  Requires ``braindecode``,
-    which is only imported when this transform is used.
+    Requires ``braindecode``, an optional dependency.
 
     Parameters
     ----------
