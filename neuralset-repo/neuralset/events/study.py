@@ -436,6 +436,17 @@ class Study(patterns.Scatter, base.Step):  # type: ignore[misc]
         """
         return None
 
+    def _fmri_motion_filepath(self, timeline: dict[str, tp.Any]) -> str | Path | None:
+        """Head-motion parameters of the timeline's run, for its ``Fmri`` events read
+        by a study method (:class:`SpecialLoader`).
+
+        Events with a file path find them next to it (see
+        :class:`~neuralset.extractors.FmriCleaner`). Override to return the run's
+        confounds table (``*_desc-confounds_timeseries.tsv``) or
+        ``Movement_Regressors.txt`` (HCP).
+        """
+        return None
+
     def _download(self, overwrite: bool = False) -> None:
         """Download dataset.
 

@@ -37,7 +37,7 @@ from tqdm import tqdm
 import neuralset as ns
 from neuralset import base, quantize, utils
 from neuralset.base import TimedArray
-from neuralset.events import etypes, eventquery
+from neuralset.events import etypes, eventquery, fmri_derivatives
 
 from . import batch_transforms
 from .base import BaseExtractor
@@ -1620,6 +1620,10 @@ class FmriCleaner(pydantic.BaseModel):
         Filter to use: "butterworth" or "cosine".
     ensure_finite: bool
         Whether to replace non-finite values (NaN, +/-Inf) with 0.
+    confounds: tp.Literal["friston24"] | None
+        Head-motion regressors removed with the cleaning: C-PAC's 24 (Friston-24), from
+        the motion parameters next to the BOLD file (its confounds table, or HCP's
+        ``Movement_Regressors.txt``).
     """
 
     model_config = pydantic.ConfigDict(extra="forbid")
@@ -1629,6 +1633,7 @@ class FmriCleaner(pydantic.BaseModel):
     low_pass: float | None = None
     filter: tp.Literal["butterworth", "cosine"] | None = None
     ensure_finite: bool = True
+    confounds: tp.Literal["friston24"] | None = None
 
     @pydantic.model_validator(mode="after")
     def _require_filter_for_bandpass(self) -> "FmriCleaner":
@@ -1644,30 +1649,74 @@ class FmriCleaner(pydantic.BaseModel):
             )
         return self
 
-    def clean(self, data: np.ndarray, t_r: float) -> np.ndarray:
+    def clean(
+        self, data: np.ndarray, t_r: float, event: etypes.Fmri | None = None
+    ) -> np.ndarray:
+        """``nilearn.signal.clean`` of ``data`` (features x time); ``confounds`` needs the
+        recording's ``event``.
+        """
+        confounds = None
+        if self.confounds is not None:
+            if event is None:
+                raise ValueError(
+                    f"confounds={self.confounds!r} needs the recording's event"
+                )
+            confounds = _friston24(
+                fmri_derivatives.motion_filepath(event), data.shape[-1]
+            )
+        filter_, high_pass = self.filter, self.high_pass
         if (
             self.detrend
             or self.standardize
             or self.ensure_finite
             or (self.high_pass is not None)
             or (self.low_pass is not None)
+            or (confounds is not None)
         ):
             import nilearn.signal
 
+            if confounds is not None and filter_ == "cosine" and high_pass is not None:
+                # nilearn drops all its cosine terms if one resembles a confound
+                frame_times = np.arange(data.shape[-1]) * t_r
+                drift = nilearn.signal.create_cosine_drift(high_pass, frame_times)
+                confounds = np.hstack([confounds, drift[:, :-1]])  # minus the constant
+                filter_, high_pass = None, None
             data = data.T  # set time as first dim
             shape = data.shape
             data = nilearn.signal.clean(
                 data.reshape(shape[0], -1),
                 t_r=t_r,
                 standardize=self.standardize,
-                high_pass=self.high_pass,
+                high_pass=high_pass,
                 low_pass=self.low_pass,
-                filter=self.filter if self.filter is not None else False,
+                filter=filter_ if filter_ is not None else False,
                 detrend=self.detrend,
                 ensure_finite=self.ensure_finite,
+                confounds=confounds,
             )
             data = data.reshape(shape).T
         return data
+
+
+# the 6 rigid-body parameters in a confounds table
+_MOTION_COLUMNS = ["trans_x", "trans_y", "trans_z", "rot_x", "rot_y", "rot_z"]
+
+
+def _friston24(filepath: Path, n_volumes: int) -> np.ndarray:
+    """C-PAC's 24 motion regressors (volumes x 24): the 6 rigid-body parameters x(t),
+    x(t)^2, x(t-1), x(t-1)^2, with x(-1) = 0. HCP's rotations are in degrees and
+    the confounds tables' in radians: a scale, which regression ignores.
+    """
+    if filepath.suffix == ".tsv":
+        motion = pd.read_csv(filepath, sep="\t")[_MOTION_COLUMNS].to_numpy(float)
+    else:
+        motion = np.loadtxt(filepath, ndmin=2)[:, :6]
+    if motion.shape != (n_volumes, 6) or not np.isfinite(motion).all():
+        raise ValueError(
+            f"{filepath}: {motion.shape} motion parameters for {n_volumes} volumes"
+        )
+    lagged = np.vstack([np.zeros((1, 6)), motion[:-1]])
+    return np.hstack([motion, motion**2, lagged, lagged**2])
 
 
 _DOWNLOAD_LOCK_TIMEOUT_S = 600.0
@@ -2842,7 +2891,7 @@ class FmriExtractor(BaseExtractor):
 
         # --- signal cleaning ---
         if self.cleaning is not None:
-            data = self.cleaning.clean(data, t_r=1 / event.frequency)
+            data = self.cleaning.clean(data, t_r=1 / event.frequency, event=event)
 
         # --- temporal resampling ---
         if self.frequency not in ("native", event.frequency):

@@ -185,6 +185,11 @@ Extractors — fMRI steps
    FmriAtlas
    FmriGlasser
    FmriCifti
+   FrameStandardize
+   FmriFlip
+   FmriCropOrPad
+   FmriFlatMap
+   FmriFlatUnmask
 
 Extractors — General
 --------------------
