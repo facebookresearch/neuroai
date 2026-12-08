@@ -121,7 +121,7 @@ print(f"Named steps: {list(chain.steps.keys())}, {len(events)} events")
 # .. code-block:: python
 #
 #    chain.lookup().cached()        # check if result is cached
-#    chain.clear_cache()            # remove cached result
+#    chain.lookup().clear_cache()   # remove cached result (and its steps')
 #
 # To force recomputation, set ``"mode": "force"`` in the relevant step's
 # ``infra``; downstream steps recompute too.

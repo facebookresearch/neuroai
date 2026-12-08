@@ -317,7 +317,7 @@ Cache management
 .. code-block:: python
 
    step.lookup().cached()        # True if result is cached
-   step.clear_cache()            # remove cached result
+   step.lookup().clear_cache()   # remove cached result
 
 **TaskInfra**:
 
@@ -338,8 +338,8 @@ analysis scripts to prevent accidental recomputation.
 
 **Cache invalidation** is automatic: changing any configuration field
 that participates in the UID produces a new cache entry.  Old
-entries are not deleted — remove them manually or with
-``clear_cache()``.
+entries are not deleted — remove them manually or, for steps, with
+``lookup().clear_cache()``.
 
 ----
 

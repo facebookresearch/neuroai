@@ -11,8 +11,8 @@ Quick install
 
    pip install neuralset
 
-Optional dependencies of the heavier extractors (e.g. ``transformers`` for
-text and image models):
+Some extractors need heavier dependencies (e.g. ``transformers`` for text
+and image models); install them all with:
 
 .. code-block:: bash
 

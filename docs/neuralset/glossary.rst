@@ -13,8 +13,9 @@ See the :doc:`tutorials <auto_examples/walkthrough/index>` for how they fit toge
       An **interface to an external dataset** that knows how to iterate
       :term:`timelines <Timeline>` and load :term:`events <Event>` from
       raw data files.  Subclasses implement ``iter_timelines()`` and
-      ``_load_timeline_events()``.  No data is bundled: studies download
-      it from its host, or generate it for synthetic studies.
+      ``_load_timeline_events()``.  No data is bundled: each study points
+      to an externally hosted repository (synthetic studies generate
+      their data).
       All studies can share a single ``path`` — each resolves its own
       subfolder automatically.
       → :class:`~neuralset.Study`

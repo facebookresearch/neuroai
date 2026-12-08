@@ -191,7 +191,7 @@ class FaceStudy(ns.Study):
 import tempfile
 from pathlib import Path
 
-# inline, uncached loading: FaceStudy is never pickled to worker processes
+# inline, uncached loading: the locally defined FaceStudy is never pickled to workers
 custom_study = FaceStudy(path=Path(tempfile.mkdtemp()), timelines={"infra": None})
 custom_events = custom_study.run()
 

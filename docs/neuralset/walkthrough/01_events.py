@@ -90,7 +90,7 @@ print(f"{len(words)} word events")
 #    │   │   ├── Audio                     # WAV audio files
 #    │   │   ├── Video                     # video files
 #    │   │   ├── MneRaw                    # brain recordings (MNE format)
-#    │   │   │   ├── Meg, Eeg, Emg, Ecg   # MEG, EEG, electromyography, electrocardiography
+#    │   │   │   ├── Meg, Eeg, Emg, Ecg    # MEG, EEG, electromyography, electrocardiography
 #    │   │   │   ├── Ieeg                  # intracranial EEG (sEEG, ECoG)
 #    │   │   │   └── Fnirs                 # functional near-infrared spectroscopy
 #    │   │   └── Fmri                      # functional MRI (NIfTI)
