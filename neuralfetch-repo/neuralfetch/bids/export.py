@@ -184,7 +184,7 @@ class BidsExporter(pydantic.BaseModel):
             infra_bids=exca.MapInfra(
                 cluster="slurm",
                 folder="/tmp/bids_jobs",
-                slurm_partition="learnfair",
+                slurm_partition="<partition>",
                 mem_gb=64,
                 timeout_min=60,
             ),

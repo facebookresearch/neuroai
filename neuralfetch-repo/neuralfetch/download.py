@@ -1486,7 +1486,7 @@ class Huggingface(BaseDownload):
         used will be ``org/study``.
     org : str
         Hugging Face organization or user that owns the dataset
-        (e.g. ``"BrainAI"`` or ``"openai"``).  Combined with *study* to
+        (e.g. ``"facebook"`` or ``"openai"``).  Combined with *study* to
         form ``repo_id``.
     include, exclude : list of str
         Dataset-relative globs, forwarded natively to

@@ -286,7 +286,7 @@ import sys
 from pathlib import Path
 class Block(importlib.abc.MetaPathFinder):
     def find_spec(self, fullname, path=None, target=None):
-        if fullname.split(".")[0] in {"build_study_explorer", "docs", "neuralbench"}:
+        if fullname.split(".")[0] in {"build_study_explorer", "docs", "neuralbench", "neuralreport"}:
             raise ImportError("forbidden dependency: " + fullname)
 sys.meta_path.insert(0, Block())
 from neuralfetch._explorer import renderer
