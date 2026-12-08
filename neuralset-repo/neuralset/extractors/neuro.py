@@ -536,7 +536,16 @@ class MneRaw(_ChannelSlots, BaseExtractor):
         design longer than the recording (its longest segment between ``EDGE`` /
         ``BAD_ACQ_SKIP`` annotations), so the output would be dominated by edge
         artifacts: ``"raise"`` raises a ``ValueError``; ``"drop"`` warns and
-        skips only the offending cutoff(s), applying the other one.
+        skips only the offending cutoff(s), applying the other one. Only for
+        ``filter_method="fir"``.
+    filter_method : {"fir", "iir"}, default="fir"
+        ``"fir"``: MNE's default FIR design. ``"iir"``: a zero-phase IIR
+        (forward-backward, MNE ``phase="zero"``) designed from ``iir_params``,
+        which needs no minimum recording length, so every recording gets the same
+        cutoffs.
+    iir_params : dict, optional
+        MNE ``iir_params`` for ``filter_method="iir"``, e.g. ``{"order": 3,
+        "ftype": "butter", "output": "sos"}`` (MNE's default when None: order 4).
     apply_hilbert : bool, default=False
         If True, applies the Hilbert transform to extract the signal envelope.
     notch_filter : float or list of float, optional
@@ -614,6 +623,8 @@ class MneRaw(_ChannelSlots, BaseExtractor):
     apply_proj: bool = False
     filter: tuple[float | None, float | None] | None = None
     on_filter_too_long: tp.Literal["raise", "drop"] = "raise"
+    filter_method: tp.Literal["fir", "iir"] = "fir"
+    iir_params: dict[str, tp.Any] | None = None
     apply_hilbert: bool = False
     notch_filter: float | list[float] | None = None
     drop_bads: bool = False
@@ -741,7 +752,14 @@ class MneRaw(_ChannelSlots, BaseExtractor):
 
         if self.filter is not None:
             raw.load_data()
-            raw = self._band_filter(raw, self.filter, event)
+            raw = self._band_filter(
+                raw,
+                self.filter,
+                self.on_filter_too_long,
+                self.mne_cpus,
+                self.filter_method,
+                self.iir_params,
+            )
 
         if self.apply_hilbert:
             raw.load_data()
@@ -846,7 +864,7 @@ class MneRaw(_ChannelSlots, BaseExtractor):
 
     @staticmethod
     def _notch_filter(
-        raw: mne.io.Raw, notch_filter: float | list[float], mne_cpus: int
+        raw: mne.io.Raw, notch_filter: float | list[float], mne_cpus: int | None
     ) -> mne.io.Raw:
         notch_filter = [notch_filter] if isinstance(notch_filter, float) else notch_filter
         notch_freqs: list[float] = []
@@ -868,11 +886,14 @@ class MneRaw(_ChannelSlots, BaseExtractor):
             )
         return raw
 
+    @staticmethod
     def _band_filter(
-        self,
         raw: mne.io.Raw,
         freqs: tuple[float | None, float | None],
-        event: etypes.MneRaw,
+        on_too_long: tp.Literal["raise", "drop"],
+        mne_cpus: int | None,
+        method: tp.Literal["fir", "iir"],
+        iir_params: dict[str, tp.Any] | None,
     ) -> mne.io.Raw:
         l_freq, h_freq = freqs
         sfreq = raw.info["sfreq"]
@@ -885,6 +906,21 @@ class MneRaw(_ChannelSlots, BaseExtractor):
             h_freq = None
         # raw.filter filters each span between these annotations separately
         skip_by_annotation = ("edge", "bad_acq_skip")
+        if method == "iir":
+            if l_freq is None and h_freq is None:
+                return raw
+            # zero-phase (forward-backward) IIR: no minimum length, no dropped cutoff
+            return raw.filter(
+                l_freq,
+                h_freq,
+                picks="all",
+                method="iir",
+                iir_params=None if iir_params is None else dict(iir_params),
+                phase="zero",
+                skip_by_annotation=skip_by_annotation,
+                n_jobs=mne_cpus,
+                verbose=False,
+            )
         onsets, ends = _annotations_starts_stops(raw, skip_by_annotation, invert=True)
         n_times = (ends - onsets).max(initial=0)
         # bandpass FIR length is the max of the two one-sided lengths
@@ -897,11 +933,11 @@ class MneRaw(_ChannelSlots, BaseExtractor):
             culprits = ", ".join(
                 f"{side} ({n / sfreq:.1f} s FIR)" for side, n in too_long.items()
             )
-            if self.on_filter_too_long == "raise":
+            if on_too_long == "raise":
                 raise ValueError(
                     f"filter=({l_freq}, {h_freq}): {culprits} longer than the "
                     f"{n_times / sfreq:.1f} s longest contiguous segment of "
-                    f"{event!r}; the result would be dominated by edge artifacts. "
+                    f"{raw!r}; the result would be dominated by edge artifacts. "
                     f"Move the highpass cutoff away from 0 or the lowpass cutoff "
                     f"away from Nyquist, or set on_filter_too_long='drop' to skip "
                     f"them."
@@ -912,7 +948,7 @@ class MneRaw(_ChannelSlots, BaseExtractor):
                 culprits,
                 l_freq,
                 h_freq,
-                event,
+                raw,
                 n_times / sfreq,
             )
             if "highpass" in too_long:
@@ -928,7 +964,7 @@ class MneRaw(_ChannelSlots, BaseExtractor):
             h_freq,
             picks="all",
             skip_by_annotation=skip_by_annotation,
-            n_jobs=self.mne_cpus,
+            n_jobs=mne_cpus,
             verbose=False,
         )
 
@@ -1427,6 +1463,9 @@ class FnirsExtractor(MneRaw):
     distance_threshold: float | None, default=None
         Minimum source-detector distance for channel selection. Channels with
         distances below this threshold will be excluded.
+    max_distance: float | None, default=None
+        Maximum source-detector distance for channel selection. Channels with
+        distances above it are excluded; with ``distance_threshold``, a band.
     compute_optical_density: bool, default=False
         Whether to convert raw intensity data to optical density.
     scalp_coupling_index_threshold: float | None, default=None
@@ -1452,6 +1491,7 @@ class FnirsExtractor(MneRaw):
     picks: tuple[str, ...] = pydantic.Field(("fnirs",), min_length=1)
 
     distance_threshold: float | None = None
+    max_distance: float | None = None
     compute_optical_density: bool = False
     scalp_coupling_index_threshold: float | None = None
     apply_tddr: bool = False  # Apply temporal derivative distribution repair
@@ -1491,12 +1531,20 @@ class FnirsExtractor(MneRaw):
             raw.load_data()
             raw = raw.drop_channels(raw.info["bads"])
 
-        if self.distance_threshold is not None:
+        # no fill before optical density: a constant intensity sample gives an
+        # infinite optical density, which TDDR spreads over the whole channel
+
+        if self.distance_threshold is not None or self.max_distance is not None:
             dists = mne.preprocessing.nirs.source_detector_distances(raw.info)
             if np.isnan(dists).any():
                 msg = "Some or all distances are nan, please fix montage information."
                 raise ValueError(msg)
-            picks = compress(raw.ch_names, dists > self.distance_threshold)
+            keep = np.ones(len(dists), dtype=bool)
+            if self.distance_threshold is not None:
+                keep &= dists > self.distance_threshold
+            if self.max_distance is not None:
+                keep &= dists < self.max_distance
+            picks = compress(raw.ch_names, keep)
             raw = raw.pick(list(picks))
 
         if self.compute_optical_density:
@@ -1517,7 +1565,14 @@ class FnirsExtractor(MneRaw):
 
         if self.filter is not None:
             raw.load_data()
-            raw = self._band_filter(raw, self.filter, event)
+            raw = self._band_filter(
+                raw,
+                self.filter,
+                self.on_filter_too_long,
+                self.mne_cpus,
+                self.filter_method,
+                self.iir_params,
+            )
 
         if self.enhance_negative_correlation:
             import mne_nirs
@@ -1533,6 +1588,9 @@ class FnirsExtractor(MneRaw):
             raw.load_data()
             scaler = getattr(sklearn.preprocessing, self.scaler)()
             raw._data = scaler.fit_transform(raw._data.T).T
+
+        # non-finite intensities, or zero ones, leave non-finite channels
+        self._fill_non_finite(raw, event)
 
         ta = MneTimedArray.from_native(raw)
         ta.header.update(_scaler_header(scaler))
