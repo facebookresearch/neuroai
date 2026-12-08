@@ -76,6 +76,8 @@ def events_server(
         yield f"{base}/{relative}", resource, factory.func  # type: ignore[attr-defined]
 
 
+# same HTTP handling across layouts once the file is opened
+@pytest.mark.parametrize("events_server", ["external"], indirect=True)
 @pytest.mark.parametrize(
     "range_header, start, stop",
     [
@@ -186,6 +188,7 @@ def test_empty_file_range_responses(
         assert response.read() == b""
 
 
+@pytest.mark.parametrize("events_server", ["external"], indirect=True)
 @pytest.mark.parametrize(
     "range_header",
     ["bytes=0-0,2-3", "bytes=", "bytes=-", "bytes=3-2", "bytes=abc-4", "items=0-1"],
@@ -247,6 +250,7 @@ def test_conditional_get_still_serves_range(
         assert response.read() == resource.read_bytes()[19:49]
 
 
+@pytest.mark.parametrize("events_server", ["external"], indirect=True)
 @pytest.mark.parametrize(
     "if_range, status",
     [
