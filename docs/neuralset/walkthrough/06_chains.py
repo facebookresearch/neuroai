@@ -90,29 +90,12 @@ print(f"Named steps: {list(chain.steps.keys())}, {len(events)} events")
 #        steps=[study, transform1, transform2],
 #        infra={"backend": "Cached", "folder": "/cache"},
 #    )
-#
-# Cache modes (set via ``infra.mode``):
-#
-# .. list-table::
-#    :header-rows: 1
-#
-#    * - Mode
-#      - Behaviour
-#    * - ``"cached"`` (default)
-#      - Use cache if available, compute otherwise
-#    * - ``"read-only"``
-#      - Only read from cache; error if not cached
-#    * - ``"force"``
-#      - Recompute this step and all downstream steps
-#    * - ``"retry"``
-#      - Recompute only if previous run failed
 
 # %%
 # Backend Configuration
 # ---------------------
 #
-# Use ``infra.cluster`` / ``infra.backend`` to run steps on different
-# backends:
+# Use ``infra.backend`` to run steps on different backends:
 #
 # .. code-block:: python
 #
@@ -126,8 +109,8 @@ print(f"Named steps: {list(chain.steps.keys())}, {len(events)} events")
 #    # Debug mode (simulates Slurm inline)
 #    {"infra": {"backend": "SubmititDebug", "folder": "/cache"}}
 #
-# See :doc:`/neuralset/caching_and_cluster` for the full list of backend
-# options.
+# See :doc:`/neuralset/caching_and_cluster` for all backend options and
+# cache modes.
 
 # %%
 # Cache Management
@@ -137,11 +120,11 @@ print(f"Named steps: {list(chain.steps.keys())}, {len(events)} events")
 #
 # .. code-block:: python
 #
-#    chain.has_cache()      # check if result is cached
-#    chain.clear_cache()    # remove cached result
+#    chain.lookup().cached()        # check if result is cached
+#    chain.lookup().clear_cache()   # remove cached result (and its steps')
 #
-# To force recomputation, set ``infra.mode = "force"`` on the
-# relevant step.
+# To force recomputation, set ``"mode": "force"`` in the relevant step's
+# ``infra``; downstream steps recompute too.
 
 # %%
 # Step Fields in Configs

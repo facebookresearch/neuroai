@@ -90,7 +90,7 @@ print(f"{len(words)} word events")
 #    │   │   ├── Audio                     # WAV audio files
 #    │   │   ├── Video                     # video files
 #    │   │   ├── MneRaw                    # brain recordings (MNE format)
-#    │   │   │   ├── Meg, Eeg, Emg        # magneto/electro-encephalography, electromyography
+#    │   │   │   ├── Meg, Eeg, Emg, Ecg    # MEG, EEG, electromyography, electrocardiography
 #    │   │   │   ├── Ieeg                  # intracranial EEG (sEEG, ECoG)
 #    │   │   │   └── Fnirs                 # functional near-infrared spectroscopy
 #    │   │   └── Fmri                      # functional MRI (NIfTI)
@@ -98,6 +98,7 @@ print(f"{len(words)} word events")
 #    │   └── Spikes                        # spike-sorted neural data
 #    ├── BaseText                          # text-based events
 #    │   ├── Text, Sentence, Word          # from paragraph to single word
+#    │   ├── AlignedText                   # text with its word timings
 #    │   ├── Phoneme                       # single phoneme
 #    │   └── Keystroke                     # keystroke with text label
 #    ├── CategoricalEvent                  # discrete labels / categories

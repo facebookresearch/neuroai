@@ -13,8 +13,9 @@ See the :doc:`tutorials <auto_examples/walkthrough/index>` for how they fit toge
       An **interface to an external dataset** that knows how to iterate
       :term:`timelines <Timeline>` and load :term:`events <Event>` from
       raw data files.  Subclasses implement ``iter_timelines()`` and
-      ``_load_timeline_events()``.  No data is bundled — each study
-      points to an externally hosted repository.
+      ``_load_timeline_events()``.  No data is bundled: each study points
+      to an externally hosted repository (synthetic studies generate
+      their data).
       All studies can share a single ``path`` — each resolves its own
       subfolder automatically.
       → :class:`~neuralset.Study`
@@ -37,7 +38,7 @@ See the :doc:`tutorials <auto_examples/walkthrough/index>` for how they fit toge
 
    EventsTransform
       A **processing step** that takes an events DataFrame and returns a
-      modified one (filtering, chunking, linking word context, …).
+      modified one (filtering, chunking, splitting, …).
       Subclasses override ``_run(events) -> events``.
       → :class:`~neuralset.events.transforms.EventsTransform`
       · :doc:`Tutorial <auto_examples/walkthrough/03_transforms>`
@@ -76,7 +77,8 @@ See the :doc:`tutorials <auto_examples/walkthrough/index>` for how they fit toge
 
    TimedArray
       A **numpy array with time metadata** (``frequency``, ``start``,
-      ``duration``).  Used by dynamic extractors for time-aligned slicing.
+      ``duration``).  Extractors build one per event for time-aligned
+      slicing and aggregation.
       → :class:`~neuralset.base.TimedArray`
 
    Frequency
@@ -102,8 +104,8 @@ See the :doc:`tutorials <auto_examples/walkthrough/index>` for how they fit toge
    prepare
       Method on :term:`extractors <Extractor>` that **precomputes results
       for all events** in one pass, triggering disk caching and optional
-      cluster dispatch.  Called automatically by
-      :meth:`Segmenter.apply() <neuralset.dataloader.Segmenter.apply>`.
+      cluster dispatch.  Called on every extractor of a dataset by
+      :meth:`SegmentDataset.prepare() <neuralset.dataloader.SegmentDataset.prepare>`.
       · :doc:`Caching & Cluster Execution <caching_and_cluster>`
 
    infra

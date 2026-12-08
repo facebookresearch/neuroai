@@ -56,16 +56,14 @@ print(f"{len(all_studies)} studies available")
 # Instantiate a :class:`~neuralset.Study` by name.
 # ``Study(name="X", ...)`` automatically finds and returns the concrete
 # subclass ``X`` — it is equivalent to ``X(...)`` directly.
-# Public-data studies are registered through the ``neuralfetch`` package —
-# see the :doc:`NeuralFetch documentation </neuralfetch/index>` for the full
-# catalog.
+# Public-data studies come with ``pip install neuralfetch``: see the
+# :doc:`NeuralFetch documentation </neuralfetch/index>` for the catalog.
 #
 # Call ``run()`` to load all timelines and concatenate them into a
 # single validated events DataFrame. The ``subject``, ``timeline``, and
 # ``study`` columns are added automatically.
 
-
-# ns.CACHE_FOLDER defaults to ~/.cache/neuralset/
+# ns.CACHE_FOLDER: ~/.cache/neuralset/
 study = ns.Study(name="Fake2025Meg", path=ns.CACHE_FOLDER)
 events = study.run()
 
@@ -138,25 +136,9 @@ print(f"With query: {events_q.timeline.nunique()} timelines, {len(events_q)} eve
 #    events = study.run()  # first call: loads and caches
 #    events = study.run()  # subsequent calls: reads from cache
 #
-# Cache modes (set via ``infra.mode``, also propagates):
-#
-# .. list-table::
-#    :header-rows: 1
-#
-#    * - Mode
-#      - Behaviour
-#    * - ``"cached"`` (default)
-#      - Use cache if available, compute otherwise
-#    * - ``"force"``
-#      - Recompute this step and all downstream steps
-#    * - ``"retry"``
-#      - Recompute only if previous run failed
-#    * - ``"read-only"``
-#      - Only read from cache; error if not cached
-#
-# See :doc:`/neuralset/caching_and_cluster` for all backend options and
-# cluster configuration (including how to disable parallel timeline
-# loading via ``timelines={"infra": None}`` when debugging).
+# See :doc:`/neuralset/caching_and_cluster` for cache modes, backend
+# options and cluster configuration (including how to disable parallel
+# timeline loading via ``timelines={"infra": None}`` when debugging).
 
 # %%
 # Create Your Own (optional)
@@ -209,8 +191,7 @@ class FaceStudy(ns.Study):
 import tempfile
 from pathlib import Path
 
-# ``timelines={"infra": None}`` loads timelines inline and uncached, so the
-# locally-defined FaceStudy class never needs to be pickled to worker processes.
+# inline, uncached loading: the locally defined FaceStudy is never pickled to workers
 custom_study = FaceStudy(path=Path(tempfile.mkdtemp()), timelines={"infra": None})
 custom_events = custom_study.run()
 
