@@ -56,8 +56,8 @@ print(f"{len(all_studies)} studies available")
 # Instantiate a :class:`~neuralset.Study` by name.
 # ``Study(name="X", ...)`` automatically finds and returns the concrete
 # subclass ``X`` — it is equivalent to ``X(...)`` directly.
-# See the :doc:`NeuralFetch documentation </neuralfetch/index>` for the
-# catalog of public-data studies.
+# Public-data studies come with ``pip install neuralfetch``: see the
+# :doc:`NeuralFetch documentation </neuralfetch/index>` for the catalog.
 #
 # Call ``run()`` to load all timelines and concatenate them into a
 # single validated events DataFrame. The ``subject``, ``timeline``, and

@@ -142,6 +142,7 @@ print(f"First pulse only: {pulse_first(two_events, start=9.5, duration=2.0)}")
 # tensor whose shape doesn't depend on segment duration (most commonly
 # a 1-d vector, but the shape is arbitrary):
 
+# Requires: `pip install spacy` (or `pip install "neuralset[all]"`)
 # spacy model en_core_web_lg (~400 MB) auto-downloads on first run
 emb = ns.extractors.SpacyEmbedding(language="english", aggregation="mean")
 emb.prepare(two_events)
@@ -235,7 +236,8 @@ print(f"MegExtractor(frequency=100): shape {sample.shape}  (channels x time)")
 #
 # Additional parameters: ``query`` to select the fMRI variant
 # (e.g. ``"space == 'MNI152NLin2009cAsym'"``), ``cleaning`` for signal
-# cleaning (detrending, standardization, filtering), and ``offset`` to
+# cleaning (detrending, standardization, filtering, head-motion
+# regression), and ``offset`` to
 # account for hemodynamic delay.
 
 fmri_study = ns.Study(
