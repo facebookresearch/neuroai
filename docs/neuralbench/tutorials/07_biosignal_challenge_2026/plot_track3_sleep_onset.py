@@ -10,7 +10,7 @@ Track 3 -- Sleep onset (cross-user latency prediction)
 Given continuous four-channel wearable EEG recorded at home, predict the
 seconds remaining until the **first N2 epoch** -- the first epoch scored
 N2, not the start of a run of consecutive N2 epochs. The competition tests
-generalisation across nights and across sleepers on one consumer device:
+generalization across nights and across sleepers on one consumer device:
 training and evaluation use the same Muse headband, the same home protocol
 and the same target. Precise onset timing replaces full hypnogram
 reconstruction because a sparse wearable montage supports it poorly.
@@ -31,7 +31,7 @@ reconstruction because a sparse wearable montage supports it poorly.
     far more than one ten minutes out. W-bMAE is then computed separately
     over seen subjects (new nights from people in the training set) and
     unseen subjects, and the ranking score is the **macro-average of those
-    two**, weighting night-to-night and inter-person generalisation
+    two**, weighting night-to-night and inter-person generalization
     equally.
   - *Warm-up phase*: **W-bMAE** on the public Muse data, computed for each
     recording over its non-empty ranges, then averaged over recordings, with
@@ -40,7 +40,7 @@ reconstruction because a sparse wearable montage supports it poorly.
   ``_sleep_onset_stream`` logs the warm-up score as
   ``test/wbmae_stream_mean`` (``neuralbench.metrics.BinnedMAE`` with
   ``bin_weights``, per recording); ``test/bmae`` is the unweighted bMAE over
-  all windows. Nothing in the start kit computes the seen/unseen
+  all windows. Nothing in the starter kit computes the seen/unseen
   macro-average.
 - **Data**: continuous Muse wearable EEG sampled at **128 Hz**, with
   ``n2_onset`` annotations on the training cohort and a separate hidden
@@ -289,7 +289,7 @@ reconstruction because a sparse wearable montage supports it poorly.
 #    # 20 SLURM jobs), then ~6 min per EEGNet seed and ~8 min per REVE seed
 #    neuralbench eeg _sleep_onset_stream --dataset kemp2000analysis
 #
-#    # PhysioNet/CinC Challenge 2018: 994 labelled subjects, by far the most
+#    # PhysioNet/CinC Challenge 2018: 994 labeled subjects, by far the most
 #    # sleepers, providing a larger cross-user proxy than the public Muse set.
 #    # Also by far the largest: ~285 GB raw
 #    # plus ~40 GB of cache.

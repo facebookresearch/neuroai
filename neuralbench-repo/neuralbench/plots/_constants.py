@@ -279,7 +279,7 @@ class AdaptationMode(tp.NamedTuple):
 
     @classmethod
     def parse(cls, tag: str) -> AdaptationMode:
-        """Read a tag back. Unrecognised tags become a strategy of their own."""
+        """Read a tag back. Unrecognized tags become a strategy of their own."""
         if tag.startswith(_LORA_PREFIX):
             rank, _, aggregation = tag[len(_LORA_PREFIX) :].partition("_")
             if rank.isdigit():

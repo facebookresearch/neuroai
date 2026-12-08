@@ -65,7 +65,7 @@ runs:
           -e 'neuralbench-repo/.[dev,wandb,models]'
         )
         if [[ "$INSTALL_NEURALREPORT" == 'true' ]]; then
-          packages+=(-e 'neuralreport-repo/.[resources]')
+          packages+=(-e 'neuralreport-repo/.[resources]' pytest-xdist)
         fi
         uv pip install --config-settings editable_mode=strict "${packages[@]}"
 

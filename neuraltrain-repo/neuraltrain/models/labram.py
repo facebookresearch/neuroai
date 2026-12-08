@@ -98,7 +98,7 @@ def _resolve_channels(
       so braindecode never sees them.  This matters because braindecode
       dropped its ``on_unknown_chs`` parameter in ``>=1.5`` and now
       hard-raises a ``ValueError`` on the first unknown name; doing the
-      filtering here keeps the wrapper's behaviour ("warn-and-drop") stable
+      filtering here keeps the wrapper's behavior ("warn-and-drop") stable
       across braindecode versions.
     """
     from braindecode.models.labram import LABRAM_CHANNEL_ORDER

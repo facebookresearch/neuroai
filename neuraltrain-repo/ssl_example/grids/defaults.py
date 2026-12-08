@@ -47,7 +47,7 @@ default_config = {
                     "query": None,
                     "infra": {"backend": "Cached", "folder": CACHEDIR},
                 },
-                # whole subjects held out, so validation measures generalisation to
+                # whole subjects held out, so validation measures generalization to
                 # an unseen recording; pretraining leaves the test split untouched
                 {
                     "name": "SklearnSplit",

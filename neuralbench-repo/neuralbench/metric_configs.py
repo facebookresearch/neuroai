@@ -146,7 +146,7 @@ def get_sleep_onset_metric_configs(
 
 
 retrieval_metrics = [
-    # batch analogues of test_full_retrieval_metrics; *_mean is the val monitor
+    # batch analogs of test_full_retrieval_metrics; *_mean is the val monitor
     {
         "log_name": "batch_inv_norm_rank_median",
         "name": "InverseNormalizedRank",

@@ -456,13 +456,13 @@ _DEFAULT_LR_CV: tp.Final[int] = 5
 class SklearnClassifier(SklearnBaseline):
     """Abstract classifier base.
 
-    Owns the target-normalisation logic (single-label vs multilabel, one-hot
+    Owns the target-normalization logic (single-label vs multilabel, one-hot
     collapse) and the :class:`~sklearn.linear_model.LogisticRegressionCV` head.
 
     Parameters
     ----------
     lr_Cs
-        Grid of inverse regularisation strengths for
+        Grid of inverse regularization strengths for
         :class:`~sklearn.linear_model.LogisticRegressionCV`.  A length-one
         grid degenerates to a fixed-``C`` fit.
     lr_cv
@@ -709,7 +709,7 @@ class SklearnRegressor(SklearnBaseline):
     Parameters
     ----------
     ridge_alphas
-        Grid of regularisation strengths for
+        Grid of regularization strengths for
         :class:`~sklearn.linear_model.RidgeCV`.  ``RidgeCV`` selects the best
         alpha via closed-form leave-one-out CV (effectively free on top of a
         single ``Ridge.fit``).  A length-one grid degenerates to a fixed-alpha
@@ -763,7 +763,7 @@ class SklearnBaselineModel(nn.Module):
 
     The fitted pipeline is stored as a plain attribute (not a submodule) so
     torch does not try to move it to GPU or register parameters.  A dummy
-    zero-requires-grad parameter keeps Lightning's optimiser-construction
+    zero-requires-grad parameter keeps Lightning's optimizer-construction
     happy when paired with ``lr: 0.0`` + ``eval_only: true``.
 
     For classifiers, :meth:`forward` returns ``predict_proba`` (shape
@@ -947,7 +947,7 @@ class DummyPredictor(BaseFitOnceModelConfig):
         """Fit the dummy predictor on the (train, optionally train+val) targets.
 
         The training targets are loaded lazily via ``load_targets`` (injected
-        from the context by the factory).  CTC objectives are signalled by
+        from the context by the factory).  CTC objectives are signaled by
         ``ctc_blank_idx`` (a scalar the factory derives from the loss) and
         dispatched to the sequence baseline.
         """
@@ -1017,13 +1017,13 @@ class DummyPredictor(BaseFitOnceModelConfig):
     def _build_ctc_sequence(
         y_train: torch.Tensor, blank_idx: int, n_classes: int | None
     ) -> "DummyCtcSequenceModel":
-        """Most-frequent-character CTC baseline (analogue of ``most_frequent``).
+        """Most-frequent-character CTC baseline (analog of ``most_frequent``).
 
         Given blank-padded label sequences ``y_train`` of shape
         ``(n_samples, max_length)``, predict the most frequent non-blank
         character repeated ``L_median`` times, where ``L_median`` is the
         median number of real (non-blank) tokens per sequence.  The median
-        minimises the L1 length penalty under edit-distance error rates.
+        minimizes the L1 length penalty under edit-distance error rates.
         """
         y = y_train.long()
         if y.ndim != 2:

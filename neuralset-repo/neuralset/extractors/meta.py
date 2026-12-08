@@ -158,7 +158,7 @@ class ContinuousPCA(base.BaseExtractor):
     whiten: bool
         Scale each component to unit training variance.
     scale: {"none", "std"}
-        Optional train-fitted feature standardisation before PCA.
+        Optional train-fitted feature standardization before PCA.
     blocks: list of int or None
         Consecutive feature widths for separate block PCAs.
     balance_blocks: bool

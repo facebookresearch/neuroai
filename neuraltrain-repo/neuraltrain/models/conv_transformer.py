@@ -145,7 +145,7 @@ class ConvTransformerModel(nn.Module):
                 nn.init.constant_(conv.bias, 0.0)  # type: ignore
                 conv = nn.utils.weight_norm(
                     conv, dim=2
-                )  # XXX Will be deprecated in favour of parametrizations, but not yet compatible
+                )  # XXX Will be deprecated in favor of parametrizations, but not yet compatible
                 # conv = nn.utils.parametrizations.weight_norm(conv, dim=2)
                 self.rel_pos_emb = nn.Sequential(conv, nn.GELU())
 
@@ -227,7 +227,7 @@ class ConvTransformerModel(nn.Module):
         subject_ids : Tensor or None
             Per-example subject indices, shape ``(B,)``.
         channel_positions : Tensor or None
-            Normalised electrode coordinates, shape ``(B, C, D)``.
+            Normalized electrode coordinates, shape ``(B, C, D)``.
         neuro_device_type : str or None
             Name of device represented in the batch (e.g. ``"Eeg"``,
             ``"Meg"``).  If ``None``, the device embedding is not applied.

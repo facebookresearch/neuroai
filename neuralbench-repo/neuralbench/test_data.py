@@ -223,7 +223,7 @@ def test_segments_dropped_below_min_finite_target_fraction(
 
     kept = {s.start for s in _segments(filtered)}
     assert bool(kept & poisoned) == keeps_poisoned, (
-        f"a target labelled over {1 - nan_fraction:.0%} of its frames should "
+        f"a target labeled over {1 - nan_fraction:.0%} of its frames should "
         f"{'survive' if keeps_poisoned else 'not survive'} min_finite={min_finite}"
     )
     assert {s.start for s in segments} - poisoned <= kept, (

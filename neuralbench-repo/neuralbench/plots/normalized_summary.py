@@ -4,9 +4,9 @@
 # This source code is licensed under the license found in the
 # LICENSE file in the root directory of this source tree.
 
-"""Score normalisation and the per-task summary line plot.
+"""Score normalization and the per-task summary line plot.
 
-The dummy-to-perfect normalisation in this module makes scores from
+The dummy-to-perfect normalization in this module makes scores from
 wildly different metrics (balanced accuracy %, Pearson R, top-5
 retrieval %, ...) directly comparable across tasks.
 """
@@ -35,10 +35,10 @@ from neuralbench.plots._style import add_watermark
 Ceiling = tp.Literal["perfect", "task_max"]
 
 # ---------------------------------------------------------------------------
-# Dummy-to-ceiling normalisation
+# Dummy-to-ceiling normalization
 # ---------------------------------------------------------------------------
 
-# Per-task normalisation parameters: ``(dummy_floor, ceiling)``.
+# Per-task normalization parameters: ``(dummy_floor, ceiling)``.
 TaskBounds = dict[str, tuple[float, float]]
 
 
@@ -48,7 +48,7 @@ def compute_task_bounds(
     *,
     ceiling: Ceiling = "perfect",
 ) -> TaskBounds:
-    """Per-task ``(dummy_floor, ceiling)`` for normalisation.
+    """Per-task ``(dummy_floor, ceiling)`` for normalization.
 
     The floor is the Dummy model's seed-averaged score (falls back to Chance if
     Dummy is unavailable).  The ceiling is either the metric's theoretical
@@ -66,7 +66,7 @@ def compute_task_bounds(
     metrics
         Task -> headline ``metric_name`` mapping.
     ceiling
-        Which ceiling to normalise against.
+        Which ceiling to normalize against.
     """
     modeled_cols = [
         m for m in values.columns if model_group(str(m)) in ("foundation", "classic")
@@ -313,7 +313,7 @@ def plot_normalized_lines_summary(
     * **Best classic model** -- per-task maximum among classic models
     * **Mean over classic models** -- per-task mean across classic models
 
-    Scores are normalised as ``(x - dummy) / (ceiling - dummy)``.  When
+    Scores are normalized as ``(x - dummy) / (ceiling - dummy)``.  When
     *ceiling* is ``"perfect"`` (default) the ceiling is the metric's
     theoretical perfect score, so 1 corresponds to a perfect prediction.
     When *ceiling* is ``"task_max"`` the ceiling is the best score

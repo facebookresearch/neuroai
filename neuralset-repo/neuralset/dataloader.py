@@ -269,8 +269,8 @@ class SegmentDataset(torch.utils.data.Dataset[Batch], SegmentsMixin):
     remove_incomplete_segments: bool
         remove segments which do not contain events for one of the extractors
 
-    Usage
-    -----
+    Examples
+    --------
     .. code-block:: python
 
         extractors = {"whatever": ns.extractors.Pulse()}
@@ -462,8 +462,8 @@ class Segmenter(base.Step):
     drop_unused_events: bool
         remove events not used by the extractors before creating the segments.
 
-    Usage
-    -----
+    Examples
+    --------
     .. code-block:: python
 
         extractors = {"whatever": ns.extractors.Pulse()}

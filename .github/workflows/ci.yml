@@ -220,7 +220,7 @@ jobs:
         run: |
           source .venv/bin/activate
           cd neuralreport-repo
-          pytest tests neuralreport/_analysis --durations=10
+          OMP_NUM_THREADS=1 pytest tests neuralreport/_analysis -n auto --durations=10
       - name: NeuralReport browser modules
         if: needs.changes.outputs.neuralreport == 'true'
         working-directory: neuralreport-repo

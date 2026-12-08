@@ -12,7 +12,7 @@ participants across six cognitive tasks.
 The two challenge tasks were:
 
 1. **Challenge 1 -- Cross-Task Transfer Learning (Reaction Time)**:
-   predict behavioural reaction time from EEG recorded during the
+   predict behavioral reaction time from EEG recorded during the
    Contrast Change Detection (CCD) active task.
 2. **Challenge 2 -- Externalizing Factor Prediction**:
    predict continuous externalizing psychopathology scores from EEG
@@ -214,7 +214,7 @@ setup.
 # Brain & AI team solution
 # -------------------------
 #
-# This section summarises the approach used by the Brain & AI team and maps each component to its NeuralBench equivalent.
+# This section summarizes the approach used by the Brain & AI team and maps each component to its NeuralBench equivalent.
 #
 # Elements already covered by NeuralBench
 # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -249,7 +249,7 @@ setup.
 # - **Probabilistic RT formulation**: instead of predicting a single
 #   scalar with MSE loss, the backbone outputs a probability
 #   distribution over *T* input timesteps.  This distribution is
-#   aligned to a target distribution centred on the reaction time
+#   aligned to a target distribution centered on the reaction time
 #   using a KL divergence loss.  At inference the expected value of
 #   the distribution yields the final prediction.
 # - **Auxiliary multi-task heads**: separate projection heads

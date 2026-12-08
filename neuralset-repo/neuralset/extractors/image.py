@@ -253,7 +253,7 @@ class HuggingFaceImage(extractor_base.BaseStatic, hf.HuggingFaceMixin):
             raise ValueError(msg)
         if self.imsize is not None:
             utils.warn_once(
-                f'The effect of "imsize"={self.imsize} might be cancelled by '
+                f'The effect of "imsize"={self.imsize} might be canceled by '
                 "the HuggingFace processor."
             )
         super().model_post_init(log__)

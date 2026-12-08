@@ -155,7 +155,7 @@ def plot_all_results(
 ) -> None:
     """Build a results DataFrame and produce all plots and tables.
 
-    Artefacts are written into subfolders of *output_dir*; see
+    Artifacts are written into subfolders of *output_dir*; see
     :data:`OUTPUT_SUBFOLDERS` for the layout.
     """
     # Use matplotlib's default font (``font.family = ["sans-serif"]`` ->

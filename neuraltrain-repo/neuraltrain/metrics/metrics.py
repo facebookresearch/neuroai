@@ -501,7 +501,7 @@ class InverseNormalizedRank(Rank):
             )
         super().__init__(
             reduction=reduction,
-            relative=False,  # raw 0-based ranks; normalised per-query in compute
+            relative=False,  # raw 0-based ranks; normalized per-query in compute
             torchmetrics_kwargs=torchmetrics_kwargs,
         )
         # nanmedian, not median: robust to a degenerate per-query slice

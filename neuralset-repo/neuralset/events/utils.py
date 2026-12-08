@@ -186,7 +186,7 @@ def expand_bids_fmri(
 def query_with_index(df: pd.DataFrame, query: str) -> pd.DataFrame:
     """Execute a pandas query with auto-generated index columns.
 
-    Recognises ``<col>_index`` and ``<col1>_<col2>_index`` names in the
+    Recognizes ``<col>_index`` and ``<col1>_<col2>_index`` names in the
     query and resolves them as virtual columns, absent from the result.
 
     Example::

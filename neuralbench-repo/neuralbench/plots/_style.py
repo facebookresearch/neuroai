@@ -138,7 +138,7 @@ class _LabeledPatch:
 
 
 class _LabeledPatchHandler(HandlerBase):
-    """Draw a filled rectangle with a small centred label for :class:`_LabeledPatch`."""
+    """Draw a filled rectangle with a small centered label for :class:`_LabeledPatch`."""
 
     def create_artists(  # noqa: D102  (matplotlib handler protocol)
         self,
@@ -468,7 +468,7 @@ def darken(hex_color: str, factor: float = 0.65) -> str:
 
 
 # ---------------------------------------------------------------------------
-# Group-label colours (for tick labels on rank plots)
+# Group-label colors (for tick labels on rank plots)
 # ---------------------------------------------------------------------------
 
 GROUP_LABEL_COLORS = {

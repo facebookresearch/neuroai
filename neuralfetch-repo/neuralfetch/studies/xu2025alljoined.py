@@ -86,7 +86,7 @@ class Xu2025Alljoined(study.Study):
         if not accept:
             raise RuntimeError(
                 f"Alljoined-1.6M is released under {self.licence} (non-commercial use). "
-                "Set ALLJOINED_ACCEPT_LICENCE=1 to accept the licence before downloading."
+                "Set ALLJOINED_ACCEPT_LICENCE=1 to accept the license before downloading."
             )
         download.Nemar(
             study="nm000134",
