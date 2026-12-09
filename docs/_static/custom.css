@@ -472,24 +472,9 @@ body[data-theme="dark"] .figure img {
     background: var(--color-code-background);
 }
 
-/* ---- Logos (light/dark pairs, toggled by furo's only-light/only-dark) ---- */
-.banner-logo {
-    height: 96px;
-    max-width: 100%;
-}
-
+/* ---- Sidebar logo (furo light_logo / dark_logo) ---- */
 .sidebar-logo {
     max-width: 96px;
-}
-
-.landing-logo-hero {
-    text-align: center;
-    margin: 0 auto 1.5rem auto;
-}
-
-.landing-logo-hero img {
-    height: 88px;
-    max-width: 100%;
 }
 
 /* ---- Landing page hero logo ---- */
@@ -1524,11 +1509,6 @@ body[data-theme="dark"] .result-item {
     color: var(--color-brand-primary);
     display: block;
     transition: transform 0.2s ease-out;
-}
-
-.package-card-icon img {
-    height: 1.6em;
-    width: auto;
 }
 
 .package-card:hover .package-card-icon {

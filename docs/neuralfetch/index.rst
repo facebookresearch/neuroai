@@ -1,6 +1,6 @@
 .. raw:: html
 
-   <p class="landing-logo-hero"><img class="only-light" src="../_static/logos/neuralfetch-on-light.svg" alt="neuralfetch"><img class="only-dark" src="../_static/logos/neuralfetch-on-dark.svg" alt="neuralfetch"></p>
+   <p class="landing-logo-hero"><img class="only-light" src="../_static/logos/neuralfetch-mark-on-light.svg" alt="neuralfetch" width="120"><img class="only-dark" src="../_static/logos/neuralfetch-mark-on-dark.svg" alt="neuralfetch" width="120"></p>
 
 NeuralFetch
 ===========

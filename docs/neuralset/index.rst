@@ -1,6 +1,6 @@
 .. raw:: html
 
-   <p class="landing-logo-hero"><img class="only-light" src="../_static/logos/neuralset-on-light.svg" alt="neuralset"><img class="only-dark" src="../_static/logos/neuralset-on-dark.svg" alt="neuralset"></p>
+   <p class="landing-logo-hero"><img class="only-light" src="../_static/logos/neuralset-mark-on-light.svg" alt="neuralset" width="120"><img class="only-dark" src="../_static/logos/neuralset-mark-on-dark.svg" alt="neuralset" width="120"></p>
 
 NeuralSet
 =========

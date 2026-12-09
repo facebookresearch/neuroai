@@ -69,7 +69,7 @@ Validate neural studies and generate interactive reports. See the
 
 ## Related projects
 
-- <a href="https://facebookresearch.github.io/exca/"><img src="https://raw.githubusercontent.com/facebookresearch/exca/main/docs/_static/exca.png" alt="exca" height="48" align="absmiddle"></a> — Execution & caching framework powering neuroai's backbone
+- <a href="https://facebookresearch.github.io/exca/#gh-light-mode-only"><img src="https://raw.githubusercontent.com/facebookresearch/exca/main/docs/_static/exca-on-light.svg#gh-light-mode-only" alt="exca" height="40" align="absmiddle"></a><a href="https://facebookresearch.github.io/exca/#gh-dark-mode-only"><img src="https://raw.githubusercontent.com/facebookresearch/exca/main/docs/_static/exca-on-dark.svg#gh-dark-mode-only" alt="exca" height="40" align="absmiddle"></a> — Execution & caching framework powering neuroai's backbone
 
 ---
 
