@@ -1,7 +1,9 @@
 (neuralfetch-install)=
 # Installation
 
-## Basic Install
+## Basic install
+
+NeuralFetch needs Python 3.12 or newer.
 
 ```bash
 pip install neuralfetch
@@ -23,7 +25,7 @@ To run the example tutorials, also install `neuralset` with the `tutorials` extr
 pip install 'neuralset[tutorials]'
 ```
 
-## Developer Install
+## Install from source
 
 For active development or to try the latest features:
 
@@ -127,12 +129,4 @@ pre-commit install
   });
 </script>
 
-```
-
-
-```{raw} html
-<div class="page-nav">
-  <a href="index.html" class="page-nav-btn page-nav-btn--outline">&larr; Overview</a>
-  <a href="auto_examples/index.html" class="page-nav-btn">Tutorials &rarr;</a>
-</div>
 ```

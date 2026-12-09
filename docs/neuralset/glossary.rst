@@ -116,10 +116,3 @@ See the :doc:`tutorials <auto_examples/walkthrough/index>` for how they fit toge
       (per-item caching and batch dispatch), ``TaskInfra`` on
       NeuralTrain experiments (full computation and job arrays).
       · :doc:`Caching & Cluster Execution <caching_and_cluster>`
-
-.. raw:: html
-
-   <div class="page-nav">
-     <a href="caching_and_cluster.html" class="page-nav-btn page-nav-btn--outline">&larr; Caching &amp; Cluster Execution</a>
-     <a href="extending/contributing.html" class="page-nav-btn">Contributing &rarr;</a>
-   </div>

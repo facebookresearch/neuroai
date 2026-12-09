@@ -190,9 +190,3 @@ so populating `_info` is what enables test coverage.
 - [NeuralFetch download helpers](reference/reference) —
   API reference for `download.Openneuro`, `download.Osf`,
   and all other download backends.
-
-```{raw} html
-<div class="page-nav">
-  <a href="samples.html" class="page-nav-btn page-nav-btn--outline">&larr; Sample Datasets</a>
-</div>
-```

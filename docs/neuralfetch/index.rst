@@ -5,9 +5,6 @@
 NeuralFetch
 ===========
 
-Goal
-----
-
 NeuralFetch connects to **17 public repositories** through a pluggable backend
 system and returns the same tidy events DataFrame regardless of the source.
 
@@ -47,10 +44,14 @@ system and returns the same tidy events DataFrame regardless of the source.
 Quick install
 -------------
 
-
 .. code-block:: bash
 
    pip install neuralfetch
+
+See :doc:`Installation <install>` for the full breakdown.
+
+Quickstart
+----------
 
 Installing NeuralFetch automatically registers all curated studies in
 NeuralSet's catalog — no extra imports needed.
@@ -140,16 +141,49 @@ Each tutorial walks through one building block of the NeuralFetch pipeline.
 
    <div class="page-nav">
      <a href="install.html" class="page-nav-btn page-nav-btn--outline">Installation &rarr;</a>
-     <a href="auto_examples/index.html" class="page-nav-btn">Go to Tutorials &rarr;</a>
+     <a href="auto_examples/index.html" class="page-nav-btn">Start Tutorials &rarr;</a>
    </div>
+
+----
+
+Citation
+--------
+
+If you use NeuralFetch in your research, please cite the
+`NeuralSet paper <https://arxiv.org/abs/2605.03169>`_:
+
+.. code-block:: bibtex
+
+   @article{king2026neuralset,
+     title   = {NeuralSet: A High-Performing Python Package for Neuro-AI},
+     author  = {King, Jean-R{\'e}mi and Bel, Corentin and Evanson, Linnea
+                and Gadonneix, Julien and Houhamdi, Sophia and L{\'e}vy, Jarod
+                and Raugel, Josephine and Santos Revilla, Andrea
+                and Zhang, Mingfang and Bonnaire, Julie and Caucheteux, Charlotte
+                and D{\'e}fossez, Alexandre and Desbordes, Th{\'e}o
+                and Diego-Sim{\'o}n, Pablo and Khanna, Shubh and Millet, Juliette
+                and Orhan, Pierre and Panchavati, Saarang and Ratouchniak, Antoine
+                and Thual, Alexis and Brooks, Teon L. and Begany, Katelyn
+                and Benchetrit, Yohann and Careil, Marl{\`e}ne and Banville, Hubert
+                and d'Ascoli, St{\'e}phane and Dahan, Simon and Rapin, J{\'e}r{\'e}my},
+     year    = {2026},
+     journal = {arXiv preprint arXiv:2605.03169},
+     url     = {https://arxiv.org/abs/2605.03169},
+   }
 
 .. toctree::
    :maxdepth: 2
    :hidden:
    :caption: NeuralFetch
 
-   install
+   Installation <install>
    Tutorials <auto_examples/index>
-   samples
-   Contributing: New Studies <contributing>
-   API <reference/reference>
+   Sample Datasets <samples>
+
+.. toctree::
+   :maxdepth: 1
+   :hidden:
+   :caption: Reference
+
+   API Reference <reference/reference>
+   Contributing <contributing>

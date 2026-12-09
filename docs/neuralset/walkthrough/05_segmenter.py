@@ -60,7 +60,7 @@ for seg in raw_segments:
 # ``apply(events)`` creates segments and returns a
 # :class:`~neuralset.dataloader.SegmentDataset`:
 
-segmenter = ns.dataloader.Segmenter(
+segmenter = ns.Segmenter(
     extractors={
         "pulse": {"name": "Pulse", "event_types": "Word", "aggregation": "trigger"}
     },
@@ -144,7 +144,7 @@ print(f"Segments for 'hello': {len(sub)}")
 # Some windows may land where no Word events exist, so
 # ``drop_incomplete=True`` discards those segments:
 
-strided_segmenter = ns.dataloader.Segmenter(
+strided_segmenter = ns.Segmenter(
     extractors={"pulse": {"name": "Pulse", "event_types": "Word", "aggregation": "sum"}},
     trigger_query="type == 'Stimulus'",
     start=0.0,

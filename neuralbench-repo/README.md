@@ -23,7 +23,7 @@ pip install neuralbench
 
 Python 3.12+ and a CUDA GPU. See [Installation](https://facebookresearch.github.io/neuroai/stable/neuralbench/install.html) for uv, source installs, optional dependencies and SLURM.
 
-## Quick start
+## Quickstart
 
 ```console
 neuralbench eeg audiovisual_stimulus --download                    # MNE sample dataset, ~1.5 GB
@@ -51,7 +51,7 @@ Each device benchmark is **NeuralBench** (one dataset per task: `neuralbench eeg
 
 Tasks, one page each: [EEG](https://facebookresearch.github.io/neuroai/stable/neuralbench/tasks/eeg/index.html) · [MEG](https://facebookresearch.github.io/neuroai/stable/neuralbench/tasks/meg/index.html) · [iEEG](https://facebookresearch.github.io/neuroai/stable/neuralbench/tasks/ieeg/index.html) · [fMRI](https://facebookresearch.github.io/neuroai/stable/neuralbench/tasks/fmri/index.html) · [fNIRS](https://facebookresearch.github.io/neuroai/stable/neuralbench/tasks/fnirs/index.html) · [EMG](https://facebookresearch.github.io/neuroai/stable/neuralbench/tasks/emg/index.html) · [ECG](https://facebookresearch.github.io/neuroai/stable/neuralbench/tasks/ecg/index.html) (EMG and ECG tasks belong to no suite).
 
-## Citing
+## Citation
 
 If you use NeuralBench, please cite the [technical report](https://github.com/facebookresearch/universal-brain/blob/main/paper/universal_brain_model.pdf) of this release and the NeuralBench white paper:
 

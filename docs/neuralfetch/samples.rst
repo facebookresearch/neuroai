@@ -290,10 +290,3 @@ slice of one (a subject or a few runs), small enough for a laptop.
      render();
    })();
    </script>
-
-.. raw:: html
-
-   <div class="page-nav">
-     <a href="index.html" class="page-nav-btn page-nav-btn--outline">&larr; Overview</a>
-     <a href="contributing.html" class="page-nav-btn">Contributing: New Studies &rarr;</a>
-   </div>

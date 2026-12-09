@@ -37,10 +37,3 @@ in a few seconds.
      </noscript>
 
    </div>
-
-.. raw:: html
-
-   <div class="page-nav">
-     <a href="install.html" class="page-nav-btn page-nav-btn--outline">&larr; Installation</a>
-     <a href="auto_examples/walkthrough/index.html" class="page-nav-btn">Tutorials &rarr;</a>
-   </div>

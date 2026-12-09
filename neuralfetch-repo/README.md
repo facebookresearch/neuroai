@@ -18,6 +18,19 @@ Download backends and data-fetching utilities for neuroimaging datasets.
 pip install neuralfetch
 ```
 
+## Quickstart
+
+Installing NeuralFetch registers its curated studies in NeuralSet's catalog:
+
+```python
+import neuralset as ns
+
+# MEG + speech, one subject, from OpenNeuro
+study = ns.Study(name="Bel2026PetitListenSample", path="/data")
+study.download()
+events = study.run()
+```
+
 ## BIDS study bases
 
 Install the optional readers with `pip install 'neuralfetch[bids]'`. Subclass
@@ -69,6 +82,11 @@ left private and any later permission correction is a separate operation.
 Platforms without POSIX permission support retain Pooch's behavior. This policy does not apply to
 backends using other clients, such as S3 or NEMAR.
 
+## Documentation
+
+[facebookresearch.github.io/neuroai/neuralfetch](https://facebookresearch.github.io/neuroai/neuralfetch/index.html):
+installation, tutorials, the sample datasets, the study explorer and the API reference.
+
 ## Citation
 
 ```bibtex
@@ -90,7 +108,7 @@ backends using other clients, such as S3 or NEMAR.
 }
 ```
 
-## Third-Party Content
+## Third-party content
 
 References to third-party content from other locations are subject to
 their own licenses and you may have other legal obligations or

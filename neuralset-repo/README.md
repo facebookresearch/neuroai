@@ -19,7 +19,7 @@ pip install neuralset
 pip install neuralfetch  # optional: studies of public datasets
 ```
 
-## Quick example
+## Quickstart
 
 ```python
 import neuralset as ns
@@ -42,6 +42,11 @@ dataset = segmenter.apply(events)
 batch = dataset.load_all()
 ```
 
+## Documentation
+
+[facebookresearch.github.io/neuroai/neuralset](https://facebookresearch.github.io/neuroai/neuralset/index.html):
+installation, an interactive example builder, tutorials and the API reference.
+
 ## Citation
 
 If you use `NeuralSet` in your research, please cite [NeuralSet: A High-Performing Python Package for Neuro-AI](https://arxiv.org/abs/2605.03169):
@@ -56,7 +61,7 @@ If you use `NeuralSet` in your research, please cite [NeuralSet: A High-Performi
 }
 ```
 
-## Third-Party Content
+## Third-party content
 
 References to third-party content from other locations are subject to
 their own licenses and you may have other legal obligations or
