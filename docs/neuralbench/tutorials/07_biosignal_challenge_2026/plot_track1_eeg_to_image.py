@@ -179,7 +179,7 @@ data, adding a cross-subject shift.
 #    # 6. Full baseline -- foundation model (REVE): an attentive probe, then
 #    #    fine-tuned end to end (the default lpft_no-agg_attentive preset).
 #    #    ~5.5 h per seed. ~69M parameters against EEGNet's ~1.5k, all of them
-#    #    trainable here, so this one wants a datacentre GPU rather than a
+#    #    trainable here, so this one wants a data-center GPU rather than a
 #    #    laptop; it also preprocesses at 200 Hz against the 120 Hz default,
 #    #    warming a second cache.
 #    neuralbench eeg image --dataset gifford2022 -m reve
