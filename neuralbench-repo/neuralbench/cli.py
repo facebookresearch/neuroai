@@ -155,10 +155,10 @@ def run_benchmark(
         running any new experiments.
     sweep : list of str or None
         Axes of ``defaults/sweep/``, or groups of them
-        (:data:`neuralbench.sweep.AXIS_GROUPS`), each swept on its own: degradation
+        (``neuralbench.sweep.AXIS_GROUPS``), each swept on its own: degradation
         axes (``"train_qty"``, ``"snr"``, ``"channels"``, ``"spatial"`` for fMRI) are
         reduced to robustness scores, sensitivity axes compared with the unchanged run
-        (:mod:`neuralbench.sweep`).
+        (``neuralbench.sweep``).
 
     Returns
     -------

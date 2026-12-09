@@ -550,7 +550,7 @@ class DownstreamWrapper(pydantic.BaseModel):
     lora_target_modules : list[str] | None, optional
         ``nn.Linear`` leaf-module names the adapters target (e.g.
         ``["to_q", "to_k", "to_v", "to_out"]``), usually set per foundation
-        model in its YAML.  Overridden by :attr:`lora_config.target_modules`,
+        model in its YAML.  Overridden by ``lora_config.target_modules``,
         ignored when :attr:`lora_config` is None.  Default is None.
     unfreeze_at_epoch : int | None, optional
         If set, the parameters frozen by ``layers_to_freeze`` /

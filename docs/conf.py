@@ -107,6 +107,8 @@ redirects.update(
         "neuralbench/auto_examples/advanced/sg_execution_times.html": "neuralbench/auto_examples/guides/index.html",
         "neuralbench/auto_examples/results/sg_execution_times.html": "neuralbench/auto_examples/guides/index.html",
         "neuralbench/generated/neuralbench.callbacks.RecordingLevelEval.html": "neuralbench/api.html",
+        "neuralbench/generated/neuralbench.main.BenchmarkAggregator.html": "neuralbench/generated/neuralbench.aggregator.BenchmarkAggregator.html",
+        "neuralbench/generated/neuralbench.main.Data.html": "neuralbench/generated/neuralbench.data.Data.html",
         "neuralbench/generated/neuralbench.callbacks.TestFullRetrievalMetrics.html": "neuralbench/api.html",
         "neuralbench/generated/neuralbench.transforms.AddDefaultEvents.html": "neuralbench/api.html",
         "neuralbench/generated/neuralbench.utils.make_weighted_sampler.html": "neuralbench/api.html",
@@ -358,7 +360,7 @@ nitpick_ignore_regex = [
     (r"py:(class|func|meth)", r"^torchinfo\..*"),
     (r"py:(class|func|meth)", r"^(braindecode|torchmetrics)\..*"),
     # study classes: listed by the study explorer, no API pages
-    (r"py:class", r"^neuralfetch\.studies\..*"),
+    (r"py:class", r"^(neuralfetch\.studies|neuralset\.events\.testing)\..*"),
     # (e) private helpers referenced in public docstrings
     (r"py:\w+", r"^(.*\.)?_[A-Za-z]\w*$"),
 ]
