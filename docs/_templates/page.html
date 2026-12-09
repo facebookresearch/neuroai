@@ -7,3 +7,15 @@
     {{ super() }}
   {%- endif -%}
 {%- endblock -%}
+{%- block extrahead -%}
+  {{ super() }}
+  {#- landing pages are the lab's pages, not the packages' docs: no neuroai preview #}
+  {%- if og_image and not is_landing_page %}
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="{{ title|striptags|e }}">
+  <meta property="og:image" content="{{ og_image }}">
+  <meta property="og:image:width" content="1280">
+  <meta property="og:image:height" content="640">
+  <meta name="twitter:card" content="summary_large_image">
+  {%- endif %}
+{%- endblock -%}
