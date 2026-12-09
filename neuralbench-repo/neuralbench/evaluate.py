@@ -162,7 +162,7 @@ def evaluate_model(
         Reduce every experiment (2 epochs, 5 batches, a data subset) and run
         locally.  For checking that a model trains at all, not for results.
     **selection
-        Remaining :func:`neuralbench.cli.run_benchmark` arguments
+        Remaining :func:`neuralbench.run_benchmark` arguments
         (``force``, ``grid``, ...).
     """
     config = _external_config(model)

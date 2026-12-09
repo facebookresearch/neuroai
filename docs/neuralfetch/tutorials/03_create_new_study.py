@@ -11,9 +11,9 @@ neuralset + neuraltrain pipeline.
 # Define a custom Study
 # ----------------------
 #
-# A minimal Study needs three methods: ``iter_timelines`` (which
-# recording sessions exist?), ``_download`` (write the raw files to
-# disk), and ``_load_timeline_events`` (the events for one session).
+# A Study implements ``iter_timelines`` (which recording sessions
+# exist?) and ``_load_timeline_events`` (the events for one session),
+# plus ``_download`` (write the raw files to disk) to fetch its data.
 
 import typing as tp
 
@@ -94,11 +94,10 @@ shutil.rmtree(tmp, ignore_errors=True)
 # 2. A ``SpecialLoader`` that defers neural-data loading. When a
 #    recording is too large to keep on disk -- or is generated on the
 #    fly -- skip the ``_download`` step and instead wrap a method bound
-#    to a timeline in a ``SpecialLoader``, serialise it to JSON with
+#    to a timeline in a ``SpecialLoader``, serialize it to JSON with
 #    ``.to_json()``, and store the handle in the ``filepath`` column of
-#    an ``Eeg`` / ``Meg`` / ``Audio`` event. Downstream transforms
-#    (segmenter, extractors) deserialise the handle and call the method
-#    only when they actually need the array.
+#    an ``Eeg`` / ``Meg`` / ``Audio`` event. Extractors deserialize the
+#    handle and call the method only when they actually need the array.
 
 
 class AdvancedDemoStudy2026(studies.Study):
@@ -118,7 +117,7 @@ class AdvancedDemoStudy2026(studies.Study):
     def _load_timeline_events(self, timeline: dict[str, tp.Any]) -> pd.DataFrame:
         # ``SpecialLoader`` packages a method + timeline into a JSON
         # handle. Stored on an ``Eeg`` event's ``filepath`` column, it
-        # lets downstream transforms load the raw array lazily.
+        # lets extractors load the raw array lazily.
         eeg_handle = studies.SpecialLoader(
             method=self._load_raw, timeline=timeline
         ).to_json()
@@ -141,7 +140,7 @@ class AdvancedDemoStudy2026(studies.Study):
 
 # %%
 # Run the advanced study and inspect the events DataFrame -- note the
-# ``filepath`` column on the ``Eeg`` rows now holds a serialised
+# ``filepath`` column on the ``Eeg`` rows now holds a serialized
 # ``SpecialLoader`` handle.
 
 tmp = Path(tempfile.mkdtemp())
@@ -161,5 +160,6 @@ shutil.rmtree(tmp, ignore_errors=True)
 # Your study is now registered and can be used anywhere a Study name is
 # accepted — in ``ns.Study.catalog()``, in chains, and in training configs.
 #
-# See the **neuralset docs** to use your events DataFrame in a full
-# training pipeline (extractors, segmenter, PyTorch DataLoader).
+# See the :doc:`NeuralSet tutorials </neuralset/auto_examples/walkthrough/index>`
+# to use your events DataFrame in a full training pipeline (extractors,
+# segmenter, PyTorch DataLoader).

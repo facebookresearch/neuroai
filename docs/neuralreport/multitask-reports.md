@@ -20,7 +20,7 @@ study, load recordings, extract features, refit models, or rebuild figures**.
 The original scientific reports and caches remain unchanged.
 
 ```bash
-python -m neuralreport combine \
+neuralreport combine \
   /reports/study/study_video_light_schaefer1000_<stamp>_validation.html \
   /reports/study/study_action_light_schaefer1000_<stamp>_validation.html \
   --served-root /reports \
@@ -96,7 +96,7 @@ protected.
 ## fMRI metadata
 
 The shared overview explicitly shows **fMRI TR**, **BOLD source space** and
-**Projection**. Schaefer is labelled, for example, **Schaefer-2018 (1000 cortical
+**Projection**. Schaefer is labeled, for example, **Schaefer-2018 (1000 cortical
 parcels)**; a surface projection is **fsaverage5 (20,484 vertices)**. A separate
 **Display surface** row explains that painting parcel scores onto a surface is
 only visualization, not a vertex-level analysis. The observed acquisition TR
@@ -124,26 +124,16 @@ for all modalities; the shared study overview does not borrow one task's target.
 
 ## Self-contained exports
 
-Use the same single-file export for individual and combined reports:
-
-```bash
-python -m neuralreport export --output-dir /reports --single-file
-python -m neuralreport export --output-dir /reports --single-file --layout flat
-```
-
-Both layouts write `<report-stem>.single.html`. The default `tabs` layout keeps
-native task tabs when a report has multiple tasks; a single-task report has no
-tab bar. `--layout flat` shows every task as a labeled visible section.
-The report's **Export** control uses the same self-contained representation.
+Combined reports use the same single-file export as individual ones
+(`neuralreport export --single-file`, see
+[Self-contained exports](usage.md#self-contained-exports)); the report's
+**Export** control produces the same file.
 
 Exports reuse cached static plots, including SVGs embedded in surface-figure
-HTML, without loading recordings, fitting models or plotting again. They retain
-scientific metrics and configuration. The Events browser becomes an explanatory
-note, participant dropdowns become static captions, and unsupported interactive
-figures become explicit omission notes. The sidebar Home link is omitted.
-Creating the export requires access to the Alpine.js CDN and the upstream MIT
-notice on GitHub. Both files are verified and embedded. The finished report
-makes no automatic external requests when opened; links still work on demand.
+HTML, and retain scientific metrics and configuration. Participant dropdowns
+become static captions and the sidebar Home link is omitted. The finished
+report makes no automatic external requests when opened; links still work on
+demand.
 
 Combine and export are for NeuralReport-generated snapshots and their generated
 assets, not arbitrary HTML or SVG. Both single-file exporters replace source

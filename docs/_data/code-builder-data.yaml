@@ -66,7 +66,7 @@ studies:
   meg-classification:
     # Built into neuralset (neuralset.events.testing.mne2013sample), so no
     # `pip_packages` are needed beyond `neuralset` itself. MNE auto-downloads
-    # the ~600 MB sample to `~/mne_data/` on first run.
+    # the ~1.6 GB sample on first run.
     name: Mne2013Sample
     comment: "MNE-Python sample MEG dataset (Gramfort et al., 2013) - MEG <-> audio/visual side classification."
 
@@ -179,8 +179,8 @@ axes:
       text:
         label: "Text"
         cls: SpacyEmbedding
+        # prepare() installs the spacy model of the events' language (e.g. en_core_web_lg)
         pip: ["tutorials"]
-        post_install: "python -m spacy download en_core_web_md"
         event_type: Word
         is_classification: false
         # `language` flows from the Word event itself (ExampleMultiModal sets it).

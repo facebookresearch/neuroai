@@ -89,7 +89,11 @@ def _plain(text: str) -> str:
 def _class(cli: str) -> str:
     name = _config(cli).get("brain_model_config.name")
     cls = _model_classes().get(name)
-    return f"``{name}``" if cls is None else f":py:class:`~{cls.__module__}.{name}`"
+    # a braindecode model's config, registered at import time, has no API page
+    registered = cls is not None and "_MODEL_CLASS" in cls.__dict__
+    if cls is None or (registered and cls.__module__ == "neuraltrain.models.base"):
+        return f"``{name}``"
+    return f":py:class:`~{cls.__module__}.{name}`"
 
 
 CHECKPOINT_KEYS = (

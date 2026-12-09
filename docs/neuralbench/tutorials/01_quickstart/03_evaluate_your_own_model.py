@@ -302,9 +302,9 @@ class TinyFm(nn.Module):
 # What the Slurm jobs need
 # ------------------------
 #
-# Off ``debug=True``, experiments run as Slurm jobs in separate processes, which
-# rebuild the model from the serialized instance. Classes defined in a script, a
-# notebook or an uninstalled checkout are stored in it whole, so there is
-# nothing to package and nothing to put on the jobs' ``PYTHONPATH``. Code from
+# With ``cluster="auto"`` on SLURM, experiments run as Slurm jobs in separate
+# processes, which rebuild the model from the serialized instance. Classes defined
+# in a script, a notebook or an uninstalled checkout are stored in it whole, so
+# there is nothing to package and nothing to put on the jobs' ``PYTHONPATH``. Code from
 # *installed* packages is stored by import path instead: a model that imports,
 # say, ``timm`` needs ``timm`` in the environment the jobs run in.

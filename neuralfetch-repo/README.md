@@ -7,7 +7,7 @@
 
 Download backends and data-fetching utilities for neuroimaging datasets.
 
-- **Download backends** for 16 sources: DANDI, DataLad, Donders, Dryad, EEGDash, Figshare, GIN, Globus, Hugging Face, NEMAR, OpenNeuro, OSF, PhysioNet, S3, Synapse and Zenodo
+- **Download backends** for 17 sources: DANDI, DataLad, Dataverse, Donders, Dryad, EEGDash, Figshare, GIN, Globus, Hugging Face, NEMAR, OpenNeuro, OSF, PhysioNet, S3, Synapse and Zenodo
 - **BIDS loading and export** through reusable modality bases and an exporter
 - **Helper utilities** for study data management and file scanning
 - Built on top of [neuralset](https://github.com/facebookresearch/neuroai)
@@ -18,12 +18,24 @@ Download backends and data-fetching utilities for neuroimaging datasets.
 pip install neuralfetch
 ```
 
+## Quickstart
+
+Installing NeuralFetch registers its curated studies in NeuralSet's catalog:
+
+```python
+import neuralset as ns
+
+# MEG + speech, one subject, from OpenNeuro
+study = ns.Study(name="Bel2026PetitListenSample", path="/data")
+study.download()
+events = study.run()
+```
+
 ## BIDS study bases
 
 Install the optional readers with `pip install 'neuralfetch[bids]'`. Subclass
-`bids.BidsEeg`, `bids.BidsFmri`, `bids.BidsIeeg`, or `bids.BidsMeg` to define a named
-study. The classes also live in `neuralfetch.bids`; they are reusable bases,
-not datasets in `Study.catalog()`.
+`bids.BidsEeg`, `bids.BidsFmri`, `bids.BidsFnirs`, `bids.BidsIeeg`, or `bids.BidsMeg`
+to define a named study. They are reusable bases, not datasets in `Study.catalog()`.
 
 ```python
 from neuralfetch import bids
@@ -70,10 +82,15 @@ left private and any later permission correction is a separate operation.
 Platforms without POSIX permission support retain Pooch's behavior. This policy does not apply to
 backends using other clients, such as S3 or NEMAR.
 
+## Documentation
+
+[facebookresearch.github.io/neuroai/neuralfetch](https://facebookresearch.github.io/neuroai/neuralfetch/index.html):
+installation, tutorials, the sample datasets, the study explorer and the API reference.
+
 ## Citation
 
 ```bibtex
-@misc{king2026neuralset,
+@article{king2026neuralset,
   title  = {NeuralSet: A High-Performing Python Package for Neuro-AI},
   author = {King, Jean-R{\'e}mi and Bel, Corentin and Evanson, Linnea
             and Gadonneix, Julien and Houhamdi, Sophia and L{\'e}vy, Jarod
@@ -86,12 +103,12 @@ backends using other clients, such as S3 or NEMAR.
             and Benchetrit, Yohann and Careil, Marl{\`e}ne and Banville, Hubert
             and d'Ascoli, St{\'e}phane and Dahan, Simon and Rapin, J{\'e}r{\'e}my},
   year   = {2026},
-  url    = {https://kingjr.github.io/files/neuralset.pdf},
-  note   = {Preprint; URL will be updated when the paper lands on arXiv}
+  journal = {arXiv preprint arXiv:2605.03169},
+  url    = {https://arxiv.org/abs/2605.03169},
 }
 ```
 
-## Third-Party Content
+## Third-party content
 
 References to third-party content from other locations are subject to
 their own licenses and you may have other legal obligations or

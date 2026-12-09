@@ -5,10 +5,7 @@
 NeuralFetch
 ===========
 
-Goal
-----
-
-NeuralFetch connects to **16 public repositories** through a pluggable backend
+NeuralFetch connects to **17 public repositories** through a pluggable backend
 system and returns the same tidy events DataFrame regardless of the source.
 
 .. raw:: html
@@ -17,6 +14,7 @@ system and returns the same tidy events DataFrame regardless of the source.
      <div class="hub-sources">
        <span class="hub-source"><i class="fas fa-database"></i> DANDI</span>
        <span class="hub-source"><i class="fas fa-code-branch"></i> DataLad</span>
+       <span class="hub-source"><i class="fas fa-server"></i> Dataverse</span>
        <span class="hub-source"><i class="fas fa-university"></i> Donders</span>
        <span class="hub-source"><i class="fas fa-leaf"></i> Dryad</span>
        <span class="hub-source"><i class="fas fa-wave-square"></i> EEGDash</span>
@@ -46,10 +44,14 @@ system and returns the same tidy events DataFrame regardless of the source.
 Quick install
 -------------
 
-
 .. code-block:: bash
 
    pip install neuralfetch
+
+See :doc:`Installation <install>` for the full breakdown.
+
+Quickstart
+----------
 
 Installing NeuralFetch automatically registers all curated studies in
 NeuralSet's catalog — no extra imports needed.
@@ -58,28 +60,28 @@ NeuralSet's catalog — no extra imports needed.
 
    import neuralset as ns
 
-   study = ns.Study(name="Gwilliams2022Neural", path="/data")  # MEG + speech, from OSF
+   # MEG + speech, one subject, from OpenNeuro
+   study = ns.Study(name="Bel2026PetitListenSample", path="/data")
    study.download()
    events = study.run()
-   events[["type", "start", "duration", "subject", "text"]].head()
+   events[["type", "start", "duration", "text"]].head()
 
 .. code-block:: text
 
-   type   start  duration              subject          text
-   Meg      0.0     396.0  Gwilliams2022Neural/A0001           NaN
-   Audio    0.0      42.3  Gwilliams2022Neural/A0001           NaN
-   Word     1.52     0.22  Gwilliams2022Neural/A0001         there
-   Word     1.74     0.18  Gwilliams2022Neural/A0001           was
-   Word     1.92     0.08  Gwilliams2022Neural/A0001             a
+          type   start    duration                 text
+   0       Meg  42.000  617.000000                  NaN
+   1     Audio  43.907  613.517279                  NaN
+   2  Sentence  47.195    8.747000  lorsque j avais ...
+   3      Text  47.195  607.959000  Lorsque j'avais ...
+   4      Word  47.195    0.370000              lorsque
 
 ----
 
 Explore Available Studies
 -------------------------
 
-Browse all studies from their declared ``StudyInfo`` metadata, filter by
-event type, and click any study for a ready-to-paste snippet and source
-link.
+Browse the studies that declare ``StudyInfo`` metadata, filter by event
+type, and click any study for a ready-to-paste snippet and source link.
 
 .. raw:: html
    :file: _explore_studies.html
@@ -139,16 +141,49 @@ Each tutorial walks through one building block of the NeuralFetch pipeline.
 
    <div class="page-nav">
      <a href="install.html" class="page-nav-btn page-nav-btn--outline">Installation &rarr;</a>
-     <a href="auto_examples/index.html" class="page-nav-btn">Go to Tutorials &rarr;</a>
+     <a href="auto_examples/index.html" class="page-nav-btn">Start Tutorials &rarr;</a>
    </div>
+
+----
+
+Citation
+--------
+
+If you use NeuralFetch in your research, please cite the
+`NeuralSet paper <https://arxiv.org/abs/2605.03169>`_:
+
+.. code-block:: bibtex
+
+   @article{king2026neuralset,
+     title   = {NeuralSet: A High-Performing Python Package for Neuro-AI},
+     author  = {King, Jean-R{\'e}mi and Bel, Corentin and Evanson, Linnea
+                and Gadonneix, Julien and Houhamdi, Sophia and L{\'e}vy, Jarod
+                and Raugel, Josephine and Santos Revilla, Andrea
+                and Zhang, Mingfang and Bonnaire, Julie and Caucheteux, Charlotte
+                and D{\'e}fossez, Alexandre and Desbordes, Th{\'e}o
+                and Diego-Sim{\'o}n, Pablo and Khanna, Shubh and Millet, Juliette
+                and Orhan, Pierre and Panchavati, Saarang and Ratouchniak, Antoine
+                and Thual, Alexis and Brooks, Teon L. and Begany, Katelyn
+                and Benchetrit, Yohann and Careil, Marl{\`e}ne and Banville, Hubert
+                and d'Ascoli, St{\'e}phane and Dahan, Simon and Rapin, J{\'e}r{\'e}my},
+     year    = {2026},
+     journal = {arXiv preprint arXiv:2605.03169},
+     url     = {https://arxiv.org/abs/2605.03169},
+   }
 
 .. toctree::
    :maxdepth: 2
    :hidden:
    :caption: NeuralFetch
 
-   install
+   Installation <install>
    Tutorials <auto_examples/index>
-   samples
-   Contributing: New Studies <contributing>
-   API <reference/reference>
+   Sample Datasets <samples>
+
+.. toctree::
+   :maxdepth: 1
+   :hidden:
+   :caption: Reference
+
+   API Reference <reference/reference>
+   Contributing <contributing>

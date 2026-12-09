@@ -1,7 +1,9 @@
 (neuralset-install)=
 # Installation
 
-## Basic Install
+## Basic install
+
+NeuralSet needs Python 3.12 or newer.
 
 ```bash
 pip install neuralset
@@ -9,7 +11,7 @@ pip install neuralset
 
 **NeuralSet** is the data pipeline and only ships with testing/synthetic studies. To load the full catalog of public datasets, also install {doc}`NeuralFetch </neuralfetch/index>`.
 
-To follow the tutorials (which use spacy embeddings and audio data):
+To follow the tutorials (spacy embeddings, audio, fMRI and plots):
 
 ```bash
 pip install 'neuralset[tutorials]'
@@ -23,7 +25,7 @@ pip install 'neuralset[all]'
 ```
 
 
-## Developer Install
+## Install from source
 
 For active development or to try the latest features:
 
@@ -124,12 +126,4 @@ pre-commit install
   });
 </script>
 
-```
-
-
-```{raw} html
-<div class="page-nav">
-  <a href="index.html" class="page-nav-btn page-nav-btn--outline">&larr; Overview</a>
-  <a href="auto_examples/walkthrough/index.html" class="page-nav-btn">Start Tutorials &rarr;</a>
-</div>
 ```

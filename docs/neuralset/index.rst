@@ -137,7 +137,7 @@ Each tutorial walks through one building block of the NeuralSet pipeline.
            <a class="pipeline-sub-link" href="auto_examples/walkthrough/05_segmenter.html">Tutorial</a>
          </div>
          <div class="pipeline-accordion-panel" id="acc-segmenter">
-           <pre><code>segmenter = ns.dataloader.Segmenter(
+           <pre><code>segmenter = ns.Segmenter(
        start=-0.1, duration=0.5,
        trigger_query='type=="Word"',
        extractors=dict(meg=meg),
@@ -223,7 +223,7 @@ If you use NeuralSet in your research, please cite the
    :hidden:
    :caption: Reference
 
-   API <reference/reference>
+   API Reference <reference/reference>
    Philosophy <philosophy>
    Glossary <glossary>
    Contributing <extending/contributing.md>

@@ -28,7 +28,7 @@ StudyValidation.model_validate ──▶ the run contract
 ```
 
 The generated TOML is written to `configs/<slug>.toml` on **every** run and
-carries an `# AUTO-GENERATED` marker. To customise, copy that file, edit it, and
+carries an `# AUTO-GENERATED` marker. To customize, copy that file, edit it, and
 re-run with `--config`.
 
 The code modules:
@@ -67,7 +67,7 @@ routing is unambiguous, and maps it to a device alias:
 | `Ieeg`            | `ieeg` |
 | `Emg`             | `emg`  |
 | `Fmri`            | `fmri` |
-| `Fnirs`           | `fnirs` (raises — no grounded template yet) |
+| `Fnirs`           | `fnirs` |
 | `Spikes`          | (raises `RouteError` — routed elsewhere) |
 
 No neural events at all → `RouteError`.
@@ -164,17 +164,17 @@ Free-form task aliases resolve to canonical tasks via `_TASK_ALIASES`
 `image`; `oddball`/`p300`/`erp` → `categorical`). Each canonical task has a
 static spec and a set of defaults:
 
-| canonical | family | timing | default window | default event type |
-| --------- | ------ | ------ | -------------- | ------------------ |
-| `image`   | embedding | discrete | `(-0.1, 1.0)` | `Image` |
-| `sentence` | embedding | discrete | `(-0.2, 1.0)` | `Sentence` |
-| `word`    | embedding | discrete | `(-0.2, 0.6)` | `Word` |
-| `audio`   | embedding | continuous | `(-0.2, 0.8)` | `Audio` |
-| `categorical` | categorical | — | `(-0.1, 0.8)` | `Stimulus` |
+| canonical | family | timing | default event type |
+| --------- | ------ | ------ | ------------------ |
+| `image`   | embedding | discrete | `Image` |
+| `sentence` | embedding | discrete | `Sentence` |
+| `word`    | embedding | discrete | `Word` |
+| `audio`   | embedding | continuous | `Audio` |
+| `categorical` | categorical | — | `Stimulus` |
 
-(fMRI/hemodynamic front-ends override the window with the HRF window
-`(0.0, 12.0)` regardless of task.) Fast devices take their preset band-pass (see [3c](#3c-device-presets));
-fNIRS uses a slow hemodynamic band.
+The default epoch window is the task TOML's `window`; fMRI and fNIRS use their
+device TOML's `window` regardless of task. Fast devices take their preset
+band-pass (see [3c](#3c-device-presets)); fNIRS uses `fnirs.toml`'s band.
 
 > Each canonical event type has a TOML under `router/defaults/` (`image.toml`, `word.toml`,
 > `audio.toml`, `categorical.toml`, plus `video.toml` and `description.toml`)
@@ -204,7 +204,7 @@ The config is assembled from two independent choices:
   `baseline` policy are read **per device** from the device TOML
   (`_DEVICE_FREQUENCY` / `_DEVICE_CLAMP` / `_DEVICE_BASELINE`), so each neural
   type is independently editable. A device TOML that declares a fixed `baseline`
-  window (e.g. `ieeg.toml`'s `[0.0, 0.2]`) uses it verbatim for every route;
+  window (e.g. `ieeg.toml`) uses it verbatim for every route;
   devices without one fall back to the epoch's pre-onset slice `(0.0, -start)`.
   An explicit `frequency` kwarg still overrides the device rate.
 - **Analysis head** (keyed by family/stimulus): the extractor / model / scoring
@@ -225,25 +225,21 @@ A preset config caches under the report's cache dir like any other config
 shared cache folder reuses the entries every other project computed for the same
 preset. Its infra is the tiers'.
 
-| device | preset | extractor | picks | rate (Hz) | band-pass (Hz) | notch (Hz) | other |
-| ------ | ------ | --------- | ----- | --------- | -------------- | ---------- | ----- |
-| EEG | `eeg_100hz` | `EegExtractor` | `eeg` | 100 | 0.1–40 | 50, 60 | |
-| MEG | `meg_100hz` | `MegExtractor` | `mag`, `grad` | 100 | 0.1–40 | 50, 60 | `compensation_grade = 3` (CTF), `apply_sss = "maxshield"`, `allow_maxshield` |
-| iEEG | `ieeg_250hz` | `IeegExtractor` | `seeg`, `ecog`, `dbs` | 250 | 0.1–100 | 50, 60 | |
-| EMG | `emg_500hz` | `EmgExtractor` | `emg` | 500 | 20–180 | 50, 60 | |
+| route | preset |
+| ----- | ------ |
+| EEG | `eeg_100hz` |
+| MEG | `meg_100hz` |
+| iEEG | `ieeg_250hz` |
+| EMG | `emg_500hz` |
+| fMRI surface (`--projection fs5` / `fsaverage5`) | `fmri_fs5` |
+| fMRI volumetric source (default, or `--projection schaefer1000`) and connectivity | `fmri_schaefer1000` |
+| image embedding | `image_dinov2_large` |
 
-All four use a `RobustScaler`, no baseline, and cache as float16 (`store_dtype`; reads return float32) in the preset. Its `clamp = 20`
-is then replaced by the device TOML's `clamp` (5), and the epoch `baseline` is
-added as described in 3b; both are excluded from the cache uid, so the shared
-entry stays the preset's. The device TOML's top-level `frequency` (20 Hz) is the
-analysis rate: decoding's `time_decimation` is scaled by the preset rate over it,
-so training sees as many time points as at 20 Hz.
-
-| route | preset | config |
-| ----- | ------ | ------ |
-| fMRI surface (`--projection fs5` / `fsaverage5`) | `fmri_fs5` | `FmriExtractor`, `SurfaceProjector(mesh="fsaverage5", spatial_downsampling="mean")`, `offset = 0`, native rate, float16 cache |
-| fMRI volumetric source (default, or `--projection schaefer1000`) and connectivity | `fmri_schaefer1000` | `FmriExtractor`, `AtlasProjector` (Schaefer 2018, 1000 ROIs, 2 mm, `resampling_target = "labels"`), `offset = 0`, native rate, float16 cache |
-| image embedding | `image_dinov2_large` | `HuggingFaceImage`, `facebook/dinov2-large`, `layers = 2/3`, mean token aggregation, `batch_size = 128`, fast processor (`use_fast`, no rescale) |
+The device TOML's `clamp` replaces the fast presets' `clamp`, and the epoch
+`baseline` is added as described in 3b; both are excluded from the cache uid, so
+the shared entry stays the preset's. The device TOML's top-level `frequency` is
+the analysis rate: decoding's `time_decimation` is scaled by the preset rate over
+it, so training sees as many time points as at that rate.
 
 An explicit `frequency` or `bandpass` (the `build_validation` / `route_study`
 arguments) overrides the preset's rate
@@ -260,17 +256,16 @@ the device TOML in the same style as `_DEVICE_BASELINE` (a device TOML that omit
 the key falls back to the head default):
 
 - **Video `ChunkEvents` clip size** (`_DEVICE_CHUNK`): long movies are chunked
-  before embedding. Fast electrophysiology keeps `video.toml`'s default
-  `max_duration = 2.0` / `min_duration = 1.0`; hemodynamic devices declare
-  `chunk_max_duration = 60.0` / `chunk_min_duration = 30.0` (in `fmri.toml` /
-  `fnirs.toml`) because the slow BOLD/haemodynamic response needs much longer
-  clips. With `tiling="max"`, the router deep-copies the transform and
+  before embedding. Fast electrophysiology keeps `video.toml`'s clip durations;
+  hemodynamic devices declare longer ones (`chunk_max_duration` /
+  `chunk_min_duration` in `fmri.toml` / `fnirs.toml`) because the slow
+  hemodynamic response needs much longer clips. With `tiling="max"`, the router deep-copies the transform and
   overrides only the two durations, so the cached defaults are never mutated.
 - **TRF lag window** (`_DEVICE_TRF_WINDOW`): when `speech_encoding="trf"` is
   selected for the continuous heard-audio head, the TRF `tmin`/`tmax` default to
-  the **device's own analysis `window`** for hemodynamic front-ends (fMRI
-  `[0.0, 12.0]`, fNIRS `[-2.0, 15.0]`) so the lag scan matches the device
-  response timescale; fast devices keep `audio.toml`'s `[-0.2, 0.5]` fallback.
+  the **device's own analysis `window`** for hemodynamic front-ends (fMRI,
+  fNIRS) so the lag scan matches the device response timescale; fast devices
+  keep `audio.toml`'s `[encoding_options.trf]` values.
   The device window is the single source of truth (read from the device TOML, not
   hard-coded), and the `trf` dict is deep-copied before patching. When any delay
   rounds to a nonzero sample, each training fold and each test query can select
@@ -289,7 +284,7 @@ the key falls back to the head default):
 | ---- | ------------ | ----- | ------- | -------- |
 | image | `HuggingFaceImage` (DINOv2) | `RidgeCV` | Pearson r | epoch-locked |
 | word  | decode `WordFrequency`; encode `SpacyEmbedding` | `RidgeCV` | Pearson r | epoch-locked (diff. features) |
-| audio (continuous) | `MelSpectrum` (log-Mel, `n_mels=40`) | `RidgeCV` | Pearson r | `stepwise_mapper` (lag-scan) |
+| audio (continuous) | `MelSpectrum` (log-Mel) | `RidgeCV` | Pearson r | `stepwise_mapper` (lag-scan) |
 | categorical | `LabelEncoder` on `event_type`/`field` | `RidgeClassifierCV` | Balanced accuracy | — |
 
 The **same head runs over either front-end**, so e.g. image decoding is
@@ -332,19 +327,10 @@ enforce this:
 1. `classify` reports the *concrete detected* type (e.g. `Audio`), and
    `select_data_config` carries it through as `event_type` rather than letting it
    collapse to a per-task label.
-2. `_DEFAULT_EVENT_TYPE` values are all real event classes in the neuralset
-   taxonomy (`Image`, `Word`, `Audio`, `Stimulus`) — there is **no** `Speech`
+2. `_DEFAULT_EVENT_TYPE` values (each event TOML's `event_type`) are all real
+   event classes in the neuralset taxonomy — there is **no** `Speech`
    event type. The canonical heard-audio task is therefore named `audio` (not
    `speech`), and its default event type is the real `Audio` class.
-
-> **Worked example — `He2025Vocalmind`.** This study emits `Ieeg`, `Stimulus`,
-> and `Audio` but no `Word`, so it is the first study to exercise the
-> continuous-`Audio` branch. Historically the router collapsed the detected
-> `Audio` type to a `"Speech"` default (a family label with no matching event),
-> producing `trigger_query='type=="Speech"'` → empty set. The fixes above make
-> it route to `type=="Audio"`, which matches the emitted audio events. (The
-> canonical task was later renamed `speech` → `audio` to match this reality;
-> `speech`/`listening`/`sound` remain accepted input aliases.)
 
 ---
 
@@ -384,8 +370,8 @@ projection token **and** timestamp, so the two representations coexist.
 For example, with the usual study/output/cache options:
 
 ```bash
-python -m neuralreport validate Bellec2024Mario --projection schaefer1000 --tier light
-python -m neuralreport validate Bellec2024Mario --projection fsaverage5 --tier light
+neuralreport validate MyFmriStudy2025 --projection schaefer1000 --tier light
+neuralreport validate MyFmriStudy2025 --projection fsaverage5 --tier light
 ```
 
 `--all-event-types` inspects the full requested cohort before building tasks;

@@ -212,7 +212,6 @@ window.CB_DATA = {
           "pip": [
             "tutorials"
           ],
-          "post_install": "python -m spacy download en_core_web_md",
           "event_type": "Word",
           "is_classification": false,
           "kwargs": [

@@ -5,9 +5,8 @@ Sample Datasets
 
    <p class="landing-badge"><i class="fas fa-flask"></i><span>Sample datasets</span></p>
 
-Try any sample study in minutes — no large download needed.
-Each sample is a curated slice of a full dataset, designed to work
-on a laptop.
+Try a sample study before downloading a full dataset: each sample is a
+slice of one (a subject or a few runs), small enough for a laptop.
 
 .. raw:: html
 
@@ -86,8 +85,16 @@ on a laptop.
            <span class="smp-icon">&#x1F9E0;</span>
            <span class="smp-card-name">Grootswagers2022HumanSample</span>
          </div>
-         <p class="smp-card-meta"><span class="smp-badge">EEG</span> THINGS-EEG2 &middot; 1 subject</p>
-         <p class="smp-card-meta">Rapid image-stream &middot; 22,248 objects &middot; 63 channels</p>
+         <p class="smp-card-meta"><span class="smp-badge">EEG</span> THINGS-EEG &middot; 1 subject</p>
+         <p class="smp-card-meta">Rapid image stream &middot; 22,248 images &middot; 63 channels</p>
+       </article>
+       <article class="smp-card" data-name="Miltiadous2023DiceSample" data-modality="Eeg">
+         <div class="smp-card-head">
+           <span class="smp-icon">&#x1F9E0;</span>
+           <span class="smp-card-name">Miltiadous2023DiceSample</span>
+         </div>
+         <p class="smp-card-meta"><span class="smp-badge">EEG</span> Resting state &middot; 3 subjects</p>
+         <p class="smp-card-meta">One per diagnosis group &middot; 19 channels</p>
        </article>
        <article class="smp-card" data-name="Li2022PetitSample" data-modality="Fmri">
          <div class="smp-card-head">
@@ -144,7 +151,7 @@ on a laptop.
 
      <p style="font-size:.83rem;color:var(--color-foreground-secondary);margin-top:.7rem;">
        Looking for full analysis pipelines? See the
-       <a href="/neuralset/index.html">NeuralSet</a> walkthrough tutorials.
+       <a href="../neuralset/auto_examples/walkthrough/index.html">NeuralSet</a> tutorials.
      </p>
 
    </div>
@@ -156,7 +163,7 @@ on a laptop.
        '',
        'study = ns.Study(name="__NAME__", path="/tmp/studies")',
        '',
-       '# Download sample files (a few MB, automatic)',
+       '# Download the sample files (once)',
        'study.download()',
        '',
        '# Build events DataFrame',
@@ -168,53 +175,61 @@ on a laptop.
      var OUTPUTS = {
        'Grootswagers2022HumanSample': [
          '    type   start  duration',
-         '0    Eeg     0.0    3035.7',
-         '1  Image     0.0       0.5',
-         '2  Image     0.6       0.5',
-         '3  Image     1.2       0.5',
-         '4  Image     1.8       0.5',
+         '0    Eeg   0.000   3035.74',
+         '1  Image  10.724      0.05',
+         '2  Image  10.824      0.05',
+         '3  Image  10.924      0.05',
+         '4  Image  11.024      0.05',
          '',
          "Event counts: {'Image': 22248, 'Eeg': 1}",
        ].join('\n'),
-       'Li2022PetitSample': [
-         '      type   start  duration',
-         '0     Fmri     0.0    2520.0',
-         '1     Word     0.0       0.3',
-         '2     Word     0.4       0.3',
-         '3     Word     0.8       0.3',
-         '4     Word     1.2       0.3',
+       'Miltiadous2023DiceSample': [
+         '  type  start  duration',
+         '0  Eeg    0.0     599.8',
+         '1  Eeg    0.0     777.1',
+         '2  Eeg    0.0     643.1',
          '',
-         "Event counts: {'Word': 1442, 'Sentence': 159, 'Fmri': 14}",
+         "Event counts: {'Eeg': 3}",
+       ].join('\n'),
+       'Li2022PetitSample': [
+         '    type   start    duration',
+         '0   Fmri  0.0000  564.000000',
+         '1  Audio  0.0000  554.700000',
+         '2   Text  0.0000  554.700000',
+         '3   Word  0.1132    0.615000',
+         '4   Word  0.7282    0.191208',
+         '',
+         "Event counts: {'Word': 1517, 'Fmri': 1, 'Audio': 1, 'Text': 1}",
        ].join('\n'),
        'Allen2022MassiveSample': [
-         '    type   start  duration',
-         '0   Fmri     0.0    4800.0',
-         '1  Image     0.0       3.0',
-         '2  Image     4.0       3.0',
-         '3  Image     8.0       3.0',
-         '4  Image    12.0       3.0',
+         '    type  start  duration',
+         '0   Fmri    0.0     300.0',
+         '1  Image   12.0       3.0',
+         '2  Image   16.0       3.0',
+         '3  Image   20.0       3.0',
+         '4  Image   24.0       3.0',
          '',
-         "Event counts: {'Image': 730, 'Fmri': 4}",
+         "Event counts: {'Image': 250, 'Fmri': 4}",
        ].join('\n'),
        'Bel2026PetitListenSample': [
-         '       type   start  duration',
-         '0       Meg     0.0    3420.0',
-         '1      Word     0.0      0.35',
-         '2      Word     0.4      0.35',
-         '3      Word     0.8      0.35',
-         '4      Word     1.2      0.35',
+         '       type   start    duration',
+         '0       Meg  42.000  617.000000',
+         '1     Audio  43.907  613.517279',
+         '2  Sentence  47.195    8.747000',
+         '3      Text  47.195  607.959000',
+         '4      Word  47.195    0.370000',
          '',
-         "Event counts: {'Word': 1442, 'Sentence': 159, 'Meg': 1}",
+         "Event counts: {'Word': 1614, 'Sentence': 158, 'Meg': 1, 'Audio': 1, 'Text': 1}",
        ].join('\n'),
        'Bel2026PetitReadSample': [
-         '       type   start  duration',
-         '0       Meg     0.0    3180.0',
-         '1      Word     0.0      0.40',
-         '2      Word     0.5      0.40',
-         '3      Word     1.0      0.40',
-         '4      Word     1.5      0.40',
+         '         type   start  duration',
+         '0  MissedWord  14.500     0.225',
+         '1  MissedWord  22.800     0.225',
+         '2         Meg  23.000   475.000',
+         '3    Sentence  34.529     5.911',
+         '4        Text  34.529   458.685',
          '',
-         "Event counts: {'Word': 1376, 'Sentence': 152, 'Meg': 1}",
+         "Event counts: {'Word': 1411, 'Sentence': 133, 'MissedWord': 54, 'Meg': 1, 'Text': 1}",
        ].join('\n'),
      };
 
@@ -275,10 +290,3 @@ on a laptop.
      render();
    })();
    </script>
-
-.. raw:: html
-
-   <div class="page-nav">
-     <a href="index.html" class="page-nav-btn page-nav-btn--outline">&larr; Overview</a>
-     <a href="contributing.html" class="page-nav-btn">Contributing: New Studies &rarr;</a>
-   </div>

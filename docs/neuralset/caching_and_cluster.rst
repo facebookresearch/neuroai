@@ -208,8 +208,8 @@ Extractors — MapInfra
 
 :term:`Extractors <Extractor>` use ``MapInfra`` to cache **per event**.
 The :term:`prepare` method precomputes results for all events in one
-pass; :meth:`SegmentDataset.prepare() <neuralset.dataloader.SegmentDataset.prepare>`
-calls it on every extractor of a dataset.
+pass; ``SegmentDataset.prepare()`` calls it on every extractor of a
+dataset.
 
 Local caching, then scaling to a cluster:
 
@@ -232,6 +232,20 @@ Local caching, then scaling to a cluster:
               "gpus_per_node": 1, "timeout_min": 120},
    )
    extractor.prepare(events)   # submits jobs, waits for results
+
+Shared presets
+^^^^^^^^^^^^^^
+
+``neuralset.presets`` holds extractor and study configurations that
+cache in one shared folder (``$NEURALSET_PRESETS_CACHE_FOLDER``), so
+several projects reuse the same features instead of recomputing them:
+
+.. code-block:: python
+
+   from neuralset import presets
+
+   # a config dict, usable wherever an extractor is expected
+   meg = presets.extractor("meg_200hz")  # ids in presets.EXTRACTORS
 
 ----
 
@@ -376,10 +390,3 @@ Quick reference
    `exca documentation <https://facebookresearch.github.io/exca/>`_
    for the full API reference (all backend options, Slurm parameters,
    UID computation, custom cache types).
-
-.. raw:: html
-
-   <div class="page-nav">
-     <a href="auto_examples/walkthrough/index.html" class="page-nav-btn page-nav-btn--outline">&larr; Tutorials</a>
-     <a href="code_builder.html" class="page-nav-btn">Examples &rarr;</a>
-   </div>

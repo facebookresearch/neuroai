@@ -126,7 +126,7 @@ print(model(torch.randn(2, 60, 120)).shape)
 #   ``lora_target_modules``, the ``nn.Linear`` modules LoRA adapters attach to
 #   (the authors' LoRA targets when their paper or code gives them, otherwise
 #   the attention projections).  Without it, the ``lplora-r8_*`` presets are
-#   skipped for the model; see :doc:`/neuralbench/run_benchmark`.
+#   skipped for the model; see :ref:`adaptation`.
 #
 # The YAML can also override ``trainer_config`` and
 # ``lightning_optimizer_config``, with the values of the model's paper or

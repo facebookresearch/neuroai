@@ -8,7 +8,7 @@ tasks rather than rebuilt for each. Neither was privileged, and how to obtain a
 foundation model was up to each team -- any data, any objective.
 
 This page is a working template for the foundation-model route: pretrain a
-small encoder by masked prediction on unlabelled EEG with ``neuraltrain``'s
+small encoder by masked prediction on unlabeled EEG with ``neuraltrain``'s
 ``ssl_example`` project, then score it with ``neuralbench``. Masked prediction
 is used here only because it needs no labels, so it can pool datasets that
 share nothing but being EEG. Expect a baseline rather than a competitive
@@ -145,7 +145,7 @@ entry: the encoder is small and the corpus is four datasets.
 # architecture with no checkpoint (drop ``--checkpoint``) and against the
 # task-specific baselines on the track pages. The example pretrains on the
 # data of tracks 1-3, so a probe scored there has already seen that data
-# unlabelled -- allowed, but silent on generalizing to an unseen dataset.
+# unlabeled -- allowed, but silent on generalizing to an unseen dataset.
 #
 # .. warning::
 #    ``brain_model_config`` in ``mae.yaml`` (``dim``, ``patch_size``, and any
@@ -163,7 +163,7 @@ entry: the encoder is small and the corpus is four datasets.
 # Change the config rather than the code:
 #
 # - **More data**: add any study from ``neuralfetch.studies`` to
-#   ``STUDIES``. Unlabelled EEG is the one resource
+#   ``STUDIES``. Unlabeled EEG is the one resource
 #   pretraining scales with, so this matters more than any architecture
 #   choice. The competition also points at `EEGDash <https://eegdash.org/>`_
 #   for several hundred further EEG corpora.

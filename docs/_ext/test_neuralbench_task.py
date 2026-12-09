@@ -35,3 +35,26 @@ def test_unnamed_datasets_get_the_placeholder(task: str) -> None:
     text = "\n".join(neuralbench_task.task_lines(*task.split("/"), Path(__file__).parent))
     assert unnamed_datasets.PLACEHOLDER in text
     assert not unnamed_datasets.names_unnamed(text), text
+
+
+def test_aliases_are_redacted_without_their_class(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    digests = frozenset({unnamed_datasets.digest("Some Corpus")})
+    monkeypatch.setattr(unnamed_datasets, "UNNAMED_ALIAS_DIGESTS", digests)
+    monkeypatch.setattr(unnamed_datasets, "_alias_pattern", lambda: None)
+    text = unnamed_datasets.redact("MAE; some\n   corpus, 2 h")
+    assert text == f"MAE; {unnamed_datasets.PLACEHOLDER}, 2 h"
+
+
+def test_alias_digests_cover_the_installed_unnamed_studies() -> None:
+    import neuralset as ns
+
+    missing = [
+        name
+        for name, cls in ns.Study.catalog().items()
+        if unnamed_datasets.is_unnamed(name)
+        for alias in getattr(cls, "aliases", ())
+        if unnamed_datasets.digest(alias) not in unnamed_datasets.UNNAMED_ALIAS_DIGESTS
+    ]
+    assert not missing, f"add their aliases' digests to UNNAMED_ALIAS_DIGESTS: {missing}"

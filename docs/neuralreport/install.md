@@ -2,8 +2,8 @@
 
 ## Source preview
 
-From `neuralreport-repo/` in the NeuroAI checkout, use a fresh Python 3.12
-Linux environment:
+NeuralReport is not on PyPI. From `neuralreport-repo/` in the NeuroAI checkout,
+use a fresh Python 3.12+ Linux environment:
 
 ```bash
 python -m pip install -r requirements-source.txt .

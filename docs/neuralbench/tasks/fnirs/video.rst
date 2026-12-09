@@ -13,7 +13,7 @@ Controls
 
 The test clips start on the same 60 s grid and play in one order shared by all participants, so a model could ride time since clip onset or position in the run instead of the content.
 
-* Same-offset relabelling: scoring each moment against another clip's moment at the same offset brings the models back to chance, so they read the content.
+* Same-offset relabeling: scoring each moment against another clip's moment at the same offset brings the models back to chance, so they read the content.
 * Time in the run: pairing each window with the clip shown at the same time in another test run stays at chance.
 
 Dataset notes

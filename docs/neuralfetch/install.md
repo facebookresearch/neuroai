@@ -1,7 +1,9 @@
 (neuralfetch-install)=
 # Installation
 
-## Basic Install
+## Basic install
+
+NeuralFetch needs Python 3.12 or newer.
 
 ```bash
 pip install neuralfetch
@@ -23,7 +25,7 @@ To run the example tutorials, also install `neuralset` with the `tutorials` extr
 pip install 'neuralset[tutorials]'
 ```
 
-## Developer Install
+## Install from source
 
 For active development or to try the latest features:
 
@@ -46,11 +48,12 @@ uv venv .venv
 source .venv/bin/activate
 ```
 
-**Step 2:** Install NeuralFetch in editable mode:
+**Step 2:** Install NeuralSet and NeuralFetch in editable mode:
 
 ```bash
 # from the repo root
-uv pip install -e 'neuralfetch-repo/.'
+uv pip install -e 'neuralset-repo/.[dev]'
+uv pip install -e 'neuralfetch-repo/.[dev]'
 ```
 
 **Step 3:** For strict type checking (optional):
@@ -86,11 +89,12 @@ conda install pip
 pip install uv
 ```
 
-**Step 3:** Install NeuralFetch in editable mode:
+**Step 3:** Install NeuralSet and NeuralFetch in editable mode:
 
 ```bash
 # from the repo root
-uv pip install -e 'neuralfetch-repo/.'
+uv pip install -e 'neuralset-repo/.[dev]'
+uv pip install -e 'neuralfetch-repo/.[dev]'
 ```
 
 **Step 4:** For strict type checking (optional):
@@ -125,12 +129,4 @@ pre-commit install
   });
 </script>
 
-```
-
-
-```{raw} html
-<div class="page-nav">
-  <a href="index.html" class="page-nav-btn page-nav-btn--outline">&larr; Overview</a>
-  <a href="auto_examples/index.html" class="page-nav-btn">Tutorials &rarr;</a>
-</div>
 ```

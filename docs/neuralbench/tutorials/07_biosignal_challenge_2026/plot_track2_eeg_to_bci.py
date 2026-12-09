@@ -216,7 +216,7 @@ access to the hidden labels.
 #    # 6. Full baseline -- foundation model (REVE): an attentive probe, then
 #    #    fine-tuned end to end (the default lpft_no-agg_attentive preset).
 #    #    ~69M parameters against EEGNet's ~1.5k, all of them trainable here,
-#    #    so this one wants a datacentre GPU rather than a laptop; it also
+#    #    so this one wants a data-center GPU rather than a laptop; it also
 #    #    applies its own preprocessing (200 Hz, scaled) instead of the
 #    #    task's, warming a second cache. Its scaler is fit on each whole
 #    #    recording, which a streamed submission cannot do, so its test score
