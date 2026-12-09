@@ -436,8 +436,8 @@ body[data-theme="dark"] .figure img {
     font-size: 1.3rem;
 }
 
-.hub-center img.hub-mark {
-    height: 1.8rem;
+.hub-center img.hub-logo {
+    height: 2rem;
     width: auto;
 }
 
@@ -474,7 +474,7 @@ body[data-theme="dark"] .figure img {
 
 /* ---- Sidebar logo (furo light_logo / dark_logo) ---- */
 .sidebar-logo {
-    max-width: 96px;
+    max-width: 180px;
 }
 
 /* ---- Landing page hero logo ---- */
@@ -486,14 +486,18 @@ body[data-theme="dark"] .figure img {
 
 /* ---- Package lockup logo (light/dark pair, toggled by furo's only-light/only-dark) ---- */
 .landing-logo-hero {
-    text-align: center;
-    margin: 0 auto 1.5rem auto;
+    margin: 0.5rem 0 1.5rem;
 }
 
 .landing-logo-hero img {
-    height: 88px;
+    height: 64px;
+    width: auto;
     max-width: 100%;
-    margin: 0 auto;  /* furo's only-light/only-dark make the img a block, so text-align alone leaves it left */
+}
+
+/* the lockup is the visible title; the h1 stays in the page for its title, the nav and links */
+.landing-logo-hero + section > h1:first-child {
+    display: none;
 }
 
 /* ---- Landing page hero badge ---- */
