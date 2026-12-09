@@ -14,15 +14,19 @@ Download Backends
    Dandi
    Eegdash
    Datalad
+   Dataverse
    Donders
    Dryad
    Figshare
+   Gin
+   Globus
    Huggingface
    Nemar
    NemarCli
    Openneuro
    Osf
    Physionet
+   S3
    Synapse
    Zenodo
 
@@ -43,7 +47,7 @@ BIDS study bases
    BidsMeg
 
 Loading BIDS recordings belongs to the source-neutral bases in
-:mod:`neuralfetch.bids`. Compose an OpenNeuro mixin on the left to add
+``neuralfetch.bids``. Compose an OpenNeuro mixin on the left to add
 an automated download without changing the loader:
 
 .. code-block:: python
@@ -84,7 +88,7 @@ Utilities
 Command-line interface
 ----------------------
 
-The ``neuralfetch`` console script (see :mod:`neuralfetch.commands`) exposes
+The ``neuralfetch`` console script (``neuralfetch.commands``) exposes
 three subcommands: ``download`` (fetch a registered study's raw dataset),
 ``study-info`` (compute or update :class:`~neuralset.events.study.StudyInfo`),
 and ``export-bids`` (export a study to a BIDS directory tree).
