@@ -25,7 +25,7 @@ See the [full documentation](https://facebookresearch.github.io/neuroai/) for in
 
 ### <a href="https://facebookresearch.github.io/neuroai/neuralset/index.html#gh-light-mode-only"><img src="neuralset-repo/assets/logo-on-light.svg#gh-light-mode-only" alt="NeuralSet" height="40"></a><a href="https://facebookresearch.github.io/neuroai/neuralset/index.html#gh-dark-mode-only"><img src="neuralset-repo/assets/logo-on-dark.svg#gh-dark-mode-only" alt="NeuralSet" height="40"></a>
 
-Build your efficient Neuro AI data loader.
+Turn neural and stimulus data into AI-ready tensors.
 
 ```bash
 pip install neuralset
@@ -34,7 +34,7 @@ pip install neuralset
 
 ### <a href="https://facebookresearch.github.io/neuroai/neuralfetch/index.html#gh-light-mode-only"><img src="neuralfetch-repo/assets/logo-on-light.svg#gh-light-mode-only" alt="NeuralFetch" height="40"></a><a href="https://facebookresearch.github.io/neuroai/neuralfetch/index.html#gh-dark-mode-only"><img src="neuralfetch-repo/assets/logo-on-dark.svg#gh-dark-mode-only" alt="NeuralFetch" height="40"></a>
 
-Fetch curated Neuro AI datasets.
+Fetch curated NeuroAI datasets.
 
 ```bash
 pip install neuralfetch
@@ -43,7 +43,7 @@ pip install neuralfetch
 
 ### <a href="https://facebookresearch.github.io/neuroai/neuraltrain/index.html#gh-light-mode-only"><img src="neuraltrain-repo/assets/logo-on-light.svg#gh-light-mode-only" alt="NeuralTrain" height="40"></a><a href="https://facebookresearch.github.io/neuroai/neuraltrain/index.html#gh-dark-mode-only"><img src="neuraltrain-repo/assets/logo-on-dark.svg#gh-dark-mode-only" alt="NeuralTrain" height="40"></a>
 
-Train Neuro AI models at scale.
+Models, objectives and pretraining for brain data.
 
 ```bash
 pip install neuraltrain
