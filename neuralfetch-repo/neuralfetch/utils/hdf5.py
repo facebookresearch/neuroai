@@ -20,7 +20,7 @@ __all__ = ["H5Raw"]
 class H5Raw(mne.io.BaseRaw):
     """Lazy :class:`mne.io.Raw` over an HDF5 signal, reading requested samples only.
 
-    For recordings too large to materialise as an :class:`mne.io.RawArray`. The
+    For recordings too large to materialize as an :class:`mne.io.RawArray`. The
     signal may be laid out either as one 2-D dataset spanning every channel, or
     as one 1-D dataset per channel; the latter is read for the requested
     channels alone.

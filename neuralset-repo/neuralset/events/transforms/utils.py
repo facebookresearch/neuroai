@@ -6,6 +6,7 @@
 
 import bisect
 import hashlib
+import itertools
 import logging
 import random
 import re
@@ -66,44 +67,41 @@ def parse_text(text: str, language: str = "") -> tp.Any:
 
 
 def _extract_sentences(events) -> list[ev.Sentence]:
-    """Extract sentence events from the words with sentence annotations"""
+    """Sentence events built from the Words' sentence annotations."""
     wtypes = ev.EventTypesHelper("Word")
-    words_df = events.loc[events.type.isin(wtypes.names), :]
+    rows = events.loc[events.type.isin(wtypes.names), :].itertuples(index=False)
     sentences = []
     words: list[tp.Any] = []
-    for k, word in enumerate(words_df.itertuples(index=False)):
-        if words and words[-1].timeline == word.timeline:
-            if word.start < words[-1].start:
-                raise ValueError(
-                    f"Words are not sorted within a timeline ({words!r} and then {word!r}"
-                )
-        sentence_end = False
-        if k == len(words_df) - 1:  # last word event
-            sentence_end = True
-            words.append(word)
-        if words:
-            sentence_end |= words[-1].timeline != word.timeline
-            sentence_end |= word.sentence != words[-1].sentence
-            sentence_end |= word.sentence_char <= words[-1].sentence_char
-            if sentence_end:
-                w0 = words[0]
-                text = w0.sentence
-                if not (isinstance(text, str) and text):
-                    text = MISSING_SENTENCE
-                language = getattr(w0, "language", "")
-                if not isinstance(language, str):
-                    language = ""
-                sentences.append(
-                    ev.Sentence(
-                        start=w0.start,
-                        duration=words[-1].start + words[-1].duration - w0.start,
-                        timeline=w0.timeline,
-                        text=text,
-                        language=language,
-                    )
-                )
-                words = []
+    for word, nxt in itertools.pairwise(itertools.chain(rows, [None])):
         words.append(word)
+        if nxt is not None and nxt.timeline == word.timeline:
+            if nxt.start < word.start:
+                raise ValueError(
+                    f"Words are not sorted within a timeline ({word!r} and then {nxt!r})"
+                )
+            # not >: a nan sentence_char (gap word) continues the sentence
+            if (
+                nxt.sentence == word.sentence
+                and not nxt.sentence_char <= word.sentence_char
+            ):
+                continue
+        w0 = words[0]
+        text = w0.sentence
+        if not (isinstance(text, str) and text):
+            text = MISSING_SENTENCE
+        language = getattr(w0, "language", "")
+        if not isinstance(language, str):
+            language = ""
+        sentences.append(
+            ev.Sentence(
+                start=w0.start,
+                duration=word.start + word.duration - w0.start,
+                timeline=w0.timeline,
+                text=text,
+                language=language,
+            )
+        )
+        words = []
     return sentences
 
 
@@ -149,6 +147,7 @@ class TextWordMatcher:
     """Match annotated words to character positions in a spaCy-parsed text.
 
     Two-phase strategy:
+
     1. Token-level Levenshtein alignment (spaCy tokens vs input words).
     2. Character-level fallback for unmatched words, using the raw text
        spans between surrounding matched tokens.
@@ -374,9 +373,9 @@ def _merge_sentences(
     min_duration: float | None = None,
     min_words: int | None = None,
 ) -> list[list[ev.Sentence]]:
-    """Merge consecutive sequences into groups so that there is a span of
-    at least min_duration between the start of each group
-    """
+    """Group consecutive sentences: a new group starts at a timeline change, or
+    at a sentence starting at least ``min_duration`` after the group's first one
+    once the group holds at least ``min_words`` words (each condition if set)."""
     out: list[list[ev.Sentence]] = []
     for s in sentences:
         new = True

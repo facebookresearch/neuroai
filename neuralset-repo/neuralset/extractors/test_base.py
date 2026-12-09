@@ -56,7 +56,6 @@ def test_features_model() -> None:
 
 
 def test_dynamic_feature() -> None:
-    # word pulse
     extractor = base.Pulse(
         frequency=1.0, aggregation="sum", event_types="Word", allow_missing=True
     )
@@ -71,40 +70,33 @@ def test_dynamic_feature() -> None:
     )
     extractor.prepare([ns.events.Event.from_dict(event)])
 
-    # single event and slicing
     out = extractor(event, start=0.0, duration=4.0)
-    assert np.array_equal(out, [[1, 1, 0, 0]])
-    # segment does not overlap with event
+    assert np.array_equal(out, [[1, 1, 0, 0]]), "single event, sliced"
     out = extractor(event, start=-4.0, duration=4.0)
-    assert np.array_equal(out, [[0, 0, 0, 0]])
-    # overwrite event duration (legacy BaseStatic.duration = 1.0)
+    assert np.array_equal(out, [[0, 0, 0, 0]]), "segment not overlapping the event"
     event2 = dict(event)
     event2["duration"] = 1.0
     out = extractor(event2, start=0.0, duration=4.0)
-    assert np.array_equal(out, [[1, 0, 0, 0]])
-    # event start after segment
+    assert np.array_equal(out, [[1, 0, 0, 0]]), "overridden event duration"
     event["start"] = 2.0
     out = extractor(event, start=0.0, duration=4.0)
-    assert np.array_equal(out, [[0, 0, 1, 1]])
-    # event start before segment and ends when segment starts
+    assert np.array_equal(out, [[0, 0, 1, 1]]), "event starting within the segment"
     event["start"] = -2.0
     out = extractor(event, start=0.0, duration=4.0)
-    assert np.array_equal(out, [[0, 0, 0, 0]])
-    # event start before segment and ends within segment
+    msg = "event ending when the segment starts"
+    assert np.array_equal(out, [[0, 0, 0, 0]]), msg
     event["duration"] = 4.0
     out = extractor(event, start=0.0, duration=4.0)
-    assert np.array_equal(out, [[1, 1, 0, 0]])
-    # segment starts before 0
+    msg = "event starting before the segment, ending within it"
+    assert np.array_equal(out, [[1, 1, 0, 0]]), msg
     out = extractor(event, start=-1.0, duration=4.0)
-    assert np.array_equal(out, [[1, 1, 1, 0]])
+    assert np.array_equal(out, [[1, 1, 1, 0]]), "segment starting before 0"
 
-    # list of events
     segment = dict(events=pd.DataFrame([event]), start=0, duration=4.0)
     data = extractor(**segment)  # type: ignore
     assert data.max() == 1 and data.min() == 0
-    assert np.array_equal(data.shape, (1, 4))
+    assert np.array_equal(data.shape, (1, 4)), "events as a DataFrame"
 
-    # two sequential events
     kwargs = dict(type="Word", text="test", language="english", timeline="foo")
     events = pd.DataFrame(
         [
@@ -113,9 +105,8 @@ def test_dynamic_feature() -> None:
         ]
     )
     out = extractor(events, start=0.0, duration=4)
-    assert np.array_equal(out, [[1, 0, 1, 0]])
+    assert np.array_equal(out, [[1, 0, 1, 0]]), "two sequential events"
 
-    # check two simultaneous events
     events = pd.DataFrame(
         [
             dict(start=1.0, duration=2.0, **kwargs),
@@ -123,20 +114,19 @@ def test_dynamic_feature() -> None:
         ]
     )
     out = extractor(events, start=0.0, duration=4.0)
-    assert np.array_equal(out, [[0, 1, 2, 1]])
+    assert np.array_equal(out, [[0, 1, 2, 1]]), "simultaneous events add up"
 
-    # test static extractor
     extractor = base.Pulse(aggregation="sum", event_types="Word")
     out = extractor(events, start=0.0, duration=4.0)
-    assert np.array_equal(out, [2.0])
+    assert np.array_equal(out, [2.0]), "static extractor"
     # TODO wordpulse + phonemepulse?
 
 
 class Time(base.BaseExtractor):
-    """Simple dynamic extractor for testing fill_slice"""
+    """Time ramp over each event, for fill_slice tests."""
 
     event_types: str | tuple[str, ...] = "BaseDataEvent"
-    frequency: float = 50.0  # default output frequency
+    frequency: float = 50.0
 
     def _get_timed_arrays(
         self, events: list[ns.events.Event], start: float, duration: float
@@ -168,7 +158,7 @@ class _TimeAndSum(Time):
         (0.2, 0.6, [0.2, 0.4, 0.6, 0.8]),  # inside
         (-0.2, 1.4, [0, 0, 0.2, 0.4, 0.6, 0.8, 1, 0]),  # around
         (0.5, 0.1, [0.6]),  # small (half freq)
-        (0.5, 0.01, [0.6]),  # smaller  (we may want to decide there is no sample?)
+        (0.5, 0.01, [0.6]),  # smaller: still one sample
         (2, 1, [0, 0, 0, 0, 0, 0]),  # no overlap after
         (-2, 1, [0, 0, 0, 0, 0, 0]),  # no overlap before
     ],
@@ -208,7 +198,6 @@ def test_trigger(aggreg: tp.Literal["first", "trigger"], expected: list[float]) 
     trigger = etypes.Image(start=0.7, duration=1, timeline="stuff", filepath=__file__)
     out = feat(event, start=0, duration=1, trigger=trigger)[0]
     np.testing.assert_array_almost_equal(out, expected)
-    # exceptions
     if aggreg == "trigger":
         with pytest.raises(ValueError):
             feat(event, start=0, duration=1, trigger=None)
@@ -251,15 +240,15 @@ def test_series_input() -> None:
     # a pd.Series, e.g. events.iloc[0]
     word = etypes.Word(text="Hello", start=0, duration=1, timeline="stuff")
     row = pd.Series(word.to_dict())
-    # as events
     feat = ns.extractors.WordFrequency()
     ref = feat(word, start=0, duration=1)
-    torch.testing.assert_close(feat(row, start=0, duration=1), ref)
-    # as trigger
+    out = feat(row, start=0, duration=1)
+    torch.testing.assert_close(out, ref, msg="a Series must read as its event")
     feat_trig = ns.extractors.WordFrequency(aggregation="trigger")
     ref_trig = feat_trig([], start=2, duration=1, trigger=word).item()
     assert ref_trig > 0, "a trigger outside the window must still be read"
-    assert feat_trig([], start=2, duration=1, trigger=row).item() == ref_trig
+    out_trig = feat_trig([], start=2, duration=1, trigger=row).item()
+    assert out_trig == ref_trig, "a Series trigger must read as its event"
 
 
 def test_fill_slice_load_testing() -> None:
@@ -435,12 +424,15 @@ def test_event_field(event_field: str) -> None:
         frequency=10,
         event_types="Word",
         event_field=event_field,
+        allow_missing=True,
     )
 
     if event_field in ["duration", "int_field", "float_field"]:
         extractor.prepare(pd.DataFrame([event]))
         out = extractor.get_static(ns.events.Event.from_dict(event))
         assert np.allclose(out.item(), event[event_field])  # type: ignore
+        missing = extractor([], start=0.0, duration=1.0)
+        assert missing.shape == (1, 10) and not missing.any(), "default from prepare"
     else:
         with pytest.raises(
             ValueError,
@@ -518,8 +510,8 @@ def test_label_encoder_allow_missing(
         else:
             assert out.shape == (1000, 4)
             assert out.sum(dim=0).tolist() == [7, 7, 7, 7]
-            # Verify that segments without an Image event are encoded as all-zero vectors.
-            assert int((out == 0).all(dim=1).sum().item()) == 972
+            msg = "segments without an Image event must be all-zero"
+            assert int((out == 0).all(dim=1).sum().item()) == 972, msg
     else:
         assert out.shape == (1000, 1)
         if treat_missing_as_separate_class:
@@ -593,7 +585,6 @@ def test_label_encoder_one_hot(test_data_path: Path, return_one_hot: bool) -> No
     if return_one_hot:
         encoder = OneHotEncoder(dtype=int, sparse_output=False)
         gt_inds = encoder.fit_transform(gt_event_field)
-        # Check that the dim
         assert out_inds.shape == (4, 4)
     else:
         gt_inds = OrdinalEncoder(dtype=int).fit_transform(gt_event_field)[:, 0]
@@ -665,6 +656,13 @@ def test_label_encoder_predefined_mapping(allow_missing: bool) -> None:
 
     with pytest.raises(ValueError, match="not in the existing mapping"):
         extractor.prepare(events_bad)
+    with pytest.raises(ValueError, match="must be 0 to 2"):
+        base.LabelEncoder(
+            event_types="Keystroke",
+            event_field="text",
+            return_one_hot=True,
+            predefined_mapping=mapping,
+        )
 
 
 def test_event_detector():
@@ -697,7 +695,6 @@ def test_event_detector():
         ]
     )
 
-    # === Dense
     f = base.EventDetector(mode="dense", event_types="Word", frequency=freq)
     f.prepare(events)
     out = f(events, start=0.0, duration=duration).data[0]
@@ -706,7 +703,6 @@ def test_event_detector():
     expected[int(0.2 * freq) : int((0.2 + 0.4) * freq)] = 1
     assert np.allclose(out, expected)
 
-    # === Start
     f = base.EventDetector(mode="start", event_types="Word", frequency=freq)
     f.prepare(events)
     out = f(events, start=0.0, duration=duration).data[0]
@@ -715,7 +711,6 @@ def test_event_detector():
     expected[int(0.2 * freq)] = 1
     assert np.allclose(out, expected)
 
-    # === Center
     f = base.EventDetector(mode="center", event_types="Word", frequency=freq)
     f.prepare(events)
     out = f(events, start=0.0, duration=duration).data[0]
@@ -724,7 +719,6 @@ def test_event_detector():
     expected[int((0.2 + 0.2) * freq)] = 1
     assert np.allclose(out, expected)
 
-    # === Duration
     f = base.EventDetector(mode="duration", event_types="Word", frequency=freq)
     f.prepare(events)
     out = f(events, start=0.0, duration=duration).data[0]

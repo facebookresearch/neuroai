@@ -26,8 +26,18 @@ Studies
    :nosignatures:
 
    Study
+   EventsTransform
    SpecialLoader
    StudyInfo
+
+.. currentmodule:: neuralset.events.utils
+
+.. autosummary::
+   :toctree: generated/
+   :nosignatures:
+
+   standardize_events
+   query_with_index
 
 Events
 ------
@@ -39,6 +49,7 @@ Events
    :nosignatures:
 
    Action
+   AlignedText
    Artifact
    Audio
    Background
@@ -46,6 +57,7 @@ Events
    BaseSplittableEvent
    BaseText
    CategoricalEvent
+   Ecg
    Eeg
    Emg
    Event
@@ -55,6 +67,7 @@ Events
    Ieeg
    Image
    Keystroke
+   Kinematics
    Meg
    MneRaw
    Phoneme
@@ -91,8 +104,6 @@ Transforms
 
    EnsureTexts
    AddAlignedTexts
-   AddConcatenationContext
-   AddContextToWords
    AddSentenceToWords
    AddSummary
 
@@ -104,7 +115,6 @@ Transforms
 
    AssignKSplits
    AssignSentenceSplit
-   AssignWordSplitAndContext
    SklearnSplit
 
 .. currentmodule:: neuralset.events.transforms.audio
@@ -185,6 +195,11 @@ Extractors — fMRI steps
    FmriAtlas
    FmriGlasser
    FmriCifti
+   FrameStandardize
+   FmriFlip
+   FmriCropOrPad
+   FmriFlatMap
+   FmriFlatUnmask
 
 Extractors — General
 --------------------
@@ -200,6 +215,17 @@ Extractors — General
    LabelEncoder
    Pulse
 
+Extractors — Kinematics
+-----------------------
+
+.. currentmodule:: neuralset.extractors.kinematics
+
+.. autosummary::
+   :toctree: generated/
+   :nosignatures:
+
+   KinematicsExtractor
+
 Extractors — Neuro
 -------------------
 
@@ -209,6 +235,7 @@ Extractors — Neuro
    :toctree: generated/
    :nosignatures:
 
+   EcgExtractor
    EegExtractor
    EmgExtractor
    FmriExtractor
@@ -219,6 +246,18 @@ Extractors — Neuro
    MneRaw
    SampleTimes
    SpikesExtractor
+
+Extractors — Channel references
+-------------------------------
+
+.. currentmodule:: neuralset.extractors.neuro
+
+.. autosummary::
+   :toctree: generated/
+   :nosignatures:
+
+   BipolarReference
+   CommonAverageReference
 
 Extractors — fMRI projections and cleaning
 ------------------------------------------
@@ -247,6 +286,7 @@ Extractors — Channels
 
    ChannelPositions
    ChannelRegions
+   ChannelSpectra
    ChannelType
    MegChannelPositions
 
@@ -296,6 +336,7 @@ Extractors — Image
    :toctree: generated/
    :nosignatures:
 
+   ClipVersatileDiffusion
    ColorHistogram
    HOG
    HuggingFaceImage
@@ -313,6 +354,17 @@ Extractors — Video
 
    HuggingFaceVideo
 
+Extractors — Multimodal
+-----------------------
+
+.. currentmodule:: neuralset.extractors.omni
+
+.. autosummary::
+   :toctree: generated/
+   :nosignatures:
+
+   QwenOmni
+
 Extractors — Meta
 -----------------
 
@@ -323,6 +375,7 @@ Extractors — Meta
    :nosignatures:
 
    AggregatedExtractor
+   ContinuousPCA
    CroppedExtractor
    ExtractorPCA
    HuggingFacePCA
@@ -339,6 +392,8 @@ DataLoader
    :nosignatures:
 
    Segment
+   list_segments
+   find_incomplete_segments
 
 .. currentmodule:: neuralset.dataloader
 

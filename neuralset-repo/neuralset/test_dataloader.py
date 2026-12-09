@@ -44,7 +44,7 @@ def test_batch_and_collate() -> None:
     assert len(batch.segments) == 3
     np.testing.assert_array_equal(batch.data["feat"][:, 0], [0, 10, 20])
     assert batch.data["feat"].shape == (3, 4)
-    # sequential
+    # collating collated batches
     batch = collate_fn(batches[:2])
     batch = collate_fn([batch, batches[2].to("cpu")])
     np.testing.assert_array_equal(batch.data["feat"][:, 0], [0, 10, 20])
@@ -69,7 +69,6 @@ class _PulseWithSideOutputs(ns.extractors.Pulse):
 
 
 def test_dataset() -> None:
-    # A study is just a dataframe of events
     segments = _make_segments()
     pulse = ns.extractors.Pulse(frequency=100.0, event_types="Word")
     centered = _CenteredPulse(frequency=100.0, event_types="Word")
@@ -245,13 +244,13 @@ def test_select() -> None:
     batch = ds.load_all()
 
     for segment_like in (ds, batch):
-        # check triggers and events
+        # triggers and events
         assert isinstance(segment_like.triggers, pd.DataFrame)
         assert isinstance(segment_like.events, pd.DataFrame)
         assert len(segment_like.triggers) == len(segment_like)
         assert len(segment_like.events) != len(segment_like)
 
-        # check size
+        # size
         assert len(segment_like) == 2
         np.testing.assert_array_equal(segment_like.triggers.index, [1, 2])
 
@@ -278,7 +277,7 @@ def test_select() -> None:
         segment_like_ = segment_like.select(mask)
         assert len(segment_like_) == 1
 
-    # check when the trigger is outside of the segment
+    # trigger outside the segment
     segments = _make_segments(start=2.0)
     extractors = {
         "Pulse": ns.extractors.Pulse(
@@ -314,9 +313,6 @@ def test_remove_incomplete_segments_per_extractor() -> None:
     req = ns.extractors.Pulse(event_types="Word", aggregation="sum")
     with pytest.raises(ValueError, match="1 segments are missing events of type Word"):
         dl.SegmentDataset({"trig": trig, "req": req}, segments)
-
-
-# # # # # EXAMPLE # # # # #
 
 
 class ExampleDataLoader(ns.BaseModel):
@@ -357,7 +353,6 @@ def test_example_dataloader(test_data_path: Path) -> None:
 
 
 def test_empty_set(test_data_path: Path) -> None:
-    # test empty dataset
     studies = [{"name": "Test2023Meg", "path": test_data_path}]
     config = dict(
         studies=studies,
@@ -376,7 +371,7 @@ def test_empty_set(test_data_path: Path) -> None:
     with pytest.raises(RuntimeError):
         dloader.build()
 
-    # empty trigger query: pulse on Image but time lock to Meg
+    # Meg triggers, Image pulse: no Image within the segments
     extractor = {
         "whatever": {
             "name": "Pulse",
@@ -392,11 +387,11 @@ def test_empty_set(test_data_path: Path) -> None:
         "extractors": extractor,
         "drop_incomplete": False,
     }
-    # -- without drop, should pass
+    # drop_incomplete=False: builds
     dloader = ExampleDataLoader(studies=studies, segmenter=segmenter, batch_size=1)  # type: ignore
     dloader.build()
 
-    # -- with drop, empty set should raise
+    # drop_incomplete=True: empty set
     segmenter["drop_incomplete"] = True
     dloader = ExampleDataLoader(studies=studies, segmenter=segmenter, batch_size=1)  # type: ignore
     with pytest.raises(RuntimeError):
@@ -423,12 +418,11 @@ def test_drop_useless_events(test_data_path: Path) -> None:
         },
         batch_size=1,
     )
-    # don't drop unused events
     dloader = ExampleDataLoader(**config)  # type: ignore
     batch = next(iter(dloader.build()))
-    assert "Meg" in batch.events.type.unique()  # even though Meg not used
+    msg = "drop_unused_events=False must keep the unused Meg events"
+    assert "Meg" in batch.events.type.unique(), msg
 
-    # drop
     config["segmenter"]["drop_unused_events"] = True  # type: ignore
     dloader = ExampleDataLoader(**config)  # type: ignore
     batch = next(iter(dloader.build()))
@@ -442,7 +436,7 @@ def test_drop_useless_events(test_data_path: Path) -> None:
     with pytest.raises(ValueError):
         batch = next(iter(dset))
 
-    #
+    # Meg in both trigger and extractor
     config["segmenter"]["extractors"]["whatever"]["event_types"] = "Meg"  # type: ignore[index]
     dloader = ExampleDataLoader(**config)  # type: ignore
     dset = dloader.build()

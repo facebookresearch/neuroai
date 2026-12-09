@@ -104,7 +104,7 @@ entry: the encoder is small and the corpus is four datasets.
 # - **There is no target extractor**: the input is its own target.
 # - **The split holds out whole subjects**, because striding turns one
 #   recording into hundreds of near-duplicate windows and splitting over
-#   windows would mostly measure memorisation.
+#   windows would mostly measure memorization.
 #
 # ``mask_ratio`` is the knob that matters most -- hide too little and
 # reconstruction becomes trivial copying. ``ssl_example/grids/run_grid.py``
@@ -143,13 +143,13 @@ entry: the encoder is small and the corpus is four datasets.
 # architecture with no checkpoint (drop ``--checkpoint``) and against the
 # task-specific baselines on the track pages. The example pretrains on the
 # data of tracks 1-3, so a probe scored there has already seen that data
-# unlabelled -- allowed, but silent on generalising to an unseen dataset.
+# unlabelled -- allowed, but silent on generalizing to an unseen dataset.
 #
 # .. warning::
 #    ``mae.yaml``'s ``dim`` and ``patch_size`` must match the encoder you
 #    pretrained, and nothing checks that they do. On a mismatch
 #    ``neuralbench`` logs ``Size mismatch`` and **keeps the randomly
-#    initialised layer**, which reads as a failed pretraining run rather than
+#    initialized layer**, which reads as a failed pretraining run rather than
 #    a misconfiguration -- so check the log before trusting a score. Channel
 #    count is the one thing you never have to match.
 

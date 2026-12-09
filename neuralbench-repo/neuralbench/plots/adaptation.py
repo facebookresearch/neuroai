@@ -33,7 +33,7 @@ from neuralbench.plots.tables import eval_mode_suffix
 LOGGER = logging.getLogger(__name__)
 
 # ---------------------------------------------------------------------------
-# Colours for eval-mode tags (tag parsing and labels live in ``_constants``)
+# Colors for eval-mode tags (tag parsing and labels live in ``_constants``)
 # ---------------------------------------------------------------------------
 
 
@@ -43,7 +43,7 @@ def order_modes(modes: list[str]) -> list[str]:
 
 
 def mode_palette(modes: list[str]) -> dict[str, str]:
-    """Sequential hex colour per mode following the ordered (param-budget) progression."""
+    """Sequential hex color per mode following the ordered (param-budget) progression."""
     ordered = order_modes(modes)
     n = max(len(ordered), 1)
     cmap = plt.get_cmap("viridis")

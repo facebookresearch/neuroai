@@ -21,6 +21,7 @@ from .base import EventDetector, EventField, LabelEncoder, Pulse
 from .channels import (
     ChannelPositions,
     ChannelRegions,
+    ChannelSpectra,
     ChannelType,
     MegChannelPositions,
 )
@@ -32,6 +33,7 @@ from .image import (
     ColorHistogram,
     HuggingFaceImage,
 )
+from .kinematics import KinematicsExtractor
 from .meta import (
     AggregatedExtractor,
     ContinuousPCA,

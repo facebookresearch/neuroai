@@ -30,9 +30,6 @@ class Event(_Module):
     pandas DataFrame for bulk processing; the ``stop`` column
     (``start + duration``) is added by :func:`standardize_events`.
 
-    When instantiated via :meth:`from_dict`, extra fields not in the
-    schema are silently grouped under ``extra`` rather than raising.
-
     Parameters
     ----------
     start : float
@@ -64,7 +61,6 @@ class Event(_Module):
 
     def __init_subclass__(cls) -> None:
         super().__init_subclass__()
-        # register all events
         cls.type = cls.__name__
         Event._CLASSES[cls.__name__] = cls
 
@@ -94,7 +90,9 @@ class Event(_Module):
         Notes
         -----
         - NaN values in the input are ignored
-        - if the input has an Index attribute, it's stored in :code:`_index` for debugging
+        - fields not in the event class schema are grouped under ``extra``
+        - a named tuple's ``Index`` (from ``itertuples``) is stored in :code:`_index`
+          for debugging
 
         Examples
         --------
@@ -126,7 +124,7 @@ class Event(_Module):
             out = cls_(**kwargs)
         except Exception as e:
             logger.warning(
-                "Event.from_dict parsing failed for input %s\nmapped to %s\n with error: %s)",
+                "Event.from_dict parsing failed for input %s\nmapped to %s\n with error: %s",
                 row.to_string() if hasattr(row, "to_string") else row,
                 kwargs,
                 e,
@@ -164,13 +162,7 @@ class Event(_Module):
 
     @property
     def stop(self) -> float:
-        """Compute the end time of the event.
-
-        Returns
-        -------
-        float
-            The stop time calculated as start + duration
-        """
+        """End time of the event: ``start + duration``."""
         return self.start + self.duration
 
     def _get_field_or_extra(self, field: str) -> tp.Any:
@@ -253,37 +245,33 @@ class EventTypesHelper:
 class BaseDataEvent(Event):
     """Base class for events whose data needs to be read from a file.
 
-    This class handles file path validation and provides an abstract interface
-    for reading data from files. Supports both regular file paths and method URIs
-    for dynamic data loading.
-
     Parameters
     ----------
     filepath : Path or str
-        Path to the data file or a method URI (format: :code:`method:<name>?timeline=<timeline>`)
+        Path to the data file, or a :class:`~neuralset.events.study.SpecialLoader`
+        JSON string for data returned by a study method.
     frequency : float, optional
         Sampling frequency in Hz (default: 0, auto-detected when possible)
 
     Raises
     ------
     ValueError
-        If filepath is empty or if method URI is missing the timeline parameter
+        If filepath is empty
 
     Notes
     -----
-    - Method URIs allow loading data through registered timeline methods
-    - Subclasses must implement :code:`_read()` for actual file reading logic
+    Subclasses implement :code:`_read()`, the file reading logic.
 
     Examples
     --------
     .. code-block:: python
 
-        # Regular file path
+        # regular file path
         event = Audio(start=0, timeline="t1", filepath="/path/to/audio.wav")
 
-        # Method URI
-        event = Audio(start=0, timeline="t1",
-                     filepath="method:load_audio?timeline=experiment")
+        # study method, in Study._load_timeline_events
+        loader = SpecialLoader(method=self._load_audio, timeline=timeline)
+        event = Audio(start=0, timeline="t1", filepath=loader.to_json())
     """
 
     filepath: Path | str = ""
@@ -300,7 +288,8 @@ class BaseDataEvent(Event):
     def _resolve_special_loader(self) -> None:
         """Resolve SpecialLoader eagerly so the Study reference survives pickling.
 
-        See "Pickle chain for subprocess registry population" in studies.md.
+        Unpickling the loader's Study re-registers it (``STUDIES``, ``STUDY_PATHS``),
+        so that ``from_json`` works in subprocesses; lazy resolution would lose it.
         """
         if self._special_loader is not None:
             return
@@ -315,9 +304,8 @@ class BaseDataEvent(Event):
 
     def _check_filepath(self, error: bool = False) -> None:
         fp = str(self.filepath)
-        self.filepath = fp
-        if not any(c in str(fp) for c in ":{*"):  # deactivate check
-            # make sure to store file as a string in dataframe
+        self.filepath = fp  # stored as a string in dataframes
+        if not any(c in str(fp) for c in ":{*"):  # plain paths only, not loaders/globs
             if not Path(fp).exists():
                 cls = self.__class__.__name__
                 msg = f"File missing for {cls} event: {fp}"
@@ -326,7 +314,7 @@ class BaseDataEvent(Event):
                 utils.warn_once(msg)
 
     def read(self) -> tp.Any:
-        """Read and return the data from the file or method URI.
+        """Read and return the data from the file or study method.
 
         Returns
         -------
@@ -360,10 +348,8 @@ class BaseDataEvent(Event):
         return any(not x or pd.isna(x) for x in [self.duration, self.frequency])
 
     def study_relative_path(self) -> str:
-        """Returns the filepath if 'study' is not in event.extra
-        else returns the part of the filepath after the study directory if it is
-        identified in the path
-        """
+        """The filepath from the study directory on (first part matching
+        ``extra["study"]``, case-insensitive), else the full filepath."""
         fp = str(self.filepath)
         if fp.startswith("{"):  # JSON (e.g. SpecialLoader), not a path
             return fp
@@ -379,21 +365,21 @@ class BaseDataEvent(Event):
 
 
 class BaseSplittableEvent(BaseDataEvent):
-    """Base class for dynamic events (audio and video) which can be read in parts.
+    """Base class for events whose file can be read in parts (audio, video, MNE raw,
+    fMRI, ...).
 
     Supports reading only a specific section [offset, offset + duration] of the file,
-    enabling efficient partial loading of large media files.
+    enabling efficient partial loading of large files.
 
     Parameters
     ----------
     offset : float, optional
-        Start position within the file in seconds (relative to file start, not timeline)
-        Default: 0.0
+        Start position within the file in seconds (relative to file start, not
+        timeline). Default: 0.0
 
     Notes
     -----
-    - offset is relative to the event file, not the absolute timeline
-    - The :code:`_split()` method can divide an event into multiple sub-events
+    The :code:`_split()` method can divide an event into multiple sub-events.
 
     Examples
     --------
@@ -442,18 +428,18 @@ class BaseSplittableEvent(BaseDataEvent):
             self.duration = remaining
 
     def _split(self, timepoints: list[float]) -> tp.Sequence["BaseSplittableEvent"]:
-        """Given n ordered timepoints, returns n + 1 corresponding events for each section.
-        Timepoints are relative to the event start, not the absolute timeline time.
+        """Split the event at timepoints relative to its start (not the timeline).
 
         Parameters
         ----------
         timepoints : list of float
-            Ordered list of split points in seconds (relative to event start)
+            Split points in seconds, relative to the event start; sorted and
+            deduplicated, those outside ``(0, duration)`` being ignored
 
         Returns
         -------
         list of BaseSplittableEvent
-            List of new event instances representing each segment
+            One event per section: n + 1 events for n kept timepoints
 
         Note
         ----
@@ -467,13 +453,11 @@ class BaseSplittableEvent(BaseDataEvent):
 
             audio = Audio(start=0, timeline="t1", filepath="audio.wav", duration=10.0)
             segments = audio._split([3.0, 7.0])
-            # Returns 3 sounds: [0-3s], [3-7s], [7-10s]
+            # returns 3 events: [0-3s], [3-7s], [7-10s]
         """
-        # keep only timepoints strictly inside the event
         timepoints = [t for t in timepoints if 0 < t < self.duration]
         timepoints = sorted(set(timepoints))
-        # Snap so that each chunk's ``read()`` does not round
-        # offset/duration independently and drift by a sample
+        # snap to samples, else per-chunk rounding of offset/duration drifts by a sample
         if self.frequency:
             sr = Frequency(self.frequency)
             timepoints = sorted({sr.to_sec(sr.to_ind(t)) for t in timepoints})

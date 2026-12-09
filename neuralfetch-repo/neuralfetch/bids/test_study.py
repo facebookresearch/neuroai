@@ -342,7 +342,7 @@ def test_bids_roots(
         assert inst._bids_roots() == expected, f"{cls.__name__}: {msg}"
         if len(expected) > 1:
             with pytest.raises(ValueError, match="no single _bids_root"):
-                inst._bids_root()  # picking the first would analyse one site of many
+                inst._bids_root()  # picking the first would analyze one site of many
         else:
             assert inst._bids_root() == expected[0], f"{cls.__name__}: {msg}"
 

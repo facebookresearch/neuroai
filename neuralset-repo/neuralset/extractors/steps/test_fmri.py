@@ -138,4 +138,23 @@ def test_volume_pipeline_rebuilds_the_volume(
     volume = fmri.FmriPipeline(pipeline=patch)([event], start=0.0, duration=4.0)
 
     assert volume.shape == (4, 5, 6, 4)
-    assert not volume[0].any()  # background is zeros
+    assert not volume[0].any(), "voxels outside the mask must be zeros"
+
+
+def test_flip_and_crop_or_pad() -> None:
+    data = np.arange(4 * 5 * 6 * 2, dtype=np.float32).reshape(4, 5, 6, 2) + 1
+    value = neuro.FmriTimedArray(data=data, frequency=1.0, start=0.0, header={})
+    flipped = fmri.FmriFlip(axis=0)._run(value)
+    widths = [(1, 1), (0, 0), (-1, 0)]
+    out = fmri.FmriCropOrPad(widths=widths)._run(flipped).data
+    assert out.shape == (6, 5, 5, 2)
+    assert not out[0].any() and not out[-1].any(), "padding must be zeros"
+    np.testing.assert_array_equal(out[1:-1], data[::-1, :, 1:])
+
+
+def test_frame_standardize() -> None:
+    data = np.array([[1.0, 4.0], [3.0, 4.0], [8.0, 10.0]])
+    value = neuro.FmriTimedArray(data=data, frequency=1.0, start=0.0, header={})
+    out = fmri.FrameStandardize(ddof=1, clip=1.0)._run(value)
+    expected = [[-0.8321, -0.5774], [-0.2774, -0.5774], [1.0, 1.0]]
+    np.testing.assert_allclose(out.data, expected, atol=1e-4)

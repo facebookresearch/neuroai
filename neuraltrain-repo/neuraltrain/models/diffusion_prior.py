@@ -450,7 +450,7 @@ class DiffusionPrior(BaseModelConfig):
         classifier-free guidance.
     predict : {"x_start", "v"}
         Prediction target: ``"x_start"`` predicts the clean embedding
-        directly; ``"v"`` uses the velocity parameterisation from Imagen.
+        directly; ``"v"`` uses the velocity parameterization from Imagen.
 
     References
     ----------

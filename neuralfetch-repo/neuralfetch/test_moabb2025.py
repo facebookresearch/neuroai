@@ -4,7 +4,7 @@
 # This source code is licensed under the license found in the
 # LICENSE file in the root directory of this source tree.
 
-"""Unit tests for moabb2025 module-level helpers and _BaseMoabb behaviour."""
+"""Unit tests for moabb2025 module-level helpers and _BaseMoabb behavior."""
 
 import sys
 from pathlib import Path

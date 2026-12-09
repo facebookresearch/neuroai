@@ -60,7 +60,6 @@ class Image(BaseDataEvent):
     """
 
     requirements: tp.ClassVar[tuple[str, ...]] = ("pillow>=9.2.0",)
-    # Multiple captions for the same image should be '\n'-separated
     caption: str = ""
 
     def _read(self) -> tp.Any:
@@ -78,8 +77,7 @@ class Image(BaseDataEvent):
 class Audio(BaseSplittableEvent):
     """Audio event corresponding to a WAV file.
 
-    Requires :code:`soundfile` to be installed. Duration and frequency are auto-detected
-    from the file if not provided.
+    Requires :code:`soundfile` to be installed.
 
     Parameters
     ----------
@@ -94,9 +92,9 @@ class Audio(BaseSplittableEvent):
 
     Notes
     -----
-    - Automatically detects frequency and duration from file metadata
+    - Frequency and duration are read from the file metadata if not provided
     - Supports partial loading via offset and duration
-    - Mono audio is automatically reshaped to (N, 1)
+    - Mono audio is reshaped to (N, 1)
 
     Examples
     --------
@@ -108,8 +106,6 @@ class Audio(BaseSplittableEvent):
     """
 
     requirements: tp.ClassVar[tuple[str, ...]] = ("soundfile",)
-    # soundfile (or PySoundFile?) or sox or sox_io may be needed as a backend
-    # https://pytorch.org/audio/0.7.0/backend.html
     modality: tp.Literal["heard", "spoken"] | None = None
 
     def model_post_init(self, log__: tp.Any) -> None:
@@ -139,20 +135,19 @@ class Audio(BaseSplittableEvent):
         out = torch.Tensor(wav)
         if out.ndim == 1:
             out = out[:, None]
-        return out  # (Nsamples, Nchannels) as noted in scipy.io.wavfile.write
+        return out  # (Nsamples, Nchannels), as in scipy.io.wavfile.write
 
 
 class Video(BaseSplittableEvent):
     """Video event with support for partial loading.
 
-    Requires :code:`moviepy>=2.1.2` to be installed. Duration and FPS are auto-detected
-    from the file if not provided.
+    Requires :code:`moviepy>=2.1.2` to be installed.
 
     Notes
     -----
-    - Automatically detects FPS (as frequency) and duration from file
+    - FPS (as frequency) and duration are read from the file if not provided
     - Supports partial loading via offset and duration
-    - Returns a moviepy VideoFileClip that can be further processed
+    - :meth:`read` returns a moviepy VideoFileClip
 
     Examples
     --------
@@ -189,6 +184,51 @@ class Video(BaseSplittableEvent):
             # offset + (file duration - offset) can overshoot by one ulp
             clip = clip.subclipped(start, min(end, clip.duration))
         return clip
+
+
+class Kinematics(BaseSplittableEvent):
+    """Kinematics timeseries, generic across datasets.
+
+    ``filepath`` is a :class:`~neuralset.events.study.SpecialLoader` JSON whose
+    study method returns a dict mapping measurement names to float arrays of shape
+    ``(time, n_features_for_measurement)``, or a ``.npz`` file of such arrays.
+    :meth:`read` crops them to ``[offset, offset + duration]`` at ``frequency``
+    (Hz), both required.
+    """
+
+    def model_post_init(self, log__: tp.Any) -> None:
+        super().model_post_init(log__)
+        if self._missing_duration_or_frequency():
+            raise ValueError(
+                "Kinematics requires `frequency` and `duration` to be non-zero (Hz) "
+                f"to support time-to-sample cropping. Got {self.frequency} and {self.duration}."
+            )
+
+    def _read(self) -> tp.Any:
+        filepath = str(self.filepath)
+        if filepath.endswith(".npz"):
+            return dict(np.load(filepath))
+        raise RuntimeError(
+            "Kinematics expects `filepath` to be a SpecialLoader JSON created by the study "
+            "(so the loader can handle dataset-specific .mat/.h5py parsing) or a .npz file "
+            f"containing the data. Got {self.filepath}"
+        )
+
+    def read(self) -> dict[str, np.ndarray]:
+        data = super().read()
+        assert isinstance(data, dict), (
+            f"Kinematics expects `filepath` to resolve to a dict of measurement arrays, got {type(data).__name__}."
+        )
+        out: dict[str, np.ndarray] = {
+            k: np.asarray(v, dtype=np.float32) for k, v in data.items()
+        }
+        sr = Frequency(self.frequency)
+        start_ind = sr.to_ind(self.offset)
+        n_ind = sr.to_ind(self.duration)
+        end_ind = start_ind + n_ind
+        for k, arr in out.items():
+            out[k] = arr[start_ind:end_ind]
+        return out
 
 
 class BaseText(Event):
@@ -422,7 +462,7 @@ class Stimulus(CategoricalEvent):
                        description="Visual checkerboard")
     """
 
-    code: int = -100  # Default value ignored by CrossEntropyLoss (`ignore_index`)
+    code: int = -100
     modality: tp.Literal["audio", "visual", "tactile"] | None = None
     description: str = ""
 
@@ -475,8 +515,8 @@ class Seizure(CategoricalEvent):
         Seizure type:
 
         - 'bckg': Background (no seizure)
-        - 'seiz': General seizure
-        - 'gnsz': Generalized periodic epileptiform discharges
+        - 'seiz': Seizure (type unspecified)
+        - 'gnsz': Generalized non-specific seizure
         - 'fnsz': Focal non-specific seizure
         - 'spsz': Simple partial seizure
         - 'cpsz': Complex partial seizure
@@ -486,6 +526,7 @@ class Seizure(CategoricalEvent):
         - 'tcsz': Tonic-clonic seizure
         - 'atsz': Atonic seizure
         - 'mysz': Myoclonic seizure
+        - 'nesz': Non-epileptic seizure
 
     See Also
     --------
@@ -493,24 +534,24 @@ class Seizure(CategoricalEvent):
     """
 
     state: tp.Literal[
-        "bckg",  # Background
-        "seiz",  # Seizure
-        "gnsz",  # Generalized periodic epileptiform discharges
-        "fnsz",  # Focal non-specific seizure
-        "spsz",  # Simple partial seizure
-        "cpsz",  # Complex partial seizure
-        "absz",  # Absence seizure
-        "tnsz",  # Tonic seizure
-        "cnsz",  # Clonic seizure
-        "tcsz",  # Tonic clonic seizure
-        "atsz",  # Atonic seizure
-        "mysz",  # Myoclonic Seizure
-        "nesz",  # Non-Epileptic Seizure
+        "bckg",
+        "seiz",
+        "gnsz",
+        "fnsz",
+        "spsz",
+        "cpsz",
+        "absz",
+        "tnsz",
+        "cnsz",
+        "tcsz",
+        "atsz",
+        "mysz",
+        "nesz",
     ]
 
 
 class Background(CategoricalEvent):
-    """'Background' activity, i.e. no specific epilepsy or arousal event happening during this time."""
+    """Background activity: no epileptic or arousal event during this time."""
 
 
 class SleepStage(CategoricalEvent):
@@ -535,13 +576,7 @@ class SleepStage(CategoricalEvent):
                 Medicine, Darien.
     """
 
-    stage: tp.Literal[
-        "W",  # Waking state
-        "N1",  # Stage 1 of Non-Rapid Eye Movement (N-REM)
-        "N2",  # Stage 2 of Non-Rapid Eye Movement (N-REM)
-        "N3",  # Stage 3/4 of Non-Rapid Eye Movement (N-REM)
-        "R",  # Rapid Eye Movement (REM)
-    ]
+    stage: tp.Literal["W", "N1", "N2", "N3", "R"]
 
 
 class MneRaw(BaseSplittableEvent):
@@ -558,7 +593,7 @@ class MneRaw(BaseSplittableEvent):
 
     Notes
     -----
-    - Automatically detects frequency and duration from file metadata
+    - Frequency and duration are read from the file metadata if not provided
     - If ``start`` is ``"auto"``, auto-resolves from ``raw.first_samp / sfreq``
       (use for FIF files with nonzero first_samp)
     - Guards against ``start=0`` when ``raw.first_samp > 0``
@@ -580,7 +615,7 @@ class MneRaw(BaseSplittableEvent):
     @pydantic.field_validator("start", mode="before")
     @classmethod
     def _auto_start(cls, v: tp.Any) -> float:
-        # Convert "auto" to nan; model_post_init resolves it from first_samp
+        # "auto" -> nan, resolved from first_samp in model_post_init
         return float("nan") if v == "auto" else v
 
     def model_post_init(self, log__: tp.Any) -> None:
@@ -592,10 +627,9 @@ class MneRaw(BaseSplittableEvent):
             if hasattr(raw, "duration"):
                 self.duration = raw.duration
             else:
-                msg = "Raw MEG has no duration, using raw.times to compute duration."
+                msg = "Raw has no duration, using raw.times to compute duration."
                 logger.warning(msg)
                 self.duration = raw.times[-1] - raw.times[0] + (1.0 / self.frequency)
-            # nan → auto-resolve from first_samp
             if pd.isna(self.start):
                 self.start = raw.first_samp / raw.info["sfreq"]
             elif raw.first_samp > 0 and not self.start:
@@ -630,8 +664,7 @@ class MneRaw(BaseSplittableEvent):
             start_samp = sr.to_ind(self.offset)
             end_samp = min(start_samp + sr.to_ind(self.duration), raw.n_times)
             if start_samp > 0 or end_samp < raw.n_times:  # chunked
-                # copy first — ``crop`` mutates in place, and ``super().read()``
-                # could return a cached/shared Raw (e.g. via ``_special_loader``).
+                # crop mutates; super().read() may return a shared Raw (_special_loader)
                 raw = raw.copy()
                 raw.crop(tmin=sr.to_sec(start_samp), tmax=sr.to_sec(end_samp - 1))
         return raw
@@ -677,8 +710,8 @@ class Spikes(BaseDataEvent):
     ----------
     subject : str
         Subject identifier (required, cannot be empty)
-    filepath: str
-        Path to the HDF5 file, or a SpecialLoader JSON URI (required)
+    filepath : str
+        Path to the HDF5 file, or a SpecialLoader JSON (required)
 
     Notes
     -----
@@ -741,10 +774,10 @@ class Fnirs(MneRaw):
 class Fmri(BaseSplittableEvent):
     """Functional MRI (fMRI) recording event.
 
-    Handles both volumetric NIfTI files and FreeSurfer surface data
-    (left + right hemisphere).  For surface data, ``filepath`` must be
+    Handles volumetric NIfTI files, CIFTI ``.dtseries.nii`` files and surface
+    data (left + right hemisphere). For surface data, ``filepath`` must be
     the **left hemisphere** (containing ``hemi-L``); the right hemisphere
-    is derived automatically by replacing ``hemi-L`` with ``hemi-R``.
+    is derived by replacing ``hemi-L`` with ``hemi-R``.
 
     Supports chunking via :meth:`_split` inherited from
     :class:`BaseSplittableEvent`; :meth:`read` crops to

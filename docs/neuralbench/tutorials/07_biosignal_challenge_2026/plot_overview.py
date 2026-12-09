@@ -45,7 +45,7 @@ documentation site covers both.
    :doc:`Training a model <plot_pretrain_mae>` for the
    bring-your-own-model route.
 
-The competition is organised as **four tracks**, each isolating one kind of
+The competition is organized as **four tracks**, each isolating one kind of
 distribution shift:
 
 1. **Track 1 -- EEG-to-Image** (cross-stimulus): retrieve the image a
@@ -74,7 +74,7 @@ distribution shift:
    here (lower is better).
 
 All four tracks accept both task-specific models and foundation models, and
-all four are scored under the same reproducibility audit -- the organisers
+all four are scored under the same reproducibility audit -- the organizers
 re-run the top three submissions of each track.
 """
 
@@ -124,7 +124,7 @@ re-run the top three submissions of each track.
 # Representative results
 # ----------------------
 #
-# The table below summarises NeuralBench results on **publicly
+# The table below summarizes NeuralBench results on **publicly
 # available datasets that are similar in paradigm and modality** to
 # the ones the competition will use. These numbers are *not* the
 # competition leaderboard -- the official tracks will use distinct
@@ -331,13 +331,13 @@ re-run the top three submissions of each track.
 # :class:`~neuralbench.main.BenchmarkAggregator` directly. The
 # :doc:`/neuralbench/auto_examples/results/plot_visualize_results`
 # tutorial walks through the full Python API, including how to
-# customise the loss-to-metric mapping and the output directory.
+# customize the loss-to-metric mapping and the output directory.
 
 # %%
 # Resources and dependencies
 # ---------------------------
 #
-# This starter kit relies on the following organiser-maintained
+# This starter kit relies on the following organizer-maintained
 # open-source libraries:
 #
 # - :doc:`NeuralBench </neuralbench/index>` (this package): unified

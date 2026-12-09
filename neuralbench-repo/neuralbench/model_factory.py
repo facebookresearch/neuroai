@@ -142,7 +142,7 @@ def init_lazy_layers(
     input_name: str,
     downstream_model_wrapper: DownstreamWrapper | None,
 ) -> None:
-    """Run a forward pass to materialise lazy layers.
+    """Run a forward pass to materialize lazy layers.
 
     When a channel adapter is configured the input tensor is replaced
     with one that has the adapter's target channel count.

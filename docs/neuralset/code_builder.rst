@@ -1,9 +1,10 @@
 Examples
-============
+========
 
-The first run can be slow — pip pulls extras, the multi-modal demo
-study is downloaded and every extractor warms its on-disk cache. Every
-subsequent run reads from cache and finishes in a few seconds.
+The first run can be slow: pip installs the extras, the study data is
+downloaded (or generated, for the synthetic multi-modal study) and every
+extractor fills its on-disk cache. Later runs read from cache and finish
+in a few seconds.
 
 .. raw:: html
 

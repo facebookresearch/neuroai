@@ -9,6 +9,7 @@
 # pylint: disable=attribute-defined-outside-init
 
 import typing as tp
+import warnings
 from collections import defaultdict
 
 import numpy as np
@@ -272,7 +273,15 @@ class Rank(torchmetrics.Metric):
         ranks_gt = (scores > true_scores).nansum(dim=1)
         ranks_ge = (scores >= true_scores).nansum(dim=1) - 1
         ranks = (ranks_gt + ranks_ge) / 2
-        ranks[ranks < 0] = len(scores) // 2  # FIXME
+        nan_true = ranks < 0
+        if nan_true.any():
+            warnings.warn(
+                "Rank: predictions with a NaN score against their target (NaN "
+                "prediction or target, e.g. diverged training) are ranked at chance "
+                "among the candidates",
+                RuntimeWarning,
+            )
+        ranks[nan_true] = (scores.shape[1] - 1) / 2
         if retrieval_size is not None:
             ranks /= retrieval_size
         return ranks
@@ -391,6 +400,8 @@ class TopkAcc(Rank):
     ----------
     topk :
         K in top-k, i.e. minimal rank to classify a prediction as a success.
+        A prediction ranked at chance (NaN score, see ``Rank``) is a success
+        when ``topk > (n_candidates - 1) / 2``.
     """
 
     is_differentiable: bool = False
@@ -490,7 +501,7 @@ class InverseNormalizedRank(Rank):
             )
         super().__init__(
             reduction=reduction,
-            relative=False,  # raw 0-based ranks; normalised per-query in compute
+            relative=False,  # raw 0-based ranks; normalized per-query in compute
             torchmetrics_kwargs=torchmetrics_kwargs,
         )
         # nanmedian, not median: robust to a degenerate per-query slice

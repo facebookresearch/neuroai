@@ -142,10 +142,10 @@ def test_fmri(test_data_path: Path, tmp_path: Path) -> None:
     )
     data = feature2(event, start=0.0, duration=20).numpy()
     assert np.array_equal(data.shape, [20484, 10])
-    # stds should be 0 (no data) or close to 1 (reduced):
     stds = np.unique(np.std(data, axis=1))
-    np.testing.assert_array_almost_equal(stds, [0] + [0.948] * (len(stds) - 1), decimal=3)
-    # check that cached value is an FmriTimedArray with projected space:
+    expected = [0] + [0.948] * (len(stds) - 1)
+    msg = "stds: 0 (no data) or close to 1 (reduced)"
+    np.testing.assert_array_almost_equal(stds, expected, decimal=3, err_msg=msg)
     val = next(iter(feature2.infra.cache_dict._ram_data.values()))
     assert isinstance(val, FmriTimedArray)
     assert val.header["space"] == "fsaverage5"
@@ -172,13 +172,14 @@ def test_fmri(test_data_path: Path, tmp_path: Path) -> None:
                 "name": "AtlasProjector",
                 "atlas": name,
                 "atlas_kwargs": kwargs,
+                "resampling_target": "labels",  # atlas grid: every parcel has a row
             }
             feature3 = ns.extractors.FmriExtractor(
                 projection=projection,
                 infra=infra,
             )
             data = feature3(event, start=0.0, duration=20).numpy()
-            np.array_equal(data.shape, [64 if name == "difumo" else 100, 10])
+            assert data.shape == (64 if name == "difumo" else 100, 10)
     except (requests.exceptions.HTTPError, requests.exceptions.ConnectTimeout, OSError):
         pass  # unstable (got internal server errors)
 
@@ -198,10 +199,9 @@ def test_fmri(test_data_path: Path, tmp_path: Path) -> None:
     tdata = cached_extractor(event, start=0.0, duration=2.0)
     assert tdata.shape == torch.Size([20, 20, 20, 1])
     assert tdata.max() > 0
-    # cache UID must be study-relative, not an absolute path
     assert list(cached_extractor.infra.cache_dict) == [
         "Test2023Fmri/sub-0.nii.gz_0.000_20.000"
-    ]
+    ], "cache uid must be study-relative, not an absolute path"
     # no-projection volumetric: header has affine, to_native works
     cached_val = next(iter(cached_extractor.infra.cache_dict._ram_data.values()))
     assert isinstance(cached_val, FmriTimedArray)
@@ -298,27 +298,25 @@ def test_fmri_resample(test_data_path: Path, frequency: float) -> None:
 
     duration = 20.0
 
-    # No resampling
+    # no resampling
     extractor = ns.extractors.FmriExtractor(frequency="native")
     data = extractor(event, start=0.0, duration=duration).numpy()
     assert extractor.frequency == "native"
     assert data.shape[3] == int(duration * orig_frequency)
 
-    # With resampling
+    # with resampling
     resamp_extractor = ns.extractors.FmriExtractor(frequency=frequency)
     resamp_data = resamp_extractor(event, start=0.0, duration=duration).numpy()
     assert resamp_extractor.frequency == frequency
     assert resamp_data.shape[:3] == data.shape[:3]
     assert resamp_data.shape[3] == np.round(duration * frequency)
-
-    # Check no NaN values appear (test for right=np.nan bug)
-    assert not np.isnan(resamp_data).any(), f"Found NaN values with frequency={frequency}"
+    msg = f"no NaN past the last TR with {frequency=}"
+    assert not np.isnan(resamp_data).any(), msg
 
 
 def test_meg(test_data_path: Path, tmp_path: Path) -> None:
     cache_path = tmp_path / "cache"
     meg_data = test_data_path / "Test2023Meg"
-    # test from study
     extractor = ns.extractors.MegExtractor(filter=(100, None))
     v = extractor.infra.version
     assert v == "1"
@@ -559,9 +557,10 @@ def test_emg_extractor_takes_the_envelope_of_emg_channels(tmp_path: Path) -> Non
     )
     extractor = ns.extractors.EmgExtractor(apply_hilbert=True, scaler=None)
     envelope = next(iter(extractor._get_data([event]))).data[0]
-    # emg is outside MNE's 'data' picks, which apply_hilbert defaults to
     assert envelope.min() >= 0.0
-    assert envelope[2500:3500].mean() == pytest.approx(1e-3, rel=0.05)
+    assert envelope[2500:3500].mean() == pytest.approx(1e-3, rel=0.05), (
+        "emg channels must be enveloped, outside apply_hilbert's default 'data' picks"
+    )
     assert envelope[500:1500].max() < 1e-5
 
 
@@ -605,6 +604,47 @@ def test_eeg_filter_longer_than_recording(
     assert (ta.header["highpass"], ta.header["lowpass"]) == expected
 
 
+def test_iir_filter_has_no_minimum_length(tmp_path: Path) -> None:
+    # a 0.1 Hz FIR highpass needs 33 s, longer than both segments; an IIR has no minimum
+    sfreq = 200.0
+    info = mne.create_info(["Fz", "Cz"], sfreq=sfreq, ch_types="eeg")
+    fif = tmp_path / "short-raw.fif"
+    rng = np.random.default_rng(0)
+    raws = [
+        mne.io.RawArray(rng.standard_normal((2, int(d * sfreq))) + 1.0, info)
+        for d in (5, 1)
+    ]
+    mne.concatenate_raws(raws).save(fif)  # EDGE annotation: 5 s + 1 s segments
+    event = etypes.Eeg.from_dict(
+        dict(
+            start=0.0,
+            duration=6.0,
+            timeline="foo",
+            filepath=str(fif),
+            type="Eeg",
+            subject="janedoe",
+        )
+    )
+    iir = {"order": 3, "ftype": "butter", "output": "sos"}
+    extractor = ns.extractors.EegExtractor(
+        filter=(0.1, 40.0), filter_method="iir", iir_params=iir
+    )
+    ta = next(iter(extractor._get_data([event])))
+    cutoffs = (ta.header["highpass"], ta.header["lowpass"])
+    assert cutoffs == (0.1, 40.0), "same cutoffs for every recording"
+    data = np.asarray(ta.data)
+    assert np.isfinite(data).all()
+    assert abs(data.mean()) < 0.1, (
+        "the highpass must remove the 1.0 offset of every segment"
+    )
+    raw = mne.io.read_raw_fif(fif, preload=True, verbose=False)
+    seg = raw.get_data()[:, : int(5 * sfreq)]
+    kw = {"method": "iir", "iir_params": dict(iir), "phase": "zero", "verbose": False}
+    expected = mne.filter.filter_data(seg, sfreq, 0.1, 40.0, **kw)
+    msg = "expected MNE's zero-phase (forward-backward) Butterworth, on each segment"
+    np.testing.assert_allclose(data[:, : seg.shape[1]], expected, atol=1e-5, err_msg=msg)
+
+
 @pytest.mark.parametrize(
     "start,tmin,tmax",
     [
@@ -631,25 +671,25 @@ def test_meg_baseline(
     duration = 1.0
     event = make_meg_event(fif, start=event_start)
 
-    # Extract window without baseline normalization
+    # window, no baseline correction
     extractor = ns.extractors.MegExtractor(frequency=sfreq, baseline=None)
     no_bl_data = extractor(event, start=start, duration=duration)
 
-    # Extract baseline only
+    # baseline only
     extractor = ns.extractors.MegExtractor(frequency=sfreq, baseline=None)
     bl_data = extractor(event, start=start + tmin, duration=tmax - tmin)
 
-    # Extract window with baseline normalization
+    # window, baseline-corrected
     extractor = ns.extractors.MegExtractor(frequency=sfreq, baseline=(tmin, tmax))
     bl_norm_data = extractor(event, start=start, duration=duration)
 
-    # Extract larger window without baseline normalization
+    # larger window, no baseline correction
     extractor = ns.extractors.MegExtractor(frequency=sfreq, baseline=None)
     no_bl_full_data = extractor(
         event, start=start + tmin, duration=max(duration, tmax) - tmin
     )
 
-    # Ensure everything matches
+    # all of them must match
     assert no_bl_data.shape == bl_norm_data.shape
     bl_len = int(sfreq * (tmax - tmin))
     assert bl_data.shape[1] == bl_len
@@ -756,7 +796,6 @@ def test_meg_offset(
     ).run()
     fif = test_data_path / "Test2023Meg" / "sub-0-raw.fif"
     event = make_meg_event(fif, start=0)
-    # Extract window without baseline normalization
     extractor = ns.extractors.MegExtractor(frequency=100, baseline=None, offset=offset)
     data = extractor(event, start=0.5, duration=1.0).numpy()
     drange = [float(f(data[:])) for f in [np.min, np.max]]
@@ -785,7 +824,7 @@ def test_fnirs(test_data_path: Path) -> None:
         subject="janedoe",
     )
 
-    # Extract window without baseline normalization
+    # no preprocessing
     extractor = ns.extractors.FnirsExtractor(frequency=sfreq, baseline=None)
     data = extractor(event, start=start, duration=duration)
     assert data.shape == (32, sfreq * duration)
@@ -808,6 +847,8 @@ def test_fnirs(test_data_path: Path) -> None:
     )
     preproc_data = extractor(event, start=start, duration=duration)
     assert preproc_data.shape == (32, sfreq * duration)
+    with pytest.raises(ValueError, match="does not apply"):
+        ns.extractors.FnirsExtractor(notch_filter=50.0)
 
 
 def test_cache(test_data_path: Path, tmp_path: Path) -> None:
@@ -849,8 +890,7 @@ def test_cache(test_data_path: Path, tmp_path: Path) -> None:
             # 30 Hz, not 20: at 100 Hz a 20 Hz lowpass needs 67 samples > the 50 cached
             for filtr in (None, (None, 30.0)):
                 kwargs: tp.Any = dict(cache=cache, filter=filtr)
-                # TODO, clean up when FMRI is dealt with
-                kwargs.pop("cache")  # for now, now cache in FMRI
+                kwargs.pop("cache")  # TODO: fmri runs uncached (meg uses infra below)
                 if "Fmri" in study:
                     kwargs.pop("filter")
                 if cond is meg:
@@ -861,7 +901,7 @@ def test_cache(test_data_path: Path, tmp_path: Path) -> None:
                 assert np.array_equal(data.shape, cond["shape"])
                 assert data.max() > 0
 
-        # no cache, no reader needed
+        # Pulse: no reader needed
         file = cond["file"]
         assert file.exists()
         event = dict(
@@ -886,11 +926,11 @@ def test_cache(test_data_path: Path, tmp_path: Path) -> None:
         data = extractor(events, start=0.0, duration=cond["duration"])
         assert np.array_equal(data.shape, [1])
 
-        # no cache, but reader
+        # extractor: reader needed
         for cache in (None, tmp_path / "cache"):
             for filtr in (None, (None, 30.0)):
                 kwargs = dict(cache=cache, filter=filtr)
-                kwargs.pop("cache")  # TODO add fmri cache?
+                kwargs.pop("cache")  # TODO: fmri runs uncached (meg uses infra below)
                 if "Fmri" in cond["study"]:
                     kwargs.pop("filter")
                 if cond is meg:
@@ -947,7 +987,6 @@ def test_base_meg(tmp_path: Path) -> None:
         infra={"folder": tmp_path},  # type: ignore
     )
     assert isinstance(extractor, ns.extractors.MegExtractor)
-    # check uids
     extractor_keys = set(ConfDict.from_model(extractor, uid=True).keys())
 
     assert extractor_keys == {
@@ -969,6 +1008,8 @@ def test_base_meg(tmp_path: Path) -> None:
         "apply_hilbert",
         "notch_filter",
         "on_filter_too_long",
+        "filter_method",
+        "iir_params",
         "event_types",
         "scale_factor",
         "reference",
@@ -987,7 +1028,7 @@ def test_epoch_correct(apply_proj: bool) -> None:
     events = ns.Study(name="Mne2013Sample", path=ns.CACHE_FOLDER).run()
     NUM = 12
 
-    # Define segments
+    # segments
     segments = ns.segments.list_segments(
         events, triggers=events.type == "Stimulus", start=0.0, duration=1.0
     )
@@ -1006,14 +1047,13 @@ def test_epoch_correct(apply_proj: bool) -> None:
     batch = next(iter(dloader))
     timing = {"dataloader": time.time() - start}
 
-    # Fast Mne reader
+    # reference: mne.Epochs
     start = time.time()
     meg_event = events.loc[events.type == "Meg"].iloc[0]
     stims = events.loc[events.type == "Stimulus"]
     stims = stims.iloc[:NUM, :]
     raw = etypes.Meg.from_dict(meg_event).read()
     mne_events = np.ones((len(stims), 3), dtype=int)
-    # print([s["start"] * raw.info["sfreq"] for s in segments])
     mne_events[:, 0] = stims.start * raw.info["sfreq"]
     raw = raw.pick(("meg",))
     epochs = mne.Epochs(
@@ -1022,7 +1062,7 @@ def test_epoch_correct(apply_proj: bool) -> None:
     data = epochs.get_data()
     timing["epochs"] = time.time() - start
 
-    # check for speed and correctness
+    # speed and correctness
     ratio = timing["dataloader"] / timing["epochs"]
     assert ratio < 15, f"dataloader is too slow {timing}"
     meg = batch.data["Meg"].cpu().numpy()
@@ -1254,8 +1294,6 @@ def test_mne_timed_array_cache_roundtrip(tmp_path: Path) -> None:
 
 def test_meg_borders(test_data_path: Path, tmp_path: Path) -> None:
     cache_path = tmp_path / "cache"
-    # test from study
-    extractor = ns.extractors.MegExtractor(frequency=100, filter=(100, None))
     loader = ns.Study(
         name="Test2023Meg",
         path=test_data_path,
@@ -1439,7 +1477,7 @@ def test_border_baseline(test_data_path: Path) -> None:
     events = ns.Study(name="Test2023Meg", path=test_data_path).run()
     meg_event = ns.events.Event.from_dict(events.loc[events.type == "Meg"].iloc[0])
     extractor = ns.extractors.MegExtractor(frequency=150, baseline=(0, 0.6))
-    _ = extractor(meg_event, meg_event.stop - 0.5, 1)  # baseline should not bug
+    _ = extractor(meg_event, meg_event.stop - 0.5, 1)  # must not raise
 
 
 all_meg_channels = {
@@ -1515,7 +1553,7 @@ def test_fmri_cluster_local(test_data_path: Path, tmp_path: Path) -> None:
     extractor.prepare(study)
 
 
-class _PseudoNifti:  # hack used in nastase
+class _PseudoNifti:  # stand-in for a nibabel image: shape and get_fdata only
     def __init__(self, data: np.ndarray) -> None:
         self.data = data
         self.shape = self.data.shape
@@ -1598,7 +1636,7 @@ def test_atlas_projector_resampling_target(
     assert proj._get_masker().resampling_target == target, "reaches the nilearn masker"
     bold = nib.Nifti1Image(np.random.randn(4, 4, 4, 5).astype("float32"), np.eye(4))
     out = proj.apply(bold)
-    assert out.shape == (3, 5)  # (n_parcels, time)
+    assert out.shape == (3, 5), "(n_parcels, time)"
 
 
 def test_cifti_projector(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1757,12 +1795,12 @@ def test_ieeg(test_data_path: Path) -> None:
         drop_bads=False,
     )
 
-    # Extract window without baseline normalization
+    # no preprocessing
     extractor = ns.extractors.IeegExtractor(frequency=sfreq, baseline=None)
     data = extractor(event, start=start, duration=duration)
     assert data.shape == (51, sfreq * duration)
 
-    # Extract window with different preprocessing steps
+    # with preprocessing steps
     tmin, tmax = 0.0, 1.0
     extractor = ns.extractors.IeegExtractor(
         frequency=sfreq,
@@ -1774,8 +1812,8 @@ def test_ieeg(test_data_path: Path) -> None:
         drop_bads=True,
     )
     preproc_data = extractor(event, start=start, duration=duration)
-    # n_chans -1 due to bipolar filter:
-    assert preproc_data.shape == (24, sfreq * duration)
+    msg = "bipolar pairs: seeg channels - 1"
+    assert preproc_data.shape == (24, sfreq * duration), msg
 
 
 def test_ieeg_default_picks_dbs(tmp_path: Path) -> None:
@@ -2017,21 +2055,20 @@ def test_overlap() -> None:
     event_duration = 6.0
     segment_start = 8.0
     segment_duration = 7.0
-    # Test case: overlap exists
     expected_overlap_start = 10.0
     expected_overlap_duration = 5.0
     assert _overlap(event_start, event_duration, segment_start, segment_duration) == (
         expected_overlap_start,
         expected_overlap_duration,
+    ), "overlap"
+    assert neuro._overlap(event_start, event_duration, 20.0, 3.0) == (20.0, 0.0), (
+        "no overlap"
     )
-    # Test case: no overlap
-    assert _overlap(event_start, event_duration, 20.0, 3.0) == (20.0, 0.0)
 
 
 def test_drop_bad_channels(test_data_path: Path, tmp_path: Path) -> None:
     events = ns.Study(name="Test2024Eeg", path=test_data_path).run()
     cache = tmp_path / "cache"
-    # Check bad channels present
     extractor = ns.extractors.EegExtractor(
         frequency=100.0,
         filter=(None, 20.0),
@@ -2042,8 +2079,7 @@ def test_drop_bad_channels(test_data_path: Path, tmp_path: Path) -> None:
     ta = next(iter(extractor._get_data(events_)))  # type: ignore
     assert ta.header is not None
     ch_names = set(ta.header["ch_names"].split(","))
-    assert {"Fp1", "Fpz"} < ch_names
-    # Check bad channels dropped
+    assert {"Fp1", "Fpz"} < ch_names, "drop_bads=False must keep the bad channels"
     extractor = ns.extractors.EegExtractor(
         frequency=100.0,
         filter=(None, 20.0),
@@ -2054,13 +2090,12 @@ def test_drop_bad_channels(test_data_path: Path, tmp_path: Path) -> None:
     ta = next(iter(extractor._get_data(events_)))  # type: ignore
     assert ta.header is not None
     ch_names = set(ta.header["ch_names"].split(","))
-    assert {"Fp1", "Fpz"} & ch_names == set()
+    assert {"Fp1", "Fpz"} & ch_names == set(), "drop_bads=True must drop them"
 
 
 def test_pick_channel_names(test_data_path: Path, tmp_path: Path) -> None:
     events = ns.Study(name="Test2024Eeg", path=test_data_path).run()
     cache = tmp_path / "cache"
-    # Check that picks allows list of channel names
     extractor = ns.extractors.EegExtractor(
         frequency=100.0,
         filter=(None, 20.0),
@@ -2070,8 +2105,9 @@ def test_pick_channel_names(test_data_path: Path, tmp_path: Path) -> None:
     events_ = extract_events(events, types=extractor.event_types)
     ta = next(iter(extractor._get_data(events_)))  # type: ignore
     assert ta.header is not None
-    assert {"Fp1", "Fpz", "Fp2"} == set(ta.header["ch_names"].split(","))
-    # Check that it works with drop_bads
+    assert {"Fp1", "Fpz", "Fp2"} == set(ta.header["ch_names"].split(",")), (
+        "picks must accept channel names"
+    )
     extractor = ns.extractors.EegExtractor(
         frequency=100.0,
         filter=(None, 20.0),
@@ -2082,11 +2118,13 @@ def test_pick_channel_names(test_data_path: Path, tmp_path: Path) -> None:
     events_ = extract_events(events, types=extractor.event_types)
     ta = next(iter(extractor._get_data(events_)))  # type: ignore
     assert ta.header is not None
-    assert {"Fp2"} == set(ta.header["ch_names"].split(","))
+    assert {"Fp2"} == set(ta.header["ch_names"].split(",")), (
+        "drop_bads must apply to picked channels"
+    )
 
 
 def test_fake_meg_study() -> None:
-    # TODO: replace this test with the standard info test when PR is merged
+    # TODO: replace with the shared study info test
     loader = ns.Study(
         name="Fake2025Meg",
         path=ns.CACHE_FOLDER,
@@ -2105,7 +2143,7 @@ def test_fake_meg_study() -> None:
 
 
 def test_fake_fmri_study() -> None:
-    # TODO: replace this test with the standard info test when PR is merged
+    # TODO: replace with the shared study info test
     loader = ns.Study(
         name="Fake2025Fmri",
         path=ns.CACHE_FOLDER,
@@ -2136,14 +2174,14 @@ def test_hrf() -> None:
             )
     events = pd.DataFrame(events_list)
 
-    # Working example
+    # working example
     extractor: tp.Any = dict(name="WordLength", frequency=100.0, aggregation="sum")
     hrf = ns.extractors.neuro.HrfConvolve(
         extractor=extractor,
         frequency=0.5,
     )
 
-    # Prepare is compulsory
+    # prepare is required
     with pytest.raises(ValueError):
         hrf(events.query('timeline=="foo"'), start=5, duration=5.0)
 
@@ -2151,14 +2189,9 @@ def test_hrf() -> None:
     hrf(events.query('timeline=="foo"'), start=5, duration=5.0)
     # TODO add numerical test to compare against manual implementation?
 
-    # TODO add error if no prepare
+    # FIXME: events of several timelines should raise, at BaseExtractor level
 
-    # raise if events from heterogeneous timelines
-    # FIXME should be an error at BaseExtractor level
-    # with pytest.raises(ValueError):
-    #     hrf(events, start=5, duration=5.)
-
-    # Cannot make apply to static extractors
+    # static extractors are rejected
     with pytest.raises(ValueError):
         feature_: tp.Any = dict(name="WordLength")
         ns.extractors.neuro.HrfConvolve(
@@ -2442,6 +2475,40 @@ def test_fill_non_finite_before_filtering() -> None:
     assert (ta.data[0] == 0).mean() < 0.01  # was 100% before the fix
 
 
+def test_fnirs_fill_non_finite() -> None:
+    sfreq = 10.0
+    ch_names = [f"S{i}_D1 {chromo}" for i in (1, 2) for chromo in ("hbo", "hbr")]
+    info = mne.create_info(ch_names, sfreq, ["hbo", "hbr"] * 2)
+    data = np.random.default_rng(0).normal(size=(4, int(60 * sfreq))) * 1e-6
+    data[0] = np.nan  # a channel the montage does not use
+    raw = mne.io.RawArray(data, info, verbose=False)
+    for fill, finite in ((None, False), (0.0, True)):
+        extractor = ns.extractors.FnirsExtractor(
+            frequency=sfreq, baseline=None, scaler="RobustScaler", fill_non_finite=fill
+        )
+        ta = extractor._preprocess_raw(raw.copy(), SimpleNamespace(frequency=sfreq))  # type: ignore
+        assert np.isfinite(ta.data).all() == finite
+    assert (ta.data[0] == 0).all() and np.isfinite(ta.data[1:]).all()
+
+
+def test_fnirs_distance_band() -> None:
+    sfreq = 10.0
+    distances = (0.01, 0.028, 0.045)  # m: a short, a long and a longer channel
+    ch_names = [f"S{i}_D{i} {wl}" for i in (1, 2, 3) for wl in (760, 850)]
+    info = mne.create_info(ch_names, sfreq, "fnirs_cw_amplitude")
+    for ch in info["chs"]:
+        ch["loc"][3:6] = 0.0  # source
+        ch["loc"][6:9] = (distances[int(ch["ch_name"][1]) - 1], 0.0, 0.0)  # detector
+        ch["loc"][9] = float(ch["ch_name"].split()[1])
+    raw = mne.io.RawArray(np.ones((6, int(30 * sfreq))), info, verbose=False)
+    for low, high, kept in ((0.02, None, 4), (None, 0.03, 4), (0.02, 0.03, 2)):
+        extractor = ns.extractors.FnirsExtractor(
+            frequency=sfreq, baseline=None, distance_threshold=low, max_distance=high
+        )
+        ta = extractor._preprocess_raw(raw.copy(), SimpleNamespace(frequency=sfreq))  # type: ignore
+        assert ta.data.shape[0] == kept, (low, high)
+
+
 # ---------------------------------------------------------------------------
 # FmriCleaner.ensure_finite is honored when other cleaning is disabled
 # ---------------------------------------------------------------------------
@@ -2500,3 +2567,25 @@ def test_fmri_cleaner_bandpass_without_filter_raises() -> None:
     assert ns.extractors.FmriCleaner(high_pass=0.01, filter="butterworth").filter == (
         "butterworth"
     )
+
+
+def test_fmri_cleaner_confounds(tmp_path: Path) -> None:
+    rng = np.random.default_rng(0)
+    t = np.arange(300)
+    cos1, cos5 = (np.cos(np.pi * (t + 0.5) * k / 300) for k in (1, 5))  # DCT terms
+    motion = rng.normal(size=(300, 6))
+    motion[:, 0] = cos1  # like a cosine term of the high-pass: both must still apply
+    table = pd.DataFrame(motion, columns=neuro._MOTION_COLUMNS)
+    table.to_csv(tmp_path / "sub-01_desc-confounds_timeseries.tsv", sep="\t")
+    bold = tmp_path / "sub-01_space-MNI152NLin6Asym_desc-preproc_bold.nii.gz"
+    bold.touch()
+    event = etypes.Fmri(
+        start=0, timeline="t", subject="s", filepath=bold, frequency=1, duration=300
+    )
+    signal = np.sin(t / 2)
+    data = signal + motion @ rng.normal(size=6) + 2 * cos5  # + motion + slow drift
+    cleaner = ns.extractors.FmriCleaner(
+        confounds="friston24", filter="cosine", high_pass=0.01
+    )
+    cleaned = cleaner.clean(data[None], 1, event)
+    assert np.corrcoef(cleaned[0], signal)[0, 1] > 0.9

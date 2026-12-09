@@ -18,7 +18,7 @@ data:
     scale_factor: null
     clamp: 15
   channel_positions:
-    normalize: false  # metres
+    normalize: false  # meters
     coord_frame: mni  # the bank's frame: standard_1005's native frame
 brain_model_config:
   =replace=: true

@@ -306,7 +306,7 @@ class Data(ns.BaseModel):
                 >= self.min_finite_target_fraction
             )
             LOGGER.info(
-                "Dropping %d/%d segments with under %.0f%% of their frames labelled",
+                "Dropping %d/%d segments with under %.0f%% of their frames labeled",
                 len(keep) - int(keep.sum()),
                 len(keep),
                 100 * self.min_finite_target_fraction,

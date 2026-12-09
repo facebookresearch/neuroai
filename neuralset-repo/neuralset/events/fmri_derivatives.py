@@ -36,6 +36,9 @@ from pathlib import Path
 
 import pandas as pd
 
+if tp.TYPE_CHECKING:
+    from neuralset.events import etypes
+
 logger = logging.getLogger(__name__)
 
 SCAN_ROOTS = ("download", "derivatives")
@@ -43,11 +46,11 @@ _MAX_DEPTH = 4  # folders below a scan root
 _MAX_RUN_DEPTH = 4  # below a subject folder (DeepPrep: BOLD/sub-*/ses-*/func)
 _SUBJECT_DIR = re.compile(r"sub-[A-Za-z0-9]+")
 _EXTENSIONS = (".dtseries.nii", ".func.gii", ".nii.gz", ".nii")
-# Entities preprocessing adds to the raw run's in its output names.
+# file name entities preprocessing adds to those of the raw run
 _ADDED_ENTITIES = frozenset(
     {"space", "res", "den", "desc", "hemi", "extension", "suffix"}
 )
-# Event fields describing a file, not copied from a raw BOLD event to its derivatives.
+# fields describing a file, not copied from a raw BOLD event to its derivatives
 _FILE_FIELDS = frozenset(
     {
         "type",
@@ -196,9 +199,10 @@ def augment_events(
 
     Each match is a copy of the raw event (``start``, ``frequency``, ``split``,
     ...) with its own file fields. Missing or unfetched (datalad / git-annex)
-    files are skipped, and ``duration`` is read from the raw BOLD header so
-    surface and CIFTI files are not loaded to infer it. Events that already
-    include a derivative are returned unchanged: the study selects its own.
+    files are skipped, and a missing ``duration`` is read from the raw BOLD
+    header (given ``frequency``) so surface and CIFTI files are not loaded to
+    infer it. Events that already include a derivative are returned unchanged:
+    the study selects its own.
     """
     if not has_raw_bold(events):
         return events
@@ -316,6 +320,40 @@ def is_unfetched(fpath: str | Path) -> bool:
             return f.read(256).startswith(b"/annex/objects/")
     except OSError:
         return False
+
+
+def confounds_filepath(bold: str | Path) -> Path | None:
+    """The confounds table of a preprocessed BOLD file: the run's entities and
+    ``desc-confounds_timeseries.tsv``, in the same folder. ``None`` for a file not
+    named like a BIDS BOLD.
+    """
+    bold = Path(bold)
+    if _parse_entities(bold.name).get("suffix") != "bold":
+        return None
+    run = [
+        token
+        for token in bold.name.split("_")[:-1]
+        # the run's table: no template cohort, one for all its echoes
+        if token.partition("-")[0] not in _ADDED_ENTITIES | {"cohort", "echo"}
+    ]
+    return bold.with_name("_".join([*run, "desc-confounds_timeseries.tsv"]))
+
+
+def motion_filepath(event: "etypes.Fmri") -> Path:
+    """Head-motion parameters of the run of ``event``: the confounds table next to its
+    BOLD file, else HCP's ``Movement_Regressors.txt``; for an event read by a study
+    method, the file its study names (``Study._fmri_motion_filepath``).
+    """
+    event._resolve_special_loader()
+    loader = event._special_loader
+    if loader is not None:
+        filepath = loader.method.__self__._fmri_motion_filepath(loader.timeline)
+    else:
+        bold = Path(str(event.filepath))
+        filepath = confounds_filepath(bold) or bold.with_name("Movement_Regressors.txt")
+    if filepath is None or not Path(filepath).exists():
+        raise FileNotFoundError(f"No motion parameters for {event.filepath}: {filepath}")
+    return Path(filepath)
 
 
 @functools.cache

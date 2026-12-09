@@ -10,7 +10,7 @@ import pytest
 
 from neuralfetch.utils import textgrid
 
-# two labelled words around an empty interval
+# two labeled words around an empty interval
 LONG = """\
 File type = "ooTextFile"
 Object class = "TextGrid"

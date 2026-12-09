@@ -120,9 +120,9 @@ def test_study_info(name: str, tmp_path: Path) -> None:
     except FileNotFoundError as e:
         pytest.skip(f"Data not available locally for {name}: {e}")
     except RuntimeError as e:
-        # e.g. MOABB, until a licence is accepted
+        # e.g. MOABB, until a license is accepted
         if "licence" in str(e).lower() or "license" in str(e).lower():
-            pytest.skip(f"Licence not accepted for {name}: {e}")
+            pytest.skip(f"License not accepted for {name}: {e}")
         raise
     mismatches: list[str] = []
     for key, val in actual.items():

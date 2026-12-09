@@ -49,22 +49,19 @@ def make_video_event(
     shape = (num_frames, height, width, 3)
     frames = np.random.randint(0, 256, shape, dtype=np.uint8)
 
-    # Create a MoviePy video clip from the frames
     video_clip = mp.VideoClip(
         lambda t: frames[int(t * fps) % num_frames], duration=duration
     )
-    # Plays the note A in stereo (two sine waves of frequencies 440 and 880 Hz)
+    # stereo A notes: 440 Hz and 880 Hz channels
     frame_function = lambda t: np.array(
         [np.sin(440 * 2 * np.pi * t), np.sin(880 * 2 * np.pi * t)]
     ).T.copy(order="C")
     audio_clip = mp.AudioClip(frame_function, duration=duration, fps=16000)
     video_clip = video_clip.with_audio(audio_clip)
 
-    # Write file
     video_clip.write_videofile(
         str(filepath), fps=fps, codec="libx264", audio=True, audio_fps=16000
     )
-    # make event
     event_dict = dict(type="Video", filepath=filepath, start=0, timeline="foo")
     event = etypes.Video.from_dict(event_dict)
     return event
@@ -112,11 +109,11 @@ def test_huggingface_video_static_image_clip(tmp_path: Path) -> None:
     assert isinstance(out, torch.Tensor)
     assert out.shape == (768, 3)
     assert torch.isfinite(out).all()
-    # images alone need no context window, and can be static
     static = vid.HuggingFaceVideo(
         event_types="Image", frequency=0, context=ContextWindow(), **kwargs
     )
-    torch.testing.assert_close(static(event, start=1.0, duration=3.0), out[:, 0])
+    msg = "images alone need no context window, and can be static"
+    torch.testing.assert_close(static(event, start=1.0, duration=3.0), out[:, 0], msg=msg)
 
 
 def test_video(video_event: etypes.Video, tmp_path: Path) -> None:
@@ -134,9 +131,8 @@ def test_video(video_event: etypes.Video, tmp_path: Path) -> None:
     out = image(video_event, start=0.0, duration=0.5)
     assert isinstance(out, torch.Tensor)
     assert out.shape == (768, 1)
-    # test out
     df = pd.DataFrame([video_event.to_dict()])
-    assert isinstance(df.loc[0, "filepath"], str)
+    assert isinstance(df.loc[0, "filepath"], str), "to_dict must give the filepath as str"
 
 
 def test_video_image_latent(video_event: etypes.Video, tmp_path: Path) -> None:
@@ -259,8 +255,8 @@ def test_huggingface_video_skip_predictor() -> None:
     vjepa = _VJEPA()
     extractor._model = vjepa
     assert extractor._predict_hidden_states(frames).shape == (1, 2, 4, 2, 2, 3)
-    # V-JEPA models run their encoder only
-    assert vjepa.calls == [{"skip_predictor": True, "output_hidden_states": True}]
+    expected = [{"skip_predictor": True, "output_hidden_states": True}]
+    assert vjepa.calls == expected, "V-JEPA models run their encoder only"
     extractor._model = _VideoMAE()  # no predictor
     assert extractor._predict_hidden_states(frames).shape == (1, 3, 4, 2, 2, 3)
 

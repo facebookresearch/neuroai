@@ -978,8 +978,8 @@ def _resolve_validation(
 ) -> tuple[type[study.Study], StudyValidation]:
     """Look up the study class and its validation config by name.
 
-    Matching is case-insensitive so ``thingsopm2025expanded`` resolves to
-    ``ThingsOpm2025Expanded`` without requiring the caller to know the exact
+    Matching is case-insensitive so ``hebart2023thingsmeg`` resolves to
+    ``Hebart2023ThingsMeg`` without requiring the caller to know the exact
     casing.  *validations* must be supplied by the caller (e.g. loaded via
     :func:`load_validation_file` or built by the router) -- there is no
     implicit registry to fall back to.

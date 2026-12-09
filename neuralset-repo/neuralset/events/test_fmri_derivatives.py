@@ -30,6 +30,12 @@ def _tree(
         (func / f"{RUN}_{name}").touch()
 
 
+def test_confounds_filepath() -> None:
+    bold = "sub-01_task-a_echo-2_space-MNIPediatricAsym_cohort-1_desc-preproc_bold.nii.gz"
+    expected = Path("sub-01_task-a_desc-confounds_timeseries.tsv")
+    assert fmri_derivatives.confounds_filepath(bold) == expected
+
+
 def test_discovery(tmp_path: Path) -> None:
     volume = "space-T1w_desc-preproc_bold.nii.gz"
     surface = [
@@ -38,11 +44,11 @@ def test_discovery(tmp_path: Path) -> None:
     ]
     _tree(tmp_path / "download/raw", "sub-01/ses-01/func", ["bold.nii.gz"], kind="raw")
     _tree(tmp_path / "download/fmriprep", "sub-01/ses-01/func", [volume, *surface])
-    # No folder is excluded by name: a failed run with outputs is a tree too.
+    # kept: no folder excluded by name, a failed run with outputs is a tree too
     _tree(tmp_path / "download/fmriprep-failed-1", "sub-01/ses-01/func", [volume])
-    # Only download/ and derivatives/ are scanned.
+    # ignored: only download/ and derivatives/ are scanned
     _tree(tmp_path / "fmriprep", "sub-01/ses-01/func", [volume])
-    # Workflow folders are not subject folders.
+    # ignored: workflow folders are not subject folders
     _tree(tmp_path / "derivatives/work", "sub-01_wf/ses-01/func", [volume])
     deepprep = tmp_path / "derivatives/deepprep"
     _tree(
@@ -50,7 +56,7 @@ def test_discovery(tmp_path: Path) -> None:
         "sub-01/BOLD/sub-01/ses-01/func",
         [volume, "space-T1w_desc-brain_mask.nii.gz"],
     )
-    # A symlinked view of a tree is a tree of its own.
+    # kept: a symlinked view of a tree is a tree of its own
     (deepprep / "bids").mkdir()
     (deepprep / "bids/sub-01").symlink_to("../sub-01/BOLD/sub-01")
 
@@ -97,11 +103,11 @@ def test_augment_events(tmp_path: Path) -> None:
         )
     ]
     assert added.mask_filepath.iloc[0].endswith(f"{RUN}_space-T1w_desc-brain_mask.nii.gz")
-    # Events without a raw BOLD event, or that already include a derivative,
-    # are left unchanged.
     derived = added.reset_index(drop=True)
-    assert fmri_derivatives.augment_events(derived, trees) is derived
-    assert fmri_derivatives.augment_events(out, trees) is out
+    msg = "events without a raw BOLD event must be returned unchanged"
+    assert fmri_derivatives.augment_events(derived, trees) is derived, msg
+    msg = "events already including a derivative must be returned unchanged"
+    assert fmri_derivatives.augment_events(out, trees) is out, msg
 
 
 def test_study_without_raw_bold_declares_its_run(tmp_path: Path) -> None:
@@ -113,7 +119,7 @@ def test_study_without_raw_bold_declares_its_run(tmp_path: Path) -> None:
     )
     (func / f"{RUN}_space-T1w_desc-preproc_bold.json").touch()
     (func / "sub-01_ses-01_task-x_run-2_space-T1w_desc-preproc_bold.nii.gz").touch()
-    # Another tree pads the run number: run-01 is run-1.
+    # another tree pads the run number: run-01 is run-1
     padded = tmp_path / "derivatives/fsaverage/sub-01/ses-01/func"
     padded.mkdir(parents=True)
     for hemi in ("L", "R"):
@@ -124,7 +130,7 @@ def test_study_without_raw_bold_declares_its_run(tmp_path: Path) -> None:
 
     class _DerivativesOnly(study.Study):
         def _fmri_run(self, timeline: dict[str, tp.Any]) -> dict[str, tp.Any]:
-            # No session: entities not given match any value.
+            # no session: an entity not given matches any value
             entities = {k: timeline[k] for k in ("subject", "task", "run")}
             return {"entities": entities, "start": 0.0, "frequency": 0.5}
 

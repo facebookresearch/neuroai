@@ -13,7 +13,7 @@ Per-model metadata (parameter count, publication year, pretraining overlap,
 display ordering, ...) is sourced from
 :mod:`neuralbench.plots._models` (``MODELS: list[ModelEntry]``), which is the
 single source of truth shared with the parameter-counting and table-generation
-scripts under ``brainai-repo/brainai/bench/scripts/``. Backbone parameter
+scripts under ``scripts/``. Backbone parameter
 counts in :data:`MODEL_PARAMS` are loaded from
 ``neuralbench/plots/model_params.json``; re-run
 ``count_model_params.py`` after any model-kwargs change to refresh the cache.
@@ -279,7 +279,7 @@ class AdaptationMode(tp.NamedTuple):
 
     @classmethod
     def parse(cls, tag: str) -> AdaptationMode:
-        """Read a tag back. Unrecognised tags become a strategy of their own."""
+        """Read a tag back. Unrecognized tags become a strategy of their own."""
         if tag.startswith(_LORA_PREFIX):
             rank, _, aggregation = tag[len(_LORA_PREFIX) :].partition("_")
             if rank.isdigit():
@@ -440,7 +440,7 @@ CATEGORY_COLORS: dict[str, str] = {
 #
 # Backbone parameter counts (excluding the task-specific output projection),
 # loaded from the JSON cache produced by
-# ``brainai-repo/brainai/bench/scripts/count_model_params.py``. Re-run that
+# ``scripts/count_model_params.py``. Re-run that
 # script to regenerate ``neuralbench/plots/model_params.json`` after model
 # kwargs change. Classic braindecode counts use representative n_chans=22,
 # n_times=256 and vary slightly across tasks.

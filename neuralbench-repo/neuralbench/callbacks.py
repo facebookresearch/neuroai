@@ -115,7 +115,7 @@ class UnfreezeAtEpoch(Callback):
     """Keep the pattern-frozen parameters of *model* frozen until its ``unfreeze_at_epoch``.
 
     The parameters are trainable while the strategy sets up the model, so that
-    DDP registers them for gradient synchronisation, and frozen from the start
+    DDP registers them for gradient synchronization, and frozen from the start
     of fitting.  The optimizer holds them throughout, so they start updating as
     soon as they receive gradients.
     """

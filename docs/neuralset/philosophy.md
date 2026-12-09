@@ -12,9 +12,9 @@ This gives you:
 
 - **Typed configs** — every parameter is annotated; your IDE auto-completes
   and type-checks.
-- **Validation** — pydantic validates inputs at construction time. Pass a
-  string where an `int` is expected and you get a clear error, not a
-  silent bug downstream.
+- **Validation** — pydantic validates inputs at construction time. A wrong
+  type or an unknown parameter raises a clear error, not a silent bug
+  downstream.
 - **Serialization** — any config can round-trip to/from a dictionary, JSON,
   or YAML. This makes experiment configs easy to log, reproduce, and share.
 
@@ -27,23 +27,26 @@ in a pandas DataFrame where each row is a validated event.
 NeuralSet relies on [`exca`](https://facebookresearch.github.io/exca/) for
 caching expensive computation and for submitting work to compute clusters.
 
-**What caching does.** When an extractor's `prepare(events)` is called, it
-runs `_get_data()` for every event and stores the result on disk. Subsequent
-calls read from cache instead of recomputing. This is critical for large
-datasets where feature extraction (e.g. running a HuggingFace model on
-every image) would otherwise dominate wall-clock time.
+**What caching does.** An extractor's `prepare(events)` runs its
+`_get_data()` on every matching event; with `infra.folder` set, results are
+stored on disk and later calls read them back instead of recomputing. This
+matters for large datasets, where feature extraction (e.g. a HuggingFace
+model on every image) would otherwise dominate wall-clock time.
 
-**What `prepare()` triggers.** The `Segmenter.apply()` method calls
-`prepare()` on all extractors automatically. You can also call it manually
-on individual extractors.
+**Who calls `prepare()`.** `dataset.prepare()`, on the dataset returned by
+`Segmenter.apply()`, prepares all its extractors on its segments. You can
+also call `prepare()` on an individual extractor.
 
-**Infrastructure configs.** The `infra` parameter on extractors, studies,
-and chain steps controls *where* and *how* computation runs:
+**Infrastructure configs.** The `infra` parameter controls *where* results
+are cached and *where* computation runs. Studies, transforms and chains take
+an exca `Backend`, extractors an exca `MapInfra`:
 
 - `folder` — where cached results are stored on disk.
 - `keep_in_ram` — whether to also keep results in memory for fast access.
-- `cluster` — the compute backend: `None` (in-process), `"local"`
-  (subprocess), or a Slurm configuration for cluster submission.
+- `backend` (studies, transforms, chains) — `"Cached"` (in-process),
+  `"LocalProcess"` (subprocess), `"Slurm"`, …
+- `cluster` (extractors) — `None` (in-process), `"local"` (subprocess),
+  `"slurm"`, `"processpool"`, …
 
 See [Caching & Cluster Execution](caching_and_cluster.rst) for
 configuration details and examples, or the
@@ -66,8 +69,8 @@ NeuralSet keeps everything **lightweight** until you actually need the data:
 
 This means you can configure a full pipeline, inspect events, filter
 segments, and validate shapes without waiting for heavy I/O or GPU
-computation. When you're ready, `prepare()` precomputes everything in one
-pass.
+computation. When you're ready, `dataset.prepare()` precomputes all
+extractors in one pass.
 
 ## Modularity
 

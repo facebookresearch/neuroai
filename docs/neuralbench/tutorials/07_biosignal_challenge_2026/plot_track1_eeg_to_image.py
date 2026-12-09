@@ -100,7 +100,7 @@ concepts.
 # *in its batch*, whereas the test metrics rank against every candidate in
 # the test set. ``val/batch_top5_acc``, also logged, therefore reads far
 # higher than any test Top-5 and is not comparable; the batch retrieval AUC
-# is normalised by the candidate count, so it sits on the same scale as the
+# is normalized by the candidate count, so it sits on the same scale as the
 # headline. Full-set retrieval is computed by a callback that runs on test
 # only, so a batch-level proxy is what is available at checkpoint time.
 #

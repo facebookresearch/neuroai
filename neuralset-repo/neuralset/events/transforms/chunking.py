@@ -131,11 +131,11 @@ class ChunkEvents(EventsTransform):
     """Chunk long events into shorter events.
 
     Typical use: split long recordings at train/val/test boundaries
-    (``event_type_to_split_by``). To keep long Audio or Video events under an
-    extractor's memory budget, use its context windows instead (``context`` of
-    audio extractors), which cache features per whole event and keep context at
-    the window edges: chunking these event types without
-    ``event_type_to_split_by`` emits a ``FutureWarning``.
+    (``event_type_to_split_by``). Chunking Audio or Video without
+    ``event_type_to_split_by`` emits a ``FutureWarning``: bound an extractor's
+    memory on long events with its context windows instead (``context`` of audio
+    extractors), which cache features per whole event and keep context at the
+    window edges.
 
     Parameters
     ----------
@@ -167,8 +167,10 @@ class ChunkEvents(EventsTransform):
         accept up to 1 sample of mislabeling at split transitions with
         sub-sample silence gaps (e.g. coarse-TR Fmri); otherwise raise.
 
-    Invariants
-    ----------
+    Notes
+    -----
+    Invariants:
+
     - Every emitted chunk has ``duration >= min_duration`` (``"equal"``: up to one
       sample less, from boundary snapping).
     - Every emitted chunk is label-homogeneous when ``event_type_to_split_by`` is set.
@@ -232,9 +234,7 @@ class ChunkEvents(EventsTransform):
         "event_type_to_chunk", "event_type_to_split_by"
     )(validate_event_types)
 
-    # Slack for sample-aligned float compares; absorbs float noise without
-    # masking real mismatches so long as ``event.frequency << 1 / tol``
-    # (i.e. tol << one sample period). Enforced per-event in ``_chunk_timeline``.
+    # slack of sample-aligned float compares; needs frequency << 1 / tol (checked)
     _SAMPLE_GRID_TOL: tp.ClassVar[float] = 1e-6
 
     def model_post_init(self, log__: object) -> None:
@@ -276,7 +276,10 @@ class ChunkEvents(EventsTransform):
 
     def _run(self, events: pd.DataFrame) -> pd.DataFrame:
         if self.event_type_to_split_by is not None and "split" not in events.columns:
-            raise RuntimeError("Events must have a split column")
+            raise RuntimeError(
+                f"event_type_to_split_by={self.event_type_to_split_by!r} requires a "
+                "'split' column in the events (e.g. from a split transform)"
+            )
         chunked = [self._chunk_timeline(df) for _, df in events.groupby("timeline")]
         return pd.concat(chunked).reset_index(drop=True)
 

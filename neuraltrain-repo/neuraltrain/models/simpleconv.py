@@ -388,7 +388,7 @@ class SimpleConvModel(nn.Module):
         subject_ids : Tensor or None
             Per-example subject indices, shape ``(B,)``.
         channel_positions : Tensor or None
-            Normalised electrode coordinates, shape ``(B, C, D)``.
+            Normalized electrode coordinates, shape ``(B, C, D)``.
         """
         length = x.shape[-1]
 

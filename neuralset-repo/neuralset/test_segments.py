@@ -99,7 +99,7 @@ def test_trigger(index_offset: int) -> None:
         _ = seg.list_segments(events, events.type == "wrong")
     segs = seg.list_segments(events, events.type == "Word")
     assert len(segs) == 1
-    assert len(segs[0].ns_events) == 2, "Event list should be precomputed"  # type: ignore
+    assert len(segs[0].ns_events) == 2, "only the trigger timeline's events"  # type: ignore
     assert segs[0].trigger.type == "Word"  # type: ignore
     indices = {e._index for e in segs[0].ns_events}
     assert not indices - set(events.index), "Indices should be in the original dataframe"

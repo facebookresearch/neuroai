@@ -9,7 +9,7 @@ Track 4 -- EMG-to-Pose (cross-user regression)
 
 Given 16-channel surface EMG (sEMG) recorded from a wristband during
 everyday movement, predict the corresponding trajectory of 20 hand-joint
-angles. The competition tests **cross-user** generalisation, and adds two
+angles. The competition tests **cross-user** generalization, and adds two
 more held-out axes on top, so a model has to survive changes in anatomy,
 wristband placement and kinematic context at once.
 
@@ -80,7 +80,7 @@ wristband placement and kinematic context at once.
 # **Split.** The emg2pose paper's own train / validation / test partition
 # is used verbatim: ``PredefinedSplit`` reads the ``split`` column the
 # study carries from the upstream metadata rather than drawing folds here,
-# so nothing is randomised and ``valid_split_by`` is left unset.
+# so nothing is randomized and ``valid_split_by`` is left unset.
 #
 # The paper scores three held-out scenarios separately -- unseen users,
 # unseen movement stages, and unseen *combinations* of the two -- and a

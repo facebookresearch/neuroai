@@ -211,10 +211,10 @@ class ChannelProjection(pydantic.BaseModel):
         (following braindecode's ``Conv1dWithConstraint``). Default is 1.0.
         Set to None to disable the constraint.
     init : {"random", "identity", "bipolar"}
-        Initialisation scheme for the Conv1d kernel.
+        Initialization scheme for the Conv1d kernel.
 
         * ``"random"`` (default): PyTorch's default Kaiming-uniform
-          initialisation.
+          initialization.
         * ``"identity"``: rows of the kernel that correspond to target channel
           names present (possibly under a rename) in the input channel list
           are set to a one-hot vector selecting that input; all other rows are

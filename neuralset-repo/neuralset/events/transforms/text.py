@@ -64,7 +64,11 @@ def _word_separator(language: tp.Any) -> str:
 
 
 class EnsureTexts(EventsTransform):
-    """Create Text events from Words if not already present.
+    """Create one Text event per timeline from its Words, unless the events
+    already hold a Text.
+
+    Words are joined with spaces, except in languages written without them
+    (Chinese, Japanese), whose words are concatenated.
 
     Parameters
     ----------
@@ -74,11 +78,8 @@ class EnsureTexts(EventsTransform):
         sentence segmentation.
         ``"fullstop"`` — ``oliverguhr/fullstop-punctuation-multilang-large``
         DL punctuation restoration (requires
-        ``deepmultilingualpunctuation``).  May need a GPU.
+        ``deepmultilingualpunctuation``), on GPU if available.
         ``None`` — plain join (no punctuation added).
-
-    Words are joined with spaces, except in languages written without them
-    (Chinese, Japanese), whose words are concatenated.
     """
 
     punctuation: tp.Literal["spacy", "fullstop"] | None = "spacy"
@@ -143,29 +144,24 @@ def _add_punctuation(text: str) -> str:
 
 
 class AddSentenceToWords(EventsTransform):
-    """
-    Adds sentence-level information to word events based on Text rows.
-
-    This transform processes a DataFrame containing word-level (Word) and text-level (Text) events.
-    For each sentence found in the Text rows, it:
-
-    1. Creates a new Sentence row for each sentence.
-    2. Assigns `sentence`, `sentence_char`, and `text_char` annotations to Word rows.
+    """Add a Sentence event per sentence of the Text events, and the ``sentence``,
+    ``sentence_char`` and ``text_char`` columns to the Words they enclose.
 
     Parameters
     ----------
     max_unmatched_ratio : float
-        Maximum ratio of words without a character-positioned match.
+        Maximum ratio of words without a character-positioned match; raises above it.
     tolerance : float
         Tolerance (in seconds) for Text event start and end times.
     override_sentences : bool, default=False
-        Whether to replace existing Sentence rows if they are already present.
+        Replace existing Sentence rows; otherwise events with Sentence rows are
+        returned unchanged.
     merge_contractions : bool, default=False
         Rejoin the contractions spaCy splits at an apostrophe before matching the
         Words, as :class:`~neuralset.events.transforms.utils.TextWordMatcher`.
     """
 
-    max_unmatched_ratio: float = 0.0  # raises if did not match enough words
+    max_unmatched_ratio: float = 0.0
     tolerance: float = 0.0
     override_sentences: bool = False
     merge_contractions: bool = False
@@ -180,8 +176,6 @@ class AddSentenceToWords(EventsTransform):
             raise ValueError(f"{self.max_unmatched_ratio=}, must be in [0, 1)")
 
     def _run(self, events: pd.DataFrame) -> pd.DataFrame:
-        """Add sentence information to each word event by parsing the
-        corresponding full text"""
         if "Sentence" in events.type.unique():
             if not self.override_sentences:
                 msg = "Sentence already present in events dataframe"
@@ -191,7 +185,6 @@ class AddSentenceToWords(EventsTransform):
         if "timeline" in events.columns and len(events.timeline.unique()) > 1:
             timelines = []
             desc = "Add sentence to Word based on Text"
-            # 1 timeline at a time
             tl_dfs = events.groupby("timeline", sort=False)
             for _, subevents in tqdm(tl_dfs, desc=desc, mininterval=10):
                 timelines.append(self._run(subevents))
@@ -204,7 +197,7 @@ class AddSentenceToWords(EventsTransform):
             msg = "No Text event in dataframe, add it in the study "
             msg += "or use 'EnsureTexts' transform to create Text events from Words"
             raise RuntimeError(msg)
-        events = events.copy(deep=True)  # avoid border effect
+        events = events.copy(deep=True)  # no side effect on the input
         wtypes = ev.EventTypesHelper("Word")
         words = events[events.type.isin(wtypes.names)]
         events.loc[:, "sentence_char"] = np.nan
@@ -212,7 +205,7 @@ class AddSentenceToWords(EventsTransform):
         events["text_char"] = np.nan
 
         for context in contexts.itertuples():
-            # find words that are enclosed in this context (requires unique timeline)
+            # find_enclosed requires a single timeline
             encl = _segs.find_enclosed(
                 events,
                 start=float(context.start),  # type: ignore[arg-type]
@@ -222,14 +215,14 @@ class AddSentenceToWords(EventsTransform):
             sub = events.loc[encl]
             sel = sub[sub.type.isin(wtypes.names)].index
             if not len(sel):
-                raise ValueError("No word overlapping with context")
+                raise ValueError(f"No Word enclosed in Text {context}")
             wordseq = words.loc[sel].text.tolist()
             lang = getattr(context, "language", None)
             if not isinstance(lang, str):
-                raise ValueError(f"Need language for Text field {context}")
+                raise ValueError(f"Need a language for Text event {context}")
             context_text = getattr(context, "text", None)
             if not isinstance(context_text, str):
-                raise ValueError(f"Need text for Text field {context}")
+                raise ValueError(f"Need a text for Text event {context}")
             info = pd.DataFrame(
                 TextWordMatcher(
                     context_text,
@@ -239,8 +232,7 @@ class AddSentenceToWords(EventsTransform):
                 index=sel,
             )
             events.loc[sel, info.columns] = info
-        # create sentence events; standardize_events backfills BIDS/study
-        # from sibling rows in the same timeline.
+        # Sentence events; standardize_events backfills BIDS/study from the timeline
         sentences = [s.to_dict() for s in _extract_sentences(events)]
         sentences = [s for s in sentences if s["text"] != MISSING_SENTENCE]
         sentence_df = pd.DataFrame(sentences)
@@ -504,8 +496,7 @@ class AddAlignedTexts(EventsTransform):
         characters of its sentence in the Text (spaCy, as ``AddSentenceToWords``)."""
         word_starts = words.start.to_numpy()
         word_stops = word_starts + words.duration.to_numpy()
-        # a Text built from its words (EnsureTexts) ends at start + (stop - start),
-        # which rounding can put a few 1e-16 s before its last word's stop
+        # tol: an EnsureTexts Text can end ~1e-16 s before its last word (rounding)
         text_starts = texts.start.to_numpy() - _ENCLOSING_TOL
         text_stops = texts.start.to_numpy() + texts.duration.to_numpy() + _ENCLOSING_TOL
         languages = texts.get("language", pd.Series("", index=texts.index))
@@ -541,21 +532,15 @@ class AddAlignedTexts(EventsTransform):
 
 
 class AddSummary(EventsTransform):
-    """
-    Generate concise summaries for Text events using a pretrained language model.
-
-    This transform processes events of type "Text" and generates a summary for
-    each using a large language model (LLM). Summaries are added as new events
-    of type "Summary" in the DataFrame. The summarization prompt ensures that
-    the model returns exactly the requested number of sentences with a precise
-    description of the content.
+    """Add a Summary event per Text event, generated by a Hugging Face
+    text-generation model.
 
     Parameters
     ----------
     model_name : str, default="meta-llama/Llama-3.2-3B-Instruct"
         Hugging Face model identifier used for text summarization.
     n_sentences_requested : int, default=3
-        Number of sentences to include in each summary.
+        Number of sentences the prompt asks for.
     """
 
     model_name: str = "meta-llama/Llama-3.2-3B-Instruct"

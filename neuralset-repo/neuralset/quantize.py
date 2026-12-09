@@ -92,8 +92,7 @@ class Float16StoredArray:
             peak = np.abs(data).max(axis=0, keepdims=True, where=finite, initial=0)
             exponent = np.frexp(peak)[1]
             # float16 spacing at twice the peak, which bounds the centered peak
-            # (float64: it underflows float32 on subnormal channels)
-            step = np.ldexp(1.0, exponent - 10)
+            step = np.ldexp(1.0, exponent - 10)  # float64: subnormal-safe, unlike float32
             offsets = np.round(median / step) * step
             # uncentered where twice the peak could overflow float32
             offsets = np.where(exponent < 127, offsets, 0).astype(np.float32)

@@ -30,21 +30,19 @@ logger = logging.getLogger(__name__)
 
 class TimeAggregatedExtractor(base.BaseExtractor):
     """Remove the time dimension of a dynamic extractor, either by summing/averaging or by
-    selecting the first, middle or last time point.
+    selecting the first or last time point.
 
-    NOTE: This is not exactly a static extractor because its output depends on the start and duration
-    of the window (whereas static extractors only depend on the event). Hence, the get_static method
-    is not implemented.
+    Unlike a static extractor, its output depends on the window, not only on the event:
+    its ``get_static`` raises.
 
     Parameters
     ----------
-    time_aggregation: str
-        How to aggregate the time dimension.
-        Can be "sum", "mean", "first", "middle", "last" or an integer.
-    n_groups_concat: int | None
-        If provided, the time dimension is divided into `n_groups` equal parts and the aggregation
-        is carried out within each group, before being concatenated.
-    extractor: BaseExtractor
+    time_aggregation : str
+        How to aggregate the time dimension: "sum", "mean", "first" or "last".
+    n_groups_concat : int | None
+        If provided, the time dimension is split into ``n_groups_concat`` (nearly) equal
+        parts, aggregated separately and concatenated along the first dimension.
+    extractor : BaseExtractor
         The extractor to aggregate.
     """
 
@@ -103,10 +101,16 @@ class TimeAggregatedExtractor(base.BaseExtractor):
 
 
 class AggregatedExtractor(base.BaseExtractor):
-    """Aggregate multiple extractors along the specified dimension.
-    Note that self.extractor_aggregation determines how the extractors are aggregated for a given event,
-    whereas self.aggregation determines how different events are aggregated
-    (after the extractors have been aggregated).
+    """Combine the outputs of several extractors.
+
+    Parameters
+    ----------
+    extractors : list of BaseExtractor
+        The extractors to aggregate, all static or all dynamic with the same frequency.
+    extractor_aggregation : str
+        How the extractors' outputs for a segment are combined: "cat" along the first
+        dimension, "stack" along a new one, or element-wise "mean" or "sum".
+        ``aggregation`` combines the events afterwards.
     """
 
     event_types: str | tuple[str, ...] = "Event"
@@ -117,8 +121,7 @@ class AggregatedExtractor(base.BaseExtractor):
     def model_post_init(self, log__: tp.Any) -> None:
         """Check stream compatibility and propagate the common frequency."""
         fts = self.extractors
-        # BaseStatic extractors become temporal streams when configured with a
-        # non-zero frequency, so classify by frequency rather than inheritance.
+        # by frequency, not class: a BaseStatic with a non-zero frequency is temporal
         static_count = sum(f.frequency == 0 for f in fts)
         if static_count not in (0, len(fts)):
             raise ValueError("Extractors must be either all static or all dynamic.")
@@ -158,7 +161,7 @@ class ContinuousPCA(base.BaseExtractor):
     whiten: bool
         Scale each component to unit training variance.
     scale: {"none", "std"}
-        Optional train-fitted feature standardisation before PCA.
+        Optional train-fitted feature standardization before PCA.
     blocks: list of int or None
         Consecutive feature widths for separate block PCAs.
     balance_blocks: bool
@@ -261,7 +264,8 @@ class ContinuousPCA(base.BaseExtractor):
         share = self.n_components // len(sizes)
         if share > min(sizes):
             raise ValueError(
-                f"n_components={self.n_components} exceeds the feature width {x.shape[1]}"
+                f"n_components={self.n_components} ({share} per block) exceeds the "
+                f"narrowest block width {min(sizes)}"
             )
         mean = x.mean(0)
         matrices = []
@@ -351,19 +355,17 @@ class ContinuousPCA(base.BaseExtractor):
 
 
 class ExtractorPCA(base.BaseStatic):
-    """Applies a PCA to another extractor's data
-    The underlying extractor is first computed through the prepare method, and then
-    the current extractor applies the PCA on it.
-    Both caches are stored.
+    """PCA of another (static) extractor's data, fitted in :meth:`prepare`, which must
+    be called first. Both extractors' caches are kept.
 
     Parameters
     ----------
-    extractor: Extractor
-        the underlying extractor on which the PCA must be applied
-    n_components: int
-        the number of components of the PCA
-    whiten: bool
-        whether the whiten post PCA
+    extractor : BaseExtractor
+        The underlying extractor on which the PCA is applied.
+    n_components : int
+        Number of components of the PCA.
+    whiten : bool
+        Whiten the components (as ``sklearn.decomposition.PCA(whiten=True)``).
     """
 
     extractor: base.BaseExtractor
@@ -408,10 +410,9 @@ class ExtractorPCA(base.BaseStatic):
             m.update(uid.encode("utf8"))
         self._uid = f"{m.hexdigest()[:8]},{len(pca_events)}"
         logger.debug("%r.prepare called for uid=%r", self, self._uid)
-        # use this to have a specific folder for caching
         cache = self.infra.cache_dict
         pca_events = {self._to_uid(e): e for e in pca_events.values()}
-        if cache:  # if cache is already filled, we should be done
+        if cache:  # filled cache: done, unless items are missing
             missing = set(pca_events) - set(cache)
             if not missing:
                 return {}
@@ -426,11 +427,9 @@ class ExtractorPCA(base.BaseStatic):
         if not pca_events:
             logger.debug("In %r, all events for uid=%r are cached", self, self._uid)
             return  # all done
-        # compute a unique hash for this set of data
         from sklearn.decomposition import PCA
 
-        # Note: all the PCA has to be done on prepare (in the main thread)
-        # because it cannot be split and distributed onto many machines
+        # fit in prepare, in the main process: a PCA cannot be distributed
         events = list(pca_events.values())
         self.extractor.prepare(events)
         start = min(e.start for e in events)
@@ -448,7 +447,7 @@ class ExtractorPCA(base.BaseStatic):
         pca = PCA(n_components=self.n_components, whiten=self.whiten, random_state=0)
         pca_data = pca.fit_transform(np.array(data))
         if len(events) != len(pca_data):
-            raise RuntimeError("Something went wrong")
+            raise RuntimeError(f"{len(events)} events but {len(pca_data)} PCA rows")
         # write to cache
         done = set()
         with self.infra.cache_dict.write() as w:
@@ -496,14 +495,10 @@ _PCA_TYPE_ERROR = (
 
 
 class HuggingFacePCA(ExtractorPCA):
-    """Applies a PCA to the underlying HuggingFace extractor.
-    The underlying extractor is first computed through the prepare method, and then
-    the current extractor applies the PCA on it.
-    Compared to the ExtractorPCA extractor, HuggingFacePCA handles caching of multiple
-    layers at once in the cache: one PCA is fitted per cached layer
-    (``cache_n_layers``), and layers are aggregated after the PCA.
-    By default, the hugging face extractor cache is deleted afterwards.
-    PCAs are seeded (``random_state=0``), so that their results are reproducible.
+    """PCA of an underlying HuggingFace extractor, fitted in :meth:`prepare`, which
+    must be called first. Unlike :class:`ExtractorPCA`, it fits one PCA per cached
+    layer (``cache_n_layers``) and aggregates the layers after the PCA. PCAs are seeded
+    (``random_state=0``), so that their results are reproducible.
 
     With :class:`~neuralset.extractors.text.HuggingFaceText`, the PCA is fitted on
     the words of the prepared AlignedText events (each text counted once) instead
@@ -514,24 +509,22 @@ class HuggingFacePCA(ExtractorPCA):
 
     Parameters
     ----------
-    extractor: HuggingFace Extractor
-        the underlying extractor on which the PCA must be applied
-    n_components: int
-        the number of components of the PCA
-    whiten: bool
-        whether the whiten post PCA
-    use_tmp_cache: bool
-        whether to use a temporary cache folder for the underlying
-        extractor that gets deleted afterwards
-    max_fit_samples: int or None
-        if set, each layer's PCA is fitted on at most this many rows (words with
+    extractor : HuggingFace extractor
+        The underlying extractor on which the PCA is applied.
+    n_components : int
+        Number of components of the PCA.
+    whiten : bool
+        Whiten the components (as ``sklearn.decomposition.PCA(whiten=True)``).
+    use_tmp_cache : bool, default=True
+        Cache the underlying extractor in a temporary folder, deleted afterwards.
+    max_fit_samples : int or None
+        If set, each layer's PCA is fitted on at most this many rows (words with
         HuggingFaceText, else events) drawn at random (with a fixed seed), then
         applied to all the rows, which bounds the memory of the fit. By default,
         the PCA is fitted on all the rows (one layer of them in memory at a time).
     """
 
     extractor: base.BaseExtractor
-    # uses a temporary cache for the extractor which gets deleted afterwards
     use_tmp_cache: bool = True
     max_fit_samples: pydantic.PositiveInt | None = None
 
@@ -585,8 +578,7 @@ class HuggingFacePCA(ExtractorPCA):
                 shutil.rmtree(staging, ignore_errors=True)  # kill leftover
             return  # all done
 
-        # Note: all the PCA has to be done on prepare (in the main thread)
-        # because it cannot be split and distributed onto many machines
+        # fit in prepare, in the main process: a PCA cannot be distributed
         words = isinstance(self.extractor, HuggingFaceText)
         events = list(pca_events.values())
         feat_folder = staging if self.use_tmp_cache else basefolder
@@ -608,7 +600,7 @@ class HuggingFacePCA(ExtractorPCA):
         if not words:
             pca_arrays = [d[0] for d in pca_arrays]
         if len(events) != len(pca_arrays):
-            raise RuntimeError("Something went wrong")
+            raise RuntimeError(f"{len(events)} events but {len(pca_arrays)} PCA arrays")
         # write to cache
         with self.infra.cache_dict.write() as w:
             for i_uid, d in zip(pca_events, pca_arrays):
@@ -680,28 +672,26 @@ class HuggingFacePCA(ExtractorPCA):
 
 
 class CroppedExtractor(base.BaseExtractor):  # can be static or not
-    """Crop a extractor to a given offset and duration.
+    """Crop the segment window of an extractor to a given offset and duration.
 
     Parameters
     ----------
-    extractor: BaseExtractor
+    extractor : BaseExtractor
         The extractor to crop.
-    offset: float
-        The offset (in seconds) from the start of the event to begin the crop.
-    duration: PositiveFloat | None
-        The duration (in seconds) of the crop. If None, the crop extends to the end of the event.
-    frequency: float | Literal["native"]
-        Mirrors the wrapped extractor's frequency (set in ``model_post_init``).
-        Defaults to "native"; may be a float for static extractors. Never used
+    offset : float
+        The offset (in seconds) from the start of the segment to begin the crop.
+    duration : PositiveFloat | None
+        The duration (in seconds) of the crop. If None, the crop extends to the end of
+        the segment.
+    frequency : float | Literal["native"]
+        Overwritten with the wrapped extractor's frequency.
     """
 
     event_types: str | tuple[str, ...] = "Event"
     extractor: base.BaseExtractor
     offset: float = 0
     duration: pydantic.PositiveFloat | None = None
-    # Mirrors the wrapped extractor's frequency in ``model_post_init`` (can be
-    # a float for static extractors), so the annotation must permit floats too
-    # for the dump/validate round-trip in ``infra.clone_obj`` to succeed.
+    # float too: the wrapped extractor's frequency, kept through infra.clone_obj
     frequency: float | tp.Literal["native"] = "native"  # type: ignore
 
     def _is_static(self) -> bool:
@@ -721,10 +711,11 @@ class CroppedExtractor(base.BaseExtractor):  # can be static or not
     ) -> dict[str, torch.Tensor]:
         if self.duration is not None and (self.duration > duration - self.offset):
             msg = f"Crop duration ({self.duration}) cannot be greater than "
-            msg += "segment duration minus offset ({duration} - {self.offset})"
+            msg += f"segment duration minus offset ({duration} - {self.offset})"
             raise ValueError(msg)
         elif self.offset >= duration:
-            msg = f"Crop offset ({self.offset}) must be less than event duration ({duration})"
+            msg = f"Crop offset ({self.offset}) must be less than segment duration "
+            msg += f"({duration})"
             raise ValueError(msg)
 
         duration_ = duration - self.offset if self.duration is None else self.duration
@@ -735,13 +726,12 @@ class CroppedExtractor(base.BaseExtractor):  # can be static or not
 
 
 class ToStatic(base.BaseExtractor):
-    """
-    Crop a extractor by a given offset and duration.
+    """Static value of a dynamic extractor: its single sample at the trigger's start.
 
     Parameters
     ----------
-    extractor: BaseExtractor
-        The extractor to crop.
+    extractor : BaseExtractor
+        The dynamic extractor, with ``single`` aggregation.
     """
 
     extractor: base.BaseExtractor
@@ -761,7 +751,8 @@ class ToStatic(base.BaseExtractor):
             raise ValueError(msg)
         if self.extractor.aggregation != "single":
             raise NotImplementedError(
-                f"ToStatic only accept extractor with `single` aggregation, got {self.extractor.aggregation}"
+                "ToStatic only accepts extractors with `single` aggregation, "
+                f"got {self.extractor.aggregation}"
             )
         self.event_types = self.extractor.event_types
         super().model_post_init(context)
@@ -788,7 +779,8 @@ class ToStatic(base.BaseExtractor):
 
         out = self.extractor(events, trigger.start, 0, None)
         if out.shape[-1] != 1:
-            msg = "something went wrong, the extractor output should have 1 time sample"
+            msg = "the extractor output should have 1 time sample, "
+            msg += f"got shape {tuple(out.shape)}"
             raise RuntimeError(msg)
         return {"": out[..., 0]}
 

@@ -13,6 +13,8 @@ modules (``bar_charts``, ``rank_chart``, ``ranking``,
 thin orchestrator on top.
 """
 
+import importlib.metadata
+import types
 import typing as tp
 from dataclasses import dataclass
 from pathlib import Path
@@ -128,18 +130,16 @@ def _core_full_steps(
     ]
 
 
-def _load_optional_scaling() -> tuple[
-    tp.Callable[..., tp.Any] | None, tp.Callable[..., tp.Any] | None
-]:
-    """Return the optional brainai data-scaling plot/table, if importable."""
-    try:
-        from brainai.bench.plots.scaling import (  # type: ignore[import-not-found]
-            make_data_scaling_table,
-            plot_data_scaling,
-        )
-    except ImportError:
-        return None, None
-    return plot_data_scaling, make_data_scaling_table
+def _plugin_scaling_modules() -> list[types.ModuleType]:
+    """The ``plots.scaling`` module of each ``neuralbench.tasks`` plugin that has one:
+    its ``plot_data_scaling`` and ``make_data_scaling_table`` write to ``other/``."""
+    modules = []
+    for ep in importlib.metadata.entry_points(group="neuralbench.tasks"):
+        try:
+            modules.append(importlib.import_module(f"{ep.value}.plots.scaling"))
+        except ImportError:
+            pass
+    return modules
 
 
 def _run_steps(steps: list[_Step]) -> None:
@@ -155,7 +155,7 @@ def plot_all_results(
 ) -> None:
     """Build a results DataFrame and produce all plots and tables.
 
-    Artefacts are written into subfolders of *output_dir*; see
+    Artifacts are written into subfolders of *output_dir*; see
     :data:`OUTPUT_SUBFOLDERS` for the layout.
     """
     # Use matplotlib's default font (``font.family = ["sans-serif"]`` ->
@@ -204,11 +204,8 @@ def plot_all_results(
         plot_core_rank_boxplot(core_df, strategies_dir, stem="adaptation_rank_boxplot")
         plot_adaptation_comparison(core_df, strategies_dir)
 
-    # brainai-only extras, emitted once
-    plot_data_scaling, make_data_scaling_table = _load_optional_scaling()
-    if plot_data_scaling is not None:
-        plot_data_scaling(full_df, other_dir)
-    if make_data_scaling_table is not None:
-        make_data_scaling_table(full_df, other_dir)
+    for scaling in _plugin_scaling_modules():
+        scaling.plot_data_scaling(full_df, other_dir)
+        scaling.make_data_scaling_table(full_df, other_dir)
 
     print(f"\nOutputs saved under {out_dir.resolve()} in subfolders {OUTPUT_SUBFOLDERS}")
