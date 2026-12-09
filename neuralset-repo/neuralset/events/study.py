@@ -121,7 +121,7 @@ class StudyInfo(base.BaseModel):
     Provides a baseline for automatic unit tests to verify that a study's
     data loading logic and file parsing behave correctly and completely.
 
-    Attributes
+    Parameters
     ----------
     num_timelines : int
         The total number of timelines (e.g. subject sessions) expected.
