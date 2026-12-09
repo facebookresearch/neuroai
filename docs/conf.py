@@ -283,9 +283,6 @@ html_theme_options = {
         "color-announcement-background": "#935610",
         "color-announcement-text": "#FFFFFF",
     },
-    "light_logo": "logos/neuroai-on-light.svg",
-    "dark_logo": "logos/neuroai-on-dark.svg",
-    "sidebar_hide_name": True,  # the logo carries the name
     "source_repository": "https://github.com/facebookresearch/neuroai/",
     "source_branch": "main",
     "source_directory": "docs/",
@@ -599,3 +596,4 @@ def _landing_assets(app, pagename, templatename, context, doctree):
         c for c in context["css_files"] if c.filename.endswith("landing.css")
     ]
     context["script_files"] = []
+    context["is_landing_page"] = True
