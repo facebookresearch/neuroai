@@ -22,10 +22,13 @@ import yaml
 from exca import ConfDict
 from exca.steps import backends
 
+# registers the config classes named in YAML configs (baselines, metrics, encoders)
+from neuralbench import baselines, external, metrics, transforms, utils  # noqa: F401
 from neuralbench.config_manager import (
     _ensure_initialized,
     get_config,
     get_default_config_path,
+    resolve_cluster,
 )
 from neuralbench.registry import (
     ALL_DOWNSTREAM_WRAPPERS,
@@ -98,7 +101,8 @@ def _set_infra_cluster(config: ConfDict, key: str, cluster: str | None) -> None:
 
 def apply_cluster(config: ConfDict, cluster: str | None) -> None:
     """Point the run and its extractor / target caches at *cluster*, together: ``None``
-    computes in-process, ``"auto"`` on SLURM when there is one, else locally."""
+    computes in-process, ``"auto"`` on SLURM when there is one, else in-process."""
+    cluster = resolve_cluster(cluster)
     config["infra.cluster"] = cluster
     if "data" in config:
         _set_infra_cluster(config, "data.neuro.infra", cluster)

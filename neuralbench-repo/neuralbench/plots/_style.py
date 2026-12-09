@@ -585,7 +585,7 @@ def build_grouped_legend_two_col(
     fm_eval_mode: str | None = None,
 ) -> tuple[list, list[str]]:
     """Two columns: Baselines (with the pretraining-overlap hatch) above
-    Task-specific models, and Foundation models.
+    Task-specific models, and Foundation models; a group with no model is left out.
 
     Swatches carry their model's within-category letter (*model_labels*,
     :func:`within_category_labels`).  *fm_eval_mode*, the strategy shared by
@@ -603,18 +603,18 @@ def build_grouped_legend_two_col(
 
     left = _legend_block("Baselines", members(_constants.DUMMY_DISPLAY), swatch)
     _add_overlap_row(left)
-    classic = _legend_block(
-        "Task-specific models", members(_constants.CLASSIC_DISPLAY), swatch
-    )
-    left[0].extend([_blank(), *classic[0]])
-    left[1].extend(["", *classic[1]])
+    if classic_members := members(_constants.CLASSIC_DISPLAY):  # no empty title
+        classic = _legend_block("Task-specific models", classic_members, swatch)
+        left[0].extend([_blank(), *classic[0]])
+        left[1].extend(["", *classic[1]])
     fm_title, icon = "Foundation models", None
     if fm_eval_mode is not None:
         fm_title += f"\n{_constants.eval_mode_label(fm_eval_mode)}"
         strategy = _icon_key(_constants.AdaptationMode.parse(fm_eval_mode))
         if strategy in _ICON_DRAWERS:
             icon = _AdaptationIcon(strategy)
-    right = _legend_block(fm_title, members(_constants.FM_DISPLAY), swatch, icon)
+    fm_members = members(_constants.FM_DISPLAY)
+    right = _legend_block(fm_title, fm_members, swatch, icon) if fm_members else ([], [])
     return _columns([left, right])
 
 
@@ -766,6 +766,8 @@ def _draw_slot_labels(
     the x-axis, whether or not the model has a bar there (white on a bar, gray on
     an empty slot), so a missing model reads as a labeled empty slot."""
     trans = ax.get_xaxis_transform()  # x in data coords, y in axes fraction
+    # 5 pt fits a dozen slots; fewer, wider slots read larger letters
+    slot_fontsize = float(np.clip(48 / max(len(model_order), 1), 5.0, 8.0))
     for i, model in enumerate(model_order):
         label = model_labels.get(base_name(model))
         if label is None:
@@ -778,7 +780,7 @@ def _draw_slot_labels(
             transform=trans,
             ha="center",
             va="bottom",
-            fontsize=5.0,
+            fontsize=slot_fontsize,
             color=SLOT_LABEL_COLOR if has_bar else EMPTY_SLOT_LABEL_COLOR,
             zorder=6,
             clip_on=False,
