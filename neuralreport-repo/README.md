@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="https://raw.githubusercontent.com/facebookresearch/neuroai/main/neuralreport-repo/assets/logo-on-light.svg#gh-light-mode-only" alt="neuralreport" height="80"><img src="https://raw.githubusercontent.com/facebookresearch/neuroai/main/neuralreport-repo/assets/logo-on-dark.svg#gh-dark-mode-only" alt="neuralreport" height="80">
+</p>
+
 # NeuralReport
 
 NeuralReport checks data quality and event alignment and evaluates basic linear

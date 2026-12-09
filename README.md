@@ -60,7 +60,7 @@ pip install neuralbench
 
 ---
 
-### [NeuralReport](https://facebookresearch.github.io/neuroai/neuralreport/index.html)
+### <a href="https://facebookresearch.github.io/neuroai/neuralreport/index.html#gh-light-mode-only"><img src="neuralreport-repo/assets/logo-on-light.svg#gh-light-mode-only" alt="NeuralReport" height="40"></a><a href="https://facebookresearch.github.io/neuroai/neuralreport/index.html#gh-dark-mode-only"><img src="neuralreport-repo/assets/logo-on-dark.svg#gh-dark-mode-only" alt="NeuralReport" height="40"></a>
 
 Validate neural studies and generate interactive reports. See the
 [source preview installation](https://facebookresearch.github.io/neuroai/neuralreport/install.html).
