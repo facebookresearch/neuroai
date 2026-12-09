@@ -11,8 +11,8 @@ a machine-readable record. It is not a replication of a study's analysis.
 
 ## Install
 
-NeuralReport is a source preview: it is not on PyPI. From `neuralreport-repo/` in a fresh Python 3.12+
-environment:
+NeuralReport is a source preview: it is not on PyPI. From `neuralreport-repo/`
+in a fresh Python 3.12+ environment:
 
 ```bash
 python -m pip install -r requirements-source.txt .
