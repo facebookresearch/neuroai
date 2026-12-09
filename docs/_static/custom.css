@@ -493,6 +493,7 @@ body[data-theme="dark"] .figure img {
 .landing-logo-hero img {
     height: 88px;
     max-width: 100%;
+    margin: 0 auto;  /* furo's only-light/only-dark make the img a block, so text-align alone leaves it left */
 }
 
 /* ---- Landing page hero badge ---- */
