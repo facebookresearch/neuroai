@@ -9,6 +9,7 @@
 # split or the sealed protocol.
 
 data:
+  # no scaler, nor its clamp: a stream has no whole recording to fit a scaler on
   neuro:
     frequency: 120.0
     filter: [0.1, 75.0]
@@ -38,8 +39,12 @@ data:
   duration: 4.0
   summary_columns: [code]
   test_batch_size: 1
-  stream_by: [subject, session]
-compute_class_weights: true
+  group_ids:
+    stream_id:
+      name: LabelEncoder
+      event_types: Eeg
+      event_field: [subject, session]
+stream_by: stream_id
 brain_model_output_size: &brain_model_output_size 3
 trainer_config.monitor: val/bal_acc_stream_mean
 trainer_config.mode: max
@@ -51,7 +56,8 @@ metrics: !!python/object/apply:operator.add
   - !!python/object/apply:neuralbench.metric_configs.get_classification_metric_configs
     - *brain_model_output_size
   - - log_name: bal_acc_stream_mean  # balanced accuracy per stream, averaged over streams
-      name: GroupedMetric
+      name: PerGroupMetric
       metric_name: Accuracy
       kwargs: {task: multiclass, num_classes: *brain_model_output_size, average: macro}
       reduction: mean
+      group_by: stream_id

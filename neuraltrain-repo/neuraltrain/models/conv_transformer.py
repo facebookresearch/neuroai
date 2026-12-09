@@ -15,7 +15,7 @@ from .common import TemporalDownsampling
 from .conformer import Conformer
 from .simpleconv import SimpleConv
 from .simplerconv import SimplerConv
-from .transformer import TransformerEncoder
+from .transformer import TitanTransformer
 
 logger = logging.getLogger(__name__)
 
@@ -57,7 +57,7 @@ class ConvTransformer(BaseBrainModelConfig):
     neuro_device_types: list[str] | None = None
     add_cls_token: bool = False
     pre_transformer_layer_norm: bool = False
-    transformer_config: TransformerEncoder | Conformer | None = None
+    transformer_config: TitanTransformer | Conformer | None = None
     output_avg_pool: bool = False
     output_layer_dim: int | None = 0
 

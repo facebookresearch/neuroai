@@ -18,7 +18,6 @@ from neuralset.events import study
 
 
 class Grootswagers2022Human(study.Study):
-    url: tp.ClassVar[str] = "https://openneuro.org/datasets/ds003825/versions/1.2.0"
     """THINGS-EEG1: EEG responses to RSVP streams of object images from THINGS database.
 
     This study provides EEG recordings from 50 participants viewing rapid serial
@@ -53,6 +52,8 @@ class Grootswagers2022Human(study.Study):
           header only holds the cap's idealized layout (O9 and O10 of
           participants 49-50, absent from the template, have none)
     """
+
+    url: tp.ClassVar[str] = "https://openneuro.org/datasets/ds003825/versions/1.2.0"
 
     aliases: tp.ClassVar[tuple[str, ...]] = ("THINGS-EEG1",)
     licence: tp.ClassVar[str] = "CC0-1.0"

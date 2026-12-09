@@ -14,6 +14,7 @@ import stat
 import subprocess
 import tempfile
 import typing as tp
+import urllib.parse
 import urllib.request
 import uuid
 import zipfile
@@ -98,8 +99,7 @@ def success_writer(
         success_fname.unlink(missing_ok=True)
     yield already_done
     if not already_done:
-        with Path(success_fname).open("w", encoding="utf8") as f:
-            f.write(success_msg)
+        success_fname.write_text(success_msg, encoding="utf8")
 
 
 @contextlib.contextmanager
@@ -196,12 +196,14 @@ def download_file(
         Expected checksum of the downloaded file in the format ``"algorithm:hexdigest"``
         (e.g. ``"md5:abc123"`` or ``"sha256:def456"``). When provided, pooch verifies
         the file after download and raises an error on mismatch.
+
+    Notes
+    -----
     On POSIX systems, newly transferred files receive normal creation permissions
     from the inherited umask and destination directory policy after the transfer
     and any requested checksum verification succeed. Incomplete temporary files
     remain private; cached files and failed transfers are unchanged. Other
     platforms retain Pooch's permission behavior.
-
     """
     import pooch
 
@@ -942,6 +944,78 @@ class Gin(Datalad):
         print("\nDownloaded Dataset", flush=True)
 
 
+class Dataverse(BaseDownload):
+    """Download the files of a dataset of a Dataverse installation (Harvard
+    Dataverse, Recherche Data Gouv, ...).
+
+    Lists the files of a dataset version through the Dataverse native API and
+    downloads each selected one (``include`` / ``exclude`` on its path in the
+    dataset) through the data access API, checked against the checksum the
+    repository publishes. Zip archives are extracted where they land, then removed.
+
+    Parameters
+    ----------
+    study : str
+        Study name used for the success-file path.
+    server : str
+        Base URL of the installation (e.g. ``"https://dataverse.harvard.edu"``).
+    persistent_id : str
+        Persistent identifier of the dataset (e.g. ``"doi:10.57745/HNZBV9"``).
+    version : str
+        Dataset version (e.g. ``"1.1"``); default: the latest published one.
+    max_retries : int
+        Attempts per file (the access API redirects to object storage, whose
+        connections can drop).
+    """
+
+    server: str
+    persistent_id: str
+    version: str = ":latest-published"
+    max_retries: int = 3
+
+    def _files(self) -> list[dict[str, tp.Any]]:
+        """The file entries of the dataset version (``label``, ``directoryLabel``,
+        ``dataFile``)."""
+        query = urllib.parse.urlencode({"persistentId": self.persistent_id})
+        url = (
+            f"{self.server.rstrip('/')}/api/datasets/:persistentId/versions/"
+            f"{self.version}/files?{query}"
+        )
+        with urllib.request.urlopen(url, timeout=120) as response:
+            return json.loads(response.read().decode())["data"]
+
+    def _download(self, overwrite: bool = False) -> None:
+        for entry in self._files():
+            data = entry["dataFile"]
+            # tabular files are served as Dataverse's ingested copy unless asked
+            original = bool(data.get("originalFileFormat"))
+            name = data.get("originalFileName") if original else data["filename"]
+            relpath = str(PurePosixPath(entry.get("directoryLabel") or "", name))
+            if not self._selects(relpath):
+                continue
+            target = self._dl_dir / relpath
+            if target.exists() and not overwrite:
+                continue
+            target.unlink(missing_ok=True)
+            url = f"{self.server.rstrip('/')}/api/access/datafile/{data['id']}"
+            if original:
+                url += "?format=original"
+            checksum = data.get("checksum") or {}
+            algorithm = str(checksum.get("type", "")).lower().replace("-", "")
+            value = checksum.get("value")
+            file_hash = f"{algorithm}:{value}" if value else None
+            for attempt in range(1, self.max_retries + 1):
+                try:
+                    download_file(url, target, file_hash=file_hash)
+                    break
+                except OSError:  # a dropped connection (requests' errors included)
+                    if attempt == self.max_retries:
+                        raise
+                    logger.warning("Retrying %s (attempt %d failed)", url, attempt)
+            if target.suffix == ".zip":
+                extract_zip(target, destination=target.parent, remove_after=True)
+
+
 class Donders(BaseDownload):
     """Download datasets from the Donders Repository (data.donders.ru.nl).
 
@@ -964,7 +1038,6 @@ class Donders(BaseDownload):
         Parent collection path (default: ``"dccn"``).
     """
 
-    # Full-collection markers remain valid; repeating the directory move is unsafe.
     _accept_legacy_success: tp.ClassVar[bool] = True
 
     parent: str = "dccn"
@@ -1240,7 +1313,7 @@ class Figshare(BaseDownload):
         import hashlib
 
         h = hashlib.md5()
-        with Path(path).open("rb") as fh:
+        with path.open("rb") as fh:
             for chunk in iter(lambda: fh.read(1 << 20), b""):
                 h.update(chunk)
         return h.hexdigest()
@@ -1272,7 +1345,7 @@ class Figshare(BaseDownload):
                 )
 
             last_err: str | None = None
-            for _attempt in range(1, self.max_retries + 1):
+            for _ in range(self.max_retries):
                 response = requests.get(f"{BASE_URL}/file/download/{k['id']}")
                 # A failed/expired download often returns a small XML/HTML error
                 # page with a 2xx-on-redirect body; validate before trusting it.
@@ -1539,6 +1612,44 @@ class Nemar(BaseDownload):
             scope=["raw", "derivatives", "stimuli", "sourcedata", "code"],
             trust_existing=not overwrite,  # overwrite re-hashes files on disk
         )
+
+
+nemar_cli_msg = """The nemar command-line tool was not found on PATH.
+NemarCli needs nemar-cli and git-annex on PATH and a NEMAR account signed in
+with `nemar login` that can read the dataset (e.g. a private copy shared with it).
+"""
+
+
+class NemarCli(BaseDownload):
+    """Download a NEMAR dataset (``nm…``) with the ``nemar`` command-line tool
+    into ``download/<study>/``.
+
+    For datasets that nemar-py cannot fetch, such as private copies shared with
+    a NEMAR account: ``nemar dataset download`` clones the dataset and gets its
+    files with git-annex, using the signed-in account (see ``nemar_cli_msg``).
+    ``include``/``exclude`` are forwarded as the CLI's globs; the CLI skips
+    ``stimuli/`` and ``derivatives/`` unless included. A rerun resumes an
+    interrupted download, and git-annex verifies the files it gets.
+    """
+
+    def _download(self, overwrite: bool = False) -> None:
+        executable = shutil.which("nemar")
+        if executable is None:
+            raise RuntimeError(nemar_cli_msg)
+        target = self._dl_dir / self.study
+        if overwrite and target.exists():  # a fresh clone; annex objects are read-only
+            for path in [target, *target.rglob("*")]:
+                if not path.is_symlink():
+                    path.chmod(path.stat().st_mode | 0o200)
+            shutil.rmtree(target)
+        command = [executable, "dataset", "download", self.study, "-o", str(target)]
+        command.append("--require-complete")
+        if target.exists():  # an earlier, partial run
+            command.append("--resume")
+        for flag, globs in (("--include", self.include), ("--exclude", self.exclude)):
+            if globs:
+                command += [flag, ",".join(glob.strip("/") for glob in globs)]
+        subprocess.run(command, check=True)
 
 
 class Openneuro(BaseDownload):

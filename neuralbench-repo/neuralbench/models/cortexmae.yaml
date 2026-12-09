@@ -1,0 +1,21 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
+# CortexMAE-F reads 224 x 560 flat maps at 1 Hz, built from fs_LR 91k CIFTI by the cifti2flat
+# space; each task window is split into 16-frame windows. The authors read the patch tokens out
+# with an attentive probe.
+default_space: cifti2flat
+compatible_spaces: [cifti2flat]
+brain_model_config:
+  =replace=: true
+  name: NtCortexMae
+downstream_model_wrapper:
+  aggregation: mean
+  probe_config: linear
+  # encoder.blocks.*.attn.{qkv,proj}
+  lora_target_modules:
+    - qkv
+    - attn.proj

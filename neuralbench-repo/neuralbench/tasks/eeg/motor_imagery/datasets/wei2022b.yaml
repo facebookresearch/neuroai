@@ -5,6 +5,7 @@
 # LICENSE file in the root directory of this source tree.
 
 data:
+  duration: 3.0  # imagery ends 4 s after the cue (MOABB's interval)
   # no electrode locations recorded (NaN ch_locs)
   channel_positions.layout_or_montage_name: standard_1005
   study:
@@ -20,13 +21,16 @@ data:
       =replace=: true
       name: PredefinedSplit
       test_split_query: "run == '1finaltest'"
-      # Only 2 train timelines (one per subject); ``valid_split_by:
-      # timeline`` would put a whole subject in val and leave exactly one
-      # for train. Split validation as a random sample of training events
-      # instead.
-      valid_split_by: _index
+      valid_split_by: null
+    # labels in blocks: val is the end of each block of the 2 train recordings
+    valid_split:
+      name: ChronologicalSplit
+      event_type: Stimulus
+      group_by: [timeline, code]
+      query: "split == 'train'"
       valid_split_ratio: 0.2
-      valid_random_state: 33
+      test_split_ratio: 0.0
+# left hand / right hand / feet: the classes its test run holds
 brain_model_output_size: &brain_model_output_size 3
 metrics: !!python/object/apply:neuralbench.metric_configs.get_classification_metric_configs
   - *brain_model_output_size

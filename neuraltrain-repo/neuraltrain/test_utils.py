@@ -349,7 +349,7 @@ def test_csv_logger(tmp_path: Path) -> None:
     ).build(save_dir=tmp_path)
     logger.log_metrics({"pearsonr": 1.0}, step=0)
 
-    with (Path(logger.log_dir) / "metrics.csv").open() as f:
+    with (Path(logger.log_dir) / "metrics.csv").open(encoding="utf8") as f:
         lines = f.readlines()
     assert lines[0].strip() == "step,test-pearsonr"
     assert lines[1].strip() == "0,1.0"

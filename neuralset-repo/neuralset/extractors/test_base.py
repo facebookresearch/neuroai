@@ -558,6 +558,21 @@ def test_label_encoder_reprepare() -> None:
         enc.prepare(unknown)
 
 
+def test_label_encoder_combines_fields() -> None:
+    pairs = [("t1", "s1"), ("t1", "s1"), ("t1", "s2"), ("t2", "s1")]
+    events = pd.DataFrame(
+        [
+            {"type": "Word", "text": "car", "start": float(i), "duration": 0.5}
+            | {"timeline": timeline, "session": session}
+            for i, (timeline, session) in enumerate(pairs)
+        ]
+    )
+    enc = base.LabelEncoder(event_types="Word", event_field=["timeline", "session"])
+    enc.prepare(events)
+    words = [etypes.Word.from_dict(row.to_dict()) for _, row in events.iterrows()]
+    assert [enc.get_static(w).item() for w in words] == [0, 0, 1, 2]
+
+
 @pytest.mark.parametrize("return_one_hot", [False, True])
 def test_label_encoder_one_hot(test_data_path: Path, return_one_hot: bool) -> None:
     query = "timeline_index < 1"

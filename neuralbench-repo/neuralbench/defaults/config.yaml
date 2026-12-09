@@ -18,7 +18,8 @@ infra:
   slurm_partition: !!python/name:neuralbench.config_manager.SLURM_PARTITION
   slurm_account: !!python/name:neuralbench.config_manager.SLURM_ACCOUNT
   slurm_qos: !!python/name:neuralbench.config_manager.SLURM_QOS  # training jobs only
-  timeout_min: 1440
+  # 3 days per run; trainer_config.max_time stops training 4 h earlier
+  timeout_min: 4320
   gpus_per_node: 1
   cpus_per_task: !!python/name:neuralbench.config_manager.N_CPUS
   job_name: !!python/name:neuralbench.config_manager.PROJECT_NAME
@@ -28,9 +29,12 @@ infra:
 trainer_config:
   monitor: val/loss
   mode: min
-  patience: 5
+  patience: 10
   fast_dev_run: false
   n_epochs: 40
+  # wall-clock budget (DD:HH:MM:SS): tests the best checkpoint and reports
+  # budget_limited instead of losing the run to the Slurm timeout
+  max_time: "02:20:00:00"
   precision: "32-true"
   gradient_clip_val: 1.0
   limit_train_batches: null
@@ -58,6 +62,7 @@ data:
         folder: !!python/name:neuralbench.config_manager.CACHE_DIR
   neuro:
     # extractor and signal params: defaults/<device>/config.yaml
+    store_dtype: float16  # cache only; reads return float32
     infra:
       cluster: !!python/name:neuralbench.config_manager.CLUSTER
       folder: !!python/name:neuralbench.config_manager.CACHE_DIR
@@ -81,7 +86,7 @@ data:
   batch_size: 64
   num_workers: !!python/name:neuralbench.config_manager.N_CPUS
   seed: 33
-loss:
-  name: CrossEntropyLoss
+# class weights only apply to classification losses (main._CLASS_WEIGHT_TASKS)
+compute_class_weights: true
+# no default loss: each task declares its own, so one left out fails validation
 metrics: []
-test_full_retrieval_metrics: []

@@ -5,10 +5,7 @@
 # LICENSE file in the root directory of this source tree.
 
 
-import logging
 import random
-import typing as tp
-from collections.abc import Callable
 from types import SimpleNamespace
 
 import numpy as np
@@ -21,57 +18,13 @@ from neuralset import utils as ns_utils
 from neuralset.events import etypes
 from neuralset.extractors.meta import CroppedExtractor
 
-from .data import Data
 from .utils import (
-    _compute_regression_bin_weights,
     detect_batch_dim,
-    make_regression_bin_sampler,
-    make_weighted_sampler,
     run_probe_hook,
     seed_worker,
 )
 
-_BMAE_EDGES = (0.0, 40.0, 90.0, 300.0, 600.0)
 _KS_PAD = 27  # blank index for the toy 27-class vocab below
-
-
-def test_compute_regression_bin_weights() -> None:
-    # inverse frequency over the populated bins [0, 40), [40, 90), [90, 300), [300, 600]
-    cases = [
-        (
-            [5, 10, 50, 100, 200, 400, 580, 590],
-            [1 / 2, 1 / 2, 1] + [1 / 2] * 2 + [1 / 3] * 3,
-        ),
-        ([10, 40, 90, 600], [1, 1, 1, 1]),  # inner edges go up, the last one stays in
-        ([10, 15, 400, 500], [0.5] * 4),  # empty bins
-        ([-5, 100, 700, 1000], [0, 1, 0, 0]),  # out of range, as BinnedMAE
-    ]
-    for targets, expected in cases:
-        weights = _compute_regression_bin_weights(
-            torch.tensor(targets).float(), _BMAE_EDGES
-        )
-        torch.testing.assert_close(
-            weights, torch.tensor(expected).float(), msg=str(targets)
-        )
-    with pytest.raises(ValueError, match="1-D targets"):
-        _compute_regression_bin_weights(torch.zeros(4, 1), _BMAE_EDGES)
-    with pytest.raises(ValueError, match=">= 2"):
-        _compute_regression_bin_weights(torch.zeros(4), [0.0])
-
-
-def test_make_regression_bin_sampler(mocker) -> None:
-    targets = torch.tensor([[5.0], [50.0], [100.0], [400.0], [580.0]])
-    mocker.patch("neuralbench.utils.get_targets_from_dataset", return_value=targets)
-    sampler = make_regression_bin_sampler(
-        mocker.MagicMock(), bin_edges=_BMAE_EDGES, logger=logging.getLogger("test")
-    )
-    assert isinstance(sampler, torch.utils.data.WeightedRandomSampler)
-    assert sampler.replacement and sampler.num_samples == len(targets)
-    expected = _compute_regression_bin_weights(targets.squeeze(-1), _BMAE_EDGES)
-    weights = torch.as_tensor(sampler.weights).float()
-    torch.testing.assert_close(
-        weights, expected, msg="not the (squeezed) targets' weights"
-    )
 
 
 @pytest.fixture
@@ -176,23 +129,6 @@ def test_seed_worker_seeds_numpy_and_random(mocker) -> None:
         seed_worker(worker_id=0)
 
 
-def test_make_weighted_sampler_seeding(build_data: Callable[..., Data]) -> None:
-    dataset: tp.Any = build_data(seed=0).prepare()["train"].dataset
-
-    def indices(seed: int | None) -> list[int]:
-        generator = None if seed is None else torch.Generator().manual_seed(seed)
-        sampler = make_weighted_sampler(
-            dataset, logger=logging.getLogger("t"), generator=generator
-        )
-        return list(iter(sampler))
-
-    assert indices(7) == indices(7) != indices(8)
-    torch.manual_seed(123)
-    global_rng = indices(None)
-    torch.manual_seed(123)
-    assert indices(None) == global_rng, "generator=None must follow the global RNG"
-
-
 class _SeqFirstEnc(nn.Module):
     """Emits sequence-first (T, B, D), like a ``batch_first=False`` transformer."""
 
@@ -263,6 +199,14 @@ def test_run_probe_hook_and_detect_batch_dim(
     submodule = model.get_submodule(probe_layer)
     assert run_probe_hook(model, submodule, batch, probe_layer).shape == expected_shape
     assert detect_batch_dim(model, submodule, batch, probe_layer) == expected_dim
+
+
+def test_run_probe_hook_capture_input():
+    model = nn.Sequential(nn.Linear(10, 16), nn.Linear(16, 4))
+    batch = {"input": torch.randn(4, 10)}
+    captured = run_probe_hook(model, model[1], batch, "1", capture_input=True)
+    torch.testing.assert_close(captured, model[0](batch["input"]))
+    assert detect_batch_dim(model, model[1], batch, "1", capture_input=True) == 0
 
 
 def test_run_probe_hook_rejects_unreachable_and_non_tensor():

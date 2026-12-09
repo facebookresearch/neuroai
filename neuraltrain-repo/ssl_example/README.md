@@ -1,129 +1,97 @@
 # `neuraltrain` self-supervised example
 
-This directory contains an example project showing how to use `neuraltrain` and
-`pytorch-lightning` to pretrain an encoder by masked prediction on unlabelled
-EEG data, and how to hand that encoder to `neuralbench` for evaluation.
+A self-supervised project: it pretrains an encoder by masked prediction on
+unlabelled EEG, then hands it to NeuralBench for evaluation.
 
-## Description
+## What it does
 
-The example pools four public EEG datasets -- image viewing
+It pools four public EEG datasets, some 240 subjects: image viewing
 (`Gifford2022Large`), motor imagery (`Stieger2021Continuous`), sleep
-(`Kemp2000Analysis`) and resting state (`Miltiadous2023Dice`), together some 240
-subjects -- and pretrains a small [MAE](https://arxiv.org/abs/2111.06377)-style
-encoder on all of them at once. Each window is split into time patches, half of
-them are replaced by a learned mask token, and a single linear layer
-reconstructs the hidden ones from the encoder's output. The loss is a plain MSE
-over the hidden patches only; scoring the visible ones too would reward copying
-the input. No labels or events are used, so the training signal comes entirely
-from the recordings themselves.
+(`Kemp2000Analysis`) and resting state (`Miltiadous2023Dice`). Each 4 s window is
+cut into channel × time patches of 32 samples, half of them are replaced by a
+learned mask token, and a linear layer reconstructs them from the encoder's output
+(`MaeEncoder` in `neuraltrain.models.mae`, trained by `mae_module.py`). The loss is
+an MSE over the hidden patches only, since scoring the visible ones would reward
+copying the input.
 
-Those four datasets share no montage -- they range from a 63-channel cap to
-Sleep-EDF's two bipolar derivations -- so a channel is never identified by its
-index. One token is one channel over one time patch, and it carries a Fourier
-embedding of that channel's 3D position on the head alongside the embedding of
-its time patch. Channels a recording does not have are zero-padded by the
-extractor, arrive with invalid positions, and have their tokens dropped from
-the attention and excluded from the reconstruction targets. That is also what
-lets one checkpoint score on a downstream task with a montage of its own; the
-cost is a sequence of `n_channels * n_patches` tokens.
+The datasets share no montage, from a 63-channel cap to Sleep-EDF's two bipolar
+derivations, so a channel is identified by its 3D position on the head, not its
+index: each token carries a Fourier embedding of its channel's position beside that
+of its time patch. Channels a recording lacks are zero-padded, get invalid
+positions, and are left out of the attention and of the targets. This is also what
+lets the encoder read the montage of any downstream task; the cost is sequences of
+`n_channels × n_patches` tokens.
 
-The model is **encoder-only**: the original MAE encodes just the visible patches
-and restores the rest with a transformer decoder, which is cheaper per step and
-a natural first thing to try improving here.
+The encoder is encoder-only: unlike the original MAE, it encodes the mask tokens
+too rather than leaving them to a decoder, which is simpler but costlier per step.
 
-The difference from [`project_example`](../project_example) is what
-self-supervision changes, and nothing else:
+Compared with [`project_example`](../project_example), only what self-supervision
+needs changes:
 
-- several studies are pooled into one events table, rather than one study;
-- windows are cut on a fixed `stride` across the whole recording rather than
-  around events, so every sample of the recording is used;
+- several studies are pooled into one events table;
+- windows tile the recordings on a `stride` instead of surrounding events;
 - the segmenter has an `"input"` extractor and channel positions, but no
-  `"target"` one;
+  `"target"`;
 - the split holds out whole subjects, so the validation loss measures
-  reconstruction of a recording the encoder has never seen rather than of
-  another window of one it trained on;
-- the run ends by saving the **encoder alone**, since the mask token and the
-  reconstruction layer are pretraining scaffolding that downstream tasks throw
-  away.
+  reconstruction of recordings the encoder has never seen;
+- the run saves the encoder alone, without the mask token and reconstruction layer.
 
-The example grid sweeps the knob that matters most for masked pretraining: how
-much of the signal is hidden (`mask_ratio`).
+Preprocessing (sampling rate, filters, scaling) is NeuralBench's default for EEG
+tasks, so the encoder sees the same signal in pretraining and in evaluation. The
+grid sweeps `mask_ratio`, the fraction of patches hidden.
 
-Preprocessing (sampling rate, filters, scaling) is the set `neuralbench` applies
-by default to EEG tasks, so the encoder sees the same signal during pretraining
-as it will during evaluation.
+## Running it
 
-## Running the example
+From `neuraltrain-repo`:
 
-**1. Install neuraltrain**
+1. Install the `lightning` extra, and `moabb` for `Stieger2021Continuous`:
 
-See the [README](../README.md) for installation instructions. The encoder needs
-the `models` extra, and `Stieger2021Continuous` needs `moabb`:
+   ```bash
+   pip install 'neuraltrain[lightning]' 'moabb>=1.7.1'
+   ```
 
-```
-pip install 'neuraltrain-repo/.[lightning,models]' 'moabb>=1.7.1'
-```
+2. Check the wiring on one batch of a small recording, which MNE fetches on first
+   use:
 
-**2. Check the wiring**
+   ```bash
+   python -m ssl_example.grids.test_run
+   ```
 
-Downloading and preprocessing the four datasets takes a while, so start with
-the debug config. It swaps them for one small recording, which MNE fetches on
-first use, and runs a single batch:
+3. Download the four datasets, once per machine (about 1.1 TB): training reads
+   what is on disk and never fetches.
 
-```
-python -m ssl_example.grids.test_run
-```
+   ```bash
+   python -m ssl_example.grids.download
+   ```
 
-**3. Download the datasets**
+4. Pretrain. The first run caches the preprocessed datasets; the run prints the path
+   of the encoder when it finishes. Set `wandb_config` to `None` in
+   `grids/defaults.py` to train without Weights & Biases, and edit `STUDIES` there to
+   pretrain on other datasets.
 
-Training reads what is on disk and never fetches, so download the corpus first
--- once per machine, and it is ~1.1 TB:
+   ```bash
+   python -m ssl_example.grids.defaults
+   python -m ssl_example.grids.run_grid  # mask_ratio x seed, on Slurm
+   ```
 
-```
-python -m ssl_example.grids.download
-```
+5. Evaluate the encoder on a NeuralBench task:
 
-**4. Run the real thing**
+   ```bash
+   neuralbench eeg motor_imagery -m mae --checkpoint <path>/encoder.ckpt -w frozen_mean_linear
+   ```
 
-```
-python -m ssl_example.grids.defaults
-```
+   NeuralBench rebuilds the same encoder (`neuralbench/models/mae.yaml`, whose
+   `dim` and `patch_size` must match the pretraining config) and loads the
+   weights; `frozen_mean_linear` freezes it and trains a linear probe on its mean
+   token, so the score measures the pretrained representation. This task's dataset
+   is in the pretraining data: to measure generalization to unseen data, pick a task
+   on another dataset.
 
-This caches the preprocessed form of the four datasets and prints the path of
-the pretrained encoder when it finishes. Set
-`wandb_config` to `None` in `grids/defaults.py` to train without Weights &
-Biases. To pretrain on fewer datasets, or on your own, edit `STUDIES` in the
-same file.
+## The biosignal challenge
 
-**5. Run example grid**
-
-```
-python -m ssl_example.grids.run_grid
-```
-
-**6. Evaluate the pretrained encoder**
-
-Pretraining is only worth as much as the representations it leaves behind, so
-score the encoder on a downstream `neuralbench` task by pointing `--checkpoint`
-at the file from step 4:
-
-```
-neuralbench eeg motor_imagery -m mae --checkpoint <path>/encoder.ckpt \
-    -w linear_probe_mean
-```
-
-`neuralbench` rebuilds the same encoder and loads the weights into it, and
-`-w linear_probe_mean` freezes it and trains only a linear probe on top, which
-is what makes the score a measure of the pretrained representation rather than
-of the fine-tuning that would otherwise follow. Note that pretraining above includes the dataset behind this
-task, so the score says nothing about generalising to data the encoder has never
-seen -- use a task built on another dataset for that.
-
-## Using this example for the biosignal challenge
-
-This example doubles as the starter kit for the training stage of the
+This example is the starter kit of the training stage of the
 [EEG/EMG Foundation Challenge 2026](https://neural-interfaces26.github.io/). The
 [training walkthrough](https://facebookresearch.github.io/neuroai/neuralbench/auto_examples/biosignal_challenge_2026/plot_pretrain_mae.html)
-covers the same ground with the competition in view, including which datasets
-back which track, how to keep `mae.yaml` in step with your pretraining config,
-and how to submit a model trained outside this repository.
+covers the same steps for the competition: which datasets back which track, how to
+keep `mae.yaml` in step with your pretraining config, and how to submit a model
+trained outside this repository.

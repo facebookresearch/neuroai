@@ -20,7 +20,6 @@ logger = logging.getLogger(__name__)
 
 
 class Liu2024Eeg2video(study.Study):
-    url: tp.ClassVar[str] = "https://bcmi.sjtu.edu.cn/home/eeg2video/"
     """SEED-DV: EEG responses to video clips.
 
     This dataset contains EEG recordings of participants viewing 1,400 two-second
@@ -51,6 +50,8 @@ class Liu2024Eeg2video(study.Study):
           ``channel_62_pos.locs`` only holds the cap's idealized layout (CB1 and
           CB2 at their published aliases POO7 and POO8)
     """
+
+    url: tp.ClassVar[str] = "https://bcmi.sjtu.edu.cn/home/eeg2video/"
 
     aliases: tp.ClassVar[tuple[str, ...]] = ("SJTU Emotion EEG Dataset DV", "SEED-DV")
 

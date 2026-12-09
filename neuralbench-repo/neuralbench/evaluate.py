@@ -34,7 +34,7 @@ from neuralbench.experiment_config import (
     merge_task_config,
 )
 from neuralbench.external import ExternalModel, check_forward, save_instance
-from neuralbench.registry import _resolve_datasets, _resolve_tasks
+from neuralbench.registry import _resolve_selection, source_label
 
 LOGGER = logging.getLogger(__name__)
 
@@ -68,10 +68,8 @@ def _experiment_configs(
     configs = build_experiment_configs(
         model=model_overlay, quiet=True, cluster=cluster, **selection
     )
-    for config in configs:
-        # Last, because the debug and prepare overlays run after a model config
-        # is merged and would otherwise silently revert an override.
-        if overrides:
+    if overrides:  # last: the debug and prepare overlays would revert them
+        for config in configs:
             config.update(dict(overrides))
     return configs
 
@@ -95,7 +93,7 @@ def evaluate_model(
     space: str | list[str] | None = None,
     name: str = "external",
     overrides: tp.Mapping[str, tp.Any] | None = None,
-    downstream_wrapper: str | list[str] = "linear_probe_mean",
+    downstream_wrapper: str | list[str] = "frozen_mean_linear",
     download: bool = True,
     prepare: bool = True,
     cluster: str | None = None,
@@ -118,14 +116,24 @@ def evaluate_model(
         at any width and length, plus ``channel_positions``.  A ``forward``
         that also names ``ch_names`` is given the dataset's channel names,
         which is the only way to identify electrodes for a model keyed by name
-        (e.g. LaBraM).  It is serialized once to the cache folder and reloaded
-        fresh for each experiment.  Run :func:`check_model` first.
-    device, task
-        As on the CLI; ``task="all"`` runs every validated task for the device.
+        (e.g. LaBraM).  One that names ``sample_times`` is given each sample's
+        time where the task sets ``data.sample_times`` (fMRI).  It is serialized
+        once to the cache folder and reloaded fresh for each experiment.  Run
+        :func:`check_model` first.
+    device
+        Device of the tasks, as on the CLI (``"eeg"``, ``"meg"``, ``"ieeg"``,
+        ``"fmri"``, ``"fnirs"``, ...).
+    task
+        As on the CLI; ``task="all"`` runs every validated task for the device on
+        its default dataset (NeuralBench-<Device>), ``task="extended"`` on every
+        dataset that ships (NeuralBench-<Device>-Extended, in full for EEG only),
+        and a suite name such as
+        ``"lite"`` runs the suite's tasks and datasets.
+        ``"task:dataset1,dataset2"`` picks one task's datasets.
     dataset
         Dataset variant(s), or ``"all"`` for every variant a task registers;
-        ``None`` is the task's base config.  So ``task="all"`` with the default
-        is the device's Core suite, and with ``dataset="all"`` its Full suite.
+        ``None`` is the task's base config.  Must be ``None`` for a suite or
+        ``"extended"``, which fix their own datasets.
     space
         Data representation(s), as ``--space`` on the CLI; ``None`` is the
         task's base config.
@@ -180,7 +188,7 @@ def evaluate_model(
 
     if download:
         # Several configs share a study, and downloading is the same work for each.
-        for cfg in {c["data.study.source"]["name"]: c for c in configs}.values():
+        for cfg in {source_label(c["data.study.source"]): c for c in configs}.values():
             _download_dataset(cfg)
     if prepare:
         warming = _run(_experiment_configs(overlay, prepare=True, **phase), debug)
@@ -238,11 +246,11 @@ def check_model(
     flat_overrides = ConfDict(dict(overrides or {})).flat()
 
     rows: list[dict[str, tp.Any]] = []
-    for task_name in _resolve_tasks(device, task):
+    for task_name, datasets in _resolve_selection(device, task, dataset).items():
         # Dataset variants override the task window, so a selection can span
         # several window lengths; only the distinct ones are worth probing.
         windows: set[int] = set()
-        for dataset_name in _resolve_datasets(device, task_name, dataset):
+        for dataset_name in datasets:
             flat = merge_task_config(device, task_name, dataset_name).flat()
             flat.update(flat_overrides)
             frequency = flat.get("data.neuro.frequency")

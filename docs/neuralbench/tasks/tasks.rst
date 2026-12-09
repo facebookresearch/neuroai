@@ -1,59 +1,18 @@
 Downstream tasks
 ================
 
-The following sections list the available downstream tasks in NeuralBench, organized by brain imaging device.
-
-EEG
-~~~
-
-.. toctree::
-    :caption: Electroencephalograpy
-    :glob:
-    :titlesonly:
-
-    eeg/**
-
-MEG
-~~~
+The tasks of each device. Each page renders the task's dataset, target, metric,
+split, window and configuration from the registry, then notes what the
+configuration cannot say. ``neuralbench <device> all`` skips the tasks marked
+unvalidated.
 
 .. toctree::
-    :caption: Magnetoencephalography
-    :glob:
     :titlesonly:
 
-    meg/**
-
-*More coming soon* :octicon:`rocket`
-
-fMRI
-~~~~
-
-.. toctree::
-    :caption: Functional magnetic resonance imaging
-    :glob:
-    :titlesonly:
-
-    fmri/**
-
-*More coming soon* :octicon:`rocket`
-
-fNIRS
-~~~~~
-
-.. toctree::
-    :caption: Functional near-infrared spectroscopy
-    :glob:
-    :titlesonly:
-
-*Coming soon* :octicon:`gear`
-
-
-EMG
-~~~
-
-.. toctree::
-    :caption: Electromyography
-    :glob:
-    :titlesonly:
-
-    emg/**
+    eeg/index
+    meg/index
+    ieeg/index
+    fmri/index
+    fnirs/index
+    emg/index
+    ecg/index

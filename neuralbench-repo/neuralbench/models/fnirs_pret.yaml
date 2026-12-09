@@ -1,0 +1,15 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
+# The paper feeds it unfiltered HbO/HbR (the authors disable their scripts' filtering
+# and baseline correction for fNIRS-PreT); here it takes the fNIRS default band-pass:
+# unfiltered inputs let recording-level drift carry the label (task_rest's Morales
+# control).
+brain_model_config:
+  =replace=: true
+  name: NtFnirsPreT
+
+# Paper config (Wang et al. JBHI 2022, wzhlearning/fNIRS-Transformer@6ebe987): fNIRS-T behind a learned smoothing block that replaces filtering and baseline correction. Otherwise as fnirs_transformer.yaml.

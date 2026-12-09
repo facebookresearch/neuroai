@@ -6,19 +6,35 @@
 
 data:
   neuro:
+    # 256 Hz as in pretraining (TUEG). Pretraining had no filter, but unfiltered DC-coupled
+    # recordings (BioSemi, actiCHamp, EGI) carry mV electrode offsets that fill the
+    # per-window min/max: on video, BENDR's features then encode the recording session.
+    # Same band and notch as LUNA (shared extractor cache), as BIOT.
     frequency: 256.0
-    filter: null
-    notch_filter: null
+    filter:
+      - 0.1
+      - 75.0
+    notch_filter:
+      - 50.0
+      - 60.0
     baseline: null
-    scaler: null  # NtBendr min-max scales each window
+    scaler: null  # NtBendr scales each window to [-1, 1], one min/max over channels
     scale_factor: null
     clamp: null
 brain_model_config:
   =replace=: true
   name: NtBendr
   from_pretrained_name: braindecode/braindecode-bendr
+  from_pretrained_revision: c8065b74b372be3f3a941872010dc5178c951f51
+  # the Hub upload's contextualizer input projection is random (braindecode#1495)
+  release_projection: true
+  # the last contextualizer token, the reference BENDRClassification's input
+  readout: last
   kwargs:
     final_layer: false
+    # the paper fine-tunes without dropout or LayerDrop; its fine-tuning masking
+    # (10% time and feature spans, p = 0.01 / 0.005) is not in braindecode's BENDR
+    drop_prob: 0.0  # the checkpoint's config says 0.1
 downstream_model_wrapper:
   # identity-init by name: a pass-through on 10-20 montages at step 0
   channel_adapter_config:
@@ -44,8 +60,9 @@ downstream_model_wrapper:
       - P8
       - O1
       - O2
-    rename_mapping: !include channel_mappings/standard_1020.json
-  aggregation: mean  # start token included
+    # standard_1020 plus Sleep-EDF's bipolar pairs (Fpz-Cz on Fz: Fpz is not a slot)
+    rename_mapping: !include channel_mappings/bendr.json
+  aggregation: mean  # one token (readout: last)
   # whole nn.MultiheadAttention: it never calls out_proj
   lora_target_modules:
     - self_attn
@@ -66,4 +83,4 @@ lightning_optimizer_config:
   interval: step
 csv_config: {}  # per-step loss curves
 
-# Paper config (Kostas et al., Front. Hum. Neurosci. 2021): Adam lr 1e-5-5e-5 wd 0.01, cosine+10% warmup, full FT, linear head on CLS.
+# Paper config (Kostas et al., Front. Hum. Neurosci. 2021): Adam lr 1e-5-5e-5 wd 0.01, cosine+10% warmup, full FT, linear head on the last contextualizer token (the released code; the paper says the first, the start token, whose output is constant).

@@ -1,0 +1,36 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
+# brainof.yaml for fMRI: the 246 Brainnetome region time series. Brain-OF reads any
+# rate (pretraining kept each dataset's native TR), so it takes NB-fMRI's common 1 Hz
+default_space: mni2brainnetome246
+compatible_spaces: [mni2brainnetome246]
+# the authors average each region and z-score it, without detrending (dataset_maker/,
+# datasets/transform.py): FmriExtractor's cleaning keeps its z-score, without its detrend
+data:
+  neuro:
+    cleaning:
+      detrend: false
+brain_model_config:
+  =replace=: true
+  name: NtBrainOF
+  from_pretrained_name: han-ning/Brain-OF-Base
+  # FmriExtractor's cleaning z-scores each region over the run, as the authors
+  # z-score each region over samples of 256 to 512 TRs; z-scoring the few TRs of
+  # a window again would erase the response amplitude
+  normalize: false
+  # a region's row is its only identity: one that comes out all-zero (e.g. outside
+  # the scan's brain mask) is masked, and the others keep their positions
+  zero_channels: mask
+downstream_model_wrapper:
+  aggregation: mean  # over the 128 latents, as the released head
+  # ARNESS cross-attention (to_q, to_kv) and latent self-attention (qkv), both
+  # with their output projections (proj): the authors' LoRA targets
+  lora_target_modules:
+    - to_q
+    - to_kv
+    - qkv
+    - proj

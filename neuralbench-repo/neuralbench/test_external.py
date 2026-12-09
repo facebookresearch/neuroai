@@ -115,7 +115,8 @@ def test_a_model_from_an_uninstalled_module_loads_without_that_module(
         "from torch import nn\n\n"
         "class UserFm(nn.Module):\n"
         "    def forward(self, x, channel_positions):\n"
-        "        return x.mean(-1)\n"
+        "        return x.mean(-1)\n",
+        encoding="utf8",
     )
     monkeypatch.syspath_prepend(tmp_path)
     path, digest = save_instance(importlib.import_module("user_fm").UserFm(), tmp_path)

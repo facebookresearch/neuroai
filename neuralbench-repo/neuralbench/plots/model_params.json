@@ -8,10 +8,19 @@
   "SimpleConvTimeAgg": 4170867,
   "CTNet": 150280,
   "EMG2QwertyNet": 5217184,
+  "VEMG2Pose": 5959808,
+  "fNIRS-CNN1D": 63040,
+  "fNIRS-T": 1714896,
+  "fNIRS-PreT": 1715496,
+  "fNIRSNet": 1792,
+  "fNIRS4D": 60888,
   "BENDR": 157139001,
   "BIOT": 3186688,
   "LaBraM": 5819936,
   "CBraMod": 4924000,
   "LUNA": 40448425,
-  "REVE": 69189120
+  "REVE": 69189120,
+  "Jung-MAE": 1783872,
+  "GeoNIRS": 4443462,
+  "MtReNIRS": 1226368
 }

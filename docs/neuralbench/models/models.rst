@@ -1,16 +1,30 @@
 Models
 ======
 
-This section documents the **foundation models** shipped with NeuralBench and
-the quirks (channel-mapping assumptions, pretraining-data overlap, dropout
-overrides) that need to be considered when evaluating them.  Task-specific
-architectures (``eegnet``, ``deep4net``, ``eegconformer``, ``atcnet``,
-``bdtcn``, ``ctnet``, ``shallow_fbcsp_net``, ``simpleconv_time_agg``) are
-off-the-shelf braindecode models with no NeuralBench-specific configuration;
-see their upstream documentation or ``models/<name>.yaml`` for hyperparameters.
+NeuralBench evaluates task-specific models, trained from scratch on each task,
+and foundation models, pretrained on large corpora and adapted to each task
+(:ref:`adaptation`).
+
+Each foundation model has a page: the facts of its registry entry and its
+config (the devices it runs on, its checkpoint, the preprocessing it reads, and
+the NeuralBench datasets in its pretraining data, whose bars are hatched in the
+results), then what the model is and how NeuralBench maps a dataset's channels
+onto it.
+
+Foundation models
+~~~~~~~~~~~~~~~~~
+
+.. neuralbench-model-table:: foundation
+
+Task-specific models
+~~~~~~~~~~~~~~~~~~~~
+
+.. neuralbench-model-table:: classic
+
+The hyperparameters of each model are in its ``models/<name>.yaml``.
 
 .. toctree::
+    :hidden:
     :glob:
-    :titlesonly:
 
     *

@@ -1,0 +1,57 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
+# Is a window part of a seizure?  The seizure recordings of Omni-iEEG's exploratory
+# "Ictal Period Identification" (the code repository's
+# ``exploratory_model/ictal_sleep/ictal_split_cross.csv``, all hup clips: 2 min before
+# the seizure, the seizure, ~1 min after), tiled into 5-s windows labeled by the
+# clip's annotated seizure, on that CSV's patient split.
+
+data:
+  study:
+    source:
+      name: Duan2026OmniIeeg
+      version: "2"  # Seizure events of the hup ictal clips (1: other loading logic)
+      query: "task == 'ictal'"
+    select:
+      name: QueryEvents
+      query: "timeline.isin(timeline.where(ictal_period_label == 'ictal'))"
+    # a third of the test patients (hash of the patient ID, the same in every Omni
+    # task) is the validation set
+    split:
+      name: PredefinedSplit
+      test_split_query: "timeline.isin(timeline.where(ictal_period_split == 'test'))"
+      col_name: split
+      valid_split_by: subject
+      valid_split_ratio: 0.33
+      valid_from_test: true
+      valid_remove_regex: "^[^/]+/"
+  # a window is ictal when it overlaps the seizure annotated in its recording
+  target:
+    =replace=: true
+    name: LabelEncoder
+    event_types: Seizure
+    event_field: state
+    return_one_hot: true
+    aggregation: sum
+    allow_missing: true
+    treat_missing_as_separate_class: true
+  trigger_event_type: Ieeg  # the recordings tiled: their seizure labels the windows
+  start: 0.0
+  duration: 5.0
+  stride: 5.0
+  stride_drop_incomplete: true
+  summary_columns: [state]
+compute_class_weights: true  # no sampler, unlike eeg/seizure: the loss balances the classes
+brain_model_output_size: &brain_model_output_size 2
+trainer_config.monitor: val/bal_acc
+trainer_config.mode: max
+loss:
+  name: CrossEntropyLoss
+  kwargs:
+    label_smoothing: 0.1
+metrics: !!python/object/apply:neuralbench.metric_configs.get_classification_metric_configs
+  - *brain_model_output_size

@@ -493,6 +493,17 @@ body[data-theme="dark"] .figure img {
     max-width: 280px;
 }
 
+/* ---- Package lockup logo (light/dark pair, toggled by furo's only-light/only-dark) ---- */
+.landing-logo-hero {
+    text-align: center;
+    margin: 0 auto 1.5rem auto;
+}
+
+.landing-logo-hero img {
+    height: 88px;
+    max-width: 100%;
+}
+
 /* ---- Landing page hero badge ---- */
 .landing-badge {
     display: inline-flex;

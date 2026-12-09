@@ -6,13 +6,23 @@
 
 data:
   neuro:
+    # the EEG defaults (defaults/eeg/config.yaml) at BIOT's 200 Hz. The reference code
+    # filters and scales nothing before its uncentred per-segment percentile scaler
+    # (kept, in the wrapper), but its clinical recordings carry no DC offset; on the
+    # DC-coupled research recordings of NeuralBench the offset fills every window, and a
+    # high-pass alone is not enough: per-recording robust scaling is what restores
+    # ern, depression and mental workload (NB-EEG Lite ablation)
     frequency: 200.0
-    filter: null
-    notch_filter: null
+    filter:
+      - 0.1
+      - 75.0
+    notch_filter:
+      - 50.0
+      - 60.0
     baseline: null
-    scaler: null
+    scaler: RobustScaler
     scale_factor: null
-    clamp: null
+    clamp: 20.0
   channel_positions:
     include_ref_eeg: false
 brain_model_config:

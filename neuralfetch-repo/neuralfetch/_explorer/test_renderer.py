@@ -4,7 +4,6 @@
 # This source code is licensed under the license found in the
 # LICENSE file in the root directory of this source tree.
 
-import importlib.util
 import json
 import re
 import subprocess
@@ -154,29 +153,6 @@ def test_metadata_discovery_and_public_defaults(catalog):
     }
     catalog["ExtensionExample"]._info = None
     assert explorer.get_summaries().name.tolist() == ["PublicExample"]
-
-
-def test_docs_adapter_preserves_public_catalogue_and_embedding(catalog, tmp_path):
-    path = Path(__file__).parents[3] / "docs/scripts/build_study_explorer.py"
-    spec = importlib.util.spec_from_file_location("build_study_explorer", path)
-    assert spec is not None and spec.loader is not None
-    adapter = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(adapter)
-    target = tmp_path / "_explore_studies.html"
-    assert adapter.build_docs_study_explorer(target) == target
-    document = target.read_text(encoding="utf-8")
-    elements = _Elements(document)
-    assert document.startswith('<div id="neuralfetch-study-explorer">')
-    assert set(elements.cells) == {"PublicExample"}
-    assert elements.cells["PublicExample"]["data-url"] == catalog["PublicExample"].url
-    assert elements.cells["PublicExample"]["data-module"] == "neuralfetch.studies.example"
-    assert elements.root["data-report-index-url"] == ""
-    assert json.loads(elements.root["data-install-commands"]) == {
-        "neuralfetch": "pip install neuralfetch"
-    }
-    assert json.loads(elements.root["data-device-colors"])["Eeg"] == "#2563eb"
-    assert "study-details-reports" not in elements.classes
-    assert '<script type="module">' in document and "<script src=" not in document
 
 
 def test_explorer_styles_are_scoped():

@@ -35,4 +35,4 @@ downstream_model_wrapper:
 trainer_config:
   precision: bf16-mixed  # needs an Ampere or newer GPU
 
-# Paper config (El Ouahidi et al., NeurIPS 2025): StableAdamW, warmup + ReduceOnPlateau, attn-pool or flatten + Linear head, 2-step (linear probe then LoRA on QKVO); most downstream hyperparams unspecified.
+# Paper config (El Ouahidi et al., NeurIPS 2025): StableAdamW, warmup + ReduceOnPlateau, attn-pool or flatten + Linear head, 2-step (linear probe then LoRA on QKVO; released src/dt.py fine-tunes all weights instead); per-task hyperparams in the released src/configs/task/.

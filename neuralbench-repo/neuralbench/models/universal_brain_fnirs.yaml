@@ -1,0 +1,43 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
+# the preprocessing of the pretraining
+data:
+  neuro:
+    name: PairedFnirsExtractor
+    frequency: 5.0
+    # the fNIRS default IIR, not the pretraining's FIR: its 330 s high-pass spans the short recordings (#5145: Core LP-FT 32.4 vs 36.1)
+  channel_positions:
+    name: FnirsChannelFeatures
+    event_types: Fnirs
+    frames:
+      mni: [Moffat2026Longitudinal, Shin2017OpenFnirs, Shin2018SimultaneousFnirs, Shin2018Eyes,
+        Ajra2026Multimodal, Gao2023Short, Satish2026Subjective, Yucel2025Quantifying, Ds006459,
+        Ds006460, Dubois2024Reliability, Geisler2026Profound, Ds007473, Isaev2024Multiple,
+        Nm000637, Nm000638, Nm000645, Nm000646, Nm000655, Nm000660, Nm000661, Nm000662, Nm000663,
+        Nm000668, Nm000671, Nm000678, Nm000679, Nm000684, Nm000691, Nm000700, Nm000740, Nm000750,
+        Nm000766, Nm000772, Nm000778, Nm000779, Nm000791, Nm000804, Nm000913]
+      head: [Luke2021Analysis, Ds004514, Ds004541, Ds005963, Nm000175, Nm000647, Nm000690,
+        Medvedeva2026Multisession, Shader2021Use, Nm000694, Nm000715, Nm000926, Nm000692,
+        Nm000711, Bonnal2025Handedness, MoralesCervantes2025Exploring, Guevara2024Parkinson,
+        Nm000783, Nm000733, Nm000920, Mokienko2026Eeg, Enmalm2026Self, Li2020Brain, Leger2026Cortical,
+        Artemenko2026No, Yorgancigil2026Machine]
+      landmarks: [Carlton2026Surface, Duwadi2026Decoding, Fogarty2025Functional, Ds007714,
+        Ds007719, Ds008798, Fehner2026Visual]
+      mni152_cortex: [Goodrick2026Multimodal, Guevara2026Resident, Nm000743]
+      nemar_montage: [Nm000670, Nm000699, Nm000717, Nm000718, Nm000736, Nm000746, Nm000762,
+        Nm000775, Nm000781, Nm000887, Nm000912, Nm000931, Nm000935, Nm000936]
+brain_model_name: UniversalBrainFnirs
+brain_model_config:
+  =replace=: true
+  name: UniversalBrain
+  # Base, the largest released size (the paper's Large is coming soon)
+  checkpoint: hf://facebook/universal-brain-base
+  device: fnirs
+downstream_model_wrapper:
+  lora_target_modules: [wq, wk, wv, wo]
+trainer_config:
+  precision: bf16-mixed

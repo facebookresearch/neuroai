@@ -99,6 +99,16 @@ def _get_cached_moabb_data(
     return data
 
 
+@lru_cache
+def _moabb_interval_start(
+    dataset_name: str,
+    dataset_kwargs: tuple[tuple[str, tp.Any], ...] | None = None,
+) -> float:
+    """Start of the MOABB dataset's epoch ``interval``, relative to its events."""
+    kwargs_dict = dict(dataset_kwargs) if dataset_kwargs else None
+    return float(find_dataset_in_moabb(dataset_name, kwargs_dict).interval[0])
+
+
 def _copy_castillos2023_labels() -> None:
     """Keep MOABB <= 1.7.2 from shifting Castillos2023's event codes in place.
 
@@ -216,6 +226,19 @@ class _BaseMoabb(studies.Study):
             # Update the STUDY_PATHS registry with the corrected path
             STUDY_PATHS[self.__class__.__name__] = self.path
             logger.debug("Updated MOABB path to: %s", self.path)
+        # events at their recorded onsets (see _onset_shift), not cached ones
+        if not self.version:
+            self.version = "onsets"
+
+    def _onset_shift(self, raw: mne.io.BaseRaw) -> float:
+        """Seconds by which the annotations of ``_load_raw`` follow the event onsets.
+
+        MOABB's ``get_data`` moves every event by its dataset's ``interval[0]`` (in
+        whole samples), so that its annotation starts the epoch MOABB would cut.
+        """
+        kw = tuple(sorted(self._dataset_kwargs.items())) if self._dataset_kwargs else None
+        sfreq = raw.info["sfreq"]
+        return int(_moabb_interval_start(self.aliases[0], kw) * sfreq) / sfreq
 
     def _body(self) -> ns.Step:
         body = super()._body()
@@ -258,6 +281,13 @@ class _BaseMoabb(studies.Study):
                 with temp_mne_data(dl_path, clear_dataset_configs=True):
                     logger.info(f"MNE_DATA set to: {dl_path}")
                     ds = self._get_dataset()
+                    if getattr(ds, "accept", True) is False:
+                        # MOABB fetches each subject's files before checking the license
+                        raise RuntimeError(
+                            f"{self.aliases[0]} needs its license accepted before "
+                            f"downloading ({getattr(self, 'url', 'see MOABB')}): "
+                            "set MOABB_ACCEPT_LICENCE=1."
+                        )
                     rows: list[dict[str, tp.Any]] = []
                     failed_subjects: list[tp.Any] = []
                     last_error: Exception | None = None
@@ -337,6 +367,8 @@ class _BaseMoabb(studies.Study):
         events_df = raw.annotations.to_data_frame(time_format=None)
         events_df = events_df[["onset", "duration", "description"]]
         events_df = events_df.rename(columns=dict(onset="start"))
+        # back to the recorded onsets: the windows around them are the tasks' choice
+        events_df["start"] -= self._onset_shift(raw)
         events_df["description"] = events_df.description.astype(str)
         has_list_codes = any(isinstance(v, list) for v in self.event_id.values())
         if has_list_codes:
@@ -905,7 +937,8 @@ class Cattan2019Dataset(_BaseMoabb):
 
     def _load_timeline_events(self, timeline: dict[str, tp.Any]) -> pd.DataFrame:
         events = super()._load_timeline_events(timeline)
-        # own loader name: caches keyed on _load_raw hold MOABB < 1.7.1 channel names
+        # its own loader name, so neuro caches keyed on the _load_raw filepath,
+        # written with MOABB < 1.7.1 channel names, are not reused
         events.loc[events.type == "Eeg", "filepath"] = studies.SpecialLoader(
             method=self._load_eeg_raw, timeline=timeline
         ).to_json()
@@ -974,7 +1007,7 @@ class Cho2017Supporting(_BaseMoabb):
     url: tp.ClassVar[str] = (
         "https://s3.ap-northeast-1.wasabisys.com/gigadb-datasets/live/pub/10.5524/100001_101000/100295/mat_data/"
     )
-    licence: tp.ClassVar[str] = "UNKNOWN"
+    licence: tp.ClassVar[str] = "CC0-1.0"
     description: tp.ClassVar[str] = (
         "EEG recordings (64-ch) in 52 healthy participants while performing left- and right-hand motor imagery."
     )
@@ -1088,9 +1121,10 @@ class Dornhege2004Boosting(_TemplatePositionsMoabb):
           pages={993-1002}
         }
     """
+    url: tp.ClassVar[str] = "https://www.bbci.de/competition/iii/desc_IVa.html"
     licence: tp.ClassVar[str] = "CC-BY-4.0"
     description: tp.ClassVar[str] = (
-        "EEG recordings (64-ch) in 5 healthy participants while performing right-hand and right-foot motor imagery."
+        "EEG recordings (118-ch) in 5 healthy participants while performing right-hand and right-foot motor imagery."
     )
     event_id: tp.ClassVar[dict[str, int]] = {"right_hand": 0, "feet": 1}
     # Berlin labels -> 10-05: intermediate rows sit between the 10-10 columns
@@ -1125,7 +1159,15 @@ class Dornhege2004Boosting(_TemplatePositionsMoabb):
     )
 
 
-class Dreyer2023Large(_BaseMoabb):
+class _BaseDreyer2023(_BaseMoabb):
+    def _load_raw(self, timeline: dict[str, tp.Any]) -> mne.io.RawArray:
+        raw = super()._load_raw(timeline)
+        # the recordings carry no electrode locations
+        raw.set_montage("standard_1005", on_missing="ignore")
+        return raw
+
+
+class Dreyer2023Large(_BaseDreyer2023):
     """Subset of MOABB: Dreyer2023"""
 
     aliases: tp.ClassVar[tuple[str, ...]] = ("Dreyer2023",)
@@ -1162,7 +1204,7 @@ class Dreyer2023Large(_BaseMoabb):
     )
 
 
-class Dreyer2023LargeA(_BaseMoabb):
+class Dreyer2023LargeA(_BaseDreyer2023):
     """Subset of MOABB: Dreyer2023A"""
 
     aliases: tp.ClassVar[tuple[str, ...]] = ("Dreyer2023A",)
@@ -1199,7 +1241,7 @@ class Dreyer2023LargeA(_BaseMoabb):
     )
 
 
-class Dreyer2023LargeB(_BaseMoabb):
+class Dreyer2023LargeB(_BaseDreyer2023):
     """Subset of MOABB: Dreyer2023B"""
 
     aliases: tp.ClassVar[tuple[str, ...]] = ("Dreyer2023B",)
@@ -1236,7 +1278,7 @@ class Dreyer2023LargeB(_BaseMoabb):
     )
 
 
-class Dreyer2023LargeC(_BaseMoabb):
+class Dreyer2023LargeC(_BaseDreyer2023):
     """Subset of MOABB: Dreyer2023C"""
 
     aliases: tp.ClassVar[tuple[str, ...]] = ("Dreyer2023C",)
@@ -2215,7 +2257,7 @@ class Lee2019EegErp(_BaseMoabb):
     url: tp.ClassVar[str] = (
         "https://s3.ap-northeast-1.wasabisys.com/gigadb-datasets/live/pub/10.5524/100001_101000/100542/"
     )
-    licence: tp.ClassVar[str] = "GPL-3.0"
+    licence: tp.ClassVar[str] = "CC0-1.0"
     description: tp.ClassVar[str] = (
         "EEG recordings (62-ch) in 54 healthy participants while performing a 36-character P300 row-column speller with face-overlay stimuli."
     )
@@ -2252,7 +2294,7 @@ class Lee2019EegMi(_BaseMoabb):
     url: tp.ClassVar[str] = (
         "https://s3.ap-northeast-1.wasabisys.com/gigadb-datasets/live/pub/10.5524/100001_101000/100542/"
     )
-    licence: tp.ClassVar[str] = "GPL-3.0"
+    licence: tp.ClassVar[str] = "CC0-1.0"
     description: tp.ClassVar[str] = (
         "EEG recordings (62-ch) in 54 healthy participants while performing left- and right-hand motor imagery."
     )
@@ -2289,7 +2331,7 @@ class Lee2019EegSsvep(_BaseMoabb):
     url: tp.ClassVar[str] = (
         "https://s3.ap-northeast-1.wasabisys.com/gigadb-datasets/live/pub/10.5524/100001_101000/100542/"
     )
-    licence: tp.ClassVar[str] = "GPL-3.0"
+    licence: tp.ClassVar[str] = "CC0-1.0"
     description: tp.ClassVar[str] = (
         "EEG recordings (62-ch) in 54 healthy participants while fixating on SSVEP targets at four frequencies (5.45, 6.67, 8.57, 12 Hz)."
     )
@@ -3088,6 +3130,9 @@ class Romani2025Brainform(_BaseMoabb):
             f"Romani2025Brainform: wrote {len(timelines)} timelines to {timeline_path}"
         )
 
+    def _onset_shift(self, raw: mne.io.BaseRaw) -> float:
+        return 0.0  # _load_raw reads the BIDS events.tsv, not MOABB's annotations
+
     def _load_raw(self, timeline: dict[str, tp.Any]) -> mne.io.RawArray:
         """Load raw EDF + BIDS events.tsv directly, bypassing mne_bids lock files."""
         tl = timeline
@@ -3278,7 +3323,7 @@ class Scherer2015Individually(_BaseMoabb):
     url: tp.ClassVar[str] = "http://doc.ml.tu-berlin.de/bbci/"
     licence: tp.ClassVar[str] = "CC-BY-NC-ND-4.0"
     description: tp.ClassVar[str] = (
-        "EEG recordings (30-ch) in 9 healthy participants while performing five mental tasks (math, letter, rotation, count, baseline)."
+        "EEG recordings (30-ch) in 9 participants with spinal cord injury or stroke while performing five mental tasks (math, letter, rotation, count, baseline)."
     )
     event_id: tp.ClassVar[dict[str, int]] = {
         "math": 1,

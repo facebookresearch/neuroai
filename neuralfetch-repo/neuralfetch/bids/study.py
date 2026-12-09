@@ -6,8 +6,8 @@
 
 """Source-neutral BIDS study bases.
 
-Subclass :class:`BidsEeg`, :class:`BidsFmri`, :class:`BidsIeeg`, or
-:class:`BidsMeg` to define a named study. Import the bases from
+Subclass :class:`BidsEeg`, :class:`BidsFmri`, :class:`BidsFnirs`,
+:class:`BidsIeeg`, or :class:`BidsMeg` to define a named study. Import the bases from
 ``neuralfetch.bids``; they are not datasets in ``Study.catalog()``.
 
 Install ``neuralfetch[bids]`` for the optional BIDS readers. Downloading is
@@ -25,11 +25,12 @@ from pathlib import Path
 
 import mne
 import pandas as pd
+from mne.io.constants import FIFF
 
 from neuralset import utils as nutils
 from neuralset.events import fmri_derivatives, study
 
-__all__ = ["BidsEeg", "BidsFmri", "BidsIeeg", "BidsMeg"]
+__all__ = ["BidsEeg", "BidsFmri", "BidsFnirs", "BidsIeeg", "BidsMeg"]
 
 logger = logging.getLogger(__name__)
 
@@ -561,6 +562,74 @@ class BidsIeeg(_BidsMneBase, register=False):
             default_type = self._default_ieeg_type(timeline)
             raw.set_channel_types(dict.fromkeys(eeg_names, default_type), verbose="ERROR")
         return raw
+
+
+class BidsFnirs(_BidsMneBase, register=False):
+    """Base for named fNIRS studies stored in BIDS format (SNIRF).
+
+    Subclass and provide ``_download()`` for the dataset source. Stimuli fall
+    back to the SNIRF annotations when the recording's ``_events.tsv`` is
+    missing or empty, as in many fNIRS exports. With ``TD_MOMENTS_AS_CW``,
+    time-domain recordings load as continuous-wave ones
+    (:func:`_td_moments_as_cw`), so that the CW preprocessing applies.
+    """
+
+    device: tp.ClassVar[str] = "Fnirs"
+    BIDS_DATATYPE: tp.ClassVar[str] = "nirs"
+    BIDS_SUFFIX: tp.ClassVar[str] = "nirs"
+    TD_MOMENTS_AS_CW: tp.ClassVar[bool] = False
+
+    def _load_raw(self, timeline: dict[str, tp.Any]) -> tp.Any:
+        return self._as_cw(super()._load_raw(timeline))
+
+    def _as_cw(self, raw: tp.Any) -> tp.Any:
+        return _td_moments_as_cw(raw) if self.TD_MOMENTS_AS_CW else raw
+
+    def _read_snirf(self, timeline: dict[str, tp.Any]) -> tp.Any:
+        """The recording's SNIRF file alone, without its BIDS sidecars."""
+        with nutils.ignore_all():
+            return mne.io.read_raw_snirf(
+                self._get_bids_path(timeline).fpath, verbose="ERROR"
+            )
+
+    def _load_timeline_events(self, timeline: dict[str, tp.Any]) -> pd.DataFrame:
+        events = super()._load_timeline_events(timeline)
+        if (events.type == "Stimulus").any():
+            return events
+        annotations = self._read_snirf(timeline).annotations
+        stimuli = pd.DataFrame(
+            {
+                "type": "Stimulus",
+                "start": annotations.onset,
+                "duration": annotations.duration,
+                "description": annotations.description,
+            }
+        )
+        return pd.concat([events, stimuli], ignore_index=True)
+
+
+def _td_moments_as_cw(raw: tp.Any) -> tp.Any:
+    """The zeroth moments of a time-domain fNIRS recording as continuous-wave
+    amplitude; any other recording unchanged.
+
+    MNE (1.13) reads SNIRF time-domain moments (``dataType`` 301, orders in
+    ``probe/momentOrders``) as ``fnirs_td_moments_intensity``, ``_mean`` and
+    ``_variance`` channels for moments 0, 1 and 2, named e.g. ``S1_D1 690
+    moment0``, with the wavelength in ``loc[9]`` and the order in ``loc[10]``.
+    The zeroth moment is the photon count integrated over time of flight, what a
+    CW device measures, so optical density, TDDR and Beer-Lambert apply to it
+    as they are; the mean time of flight and its variance are dropped. Kernel
+    Flow files (ds006545) hold the three moments at 690 and 905 nm.
+    """
+    if "fnirs_td_moments_intensity" not in raw.get_channel_types(unique=True):
+        return raw
+    raw = raw.copy().pick("fnirs_td_moments_intensity")
+    raw.rename_channels(lambda name: name.removesuffix(" moment0"))
+    for channel in raw.info["chs"]:
+        # set_channel_types refuses the unitless TD channels: set the CW coil
+        channel["coil_type"] = FIFF.FIFFV_COIL_FNIRS_CW_AMPLITUDE
+        channel["unit"] = FIFF.FIFF_UNIT_V
+    return raw
 
 
 # ---------------------------------------------------------------------------

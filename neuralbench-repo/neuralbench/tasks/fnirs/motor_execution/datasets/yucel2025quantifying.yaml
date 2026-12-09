@@ -1,0 +1,39 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
+# Ball squeezing with the left or right hand, 15 of each in one run (115
+# participants), recorded by two devices at once: 009BallLH over the left
+# hemisphere, 010BallRH over the right (mean source x -53 vs +51 mm), under the same
+# channel names. A hand is thus contralateral in one recording and ipsilateral in
+# the other, and decoding it left every position-free model at chance (0.51-0.54),
+# so the label is the hand relative to the recorded hemisphere.
+
+data:
+  study:
+    source:
+      name: Yucel2025Quantifying
+    filter_left_right_taps:
+      query: "task in ['009BallLH', '010BallRH'] and (type == 'Fnirs' or description in ['left_hand', 'right_hand'])"
+    pair_hand_with_probe_side:
+      name: CreateColumn
+      column: hand_vs_probe
+      query_row: "(hemisphere == 'left' and description == 'left_hand') or (hemisphere == 'right' and description == 'right_hand')"
+      query_value: ipsilateral
+      default_value: contralateral
+    # 12 of the 6886 cues end their window after the recording does (3 start
+    # after it): the extractor would zero-fill them
+    drop_windows_beyond_recording:
+      name: DropWindowsBeyondRecording
+      event_type: Stimulus
+      window_start: 0.0
+      window_duration: &window_duration 10.0
+      recording_type: Fnirs
+  target:
+    event_field: hand_vs_probe
+    predefined_mapping: {ipsilateral: 0, contralateral: 1}  # the indices of before
+  # 5 s squeeze (10 s in the release) + hemodynamic lag; next cue >= 11 s later
+  duration: *window_duration
+  summary_columns: [hand_vs_probe]

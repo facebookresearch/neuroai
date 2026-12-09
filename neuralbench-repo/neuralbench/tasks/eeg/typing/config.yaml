@@ -11,6 +11,8 @@ data:
     filter_trial_id:
       name: QueryEvents
       query: "~trial_id.isin([0.0, 1.0])"
+    # similar sentences share a split, so no test sentence is a near copy of a
+    # training one
     split:
       name: SimilaritySplit
       stim_event_type: Keystroke
@@ -20,7 +22,8 @@ data:
       test_random_state: 33
       threshold: 0.7
       use_sklearn_split: true
-  neuro.baseline: [0.0, 0.2]
+      # the clusters depend on the node's CPU (BLAS near-ties): stored once, read by all
+      cluster_cache: !!python/name:neuralbench.config_manager.CACHE_DIR
   target:
     =replace=: true
     name: LabelEncoder
@@ -72,13 +75,17 @@ data:
   start: -0.2
   duration: 1.0
   summary_columns: [button]
-compute_class_weights: true
 brain_model_output_size: &brain_model_output_size 29
 trainer_config.monitor: val/bal_acc
 trainer_config.mode: max
+# no label smoothing: CrossEntropyLoss weights the smoothing term by the class
+# weights too, and the balanced weights span ~0.3 to 120-180 here (rare keys such as
+# <number>, w, y), so with smoothing 0.1 a constant prediction is best on the
+# rarest key; models collapsed onto it (val bal_acc exactly 1/29) and stopped
+# early.  Class weights alone keep the constant optimum uniform.
 loss:
   name: CrossEntropyLoss
   kwargs:
-    label_smoothing: 0.1
+    label_smoothing: 0.0
 metrics: !!python/object/apply:neuralbench.metric_configs.get_classification_metric_configs
   - *brain_model_output_size

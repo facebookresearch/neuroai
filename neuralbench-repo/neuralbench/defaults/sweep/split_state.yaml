@@ -1,0 +1,21 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
+# Another draw of the seeded part of each task's split: the validation and test
+# subjects of a seeded split (SklearnSplit), the validation set of a predefined test
+# set (PredefinedSplit) (sweep.set_split_state). Dummy runs at every level: the item
+# bounds move with the test set.
+kind: sensitivity
+label: Split state
+applies_to: [foundation, task_specific, baseline]
+resolve: split_state
+levels:
+  default: default
+  "1": 1
+  "2": 2
+  "3": 3
+  "4": 4
+  "5": 5

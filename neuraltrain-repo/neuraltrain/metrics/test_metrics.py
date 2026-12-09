@@ -17,7 +17,12 @@ from torchmetrics.retrieval import RetrievalAUROC, RetrievalHitRate
 from neuraltrain.metrics import BaseMetric
 
 from . import metrics
-from .base import Accuracy, GroupedMetric  # type: ignore[attr-defined]
+from .base import (  # type: ignore[attr-defined]
+    Accuracy,
+    PerGroupMetric,
+    PooledMetric,
+    RetrievalSetMetric,
+)
 
 
 def _clip_importable() -> bool:
@@ -300,16 +305,125 @@ def test_topk_acc_from_scores(topk: int, true_labels) -> None:
     "reduction,expected",
     [(None, {"0": 1.0, "1": 0.5, "2": 0.0}), ("mean", 0.5), ("std", 0.5)],
 )
-def test_grouped_metric(reduction: str | None, expected: tp.Any) -> None:
-    metric = GroupedMetric(
+def test_per_group_metric(reduction: str | None, expected: tp.Any) -> None:
+    metric = PerGroupMetric(
         log_name="test_metric",
         metric_name="Accuracy",
         kwargs={"num_classes": 2, "task": "multiclass"},
         reduction=reduction,
     ).build()
-    groups = torch.LongTensor([0, 1, 1, 2])
+    groups = {"subject_id": torch.LongTensor([0, 1, 1, 2])}
     metric.update(torch.LongTensor([0, 0, 0, 0]), torch.LongTensor([0, 1, 0, 1]), groups)
     assert metric.compute() == expected
+
+
+@pytest.mark.parametrize("reduction", ["mean", "std"])
+@pytest.mark.filterwarnings("ignore:The variance of predictions or target:UserWarning")
+def test_per_group_metric_skips_undefined_groups(reduction: str) -> None:
+    metric = PerGroupMetric(
+        log_name="pearsonr",
+        metric_name="OnlinePearsonCorr",
+        kwargs={"dim": 0, "reduction": "mean"},
+        reduction=reduction,
+    ).build()
+    preds = torch.tensor([[0.0], [1.0], [2.0], [0.0], [1.0], [2.0], [5.0]])
+    target = torch.tensor([[0.0], [1.0], [2.0], [2.0], [1.0], [0.0], [3.0]])
+    # group 2 holds one sample, whose Pearson r is undefined (NaN)
+    groups = {"subject_id": torch.LongTensor([0, 0, 0, 1, 1, 1, 2])}
+    metric.update(preds, target, groups)
+    expected = {"mean": 0.0, "std": 2**0.5}[reduction]
+    assert float(metric.compute()) == pytest.approx(expected, abs=1e-5)
+
+
+def test_pooled_metric_vote() -> None:
+    multiclass = {"num_classes": 3, "task": "multiclass"}
+    metric = PooledMetric(
+        log_name="full",
+        pool="vote",
+        metrics={
+            "acc": {"name": "Accuracy", "kwargs": multiclass},
+            "bal_acc": {"name": "Accuracy", "kwargs": {**multiclass, "average": "macro"}},
+        },
+    ).build()
+    one_hot = torch.eye(3)
+
+    def timelines(*ids: int) -> dict[str, torch.Tensor]:
+        return {"timeline_id": torch.LongTensor(ids)}
+
+    # group 0 votes [1, 1, 0] across both updates, group 5 votes [2, 1]
+    metric.update(one_hot[[1, 2]], torch.LongTensor([1, 2]), timelines(0, 5))
+    metric.update(one_hot[[1, 0, 1]], torch.LongTensor([1, 1, 2]), timelines(0, 0, 5))
+    values = metric.compute()
+    assert values["acc"] == 0.5, "group 0 is right, group 5's tie goes to class 1"
+    assert values["bal_acc"] == 0.5, "class 1 recalled, class 2 missed"
+    metric.update(one_hot[[0]], torch.LongTensor([0]), timelines(5))
+    with pytest.raises(ValueError, match=r"group 5 has targets \[0, 2\]"):
+        metric.compute()
+
+
+def test_pooled_metric_mean_for_regression() -> None:
+    def mae(pool):
+        return PooledMetric(
+            log_name="full", pool=pool, metrics={"mae": {"name": "MeanAbsoluteError"}}
+        ).build()
+
+    preds = torch.tensor([[1.0], [3.0], [4.0], [8.0]])
+    target = torch.tensor([[2.0], [2.0], [5.0], [5.0]])
+    groups = {"timeline_id": torch.LongTensor([0, 0, 1, 1])}
+    with pytest.raises(ValueError, match="use pool='mean'"):
+        mae("vote").update(preds, target, groups)
+    metric = mae("mean")
+    metric.update(preds, target, groups)
+    assert metric.compute() == {"mae": 0.5}, "group means 2 and 6 vs targets 2 and 5"
+    metric.update(
+        preds[:1], torch.tensor([[7.0]]), {"timeline_id": torch.LongTensor([0])}
+    )
+    with pytest.raises(ValueError, match=r"group 0 has targets \[\[2.0\], \[7.0\]\]"):
+        metric.compute()
+
+
+def test_retrieval_set_metric_top1() -> None:
+    metric = RetrievalSetMetric(
+        log_name="full_retrieval",
+        metrics={"top1_acc": {"name": "TopkAcc", "topk": 1}},
+        aggregate_by=[None, "subject", "instance"],
+    ).build()
+    targets = torch.eye(3)
+    # (subject, stimulus, prediction): subject 1 decodes all, 2 confuses 0 and 1
+    samples = [
+        (1, 0, [1.0, 0.1, 0.0]),
+        (1, 0, [0.9, 0.0, 0.1]),
+        (1, 1, [0.0, 1.0, 0.1]),
+        (1, 2, [0.1, 0.0, 1.0]),
+        (2, 0, [0.0, 1.0, 0.0]),
+        (2, 1, [1.0, 0.0, 0.0]),
+        (2, 1, [0.9, 0.2, 0.0]),
+    ]
+    subjects, stimuli, preds = (list(column) for column in zip(*samples))
+    for batch in (slice(0, 3), slice(3, None)):
+        groups = {
+            "stimulus_id": torch.tensor(stimuli[batch]),
+            "subject_id": torch.tensor(subjects[batch]),
+        }
+        metric.update(torch.tensor(preds[batch]), targets[stimuli[batch]], groups)
+    assert metric.compute() == pytest.approx(
+        {
+            "top1_acc": 4 / 7,  # every sample of subject 1 right, none of subject 2
+            "top1_acc_subject-agg": 3 / 5,  # (subject, stimulus): 1's 3 vs 2's 2
+            "top1_acc_instance-agg": 2 / 3,  # over subjects, stimulus 1 still confused
+        }
+    )
+    metric.reset()
+    groups = {"stimulus_id": torch.tensor([0, 0]), "subject_id": torch.tensor([1, 2])}
+    metric.update(torch.ones(2, 3), targets[[0, 0]], groups)
+    with pytest.raises(ValueError, match="1 candidate"):
+        metric.compute()
+    with pytest.raises(
+        ValueError, match=r"needs Rank metrics, e.g. TopkAcc, got \['mse'\]"
+    ):
+        RetrievalSetMetric(
+            log_name="full_retrieval", metrics={"mse": {"name": "MeanSquaredError"}}
+        ).build()
 
 
 class Xp(pydantic.BaseModel):
@@ -375,7 +489,10 @@ class Xp(pydantic.BaseModel):
 def test_img_similarity_metrics_perfect_preds(
     metric_cfg: dict[str, tp.Any], perfect_res_lower_bound, perfect_res_upper_bound
 ) -> None:
-    metric = Xp(metric=metric_cfg).metric.build()  # type: ignore
+    try:
+        metric = Xp(metric=metric_cfg).metric.build()  # type: ignore
+    except OSError as err:  # downloads the pretrained weights
+        pytest.skip(f"{metric_cfg['model_name']} weights unreachable: {err}")
     images = torch.randn(2, 3, 224, 224)
     metric.update(images, images)  # type: ignore
     res = metric.compute()  # type: ignore
@@ -437,6 +554,19 @@ def test_character_error_rates_perfect_predictions():
     metric = metrics.CharacterErrorRates(blank_idx=null_class)
     metric.update(torch.log_softmax(y_pred, dim=-1), y_true)
     assert float(metric.compute()) == 0.0
+
+
+def test_rank_scores_predictions_in_chunks(monkeypatch: pytest.MonkeyPatch) -> None:
+    torch.manual_seed(0)
+    x, y = torch.randn(50, 8), torch.randn(20, 8)
+    x_labels, y_labels = torch.randint(0, 20, (50,)).tolist(), list(range(20))
+    whole = metrics.InverseNormalizedRank("mean")(x, y, x_labels, y_labels)
+    top5 = metrics.TopkAcc(5)(x, y, x_labels, y_labels)
+    monkeypatch.setattr(metrics.Rank, "chunk_size", 7)
+    assert torch.equal(
+        metrics.InverseNormalizedRank("mean")(x, y, x_labels, y_labels), whole
+    )
+    assert torch.equal(metrics.TopkAcc(5)(x, y, x_labels, y_labels), top5)
 
 
 def test_rank_nan_prediction_at_chance() -> None:

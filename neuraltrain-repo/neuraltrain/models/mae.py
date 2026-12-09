@@ -11,9 +11,8 @@ import torch
 from torch import nn
 
 from .base import BaseBrainModelConfig
-from .common import INVALID_POS_VALUE, FourierEmb
-from .sit import _get_1d_sincos_pos_embed_from_grid
-from .transformer import TransformerEncoder
+from .common import INVALID_POS_VALUE, FourierEmb, get_1d_sincos_pos_embed
+from .transformer import TitanTransformer
 
 
 class MaeEncoder(BaseBrainModelConfig):
@@ -53,9 +52,9 @@ class MaeEncoder(BaseBrainModelConfig):
     dim: int = 256
     patch_size: int = 32
     channel_emb_config: FourierEmb = FourierEmb(n_freqs=5, n_dims=3)
-    # sequence interleaves channel and time: positions absolute, attention flash
-    transformer_config: TransformerEncoder = TransformerEncoder(
-        heads=8, depth=4, rotary_pos_emb=False, attn_flash=True
+    # sequence interleaves channel and time: positions absolute
+    transformer_config: TitanTransformer = TitanTransformer(
+        heads=8, depth=4, pos_embed="none"
     )
 
     def build(self, n_outputs: int | None = None) -> "MaeEncoderModel":
@@ -142,7 +141,7 @@ class MaeEncoderModel(nn.Module):
         Computed per call rather than stored, which keeps the encoder and its
         checkpoints independent of the window length.
         """
-        embedding = _get_1d_sincos_pos_embed_from_grid(
+        embedding = get_1d_sincos_pos_embed(
             self.dim, np.arange(n_patches, dtype=np.float32)
         )
         return torch.from_numpy(embedding)

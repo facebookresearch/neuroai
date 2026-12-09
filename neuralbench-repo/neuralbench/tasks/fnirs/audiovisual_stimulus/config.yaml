@@ -1,0 +1,47 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
+# Auditory-only speech vs visual-only (lip-read) speech vs control blocks
+# (Shader2021Use, 8 participants). Window: the MtReNIRS benchmark's 10 s from
+# the block onset (Chae et al. 2026).
+
+data:
+  neuro:
+    distance_threshold: 0.012  # leaves out the short-separation pairs (8 mm), which read scalp blood flow rather than cortex
+  study:
+    source:
+      name: Shader2021Use
+    select_blocks:
+      name: QueryEvents
+      query: "type == 'Fnirs' or description.isin(['Audio', 'Video', 'Control'])"
+    split:
+      name: SklearnSplit
+      split_by: subject  # as the MtReNIRS and fNIRSAtlas references
+      valid_split_ratio: 0.2
+      test_split_ratio: 0.2
+      valid_random_state: 33
+      test_random_state: 33
+  target:
+    =replace=: true
+    name: LabelEncoder
+    event_types: Stimulus
+    event_field: description
+    return_one_hot: true
+    aggregation: trigger
+  trigger_event_type: Stimulus
+  start: 0.0
+  duration: 10.0
+  summary_columns: [description]
+# Shader 2021's three block conditions: auditory-only, visual-only speech, control
+brain_model_output_size: &brain_model_output_size 3
+trainer_config.monitor: val/bal_acc
+trainer_config.mode: max
+loss:
+  name: CrossEntropyLoss
+  kwargs:
+    label_smoothing: 0.1
+metrics: !!python/object/apply:neuralbench.metric_configs.get_classification_metric_configs
+  - *brain_model_output_size

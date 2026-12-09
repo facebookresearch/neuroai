@@ -1,0 +1,36 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
+data:
+  neuro:
+    name: EcgExtractor
+    picks: [ecg]
+    # every study here carries the lead as an auxiliary channel of its EEG/PSG
+    # recording rather than as an event of its own
+    event_types: Eeg
+    # 4 ms resolves R-peaks well enough for HRV; tasks whose study records at a
+    # lower rate override this rather than upsample
+    frequency: 250.0
+    # standard ECG monitoring band. The 40 Hz lowpass already sits below both
+    # 50 and 60 Hz mains, so a notch on top of it would be redundant
+    filter:
+      - 0.5
+      - 40.0
+    notch_filter: null
+    baseline: null
+    scaler: RobustScaler
+    clamp: 20.0
+    # ``neuro.infra`` inherited from ``neuralbench/defaults/config.yaml``.
+  channel_positions:
+    n_spatial_dims: 3
+    include_ref_eeg: false
+    # an ECG lead sits in no standard montage and its ch_locs are NaN, so leave
+    # the montage unset and let positions fall through to INVALID_VALUE
+    layout_or_montage_name: null
+brain_model_config:
+  # a single lead gives the position-aware models (simpleconv, luna, reve) no
+  # channel geometry to work with, so the default has to be channel-agnostic
+  name: EEGNet

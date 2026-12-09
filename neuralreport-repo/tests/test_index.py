@@ -204,8 +204,8 @@ def test_discover_reports_reads_manifests(tmp_path: Path) -> None:
 
 
 def test_discover_reports_folds_text_task_onto_word(tmp_path: Path) -> None:
-    study = {"study": "Armeni2022Ten", "task": "Text", "device": "MEG"}
-    _write_manifest(tmp_path, "armeni2022ten", study)
+    study = {"study": "Bel2026PetitRead", "task": "Text", "device": "MEG"}
+    _write_manifest(tmp_path, "bel2026petitread", study)
     (entry,) = index.discover_reports(tmp_path)
     assert entry.task == "Word", "Text is scored like Word: it shares its column"
 

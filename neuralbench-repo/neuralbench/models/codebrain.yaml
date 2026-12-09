@@ -1,0 +1,31 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
+data:
+  neuro:
+    # CBraMod's recipe, as the paper, plus a 50 Hz notch
+    frequency: 200.0
+    filter:
+      - 0.3
+      - 75.0
+    notch_filter:
+      - 50.0
+      - 60.0
+    baseline: null
+    scaler: null
+    scale_factor: 10000.0  # V -> 100 uV units
+    clamp: null  # as the reference fine-tuning: 100 uV would clip most seizure windows
+brain_model_config:
+  =replace=: true
+  name: NtCodeBrain
+  from_pretrained_name: braindecode/codebrain-pretrained
+downstream_model_wrapper:
+  aggregation: mean
+  # residual_blocks.*.attention, whole nn.MultiheadAttention: it never calls out_proj
+  lora_target_modules:
+    - attention
+
+# Paper config (Ma et al., ICLR 2026): per-task lr 3e-5-1e-4 wd 5e-4-1e-1 dropout 0.1-0.2 batch 16-64, 3-layer MLP head, full FT.

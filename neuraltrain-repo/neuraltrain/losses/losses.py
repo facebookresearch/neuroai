@@ -17,7 +17,7 @@ from torch import nn
 
 
 class ClipLoss(nn.Module):
-    """CLIP constrastive loss.
+    """CLIP contrastive loss.
 
     Contrastive Language-Image Pretraining (CLIP) loss from [1]_. Default values reflect the
     configuration of the CLIP loss used in [2]_.
@@ -311,7 +311,7 @@ class SigLipLoss(ClipLoss):
 class MultiLoss(nn.Module):
     """Weighted combination of multiple loss terms.
 
-    Can be parametrized through MultiLossConfig.
+    Configured by :class:`neuraltrain.losses.base.MultiLoss`.
 
     Parameters
     ----------

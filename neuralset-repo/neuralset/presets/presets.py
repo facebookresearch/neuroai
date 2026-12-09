@@ -33,8 +33,8 @@ Usage::
     )
     study = presets.study("Hebart2023ThingsMeg", path=..., query="subject_index < 2")
 
-Word embeddings in context are covered by ``text_qwen3``
-(``HuggingFaceText``), which reads the ``AlignedText`` events of
+Word embeddings in context are covered by ``text_qwen3`` and ``text_llama32_3b``
+(``HuggingFaceText``), which read the ``AlignedText`` events of
 ``neuralset.events.transforms.AddAlignedTexts`` (one per Text, the default).
 Audio, video and audio-visual extractors (``QwenOmni``) embed whole events in
 windows (``context``) instead of relying on ``ChunkEvents``, so they can be
@@ -94,7 +94,8 @@ def _check_cache_uid(
             f"(from {ref!r} to {new!r}), which would add new entries to the shared "
             "cache folder. Only override fields excluded from the cache uid, or set "
             f"{folder_hint} to a project folder. Pass allow_new_cache=True only if "
-            "this variant is meant to be shared by several projects."
+            "this variant is meant to be shared by several projects: AI agents must "
+            "never set it without the user's explicit approval."
         )
 
 

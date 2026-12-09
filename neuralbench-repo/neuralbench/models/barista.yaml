@@ -1,0 +1,34 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
+# BaRISTA: embeds each contact by its coordinates; windows need one 0.25 s patch
+brain_model_name: NtBaRISTA
+data:
+  neuro:
+    # NtBaRISTA resamples each window to 2048 Hz and z-scores it, as the reference
+    frequency: 512.0
+    filter:
+      - 0.1
+      - null  # the device default's 150 Hz low-pass would cut what the checkpoint reads
+    scaler: null
+    clamp: null
+    # no Laplacian, though pretrained on one: it needs shafts, which ECoG lacks
+  channel_positions:
+    # meters, binned to its 1 mm grid: undo the device default's FourierEmb rescaling
+    normalize: false
+    factor: 1.0
+brain_model_config:
+  =replace=: true
+  name: NtBaRISTA
+  # parcels and lobes need per-contact atlas indices the build context lacks
+  from_pretrained_name: braindecode/BaRISTA-coords
+downstream_model_wrapper:
+  channel_adapter_config: null  # a virtual channel has no coordinate
+  lora_target_modules:
+    - qkv_proj
+    - o_proj
+
+# Oganesian et al. NeurIPS 2025: 64-dim, 12 layers, patch 512 at 2048 Hz, ~0.87M params

@@ -32,6 +32,7 @@ Download Requirements:
 """
 
 import functools
+import json
 import logging
 import os
 import subprocess
@@ -48,7 +49,6 @@ from tqdm import trange
 
 from neuralfetch.download import success_writer
 from neuralset.events import study
-from neuralset.events import utils as event_utils
 from neuralset.utils import get_bids_filepath, read_bids_events
 
 logger = logging.getLogger(__name__)
@@ -149,6 +149,7 @@ class Allen2022Massive(study.Study):
         url={https://www.nature.com/articles/s41593-021-00962-x}
     }
     """
+    url: tp.ClassVar[str] = "https://naturalscenesdataset.org/"
     licence: tp.ClassVar[str] = (
         "custom https://cvnlab.slite.page/p/IB6BSeW_7o/Terms-and-Conditions"
     )
@@ -408,7 +409,7 @@ class Allen2022Massive(study.Study):
         stimuli_dir = self.path / "nsd_stimuli"
 
         image_events = []
-        with Path(design_path).open(encoding="utf8") as f:
+        with design_path.open(encoding="utf8") as f:
             for timestep, line in enumerate(f):
                 image_id = int(line.strip())  # 1-based, 0=no stimulus
                 if image_id == 0:
@@ -436,11 +437,19 @@ class Allen2022MassiveRaw(Allen2022Massive):
     from BIDS derivative directories. See Allen2022Massive for the version that uses
     NSD's own preprocessed timeseries (no external preprocessing needed).
 
+    Fmri events come from the derivative trees under ``derivatives/`` (``_fmri_run``):
+    one per space of each tree, with its ``derivatives_folder``.
+
     Experimental Design:
         - 7T fMRI recordings (TR = 1.6 s)
         - 8 participants
         - 30-40 sessions, 12 runs per session
         - Paradigm: passive viewing of 73,000 natural images from COCO dataset
+
+    Image events also carry ``nsd_id`` (0-based image index), and, for the trials
+    whose image has one of 24 COCO categories, ``coco_category`` and
+    ``coco_category_split`` (train, validation, test, testid or shared1000; null
+    elsewhere).
     """
 
     description: tp.ClassVar[str] = (
@@ -463,16 +472,37 @@ class Allen2022MassiveRaw(Allen2022Massive):
     SESSION_SUFFIX: tp.ClassVar[str] = "nsd"
     TR_FMRI_S: tp.ClassVar[float] = 1.6
     DEEPPREP_FSAVERAGE_OUTPUT_DIR: tp.ClassVar[str] = "derivatives/deepprep/bids"
+    # COCO category of the NSD images (24 categories, one per image) and its split, by
+    # trial (MIT license, pinned commit); saved in the study folder
+    CATEGORY_URL: tp.ClassVar[str] = (
+        "https://raw.githubusercontent.com/MedARC-AI/Brainmarks/"
+        "02c2fbdfbd699afa90a48c3335b0e2a90f0d098d/datasets/NSD/metadata/"
+    )
+    CATEGORY_TRIALS: tp.ClassVar[str] = "nsd_cococlip_metadata.csv"
+    CATEGORY_NAMES: tp.ClassVar[str] = "nsd_cococlip_categories.json"
 
     _info: tp.ClassVar[study.StudyInfo] = study.StudyInfo(
         num_timelines=3408,
         num_subjects=8,
-        num_events_in_query=67,
+        num_events_in_query=77,
         event_types_in_query={"Fmri", "Image"},
-        data_shape=(79, 103, 83, 188),
+        data_shape=(84, 105, 88, 188),
         frequency=0.625,
-        fmri_spaces={"MNI152NLin2009cAsym", "T1w", "fsaverage", "fsnative"},
+        fmri_spaces={
+            "MNI152NLin2009aAsym",
+            "MNI152NLin2009aSym",
+            "MNI152NLin2009cAsym",
+            "MNI152NLin6Asym",
+            "T1w",
+            "fsLR",
+            "fsaverage",
+            "fsnative",
+        },
     )
+
+    def model_post_init(self, log__: tp.Any) -> None:
+        super().model_post_init(log__)
+        self.version = "v4"  # Fmri events from the derivative trees (_fmri_run)
 
     def _download(self, overwrite: bool = False) -> None:
         self._check_nsd_data_access_agreement()
@@ -580,6 +610,7 @@ class Allen2022MassiveRaw(Allen2022Massive):
         )
         response = requests.get(url)
         (nsd_common_path / "COCO_73k_annots_curated.npy").write_bytes(response.content)
+        self._download_category_files(self.path)
 
     def _prepare_dataset(self, path: Path) -> None:  # type: ignore[override]
         self._extract_stimuli(path)
@@ -601,23 +632,30 @@ class Allen2022MassiveRaw(Allen2022Massive):
         self._validate_downloaded_and_fmriprepped_dataset()
         yield from self._iter_subject_session_run()
 
-    def _load_timeline_events(self, timeline: dict[str, tp.Any]) -> pd.DataFrame:
-        fp = get_bids_filepath(
+    def _fmri_run(self, timeline: dict[str, tp.Any]) -> dict[str, tp.Any]:
+        """The run's BIDS entities, so the trees under ``derivatives/`` attach."""
+        bold = get_bids_filepath(
             root_path=self.path / self.DERIVATIVES_FOLDER,
             filetype="bold",
             data_type="Fmri",
-            space="T1w",
+            space=self.BOLD_SPACE,
             ses_suffix=self.SESSION_SUFFIX,
             **timeline,
         )
-        fp = fp.parent / (fp.name.split("space", maxsplit=1)[0] + "*")
+        entities = {
+            "subject": f"{timeline['subject']:02d}",
+            "session": f"{self.SESSION_SUFFIX}{timeline['session']:02d}",
+            "task": self.TASK,
+            "run": f"{timeline['run']:02d}",
+        }
+        return {
+            "entities": entities,
+            "start": 0.0,
+            "frequency": self._get_fmri_frequency(),
+            "duration": nibabel.load(bold).shape[-1] * self.TR_FMRI_S,  # type: ignore[attr-defined]
+        }
 
-        fmri_events = event_utils.expand_bids_fmri(
-            str(fp),
-            preproc="deepprep",
-            start=0.0,
-            frequency=self._get_fmri_frequency(),
-        )
+    def _load_timeline_events(self, timeline: dict[str, tp.Any]) -> pd.DataFrame:
         bids_events_df_fp = get_bids_filepath(
             root_path=self.path / self.BIDS_FOLDER,
             filetype="events",
@@ -627,10 +665,7 @@ class Allen2022MassiveRaw(Allen2022Massive):
         )
         bids_events_df = read_bids_events(bids_events_df_fp)
         path_to_stimuli = get_allen2022massive_common_path(self.path) / "nsd_stimuli"
-        ns_events_df = self._get_ns_img_events_df(
-            bids_events_df, path_to_stimuli, timeline
-        )
-        return pd.concat([pd.DataFrame(fmri_events), ns_events_df], axis=0)
+        return self._get_ns_img_events_df(bids_events_df, path_to_stimuli, timeline)
 
     def _get_test_image_ids(self) -> list[int]:
         return np.load(
@@ -665,9 +700,54 @@ class Allen2022MassiveRaw(Allen2022Massive):
                 filepath=str(Path(stimuli_path) / f"{image_id - 1}.png"),
                 split="test" if image_id in self._get_test_image_ids() else "train",
                 caption=self._get_captions(image_id - 1),
+                nsd_id=image_id - 1,
             )
             ns_events.append(ns_event)
-        return pd.DataFrame(ns_events)
+        events = pd.DataFrame(ns_events)
+        trials = self._get_category_trials(timeline, events["start"])
+        events["coco_category"] = trials["coco_category"].to_numpy()
+        events["coco_category_split"] = trials["split"].to_numpy()
+        return events
+
+    def _get_category_trials(
+        self, timeline: dict[str, tp.Any], onsets: pd.Series
+    ) -> pd.DataFrame:
+        """Labeled trials at these onsets of a timeline (null rows where none)."""
+        subject, session, run = timeline["subject"], timeline["session"], timeline["run"]
+        lo, hi = self.SESSIONS_WITH_14_RUNS[subject]
+        if lo <= session <= hi:
+            run += (
+                1  # the label table also counts the resting-state run opening the session
+            )
+        trials = self._read_category_trials(self.path)
+        return trials.reindex(
+            pd.MultiIndex.from_product([[subject], [session], [run], onsets])
+        )
+
+    @classmethod
+    def _download_category_files(cls, path: Path) -> None:
+        for filename in (cls.CATEGORY_TRIALS, cls.CATEGORY_NAMES):
+            if (path / filename).exists():
+                continue
+            response = requests.get(cls.CATEGORY_URL + filename, timeout=60)
+            response.raise_for_status()
+            tmp = (
+                path / f"{filename}.{os.getpid()}.tmp"
+            )  # atomic: timelines load in parallel
+            tmp.write_bytes(response.content)
+            tmp.replace(path / filename)
+
+    @classmethod
+    @functools.cache
+    def _read_category_trials(cls, path: Path) -> pd.DataFrame:
+        """Labeled trials indexed by (subject, session, table run, onset)."""
+        cls._download_category_files(path)
+        trials = pd.read_csv(path / cls.CATEGORY_TRIALS)
+        with (path / cls.CATEGORY_NAMES).open(encoding="utf8") as f:
+            categories = {index: name for name, index in json.load(f).items()}
+        trials["subject"] = trials["sub"].str.removeprefix("subj").astype(int)
+        trials["coco_category"] = trials["category_id"].map(categories)
+        return trials.set_index(["subject", "ses", "run", "onset"]).sort_index()
 
     @classmethod
     def _iter_subject_session_run(cls) -> tp.Iterator[dict[str, tp.Any]]:

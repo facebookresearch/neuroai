@@ -1,0 +1,43 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
+brain_model_name: NtMegXlV2
+data:
+  neuro:
+    # as pretraining
+    frequency: 50.0
+    filter:
+      - 0.1
+      - 40.0
+    notch_filter: null
+    baseline: null
+    scaler: null
+    scale_factor: null
+    clamp: null
+  channel_positions:
+    # position, direction and coil class (MEG-XL's magnetometer flag)
+    name: MegChannelPositions
+    coil_class_source: coil_type  # 4D, OPM magnetometers apart from CTF, KIT axial grads
+    coord_frame: device  # as in pretraining
+    normalize: null  # NtMegXl centers and rescales positions itself
+brain_model_config:
+  =replace=: true
+  name: NtMegXl
+  # meg-xl-med-v2.ckpt: pretrained on the megxl.yaml corpus plus OMEGA (rest) and THINGS-MEG
+  from_pretrained_name: braindecode/megxl-pretrained
+downstream_model_wrapper:
+  # per-window, per-channel robust scaling and clipping (pretraining: per 3 s chunk)
+  on_the_fly_preprocessor:
+    scaler: RobustScaler
+    scale_dim: -1
+    clamp: 5.0
+  model_output_key: null
+  aggregation: mean
+  probe_config: linear
+  # blocks.*.{time,spatial}_attn.{qkv,proj}
+  lora_target_modules:
+    - qkv
+    - proj

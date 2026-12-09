@@ -27,6 +27,10 @@ data:
       valid_split_by: timeline
       valid_split_ratio: 0.15
       valid_random_state: 33
-  neuro.baseline: [0.0, 0.1]
-  start: -0.1
+  # the ball squeeze (S 80) follows detected errors only, 0.47-2.75 s after the
+  # error (median 0.72 s), inside a 0-1 s window for 91% of them: the window ends
+  # before the earliest press and stays 1 s long for the 1 s patch models. The
+  # correct class (S 48) is an uneventful moment of the movement, so this detects
+  # an error the orthosis caused, not the participant's own error as on the default dataset.
+  start: -0.55
   duration: 1.0

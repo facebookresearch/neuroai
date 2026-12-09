@@ -12,6 +12,7 @@ import mne
 import pandas as pd
 
 from neuralfetch import download
+from neuralfetch.utils.montage import set_bipolar_montage
 from neuralset.events import study
 
 logger = logging.getLogger(__name__)
@@ -35,6 +36,8 @@ class Kemp2000Analysis(study.Study):
     Notes:
         - The description attribute reports 82 participants; the script includes 78
           (5 participant indices excluded from range 0-82).
+        - The two channels are bipolar (Fpz-Cz, Pz-Oz); each is positioned at its first
+          electrode in MNE's ``standard_1020`` montage (Fpz-Cz at Fpz).
     """
 
     aliases: tp.ClassVar[tuple[str, ...]] = ("Sleep-EDF Cassette Dataset", "SleepEDF")
@@ -217,7 +220,6 @@ class Kemp2000Analysis(study.Study):
         # Modified Oxford 4-channel cassette recorder
         # Frequency response range (3 dB points) from 0.5 to 100 Hz
         raw = mne.io.read_raw(self._get_filenames(timeline)[0])
-        montage = mne.channels.make_standard_montage("standard_1020")
         ch_types = {}
         ch_names_mapping = {}
         for raw_name in raw.ch_names:
@@ -229,5 +231,5 @@ class Kemp2000Analysis(study.Study):
         raw = raw.drop_channels(["Event marker"])
         raw = raw.rename_channels(ch_names_mapping)
         raw = raw.set_channel_types(ch_types)
-        raw = raw.set_montage(montage, on_missing="ignore")
+        set_bipolar_montage(raw, "standard_1020")
         return raw

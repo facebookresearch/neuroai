@@ -1,0 +1,76 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
+# fmri/_mental_workload_hcp (unvalidated): 0-back vs 2-back blocks of HCP-YA's working-memory task
+# (the four picture categories pooled); out of the scores: saturated, and every participant's LR
+# runs share one block schedule, so the BOLD before a block already predicts it (94.3 % vs chance
+# 50). Otherwise as _cognitive_state_hcp: LR runs, one window per block, the HCP-YA family split.
+data:
+  study:
+    source:
+      name: VanEssen2012HumanTask
+    filter_fmri_space:
+      name: QueryEvents
+      query: 'type != "Fmri" or space == "fsaverage"'
+    filter_runs:
+      name: QueryEvents
+      query: 'task == "WM" and phase == "LR" and family_group.notnull() and (type != "Fmri" or spec == "registration=msmall")'
+    filter_conditions:
+      name: QueryEvents
+      query: 'type != "Stimulus" or description in ["0bk_body", "2bk_body", "0bk_faces", "2bk_faces", "0bk_places", "2bk_places", "0bk_tools", "2bk_tools"]'
+    workload:
+      name: CreateColumn
+      column: workload
+      query_row: 'description in ["2bk_body", "2bk_faces", "2bk_places", "2bk_tools"]'
+      default_value: 0-back
+      query_value: 2-back
+    drop_windows_beyond_recording:
+      name: DropWindowsBeyondRecording
+      event_type: Stimulus
+      window_start: &bold_delay 4.0  # the window is read neuro.offset after the block onset
+      window_duration: &window_duration 15.84
+    # By family group (whole families on one side): train 0-15, validation 16-17, test 18-19
+    # (Brainmarks' validation and test batches; CortexMAE-F's pretraining leaves out 18-19),
+    # the same in every HCP-YA task, so pretraining can hold out the test participants
+    split:
+      name: PredefinedSplit
+      test_split_query: 'family_group >= 18'
+      valid_split_query: 'family_group >= 16'
+  # the BOLD 4 s after each block onset (past the hemodynamic rise), as cognitive_state
+  neuro:
+    offset: *bold_delay
+    infra:
+      keep_in_ram: false
+  target:
+    =replace=: true
+    name: LabelEncoder
+    event_types: Stimulus
+    event_field: workload
+    return_one_hot: true
+    aggregation: trigger
+    predefined_mapping: {0-back: 0, 2-back: 1}
+  # One window per block, read 4 s after its onset (neuro.offset); 22 TRs at TR = 0.72 s.
+  trigger_event_type: Stimulus
+  start: 0.0
+  duration: *window_duration
+  drop_incomplete: true
+  summary_columns: [workload]
+brain_model_config:
+  n_repetition_times: 22
+default_space: fsaverage5
+available_spaces:
+  [fsaverage4, fsaverage5, fsaverage6, schaefer400_tians3,
+   schaefer400x7_tians3, schaefer400x17,
+   mni6_96, cifti2flat, fslr32k, mni2brainnetome246, mni2schaefer100]
+brain_model_output_size: &brain_model_output_size 2
+trainer_config.monitor: val/bal_acc
+trainer_config.mode: max
+loss:
+  name: CrossEntropyLoss
+  kwargs:
+    label_smoothing: 0.1
+metrics: !!python/object/apply:neuralbench.metric_configs.get_classification_metric_configs
+  - *brain_model_output_size

@@ -678,17 +678,12 @@ class StudyInfoSummaries(ns.BaseModel):
                 f'<td class="num">{int(row.n_timelines):,}</td>',
                 f'<td class="num">{escape(_format_number(float(row.n_hours)))}</td>',
             ]
+            # empty cells without their optional end tag: the docs page stays under 1 MB
             cells.extend(
                 '<td class="tick">&#10003;</td>'
                 if event_type in row_event_types
-                else "<td></td>"
-                for event_type in neuro_event_types
-            )
-            cells.extend(
-                '<td class="tick">&#10003;</td>'
-                if event_type in row_event_types
-                else "<td></td>"
-                for event_type in other_event_types
+                else "<td>"
+                for event_type in (*neuro_event_types, *other_event_types)
             )
             body_rows.append(
                 f'<tr class="study-row device-{escape(device.lower())}" '

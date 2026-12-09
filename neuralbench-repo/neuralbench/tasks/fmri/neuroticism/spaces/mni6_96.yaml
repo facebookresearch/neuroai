@@ -1,0 +1,54 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
+# mni6_96 (defaults/fmri/spaces/mni6_96.yaml) on HCP-YA rest: HCP's MNINonLinear volume, one per
+# run, which the run filter keeps without its CIFTI registration test.
+data:
+  study:
+    filter_rest_run:
+      query: 'run == "rfMRI_REST1_LR" and NEOFAC_N.notnull() and family_group.notnull()'
+    filter_fmri_space:
+      name: QueryEvents
+      query: 'type != "Fmri" or space == "MNI152NLin6Asym"'
+  neuro:
+    =replace=: true
+    name: FmriPipeline
+    pipeline:
+      =replace=: true
+      read:
+        name: FmriRead
+      mask:
+        name: FmriMask
+        mask: MNI152NLin6Asym
+        resolution: 2
+      clean:
+        name: FmriClean
+      resample:
+        name: FmriResample
+        frequency: 1.0
+      crop:
+        name: Crop
+      unmask:
+        name: FmriUnmask
+      flip:
+        name: FmriFlip
+        axis: 0
+      crop_or_pad:
+        name: FmriCropOrPad
+        widths: [[3, 2], [-7, -6], [3, 2]]  # 91 x 109 x 91 -> 96 x 96 x 96, as SwiFT's authors
+    # masking and cleaning run on CPU, like the fMRI extractor of defaults/fmri/config.yaml
+    infra:
+      keep_in_ram: false  # as the task's own data.neuro
+      backend: Auto
+      folder: !!python/name:neuralbench.config_manager.CACHE_DIR
+      account: !!python/name:neuralbench.config_manager.SLURM_ACCOUNT
+      partition: !!python/name:neuralbench.config_manager.SLURM_CPU_PARTITION
+      qos: !!python/name:neuralbench.config_manager.SLURM_CPU_QOS
+      gpus_per_node: 0
+      cpus_per_task: !!python/name:neuralbench.config_manager.N_CPUS
+      timeout_min: 180
+      min_items_per_job: 4
+      max_jobs: 256

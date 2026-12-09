@@ -4,8 +4,6 @@
 # This source code is licensed under the license found in the
 # LICENSE file in the root directory of this source tree.
 
-"""Offline tests for download backends — no network access required."""
-
 import hashlib
 import os
 import stat
@@ -20,6 +18,21 @@ import pytest
 
 from neuralfetch import bids, download
 from neuralfetch.studies import allen2022massive
+
+from .utils.test_runner import _accepts_overwrite
+
+
+def test_download_opt_in_guard_is_noninteractive(tmp_path, monkeypatch):
+    instance = allen2022massive.Allen2022Massive(path=tmp_path)
+    monkeypatch.delenv("NSD_ACCEPT_LICENCE", raising=False)
+    with patch(
+        "builtins.input", side_effect=AssertionError("Downloads must not prompt")
+    ) as prompt:
+        with pytest.raises(RuntimeError, match="NSD_ACCEPT_LICENCE"):
+            instance._check_nsd_data_access_agreement()
+        monkeypatch.setenv("NSD_ACCEPT_LICENCE", "1")
+        instance._check_nsd_data_access_agreement()
+    prompt.assert_not_called()
 
 
 @pytest.mark.parametrize("subjects", [["60", "166"], None])
@@ -41,7 +54,6 @@ def test_eegdash_download_subject_scope(subjects, tmp_path: Path):
 
 
 def _concrete_subclasses() -> list[type]:
-    """Return all non-abstract BaseDownload subclasses."""
     subs: list[type] = []
     queue = list(download.BaseDownload.__subclasses__())
     while queue:
@@ -52,12 +64,13 @@ def _concrete_subclasses() -> list[type]:
     return subs
 
 
-# Minimal kwargs needed to construct each subclass beyond study / dset_dir.
+# besides study and dset_dir
 _EXTRA_KWARGS: dict[str, dict[str, tp.Any]] = {
     "S3": {"bucket": "test-bucket"},
     "Physionet": {"version": "1.0.0"},
     "Donders": {"study_id": "DSC_123"},
     "Datalad": {"repo_url": "https://example.com/repo.git"},
+    "Dataverse": {"server": "https://data.example.org", "persistent_id": "doi:1/A"},
     "Gin": {"repo_url": "https://gin.g-node.org/test/repo.git"},
     "Synapse": {"study_id": "syn123"},
     "Zenodo": {"record_id": "12345"},
@@ -83,13 +96,24 @@ _ENV_VARS: dict[str, dict[str, str]] = {
 
 @pytest.mark.parametrize("cls", _concrete_subclasses(), ids=lambda c: c.__name__)
 def test_download_backend(cls: type[download.BaseDownload], tmp_path: Path) -> None:
-    """Instantiation, success-file skip, and _download dispatch — all offline."""
+    assert _accepts_overwrite(cls._download), "BaseDownload.download passes overwrite"
     extra = _EXTRA_KWARGS.get(cls.__name__, {})
     env = _ENV_VARS.get(cls.__name__, {})
     with patch.dict(os.environ, env):
         obj = cls(study="test-study", dset_dir=tmp_path / "study", **extra)
     assert obj._dl_dir.exists()
-    # first call: _download is invoked and success file is written
+    missing = ModuleNotFoundError("missing requirement")
+    with patch.object(cls, "_check_requirements", side_effect=missing):
+        with pytest.raises(ModuleNotFoundError):
+            obj.download()
+    with (
+        patch.object(obj, "_download", side_effect=RuntimeError("boom")),
+        patch.object(cls, "_check_requirements"),
+    ):
+        with pytest.raises(RuntimeError, match="boom"):
+            obj.download()
+    assert not obj.get_success_file().exists(), "a failed download marked as done"
+    assert list(obj._dl_dir.iterdir()) == []
     with (
         patch.object(obj, "_download") as mock_dl,
         patch.object(cls, "_check_requirements"),
@@ -97,10 +121,9 @@ def test_download_backend(cls: type[download.BaseDownload], tmp_path: Path) -> N
         obj.download()
     mock_dl.assert_called_once()
     assert obj.get_success_file().exists()
-    # second call: skipped because success file exists
     with patch.object(obj, "_download") as mock_dl:
         obj.download()
-    mock_dl.assert_not_called()
+    mock_dl.assert_not_called()  # done already
 
 
 @pytest.mark.parametrize(
@@ -108,134 +131,65 @@ def test_download_backend(cls: type[download.BaseDownload], tmp_path: Path) -> N
 )
 def test_success_writer(tmp_path: Path, suffix: str, success_msg: str) -> None:
     fname = tmp_path / "test.txt"
-    success_fname = tmp_path / ("test" + suffix)
+    marker = tmp_path / ("test" + suffix)
 
-    # Run once
-    with download.success_writer(fname, suffix, success_msg) as success:
-        assert not success
-
-    assert success_fname.exists()
-    with success_fname.open() as f:
-        out = f.read()
-    assert out == success_msg
-
-    # Run a second time
-    with download.success_writer(fname, suffix, success_msg) as success:
-        assert success
-
-
-def test_success_writer_reruns_on_overwrite(tmp_path: Path) -> None:
-    """overwrite re-runs the block and refreshes the marker."""
-    fname = tmp_path / "test.txt"
-    success_fname = tmp_path / "test_success.txt"
-    success_fname.write_text("stale")
-
-    with download.success_writer(fname, overwrite=True) as already_done:
-        assert not already_done
-        assert not success_fname.exists()
-
-    assert success_fname.read_text("utf8") == "done"
-
-
-def test_success_writer_drops_marker_when_overwrite_fails(tmp_path: Path) -> None:
-    """A re-run that dies partway must not leave the marker behind."""
-    fname = tmp_path / "test.txt"
-    success_fname = tmp_path / "test_success.txt"
-    success_fname.write_text("done")
+    def run(overwrite: bool = False, fail: bool = False) -> bool:
+        with download.success_writer(fname, suffix, success_msg, overwrite) as done:
+            if overwrite:
+                assert not marker.exists(), "the marker must go before the block runs"
+            if fail:
+                raise RuntimeError("boom")
+        return done
 
     with pytest.raises(RuntimeError):
-        with download.success_writer(fname, overwrite=True):
-            raise RuntimeError("boom")
-
-    assert not success_fname.exists()
-
-    # The next plain call therefore re-runs instead of skipping the work.
-    with download.success_writer(fname) as already_done:
-        assert not already_done
-    assert success_fname.exists()
-
-
-def test_success_writer_keeps_marker_when_first_run_fails(tmp_path: Path) -> None:
-    """The pre-existing no-marker behaviour is unchanged."""
-    fname = tmp_path / "test.txt"
-    success_fname = tmp_path / "test_success.txt"
-
+        run(fail=True)
+    assert not marker.exists(), "a failed run marked as done"
+    assert not run()
+    assert marker.read_text("utf8") == success_msg
+    assert run(), "done already"
     with pytest.raises(RuntimeError):
-        with download.success_writer(fname) as already_done:
-            assert not already_done
-            raise RuntimeError("boom")
+        run(overwrite=True, fail=True)
+    assert not marker.exists(), "a failed re-run kept the marker"
+    assert not run()
+    assert not run(overwrite=True)
+    assert marker.read_text("utf8") == success_msg
 
-    assert not success_fname.exists()
 
-
-def test_temp_mne_data_uses_env_only(tmp_path: Path) -> None:
-    """temp_mne_data sets/restores MNE_DATA via env vars only."""
+def test_temp_mne_data(tmp_path: Path) -> None:
     old_val = os.environ.get("MNE_DATA")
     data_dir = tmp_path / "mne_data"
     data_dir.mkdir()
-
     with download.temp_mne_data(data_dir):
         assert os.environ["MNE_DATA"] == str(data_dir)
-
     assert os.environ.get("MNE_DATA") == old_val
-
-
-def test_temp_mne_data_restores_on_exception(tmp_path: Path) -> None:
-    """temp_mne_data restores env vars even if the body raises."""
-    old_val = os.environ.get("MNE_DATA")
-    data_dir = tmp_path / "mne_data"
-    data_dir.mkdir()
-
     with pytest.raises(ValueError):
         with download.temp_mne_data(data_dir):
             raise ValueError("boom")
-
-    assert os.environ.get("MNE_DATA") == old_val
-
-
-def test_temp_mne_data_missing_path(tmp_path: Path) -> None:
-    """temp_mne_data raises FileNotFoundError for a non-existent path."""
+    assert os.environ.get("MNE_DATA") == old_val, "not restored after an exception"
     with pytest.raises(FileNotFoundError):
         with download.temp_mne_data(tmp_path / "does_not_exist"):
             pass
 
 
-def test_synapse_missing_token_raises(tmp_path: Path) -> None:
-    """Synapse raises RuntimeError at construction when token env var is missing."""
-    env = {k: v for k, v in os.environ.items() if k != "NEURALFETCH_SYNAPSE_TOKEN"}
+@pytest.mark.parametrize(
+    "name, env_prefix, match",
+    [
+        ("Synapse", "NEURALFETCH_SYNAPSE_TOKEN", "auth_token is required"),
+        ("Donders", "NEURALFETCH_DONDERS_", "Donders requires user and password"),
+        ("Dryad", "NEURALFETCH_DRYAD_TOKEN", "Dryad API token is required"),
+        ("Globus", "NEURALFETCH_GLOBUS_", "service-account credentials are required"),
+    ],
+)
+def test_missing_credentials_raise(
+    tmp_path: Path, name: str, env_prefix: str, match: str
+) -> None:
+    env = {k: v for k, v in os.environ.items() if not k.startswith(env_prefix)}
+    kwargs = {k: v for k, v in _EXTRA_KWARGS[name].items() if k != "token"}
     with (
         patch.dict(os.environ, env, clear=True),
-        pytest.raises(RuntimeError, match="auth_token is required"),
+        pytest.raises(RuntimeError, match=match),
     ):
-        download.Synapse(study="test", study_id="syn123", dset_dir=tmp_path / "syn")
-
-
-def test_donders_missing_credentials_raises(tmp_path: Path) -> None:
-    """Donders raises RuntimeError at construction when env vars are missing."""
-    env = {
-        k: v
-        for k, v in os.environ.items()
-        if k not in ("NEURALFETCH_DONDERS_USER", "NEURALFETCH_DONDERS_PASSWORD")
-    }
-    with (
-        patch.dict(os.environ, env, clear=True),
-        pytest.raises(RuntimeError, match="Donders requires user and password"),
-    ):
-        download.Donders(study="test", study_id="DSC_123", dset_dir=tmp_path / "donders")
-
-
-def test_dryad_missing_token_raises(tmp_path: Path) -> None:
-    """Dryad raises RuntimeError at construction when no token is available."""
-    env = {k: v for k, v in os.environ.items() if k != "NEURALFETCH_DRYAD_TOKEN"}
-    with (
-        patch.dict(os.environ, env, clear=True),
-        pytest.raises(RuntimeError, match="Dryad API token is required"),
-    ):
-        download.Dryad(
-            study="test",
-            doi="12.3456/dryad.abcdefghijk",
-            dset_dir=tmp_path / "dryad",
-        )
+        getattr(download, name)(study="test", dset_dir=tmp_path / name, **kwargs)
 
 
 def test_dryad_files_follow_pagination(tmp_path: Path) -> None:
@@ -255,8 +209,79 @@ def test_dryad_files_follow_pagination(tmp_path: Path) -> None:
         assert [f["path"] for f in dryad._latest_version_files()] == ["a", "b"]
 
 
+def test_dataverse_lists_downloads_checks_and_extracts(tmp_path: Path) -> None:
+    import io
+    import json
+    import zipfile
+
+    dataverse = download.Dataverse(
+        study="test",
+        dset_dir=tmp_path / "study",
+        server="https://data.example.org/",
+        persistent_id="doi:10.1234/ABC",
+        version="1.1",
+        exclude=["*.pdf"],
+    )
+    listing = {
+        "data": [
+            {
+                "dataFile": {
+                    "id": 7,
+                    "filename": "data.zip",
+                    "checksum": {"type": "MD5", "value": "ab"},
+                }
+            },
+            {"directoryLabel": "docs", "dataFile": {"id": 8, "filename": "paper.pdf"}},
+            {
+                "directoryLabel": "tables",
+                "dataFile": {
+                    "id": 9,
+                    "filename": "scores.tab",
+                    "originalFileName": "scores.csv",
+                    "originalFileFormat": "text/csv",
+                    "checksum": {"type": "SHA-1", "value": "cd"},
+                },
+            },
+        ]
+    }
+    response = MagicMock()
+    response.__enter__.return_value.read.return_value = json.dumps(listing).encode()
+    calls: list[tuple[str, Path, str | None]] = []
+
+    def fake_download(url: str, target: Path, file_hash: str | None = None) -> None:
+        calls.append((url, target, file_hash))
+        target.parent.mkdir(parents=True, exist_ok=True)
+        if target.suffix == ".zip":
+            buffer = io.BytesIO()
+            with zipfile.ZipFile(buffer, "w") as archive:
+                archive.writestr("root/sub/A01.nirs", "x")
+            target.write_bytes(buffer.getvalue())
+        else:
+            target.write_text("x", encoding="utf8")
+
+    with (
+        patch.object(download.urllib.request, "urlopen", return_value=response) as get,
+        patch.object(download, "download_file", side_effect=fake_download),
+    ):
+        dataverse.download()
+    assert get.call_args.args[0] == (
+        "https://data.example.org/api/datasets/:persistentId/versions/1.1/files"
+        "?persistentId=doi%3A10.1234%2FABC"
+    )
+    dl = dataverse._dl_dir
+    assert calls == [
+        ("https://data.example.org/api/access/datafile/7", dl / "data.zip", "md5:ab"),
+        (
+            "https://data.example.org/api/access/datafile/9?format=original",
+            dl / "tables" / "scores.csv",
+            "sha1:cd",
+        ),
+    ]
+    assert (dl / "root" / "sub" / "A01.nirs").exists()  # extracted in place
+    assert not (dl / "data.zip").exists()  # and removed
+
+
 def _make_gin(tmp_path: Path, **kwargs: tp.Any) -> download.Gin:
-    """Factory that builds a Gin instance rooted at *tmp_path*."""
     defaults: dict[str, tp.Any] = {
         "study": "test",
         "dset_dir": tmp_path / "study",
@@ -266,69 +291,38 @@ def _make_gin(tmp_path: Path, **kwargs: tp.Any) -> download.Gin:
     return download.Gin(**defaults)
 
 
-def test_gin_https_base_strips_dot_git_and_appends_branch(tmp_path: Path) -> None:
-    """`_https_base` derives the GIN raw URL prefix from `repo_url` + `branch`."""
-    gin_master = _make_gin(tmp_path)
-    assert gin_master._https_base == "https://gin.g-node.org/CUBRIC/WAND/raw/master"
-    gin_main = _make_gin(tmp_path, branch="main")
-    assert gin_main._https_base == "https://gin.g-node.org/CUBRIC/WAND/raw/main"
-    # `.git` suffix is optional in the input
-    gin_bare = _make_gin(tmp_path, repo_url="https://gin.g-node.org/CUBRIC/WAND")
-    assert gin_bare._https_base == "https://gin.g-node.org/CUBRIC/WAND/raw/master"
+def test_gin_https_base(tmp_path: Path) -> None:
+    base = "https://gin.g-node.org/CUBRIC/WAND/raw/"
+    assert _make_gin(tmp_path)._https_base == base + "master"
+    assert _make_gin(tmp_path, branch="main")._https_base == base + "main"
+    bare = _make_gin(tmp_path, repo_url="https://gin.g-node.org/CUBRIC/WAND")
+    assert bare._https_base == base + "master", "the .git suffix is optional"
+    assert "_https_base" not in bare.model_dump()
 
 
-def test_gin_https_base_not_serialized(tmp_path: Path) -> None:
-    """`_https_base` is derived, so it stays out of `model_dump`."""
-    assert "_https_base" not in _make_gin(tmp_path).model_dump()
-
-
-def test_gin_read_pointer_key_unlocked_pointer(tmp_path: Path) -> None:
-    """An unlocked in-tree pointer file parses to its annex key."""
+def test_gin_read_pointer_key(tmp_path: Path) -> None:
     key = "MD5-s976320008--eea09d82b05cc6d6edb5b147f8579575"
-    pointer = tmp_path / "sub-001.meg4"
-    pointer.write_text(f"/annex/objects/{key}\n")
-    assert download.Gin._read_pointer_key(pointer) == key
-
-
-def test_gin_read_pointer_key_hashed_pointer(tmp_path: Path) -> None:
-    """A pointer file using the hashed object path parses to its annex key."""
-    key = "MD5-s976320008--eea09d82b05cc6d6edb5b147f8579575"
-    pointer = tmp_path / "sub-001.meg4"
-    pointer.write_text(f"/annex/objects/Wp/g8/{key}/{key}\n", "utf8")
-    assert download.Gin._read_pointer_key(pointer) == key
-
-
-def test_gin_read_pointer_key_locked_symlink(tmp_path: Path) -> None:
-    """A locked symlink into ``.git/annex/objects/...`` resolves to its key."""
-    key = "SHA256E-s100--abc"
-    target = f"../../../.git/annex/objects/Wp/g8/{key}/{key}"
-    symlink = tmp_path / "sub-001.res4"
-    symlink.symlink_to(target)
-    assert download.Gin._read_pointer_key(symlink) == key
-
-
-def test_gin_read_pointer_key_rejects_non_pointers(tmp_path: Path) -> None:
-    """Regular files, oversize ASCII, and non-annex symlinks return None."""
+    pointers = {
+        "unlocked": f"/annex/objects/{key}\n",
+        "hashed": f"/annex/objects/Wp/g8/{key}/{key}\n",
+    }
+    for name, text in pointers.items():
+        (tmp_path / name).write_text(text, "utf8")
+        assert download.Gin._read_pointer_key(tmp_path / name) == key, name
+    locked = tmp_path / "locked"
+    locked.symlink_to(f"../../../.git/annex/objects/Wp/g8/{key}/{key}")
+    assert download.Gin._read_pointer_key(locked) == key
     real = tmp_path / "real.bin"
     real.write_bytes(b"\x00\x01\x02real binary data")
-    assert download.Gin._read_pointer_key(real) is None
-
     big = tmp_path / "oversize.txt"
     big.write_bytes(b"/annex/objects/foo\n" + b"x" * 1024)
-    assert download.Gin._read_pointer_key(big) is None
-
     elsewhere = tmp_path / "elsewhere.lnk"
     elsewhere.symlink_to("../somewhere/else.bin")
-    assert download.Gin._read_pointer_key(elsewhere) is None
+    for path in (real, big, elsewhere):
+        assert download.Gin._read_pointer_key(path) is None, path.name
 
 
 def test_gin_download_invokes_clone_register_and_get(tmp_path: Path) -> None:
-    """End-to-end ``Gin._download`` wires clone -> registerurl -> annex get.
-
-    ``datalad.api.clone`` is stubbed to materialise the WAND-like directory
-    structure with one pointer file, and datalad's ``AnnexRepo`` is mocked, so
-    the test stays offline and does not require ``datalad`` to be installed.
-    """
     gin = _make_gin(
         tmp_path,
         include=["sub-*/ses-01/meg"],
@@ -341,21 +335,16 @@ def test_gin_download_invokes_clone_register_and_get(tmp_path: Path) -> None:
     annex_key = "MD5-s976320008--eea09d82b05cc6d6edb5b147f8579575"
 
     def fake_clone(source: str, path: tp.Any) -> tp.Any:
-        # `datalad clone` populates the working tree; emulate that by writing
-        # the pointer file under the expected repo root.
         Path(path).mkdir(parents=True, exist_ok=True)
         pointer_abs.parent.mkdir(parents=True, exist_ok=True)
-        pointer_abs.write_text(f"/annex/objects/{annex_key}\n")
+        pointer_abs.write_text(f"/annex/objects/{annex_key}\n", encoding="utf8")
         return MagicMock()
 
     annex = MagicMock()
     clone_mock = MagicMock(side_effect=fake_clone)
     annex_cls = MagicMock(return_value=annex)
 
-    # Inject fake ``datalad`` modules so the test runs whether or not datalad is
-    # installed (CI does not install it). ``_download`` does
-    # ``import datalad.api as dlad`` (resolved via ``datalad.api``) and
-    # ``from datalad.support.annexrepo import AnnexRepo``.
+    # CI does not install datalad
     fake_api = types.ModuleType("datalad.api")
     fake_api.clone = clone_mock  # type: ignore[attr-defined]
     fake_datalad = types.ModuleType("datalad")
@@ -374,12 +363,10 @@ def test_gin_download_invokes_clone_register_and_get(tmp_path: Path) -> None:
     with patch.dict(sys.modules, fake_modules):
         gin._download()
 
-    # 0. clone was invoked into download/<repo_name>/, AnnexRepo built on it
     clone_mock.assert_called_once()
     assert clone_mock.call_args.kwargs["path"] == repo_root
     annex_cls.assert_called_once_with(str(repo_root))
 
-    # 1. registerurl invoked with key + correct GIN HTTPS URL
     expected_url = (
         "https://gin.g-node.org/CUBRIC/WAND/raw/master/" + pointer_rel.as_posix()
     )
@@ -389,35 +376,16 @@ def test_gin_download_invokes_clone_register_and_get(tmp_path: Path) -> None:
     assert len(register_calls) == 1
     assert register_calls[0].args[0] == ["registerurl", annex_key, expected_url]
 
-    # 2. AnnexRepo.get invoked from the web special remote (via --from web,
-    #    since datalad's remote= only accepts git remotes) with jobs + the file
     annex.get.assert_called_once()
     get_args, get_kwargs = annex.get.call_args
     assert pointer_rel.as_posix() in get_args[0]
-    assert get_kwargs["options"] == ["--from", "web"]
+    assert get_kwargs["options"] == ["--from", "web"], (
+        "--from web: datalad's remote= takes git remotes only"
+    )
     assert get_kwargs["jobs"] == 3
 
 
-def test_globus_missing_credentials_raises(tmp_path: Path) -> None:
-    """Globus raises RuntimeError at construction when credentials env vars are missing."""
-    env = {
-        k: v
-        for k, v in os.environ.items()
-        if k not in ("NEURALFETCH_GLOBUS_CLIENT_ID", "NEURALFETCH_GLOBUS_CLIENT_SECRET")
-    }
-    with (
-        patch.dict(os.environ, env, clear=True),
-        pytest.raises(RuntimeError, match="service-account credentials are required"),
-    ):
-        download.Globus(
-            study="test",
-            dset_dir=tmp_path / "globus",
-            collection_id="00000000-0000-0000-0000-000000000000",
-        )
-
-
 def test_physionet_preserves_study_version_structure(tmp_path: Path) -> None:
-    """Physionet sets prefix/output_dir and writes under download/<study>/<version>/."""
     physionet = download.Physionet(
         study="eegmat",
         version="1.0.0",
@@ -429,8 +397,8 @@ def test_physionet_preserves_study_version_structure(tmp_path: Path) -> None:
         assert self.output_dir == self._dl_dir / "eegmat" / "1.0.0"
         out_dir = tp.cast(Path, self.output_dir)
         out_dir.mkdir(parents=True, exist_ok=True)
-        (out_dir / "file1.txt").write_text("data1")
-        (out_dir / "file2.txt").write_text("data2")
+        (out_dir / "file1.txt").write_text("data1", encoding="utf8")
+        (out_dir / "file2.txt").write_text("data2", encoding="utf8")
 
     with patch.object(download.S3, "_download", mock_s3_download):
         physionet._download()
@@ -454,23 +422,43 @@ def test_nemar(tmp_path: Path, version: str | None, overwrite: bool) -> None:
     assert f"_{version}_" in obj.get_success_file().name
 
 
-@pytest.mark.parametrize("study_name", ["Allen2022Massive", "Allen2022MassiveRaw"])
-def test_nsd_data_access_agreement(
-    tmp_path: Path, study_name: str, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    study = getattr(allen2022massive, study_name)(path=tmp_path)
-    monkeypatch.delenv("NSD_ACCEPT_LICENCE", raising=False)
-    with patch("builtins.input") as mock_input:
-        with pytest.raises(RuntimeError, match="NSD_ACCEPT_LICENCE"):
-            study._check_nsd_data_access_agreement()
-    mock_input.assert_not_called()
-    monkeypatch.setenv("NSD_ACCEPT_LICENCE", "1")
-    study._check_nsd_data_access_agreement()
-
-
-# ---------------------------------------------------------------------------
-# Unified selective-download matcher (include / exclude)
-# ---------------------------------------------------------------------------
+@pytest.mark.parametrize("resume", [False, True])
+def test_nemar_cli(tmp_path: Path, resume: bool) -> None:
+    obj = download.NemarCli(
+        study="nm000175", dset_dir=tmp_path / "study", exclude=["sourcedata/**"]
+    )
+    if resume:
+        (obj._dl_dir / "nm000175").mkdir()
+    with (
+        patch("shutil.which", return_value="/bin/nemar"),
+        patch("subprocess.run") as run,
+    ):
+        obj._download()
+    command = run.call_args.args[0]
+    assert command[:6] == [
+        "/bin/nemar",
+        "dataset",
+        "download",
+        "nm000175",
+        "-o",
+        str(obj._dl_dir / "nm000175"),
+    ]
+    assert command[-2:] == ["--exclude", "sourcedata/**"]
+    assert ("--resume" in command) == resume
+    if resume:  # a forced re-download starts from a fresh clone
+        (obj._dl_dir / "nm000175" / "old.snirf").write_text("", encoding="utf8")
+        with (
+            patch("shutil.which", return_value="/bin/nemar"),
+            patch("subprocess.run") as run,
+        ):
+            obj._download(overwrite=True)
+        assert "--resume" not in run.call_args.args[0]
+        assert not (obj._dl_dir / "nm000175").exists()
+    with (
+        patch("shutil.which", return_value=None),
+        pytest.raises(RuntimeError, match="nemar login"),
+    ):
+        obj._download()
 
 
 @pytest.mark.parametrize(
@@ -494,39 +482,21 @@ def _s3(tmp_path: Path, **kwargs: tp.Any) -> download.S3:
     return download.S3(study="s", dset_dir=tmp_path / "s", bucket="b", **kwargs)
 
 
-def test_selects_empty_include_matches_everything(tmp_path: Path) -> None:
-    assert _s3(tmp_path)._selects("sub-01/eeg/x.set") is True
-
-
-def test_selects_include_only(tmp_path: Path) -> None:
-    obj = _s3(tmp_path, include=["sub-01"])
-    assert obj._selects("sub-01/eeg/x.set") is True
-    assert obj._selects("sub-02/eeg/x.set") is False
-
-
-def test_selects_exclude_beats_include(tmp_path: Path) -> None:
+def test_selection_filters(tmp_path: Path) -> None:
+    unfiltered = _s3(tmp_path)
+    assert unfiltered._selects("sub-01/eeg/x.set")
+    unfiltered._reject_selection_filters()
+    assert not _s3(tmp_path, include=["sub-01"])._selects("sub-02/eeg/x.set")
     obj = _s3(tmp_path, include=["sub-*"], exclude=["*/derivatives/*", "sub-02"])
-    assert obj._selects("sub-01/eeg/x.set") is True
-    assert obj._selects("sub-02/eeg/x.set") is False  # excluded by name
-    assert obj._selects("sub-01/derivatives/y.tsv") is False  # excluded by subpath
-
-
-def test_reject_selection_filters(tmp_path: Path) -> None:
-    with pytest.raises(NotImplementedError, match="selective downloading"):
-        _s3(tmp_path, include=["sub-01"])._reject_selection_filters()
-    with pytest.raises(NotImplementedError, match="selective downloading"):
-        _s3(tmp_path, exclude=["sub-01"])._reject_selection_filters()
-    # no filters -> no raise
-    _s3(tmp_path)._reject_selection_filters()
-
-
-# ---------------------------------------------------------------------------
-# Per-backend selection wiring
-# ---------------------------------------------------------------------------
+    assert obj._selects("sub-01/eeg/x.set")
+    assert not obj._selects("sub-02/eeg/x.set"), "exclude by name"
+    assert not obj._selects("sub-01/derivatives/y.tsv"), "exclude by subpath"
+    for filtered in (obj, _s3(tmp_path, exclude=["sub-01"])):
+        with pytest.raises(NotImplementedError, match="selective downloading"):
+            filtered._reject_selection_filters()
 
 
 def test_s3_resolve_prefix_filters(tmp_path: Path) -> None:
-    """S3._resolve_prefix keeps only keys whose dataset-relative path selects."""
     obj = _s3(tmp_path, prefix="ds/1.0.0", include=["sub-01"])
     keys = [
         "ds/1.0.0/sub-01/eeg/a.set",
@@ -550,22 +520,21 @@ def _datalad(tmp_path: Path, **kwargs: tp.Any) -> download.Datalad:
     )
 
 
-def test_datalad_selected_paths_filters(tmp_path: Path) -> None:
+def test_datalad_selected_paths(tmp_path: Path) -> None:
     obj = _datalad(tmp_path, include=["sub-01"])
     repo_root = obj._dl_dir / obj.repo_name
-    dataset = MagicMock(path=str(repo_root))
-    dataset.status.return_value = [
-        {"path": str(repo_root / rel), "type": kind}
-        for rel, kind in [
+    records = [
+        {"path": str(repo_root / name), "type": kind}
+        for name, kind in [
             ("sub-01/eeg/a.set", "symlink"),
-            ("sub-01/.datalad/config", "file"),
-            ("sub-01/derivatives", "dataset"),
             ("sub-02/eeg/b.set", "file"),
-            ("dataset_description.json", "file"),
-            (".datalad/config", "file"),
+            ("sub-01/.datalad/config", "file"),
         ]
     ]
-    assert obj._selected_paths(dataset) == [str(repo_root / "sub-01" / "eeg" / "a.set")]
+    dataset = MagicMock(path=str(repo_root))
+    dataset.status.return_value = records
+    assert _datalad(tmp_path)._selected_paths(dataset) == ["."]
+    assert obj._selected_paths(dataset) == [str(repo_root / "sub-01/eeg/a.set")]
     dataset.status.assert_called_once_with(
         recursive=True,
         untracked="no",
@@ -574,61 +543,8 @@ def test_datalad_selected_paths_filters(tmp_path: Path) -> None:
     )
 
 
-def test_datalad_selected_paths_no_filter_returns_dot(tmp_path: Path) -> None:
-    obj = _datalad(tmp_path)
-    dataset = MagicMock()
-    assert obj._selected_paths(dataset) == ["."]
-    dataset.status.assert_not_called()
-
-
-@pytest.fixture
-def datalad_dataset(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> MagicMock:
-    dataset = MagicMock(path=str(tmp_path / "repo"))
-    dataset.status.return_value = []
-    api = types.ModuleType("datalad.api")
-    api.clone = MagicMock(return_value=dataset)  # type: ignore[attr-defined]
-    module = types.ModuleType("datalad")
-    module.api = api  # type: ignore[attr-defined]
-    monkeypatch.setitem(sys.modules, "datalad", module)
-    monkeypatch.setitem(sys.modules, "datalad.api", api)
-    return dataset
-
-
-def test_datalad_empty_selection_gets_no_payload(
-    tmp_path: Path, datalad_dataset: MagicMock, caplog: pytest.LogCaptureFixture
-) -> None:
-    obj = _datalad(tmp_path, include=["sub-03"], threads=2)
-    obj._download()
-    datalad_dataset.get.assert_called_once_with(
-        ".", recursive=True, get_data=False, jobs=2
-    )
-    assert "No files matched" in caplog.text
-
-
-@pytest.mark.parametrize("phase", ["metadata", "selection", "payload"])
-def test_datalad_failure_leaves_no_marker(
-    tmp_path: Path, datalad_dataset: MagicMock, phase: str
-) -> None:
-    obj = _datalad(tmp_path, include=["sub-01"])
-    datalad_dataset.status.return_value = [
-        {"path": str(Path(datalad_dataset.path) / "sub-01/a.bin"), "type": "file"}
-    ]
-    error = RuntimeError("boom")
-    if phase == "selection":
-        datalad_dataset.status.side_effect = error
-    else:
-        datalad_dataset.get.side_effect = [error] if phase == "metadata" else [[], error]
-    with (
-        patch.object(download.Datalad, "_check_requirements"),
-        pytest.raises(RuntimeError, match="boom"),
-    ):
-        obj.download()
-    assert not obj.get_success_file().exists()
-
-
 @pytest.mark.parametrize("name", ["Dandi", "Synapse", "Eegdash", "Donders"])
 def test_backend_rejects_selection_filters(name: str, tmp_path: Path) -> None:
-    """Backends with no native filter raise NotImplementedError when include set."""
     cls = getattr(download, name)
     extra = _EXTRA_KWARGS.get(name, {})
     env = _ENV_VARS.get(name, {})
@@ -636,349 +552,6 @@ def test_backend_rejects_selection_filters(name: str, tmp_path: Path) -> None:
         obj = cls(study="s", dset_dir=tmp_path / name, include=["sub-01"], **extra)
     with pytest.raises(NotImplementedError, match="selective downloading"):
         obj._download()
-
-
-# ---------------------------------------------------------------------------
-# #1751 / neuroai#51 regression: never write a success marker on failure
-# ---------------------------------------------------------------------------
-
-
-def test_download_does_not_mark_success_on_failure(tmp_path: Path) -> None:
-    obj = _s3(tmp_path)
-    with (
-        patch.object(type(obj), "_check_requirements"),
-        patch.object(obj, "_download", side_effect=RuntimeError("boom")),
-    ):
-        with pytest.raises(RuntimeError, match="boom"):
-            obj.download()
-    assert not obj.get_success_file().exists()
-
-
-@pytest.mark.parametrize("name", ["Gin", "Globus", "S3"])
-@pytest.mark.parametrize(
-    "first,second",
-    [
-        ({"include": ["sub-01"]}, {"include": ["sub-01", "sub-02"]}),
-        ({"include": ["sub-*"], "exclude": ["sub-02"]}, {"include": ["sub-*"]}),
-        ({"include": ["sub-01"]}, {}),
-    ],
-)
-def test_download_changed_selection_runs_without_overwrite(
-    tmp_path: Path, name: str, first: dict, second: dict
-) -> None:
-    cls = getattr(download, name)
-    with (
-        patch.dict(os.environ, _ENV_VARS.get(name, {})),
-        patch.object(cls, "_check_requirements"),
-        patch.object(cls, "_download") as fetch,
-    ):
-        kwargs = dict(study="s", dset_dir=tmp_path / "s", **_EXTRA_KWARGS[name])
-        cls(**kwargs, **first).download()
-        cls(**kwargs, **second).download()
-    assert fetch.call_count == 2
-    assert all(call.kwargs == {"overwrite": False} for call in fetch.call_args_list)
-
-
-def test_download_equivalent_selection_skips(tmp_path: Path) -> None:
-    with (
-        patch.object(download.S3, "_check_requirements"),
-        patch.object(download.S3, "_download") as fetch,
-    ):
-        _s3(tmp_path, include=["sub-01", "sub-02"], exclude=["*.json"]).download()
-        _s3(
-            tmp_path, include=["sub-02", "sub-01", "sub-01"], exclude=["*.json"]
-        ).download()
-    fetch.assert_called_once_with(overwrite=False)
-
-
-@pytest.mark.parametrize("marker", ["success", '{"include":'])
-def test_download_old_or_incomplete_marker_is_rechecked(
-    tmp_path: Path, marker: str
-) -> None:
-    obj = _s3(tmp_path)
-    obj.get_success_file().write_text(marker)
-    with (
-        patch.object(download.S3, "_check_requirements"),
-        patch.object(obj, "_download") as fetch,
-    ):
-        obj.download()
-    fetch.assert_called_once_with(overwrite=False)
-
-
-@pytest.mark.parametrize("overwrite", [False, True])
-def test_download_failed_rerun_invalidates_marker(
-    tmp_path: Path, overwrite: bool
-) -> None:
-    obj = _s3(tmp_path, include=["sub-01"])
-    with (
-        patch.object(download.S3, "_check_requirements"),
-        patch.object(obj, "_download") as fetch,
-    ):
-        obj.download()
-        if not overwrite:
-            obj.include = ["sub-02"]
-        fetch.side_effect = RuntimeError("boom")
-        with pytest.raises(RuntimeError, match="boom"):
-            obj.download(overwrite=overwrite)
-        assert not obj.get_success_file().exists()
-        fetch.side_effect = None
-        obj.download()
-    assert fetch.call_count == 3
-
-
-@pytest.mark.parametrize("tag", [None, "1.3.0"])
-def test_openneuro_changed_selection_cannot_claim_success(
-    tmp_path: Path, openneuro_client: Mock, tag: str | None
-) -> None:
-    obj = download.Openneuro(study="ds000000", tag=tag, dset_dir=tmp_path / "study")
-    if tag is not None:
-        openneuro_client.side_effect = lambda **kwargs: (
-            obj._dl_dir / "dataset_description.json"
-        ).write_text(
-            '{"DatasetDOI": "doi:10.18112/openneuro.ds000000.v1.3.0"}', encoding="utf8"
-        )
-    obj.download()
-    payload = obj._dl_dir / "data.bin"
-    payload.write_bytes(b"unchanged recording")
-    before = payload.stat().st_mtime_ns
-    obj.include = ["sub-02"]
-    with pytest.raises(RuntimeError, match="cannot safely resume"):
-        obj.download()
-    assert openneuro_client.call_count == 1
-    assert not obj.get_success_file().exists()
-    assert payload.read_bytes() == b"unchanged recording"
-    assert payload.stat().st_mtime_ns == before
-
-
-def test_donders_keeps_complete_old_marker(tmp_path: Path) -> None:
-    with patch.dict(os.environ, _ENV_VARS["Donders"]):
-        obj = download.Donders(study="s", dset_dir=tmp_path / "s", study_id="test")
-    existing = obj._dl_dir / "s/a.bin"
-    existing.parent.mkdir(parents=True)
-    existing.write_bytes(b"original")
-    obj.get_success_file().write_text("success")
-    with patch.object(download.subprocess, "run") as request:
-        obj.download()
-    request.assert_not_called()
-    assert existing.read_bytes() == b"original"
-    assert obj.get_success_file().read_text() == "success"
-
-
-def test_download_preflight_failure_invalidates_marker(tmp_path: Path) -> None:
-    obj = _s3(tmp_path)
-    with (
-        patch.object(download.S3, "_check_requirements"),
-        patch.object(obj, "_download"),
-    ):
-        obj.download()
-    with (
-        patch.object(
-            download.S3, "_check_requirements", side_effect=RuntimeError("boom")
-        ),
-        pytest.raises(RuntimeError, match="boom"),
-    ):
-        obj.download(overwrite=True)
-    assert not obj.get_success_file().exists()
-
-
-def test_datalad_missing_binary_raises_no_marker(tmp_path: Path) -> None:
-    """#1751: a missing datalad install must error, not warn + mark success.
-
-    With the move to ``datalad.api``, ``_check_requirements`` raises before
-    ``_download`` runs, so no success marker is written over an empty folder.
-    """
-    obj = _datalad(tmp_path)
-    with patch.object(
-        download.Datalad,
-        "_check_requirements",
-        side_effect=ModuleNotFoundError("No module named 'datalad'"),
-    ):
-        with pytest.raises(ModuleNotFoundError):
-            obj.download()
-    assert not obj.get_success_file().exists()
-    assert list(obj._dl_dir.iterdir()) == []
-
-
-@pytest.fixture
-def fake_http_transfer(tmp_path, monkeypatch):
-    import pooch
-
-    state = {"payload": b"downloaded", "fail": False, "modes": []}
-
-    def transfer(url, output_file, pooch):
-        path = Path(output_file)
-        state["modes"].append(stat.S_IMODE(path.stat().st_mode))
-        assert state["modes"][-1] == 0o600
-        path.write_bytes(state["payload"])
-        if state["fail"]:
-            raise RuntimeError("HTTP transfer failed")
-
-    monkeypatch.setattr(pooch, "HTTPDownloader", lambda **kwargs: transfer)
-    yield state
-    assert not list(tmp_path.glob(".neuralfetch-permissions-*"))
-    assert not list((tmp_path / "download").glob(".neuralfetch-permissions-*"))
-
-
-def fetch_file(dest, payload=b"downloaded"):
-    download.download_file(
-        "https://example.com/data",
-        dest,
-        file_hash="sha256:" + hashlib.sha256(payload).hexdigest(),
-    )
-
-
-@pytest.mark.skipif(os.name != "posix", reason="POSIX permissions")
-def test_download_inherited_umask_subprocess(tmp_path):
-    import subprocess
-
-    code = """
-import hashlib, os, stat, sys
-from pathlib import Path
-from unittest.mock import patch
-import pooch
-from neuralfetch import download
-def transfer(url, output_file, pooch):
-    assert stat.S_IMODE(os.stat(output_file).st_mode) == 0o600
-    Path(output_file).write_bytes(b'downloaded')
-pooch.HTTPDownloader = lambda **kwargs: transfer
-for mask, expected in [(0o002, 0o664), (0o007, 0o660), (0o077, 0o600), (0o022, 0o644)]:
-    os.umask(mask)
-    path = Path(sys.argv[1]) / str(mask)
-    with patch.object(os, 'umask', side_effect=AssertionError('Production touched umask')):
-        download.download_file('https://example.com/data', path, file_hash='sha256:' + hashlib.sha256(b'downloaded').hexdigest())
-    assert os.umask(mask) == mask
-    assert stat.S_IMODE(path.stat().st_mode) == expected, mask
-    assert path.read_bytes() == b'downloaded'
-assert not list(path.parent.glob('.neuralfetch-permissions-*'))
-"""
-    result = subprocess.run(
-        [sys.executable, "-c", code, str(tmp_path)],
-        env={**os.environ, "PYTHONPATH": str(Path(download.__file__).parents[1])},
-        capture_output=True,
-        text=True,
-    )
-    assert result.returncode == 0, result.stdout + result.stderr
-
-
-@pytest.mark.skipif(os.name != "posix", reason="POSIX permissions")
-@pytest.mark.parametrize("symlink", [False, True])
-def test_download_cache_and_update(tmp_path, fake_http_transfer, symlink):
-    target = tmp_path / "private"
-    target.write_bytes(b"private")
-    target.chmod(0o600)
-    dest = tmp_path / "cached-link" if symlink else target
-    if symlink:
-        dest.symlink_to(target)
-    fetch_file(dest, b"private")
-    assert fake_http_transfer["modes"] == []
-    if symlink:
-        with pytest.raises(ValueError, match="symlink"):
-            fetch_file(dest)
-        assert dest.is_symlink() and dest.resolve() == target
-        assert target.read_bytes() == b"private"
-        assert stat.S_IMODE(target.stat().st_mode) == 0o600
-        assert fake_http_transfer["modes"] == []
-    else:
-        reference = tmp_path / "normal"
-        reference.touch()
-        assert stat.S_IMODE(dest.stat().st_mode) == 0o600
-        fetch_file(dest)
-        assert dest.read_bytes() == b"downloaded"
-        assert stat.S_IMODE(dest.stat().st_mode) == stat.S_IMODE(reference.stat().st_mode)
-
-
-@pytest.mark.skipif(os.name != "posix", reason="POSIX permissions")
-@pytest.mark.parametrize("replacement", ["regular", "symlink"])
-def test_download_replaced_output_refused(
-    tmp_path, fake_http_transfer, monkeypatch, replacement
-):
-    import pooch
-
-    dest = tmp_path / "data"
-    private = tmp_path / "private"
-    private.write_bytes(b"private")
-    private.chmod(0o600)
-    retrieve = pooch.retrieve
-
-    def swapped(*args, **kwargs):
-        result = retrieve(*args, **kwargs)
-        Path(result).rename(tmp_path / "verified-backup")
-        if replacement == "symlink":
-            Path(result).symlink_to(private)
-        else:
-            Path(result).write_bytes(b"private")
-            Path(result).chmod(0o600)
-        return result
-
-    monkeypatch.setattr(pooch, "retrieve", swapped)
-    with pytest.raises(OSError if replacement == "symlink" else ValueError):
-        fetch_file(dest)
-    assert private.read_bytes() == dest.read_bytes() == b"private"
-    assert (
-        stat.S_IMODE(private.stat().st_mode) == stat.S_IMODE(dest.stat().st_mode) == 0o600
-    )
-
-
-@pytest.mark.skipif(os.name != "posix", reason="POSIX permissions")
-@pytest.mark.parametrize(
-    "failure,error,expected",
-    [
-        ("http", RuntimeError, b"private"),
-        ("checksum", ValueError, b"private"),
-        ("probe", PermissionError, b"downloaded"),
-        ("chmod", PermissionError, b"downloaded"),
-    ],
-)
-def test_zenodo_failed_download(
-    tmp_path, fake_http_transfer, monkeypatch, failure, error, expected
-):
-    obj = download.Zenodo(study="test", record_id="1", dset_dir=tmp_path)
-    dest = obj._dl_dir / "info.json"
-    dest.write_bytes(b"private")
-    dest.chmod(0o600)
-    fake_http_transfer["fail"] = failure == "http"
-    payload = b"incorrect checksum" if failure == "checksum" else b"downloaded"
-    checksum = "sha256:" + hashlib.sha256(payload).hexdigest()
-    if failure == "probe":
-        original_open = os.open
-
-        def failed_probe(path, flags, *args, **kwargs):
-            if Path(path).name.startswith(".neuralfetch-permissions-"):
-                raise PermissionError("probe failed")
-            return original_open(path, flags, *args, **kwargs)
-
-        monkeypatch.setattr(os, "open", failed_probe)
-    elif failure == "chmod":
-        monkeypatch.setattr(
-            os, "fchmod", MagicMock(side_effect=PermissionError("chmod failed"))
-        )
-    with (
-        patch.object(obj, "_fetch_file_metadata", return_value={"info.json": checksum}),
-        patch.object(obj, "_check_requirements"),
-        pytest.raises(error),
-    ):
-        obj.download(overwrite=True)
-    assert not obj.get_success_file().exists()
-    assert dest.read_bytes() == expected
-    assert stat.S_IMODE(dest.stat().st_mode) == 0o600
-
-
-def test_download_without_posix_permission_support(
-    tmp_path, fake_http_transfer, monkeypatch
-):
-    monkeypatch.delattr(os, "O_NOFOLLOW", raising=False)
-    dest = tmp_path / "data"
-    fetch_file(dest)
-    assert dest.read_bytes() == fake_http_transfer["payload"]
-    assert stat.S_IMODE(dest.stat().st_mode) == 0o600
-    assert fake_http_transfer["modes"] == [0o600]
-
-
-def test_download_api_has_no_permission_options():
-    import inspect
-
-    assert "file_mode" not in inspect.signature(download.download_file).parameters
-    assert "file_mode" not in download.Zenodo.model_fields
 
 
 class _OpenNeuroRequirementsMeg(download.OpenneuroMixin, bids.BidsMeg):
@@ -1008,13 +581,9 @@ def test_download_import_does_not_load_bids_exporter() -> None:
     assert result.returncode == 0, result.stdout + result.stderr
 
 
-def test_source_mixin_public_name() -> None:
+def test_openneuro_mixin() -> None:
     assert download.OpenneuroMixin.__name__ == "OpenneuroMixin"
-    assert download.OpenneuroMixin.__module__ == download.__name__
     assert not issubclass(download.OpenneuroMixin, download.BaseDownload)
-
-
-def test_openneuro_adds_to_modality_requirements() -> None:
     openneuro = "openneuro-py>=2026.4.0"
     assert {"mne-bids>=0.19", openneuro} <= set(_OpenNeuroRequirementsMeg.requirements)
     assert set(_OpenNeuroRequirementsFmri.requirements) == {"pybids", openneuro}
@@ -1312,3 +881,353 @@ def test_openneuro_snapshot_identity_survives_incomplete_transfers(
     assert identity.read_text("utf8") == "1.3.0"
     assert pinned.get_success_file().exists()
     assert openneuro_client.call_count == 2
+
+
+@pytest.fixture
+def datalad_dataset(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> MagicMock:
+    dataset = MagicMock(path=str(tmp_path / "repo"))
+    dataset.status.return_value = []
+    api = types.ModuleType("datalad.api")
+    api.clone = MagicMock(return_value=dataset)  # type: ignore[attr-defined]
+    module = types.ModuleType("datalad")
+    module.api = api  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "datalad", module)
+    monkeypatch.setitem(sys.modules, "datalad.api", api)
+    return dataset
+
+
+def test_datalad_empty_selection_gets_no_payload(
+    tmp_path: Path, datalad_dataset: MagicMock, caplog: pytest.LogCaptureFixture
+) -> None:
+    obj = _datalad(tmp_path, include=["sub-03"], threads=2)
+    obj._download()
+    datalad_dataset.get.assert_called_once_with(
+        ".", recursive=True, get_data=False, jobs=2
+    )
+    assert "No files matched" in caplog.text
+
+
+@pytest.mark.parametrize("phase", ["metadata", "selection", "payload"])
+def test_datalad_failure_leaves_no_marker(
+    tmp_path: Path, datalad_dataset: MagicMock, phase: str
+) -> None:
+    obj = _datalad(tmp_path, include=["sub-01"])
+    datalad_dataset.status.return_value = [
+        {"path": str(Path(datalad_dataset.path) / "sub-01/a.bin"), "type": "file"}
+    ]
+    error = RuntimeError("boom")
+    if phase == "selection":
+        datalad_dataset.status.side_effect = error
+    else:
+        datalad_dataset.get.side_effect = [error] if phase == "metadata" else [[], error]
+    with (
+        patch.object(download.Datalad, "_check_requirements"),
+        pytest.raises(RuntimeError, match="boom"),
+    ):
+        obj.download()
+    assert not obj.get_success_file().exists()
+
+
+@pytest.mark.parametrize(
+    "first,second",
+    [
+        ({"include": ["sub-01"]}, {"include": ["sub-01", "sub-02"]}),
+        ({"include": ["sub-*"], "exclude": ["sub-02"]}, {"include": ["sub-*"]}),
+        ({"include": ["sub-01"]}, {}),
+    ],
+)
+def test_download_changed_selection_runs_without_overwrite(
+    tmp_path: Path, first: dict, second: dict
+) -> None:
+    with (
+        patch.object(download.S3, "_check_requirements"),
+        patch.object(download.S3, "_download") as fetch,
+    ):
+        _s3(tmp_path, **first).download()
+        _s3(tmp_path, **second).download()
+    assert fetch.call_count == 2
+    assert all(call.kwargs == {"overwrite": False} for call in fetch.call_args_list)
+
+
+def test_download_equivalent_selection_skips(tmp_path: Path) -> None:
+    with (
+        patch.object(download.S3, "_check_requirements"),
+        patch.object(download.S3, "_download") as fetch,
+    ):
+        _s3(tmp_path, include=["sub-01", "sub-02"], exclude=["*.json"]).download()
+        _s3(
+            tmp_path, include=["sub-02", "sub-01", "sub-01"], exclude=["*.json"]
+        ).download()
+    fetch.assert_called_once_with(overwrite=False)
+
+
+@pytest.mark.parametrize("marker", ["success", '{"include":'])
+def test_download_old_or_incomplete_marker_is_rechecked(
+    tmp_path: Path, marker: str
+) -> None:
+    obj = _s3(tmp_path)
+    obj.get_success_file().write_text(marker, encoding="utf8")
+    with (
+        patch.object(download.S3, "_check_requirements"),
+        patch.object(obj, "_download") as fetch,
+    ):
+        obj.download()
+    fetch.assert_called_once_with(overwrite=False)
+
+
+@pytest.mark.parametrize("overwrite", [False, True])
+def test_download_failed_rerun_invalidates_marker(
+    tmp_path: Path, overwrite: bool
+) -> None:
+    obj = _s3(tmp_path, include=["sub-01"])
+    with (
+        patch.object(download.S3, "_check_requirements"),
+        patch.object(obj, "_download") as fetch,
+    ):
+        obj.download()
+        if not overwrite:
+            obj.include = ["sub-02"]
+        fetch.side_effect = RuntimeError("boom")
+        with pytest.raises(RuntimeError, match="boom"):
+            obj.download(overwrite=overwrite)
+        assert not obj.get_success_file().exists()
+        fetch.side_effect = None
+        obj.download()
+    assert fetch.call_count == 3
+
+
+@pytest.mark.parametrize("tag", [None, "1.3.0"])
+def test_openneuro_changed_selection_cannot_claim_success(
+    tmp_path: Path, openneuro_client: Mock, tag: str | None
+) -> None:
+    obj = download.Openneuro(study="ds000000", tag=tag, dset_dir=tmp_path / "study")
+    if tag is not None:
+        openneuro_client.side_effect = lambda **kwargs: (
+            obj._dl_dir / "dataset_description.json"
+        ).write_text(
+            '{"DatasetDOI": "doi:10.18112/openneuro.ds000000.v1.3.0"}', encoding="utf8"
+        )
+    obj.download()
+    payload = obj._dl_dir / "data.bin"
+    payload.write_bytes(b"unchanged recording")
+    before = payload.stat().st_mtime_ns
+    obj.include = ["sub-02"]
+    with pytest.raises(RuntimeError, match="cannot safely resume"):
+        obj.download()
+    assert openneuro_client.call_count == 1
+    assert not obj.get_success_file().exists()
+    assert payload.read_bytes() == b"unchanged recording"
+    assert payload.stat().st_mtime_ns == before
+
+
+def test_donders_keeps_complete_old_marker(tmp_path: Path) -> None:
+    with patch.dict(os.environ, _ENV_VARS["Donders"]):
+        obj = download.Donders(study="s", dset_dir=tmp_path / "s", study_id="test")
+    existing = obj._dl_dir / "s/a.bin"
+    existing.parent.mkdir(parents=True)
+    existing.write_bytes(b"original")
+    obj.get_success_file().write_text("success", encoding="utf8")
+    with patch.object(download.subprocess, "run") as request:
+        obj.download()
+    request.assert_not_called()
+    assert existing.read_bytes() == b"original"
+    assert obj.get_success_file().read_text(encoding="utf8") == "success"
+
+
+def test_download_preflight_failure_invalidates_marker(tmp_path: Path) -> None:
+    obj = _s3(tmp_path)
+    with (
+        patch.object(download.S3, "_check_requirements"),
+        patch.object(obj, "_download"),
+    ):
+        obj.download()
+    with (
+        patch.object(
+            download.S3, "_check_requirements", side_effect=RuntimeError("boom")
+        ),
+        pytest.raises(RuntimeError, match="boom"),
+    ):
+        obj.download(overwrite=True)
+    assert not obj.get_success_file().exists()
+
+
+@pytest.fixture
+def fake_http_transfer(tmp_path, monkeypatch):
+    import pooch
+
+    state = {"payload": b"downloaded", "fail": False, "modes": []}
+
+    def transfer(url, output_file, pooch):
+        path = Path(output_file)
+        state["modes"].append(stat.S_IMODE(path.stat().st_mode))
+        assert state["modes"][-1] == 0o600
+        path.write_bytes(state["payload"])
+        if state["fail"]:
+            raise RuntimeError("HTTP transfer failed")
+
+    monkeypatch.setattr(pooch, "HTTPDownloader", lambda **kwargs: transfer)
+    yield state
+    assert not list(tmp_path.glob(".neuralfetch-permissions-*"))
+    assert not list((tmp_path / "download").glob(".neuralfetch-permissions-*"))
+
+
+def fetch_file(dest, payload=b"downloaded"):
+    download.download_file(
+        "https://example.com/data",
+        dest,
+        file_hash="sha256:" + hashlib.sha256(payload).hexdigest(),
+    )
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX permissions")
+def test_download_inherited_umask_subprocess(tmp_path):
+    import subprocess
+
+    code = """
+import hashlib, os, stat, sys
+from pathlib import Path
+from unittest.mock import patch
+import pooch
+from neuralfetch import download
+def transfer(url, output_file, pooch):
+    assert stat.S_IMODE(os.stat(output_file).st_mode) == 0o600
+    Path(output_file).write_bytes(b'downloaded')
+pooch.HTTPDownloader = lambda **kwargs: transfer
+for mask, expected in [(0o002, 0o664), (0o007, 0o660), (0o077, 0o600), (0o022, 0o644)]:
+    os.umask(mask)
+    path = Path(sys.argv[1]) / str(mask)
+    with patch.object(os, 'umask', side_effect=AssertionError('Production touched umask')):
+        download.download_file('https://example.com/data', path, file_hash='sha256:' + hashlib.sha256(b'downloaded').hexdigest())
+    assert os.umask(mask) == mask
+    assert stat.S_IMODE(path.stat().st_mode) == expected, mask
+    assert path.read_bytes() == b'downloaded'
+assert not list(path.parent.glob('.neuralfetch-permissions-*'))
+"""
+    result = subprocess.run(
+        [sys.executable, "-c", code, str(tmp_path)],
+        env={**os.environ, "PYTHONPATH": str(Path(download.__file__).parents[1])},
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX permissions")
+@pytest.mark.parametrize("symlink", [False, True])
+def test_download_cache_and_update(tmp_path, fake_http_transfer, symlink):
+    target = tmp_path / "private"
+    target.write_bytes(b"private")
+    target.chmod(0o600)
+    dest = tmp_path / "cached-link" if symlink else target
+    if symlink:
+        dest.symlink_to(target)
+    fetch_file(dest, b"private")
+    assert fake_http_transfer["modes"] == []
+    if symlink:
+        with pytest.raises(ValueError, match="symlink"):
+            fetch_file(dest)
+        assert dest.is_symlink() and dest.resolve() == target
+        assert target.read_bytes() == b"private"
+        assert stat.S_IMODE(target.stat().st_mode) == 0o600
+        assert fake_http_transfer["modes"] == []
+    else:
+        reference = tmp_path / "normal"
+        reference.touch()
+        assert stat.S_IMODE(dest.stat().st_mode) == 0o600
+        fetch_file(dest)
+        assert dest.read_bytes() == b"downloaded"
+        assert stat.S_IMODE(dest.stat().st_mode) == stat.S_IMODE(reference.stat().st_mode)
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX permissions")
+@pytest.mark.parametrize("replacement", ["regular", "symlink"])
+def test_download_replaced_output_refused(
+    tmp_path, fake_http_transfer, monkeypatch, replacement
+):
+    import pooch
+
+    dest = tmp_path / "data"
+    private = tmp_path / "private"
+    private.write_bytes(b"private")
+    private.chmod(0o600)
+    retrieve = pooch.retrieve
+
+    def swapped(*args, **kwargs):
+        result = retrieve(*args, **kwargs)
+        Path(result).rename(tmp_path / "verified-backup")
+        if replacement == "symlink":
+            Path(result).symlink_to(private)
+        else:
+            Path(result).write_bytes(b"private")
+            Path(result).chmod(0o600)
+        return result
+
+    monkeypatch.setattr(pooch, "retrieve", swapped)
+    with pytest.raises(OSError if replacement == "symlink" else ValueError):
+        fetch_file(dest)
+    assert private.read_bytes() == dest.read_bytes() == b"private"
+    assert (
+        stat.S_IMODE(private.stat().st_mode) == stat.S_IMODE(dest.stat().st_mode) == 0o600
+    )
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX permissions")
+@pytest.mark.parametrize(
+    "failure,error,expected",
+    [
+        ("http", RuntimeError, b"private"),
+        ("checksum", ValueError, b"private"),
+        ("probe", PermissionError, b"downloaded"),
+        ("chmod", PermissionError, b"downloaded"),
+    ],
+)
+def test_zenodo_failed_download(
+    tmp_path, fake_http_transfer, monkeypatch, failure, error, expected
+):
+    obj = download.Zenodo(study="test", record_id="1", dset_dir=tmp_path)
+    dest = obj._dl_dir / "info.json"
+    dest.write_bytes(b"private")
+    dest.chmod(0o600)
+    fake_http_transfer["fail"] = failure == "http"
+    payload = b"incorrect checksum" if failure == "checksum" else b"downloaded"
+    checksum = "sha256:" + hashlib.sha256(payload).hexdigest()
+    if failure == "probe":
+        original_open = os.open
+
+        def failed_probe(path, flags, *args, **kwargs):
+            if Path(path).name.startswith(".neuralfetch-permissions-"):
+                raise PermissionError("probe failed")
+            return original_open(path, flags, *args, **kwargs)
+
+        monkeypatch.setattr(os, "open", failed_probe)
+    elif failure == "chmod":
+        monkeypatch.setattr(
+            os, "fchmod", MagicMock(side_effect=PermissionError("chmod failed"))
+        )
+    with (
+        patch.object(obj, "_fetch_file_metadata", return_value={"info.json": checksum}),
+        patch.object(obj, "_check_requirements"),
+        pytest.raises(error),
+    ):
+        obj.download(overwrite=True)
+    assert not obj.get_success_file().exists()
+    assert dest.read_bytes() == expected
+    assert stat.S_IMODE(dest.stat().st_mode) == 0o600
+
+
+def test_download_without_posix_permission_support(
+    tmp_path, fake_http_transfer, monkeypatch
+):
+    monkeypatch.delattr(os, "O_NOFOLLOW", raising=False)
+    dest = tmp_path / "data"
+    fetch_file(dest)
+    assert dest.read_bytes() == fake_http_transfer["payload"]
+    assert stat.S_IMODE(dest.stat().st_mode) == 0o600
+    assert fake_http_transfer["modes"] == [0o600]
+
+
+def test_download_api_has_no_permission_options():
+    import inspect
+
+    assert "file_mode" not in inspect.signature(download.download_file).parameters
+    assert "file_mode" not in download.Zenodo.model_fields

@@ -1,0 +1,77 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
+# fmri/go_nogo: go vs stop trials of UCLA CNP's stop-signal task (Poldrack et al. 2016), as NB-MEG's
+# go_nogo. Each trial shows a left or right arrow to answer; on stop trials (32 of 128 per run) a
+# stop signal follows after an adaptive delay and the press is to be withheld (about half are
+# withheld). Trials are 1.6-5.5 s apart (median 2.5 s), so the window also holds the neighboring
+# trials' responses.
+data:
+  study:
+    source:
+      name: Poldrack2016Phenome
+    # the fMRIPrep 24.1.1 tree with MNI152NLin6Asym, fsaverage and fsLR
+    select_derivatives:
+      name: QueryEvents
+      query: 'type != "Fmri" or derivatives_folder == "derivatives/fmriprep-24.1.1"'
+    # pipeline steps, not ``source.query``: debug mode overwrites the latter
+    filter_task:
+      name: QueryEvents
+      query: 'task == "stopsignal"'
+    filter_fmri_space:
+      name: QueryEvents
+      query: 'type != "Fmri" or space == "MNI152NLin6Asym"'
+    filter_conditions:
+      name: QueryEvents
+      query: 'type != "Stimulus" or description in ["GO", "STOP"]'
+    drop_windows_beyond_recording:
+      name: DropWindowsBeyondRecording
+      event_type: Stimulus
+      window_start: &bold_delay 4.0
+      window_duration: &window_duration 4.0
+    # hash of the participant ID: the same test participants in every UCLA CNP task
+    split:
+      name: DeterministicSplit
+      split_by: subject
+      remove_regex: "^[^/]+/"
+      valid_split_ratio: 0.2
+      test_split_ratio: 0.2
+      valid_random_state: 33
+      test_random_state: 33
+  neuro:
+    offset: *bold_delay
+    infra:
+      keep_in_ram: false
+  target:
+    =replace=: true
+    name: LabelEncoder
+    event_types: Stimulus
+    event_field: description
+    predefined_mapping: {GO: 0, STOP: 1}
+    return_one_hot: true
+    aggregation: trigger
+  trigger_event_type: Stimulus
+  start: 0.0
+  duration: *window_duration
+  drop_incomplete: true
+  summary_columns: [description]
+brain_model_config:
+  n_repetition_times: 2
+default_space: fsaverage5
+available_spaces:
+  [fsaverage4, fsaverage5, fsaverage6, mni2fsaverage4, mni2fsaverage5, mni2fsaverage6,
+   mni2schaefer100, mni2difumo64, schaefer400_tians3, schaefer400x7_tians3, schaefer400x17,
+   mni6_96, cifti2flat, fslr32k, mni2brainnetome246]
+compute_class_weights: true
+brain_model_output_size: &brain_model_output_size 2
+trainer_config.monitor: val/bal_acc
+trainer_config.mode: max
+loss:
+  name: CrossEntropyLoss
+  kwargs:
+    label_smoothing: 0.1
+metrics: !!python/object/apply:neuralbench.metric_configs.get_classification_metric_configs
+  - *brain_model_output_size

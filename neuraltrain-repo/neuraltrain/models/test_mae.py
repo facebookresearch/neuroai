@@ -9,7 +9,7 @@ import torch
 
 from .common import INVALID_POS_VALUE, FourierEmb
 from .mae import MaeEncoder
-from .transformer import TransformerEncoder
+from .transformer import TitanTransformer
 
 PATCH_SIZE, DIM = 20, 64
 
@@ -20,7 +20,7 @@ def config() -> MaeEncoder:
         dim=DIM,
         patch_size=PATCH_SIZE,
         channel_emb_config=FourierEmb(n_freqs=2, n_dims=3),
-        transformer_config=TransformerEncoder(heads=2, depth=1, rotary_pos_emb=False),
+        transformer_config=TitanTransformer(heads=2, depth=1, pos_embed="none"),
     )
 
 

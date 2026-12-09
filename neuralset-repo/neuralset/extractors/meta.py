@@ -546,6 +546,7 @@ class HuggingFacePCA(ExtractorPCA):
         return super()._exclude_from_cache_uid() + excl
 
     def _allows_frequency(self) -> bool:
+        # HuggingFaceText places its (static) word vectors in time
         return isinstance(self.extractor, HuggingFaceText)
 
     def _item_uid(self, event: _ev.Event) -> str:
