@@ -5,9 +5,9 @@
 # LICENSE file in the root directory of this source tree.
 
 """Publish a Sphinx HTML build into the versioned gh-pages tree: ``dev/`` (main),
-``X.Y/`` (latest vX.Y.* tag), ``stable/`` (copy of the highest X.Y), ``versions.json``,
-redirects from the unversioned root URLs to ``stable/`` and a ``404.html`` retrying
-missing URLs in ``stable/`` then ``dev/``.
+``X.Y/`` (latest vX.Y.* tag), ``stable/`` (copy of the highest X.Y), and ``versions.json``.
+The homepage redirects to ``dev/`` when available; other unversioned docs URLs
+redirect to ``stable/``. The ``404.html`` fallback tries ``stable/`` then ``dev/``.
 """
 
 import argparse
@@ -103,6 +103,10 @@ def publish(site: Path, build: Path, ref: str) -> None:
     if version == stable:
         _copy_build(build, site / "stable", "stable", ref)
         _write_root_redirects(site, _KEEP | {_SWITCHER.name, "stable", *versions})
+    if (site / "dev/index.html").is_file():
+        (site / "index.html").write_text(
+            _REDIRECT.format(target="dev/index.html"), encoding="utf8"
+        )
 
 
 if __name__ == "__main__":

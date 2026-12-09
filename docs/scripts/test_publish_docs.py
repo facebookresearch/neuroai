@@ -28,13 +28,16 @@ def test_publish(tmp_path: Path) -> None:
     (site / "neuralset").mkdir(parents=True)
     (site / "neuralset/index.html").write_text("legacy")
     (site / "CNAME").write_text("docs.example.org")
+    (site / "index.html").write_text("stable/index.html", encoding="utf8")
     publish(site, _build(tmp_path / "main", "main"), "main")
+    assert "url=dev/index.html" in (site / "index.html").read_text(encoding="utf8")
     assert (site / "neuralset/index.html").read_text() == "legacy", "kept until a release"
     page = (site / "dev/sub/page.html").read_text()
     assert 'src="../../version_switcher.js" data-version="dev"' in page
     assert _SOURCE in page and "noindex" in page
     publish(site, _build(tmp_path / "v041", "v0.4.1"), "v0.4.1")
     publish(site, _build(tmp_path / "v032", "v0.3.2"), "v0.3.2")  # backport
+    assert "url=dev/index.html" in (site / "index.html").read_text(encoding="utf8")
     assert json.loads((site / "versions.json").read_text()) == {
         "stable": "0.4",
         "versions": ["dev", "0.4", "0.3"],
