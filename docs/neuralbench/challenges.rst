@@ -1,5 +1,5 @@
-🏆 Brain foundation model challenges
-=====================================
+Brain foundation model challenges
+=================================
 
 NeuralBench ships tasks that mirror two foundation model challenges held with
 NeurIPS. These pages show how to run them, how they differ from the

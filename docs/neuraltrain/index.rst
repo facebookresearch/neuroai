@@ -169,4 +169,4 @@ If you use NeuralTrain in your research, please cite
    :hidden:
    :caption: Reference
 
-   API reference <reference>
+   reference
