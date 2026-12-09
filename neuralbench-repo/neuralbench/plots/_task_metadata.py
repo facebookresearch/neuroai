@@ -4,39 +4,12 @@
 # This source code is licensed under the license found in the
 # LICENSE file in the root directory of this source tree.
 
-"""Task config / dataset metadata derivation.
-
-The four tables that drive the bar-chart badges and the core/full
-filtering all originate from the same on-disk structure under
-``{task_root}/{device}/{task_name}/``, for every task root the registry
-discovers (the shipped tree plus any registered extension):
-
-* ``config.yaml`` -- the task default study and split.
-* ``datasets/*.yaml`` -- per-dataset overrides for multi-dataset
-  paradigms.
-
-This module centralises the directory walk plus the regex extraction so
-each consumer is a small (~5 line) function.
-
-Public helpers
---------------
-* :func:`iter_task_yamls` -- the shared filesystem walker.
-* :func:`build_task_split_map` -- ``{(task, study): SplitKind}``.
-* :func:`build_task_n_examples_map` -- ``{(task, study): n_examples}``
-  derived from the sibling ``brainai`` package's
-  ``neuralbench_stats.json``.
-* :func:`default_studies_per_task` --
-  ``{task: [device-default-study, ...]}``.
-* :func:`default_study_names` -- a flat ``{task: study}`` view for
-  callers that don't need per-device disambiguation.
-* :func:`classify_split_yaml` -- raw split-kind classifier (exposed for
-  unit tests and ad-hoc tooling).
-"""
-
-from __future__ import annotations
+"""Task metadata read from the task yamls (``{root}/{device}/{task}/config.yaml``
+and ``datasets/*.yaml``, for every task root the registry discovers) and from
+``neuralbench_stats.json``: default studies, split kinds and example counts, for
+the bar-chart badges and the core / full filtering."""
 
 import json
-import os
 import re
 from collections.abc import Iterator
 from dataclasses import dataclass
@@ -48,11 +21,15 @@ from neuralbench.plots._style import SplitKind
 # Module-level constants
 # ---------------------------------------------------------------------------
 
+# Other ``data:`` fields (e.g. fNIRS preprocessing) may come before ``study:``:
+# indented, blank or comment lines, never a top-level key.
+_DATA_TO_STUDY = r"^data:[^\n]*(?:\n(?:[ \t][^\n]*|#[^\n]*)?)*?\n[ \t]+study:"
+
 # Strict pattern: matches ``source: name: <id>`` directly, with no
 # intermediate fields.  Used by the default-study lookup to mirror the
 # historical ``benchmark.py`` semantics exactly.
 _CONFIG_NAME_STRICT: re.Pattern[str] = re.compile(
-    r"^data:\s*\n\s+study:\s*\n\s+source:\s*\n\s+name:\s*(\S+)",
+    _DATA_TO_STUDY + r"\s*\n\s+source:\s*\n\s+name:\s*(\S+)",
     re.MULTILINE,
 )
 
@@ -61,7 +38,8 @@ _CONFIG_NAME_STRICT: re.Pattern[str] = re.compile(
 # for per-dataset override yamls that ``=replace=: true`` the entire
 # study spec and therefore have to restate ``source.path`` etc.
 _CONFIG_NAME_TOLERANT: re.Pattern[str] = re.compile(
-    r"^data:\s*\n\s+study:(?:\s*\n\s+.*)*?\n\s+source:(?:\s*\n\s+[^\n]*)*?\n\s+name:\s*(\S+)",
+    _DATA_TO_STUDY
+    + r"(?:\s*\n\s+.*)*?\n\s+source:(?:\s*\n\s+[^\n]*)*?\n\s+name:\s*(\S+)",
     re.MULTILINE,
 )
 _DATASET_NAME_TOLERANT: re.Pattern[str] = re.compile(
@@ -77,22 +55,7 @@ _DATASET_NAME_TOLERANT: re.Pattern[str] = re.compile(
 
 @dataclass(frozen=True)
 class _TaskYamlSpec:
-    """One task ``config.yaml`` or per-dataset override yaml.
-
-    Attributes
-    ----------
-    device:
-        Top-level recording modality (``"eeg"``, ``"meg"``, ``"fmri"``...).
-    task_name:
-        Folder name of the task (``"motor_imagery"``, ``"image"``, ...).
-    yaml_path:
-        Full path on disk.
-    yaml_text:
-        File contents (UTF-8 decoded).
-    is_dataset_override:
-        ``True`` for files under ``tasks/{device}/{task}/datasets/``,
-        ``False`` for the root ``config.yaml``.
-    """
+    """A task's ``config.yaml``, or one of its ``datasets/*.yaml`` overrides."""
 
     device: str
     task_name: str
@@ -101,34 +64,14 @@ class _TaskYamlSpec:
     is_dataset_override: bool
 
 
-def _task_roots(tasks_dir: Path | None) -> list[Path]:
-    """Task trees to walk: an explicit *tasks_dir*, else every registered root.
-
-    Deferring to the registry keeps the badges and device grouping in step with
-    task discovery, so extension-provided tasks are not silently unlabelled.
-    """
-    if tasks_dir is not None:
-        return [tasks_dir]
+def iter_task_yamls() -> Iterator[_TaskYamlSpec]:
+    """Every task yaml of the registered task roots, in registry order, then
+    sorted by device and task, each task's ``config.yaml`` before its dataset
+    yamls; folders starting with ``_`` are skipped."""
     # deferred: registry imports neuralbench.plots._models at its module bottom
     from neuralbench import registry
 
-    return registry._all_task_roots()
-
-
-def iter_task_yamls(
-    tasks_dir: Path | None = None,
-) -> Iterator[_TaskYamlSpec]:
-    """Yield one :class:`_TaskYamlSpec` per discovered yaml.
-
-    The walk visits ``{root}/{device}/{task}/config.yaml`` first, then any
-    ``{root}/{device}/{task}/datasets/*.yaml`` -- both in sorted order so
-    consumers produce deterministic output without needing their own sort
-    step.  Roots are walked in registry order; see :func:`_task_roots`.
-
-    Hidden directories (those whose name starts with ``_``) are
-    skipped at every level.
-    """
-    for base in _task_roots(tasks_dir):
+    for base in registry._all_task_roots():
         if not base.is_dir():
             continue
         for device_dir in sorted(base.iterdir()):
@@ -160,76 +103,93 @@ def iter_task_yamls(
                         )
 
 
+def _study_label(spec: _TaskYamlSpec, name: str) -> str:
+    """The results label of the study named *name* in *spec*: *name*, or for a task
+    pooling studies (``ConcatStudies``) their names joined by ``+``."""
+    from neuralbench import registry
+
+    if name != registry.POOLED_SOURCE:
+        return name
+    config = registry.load_yaml_config(spec.yaml_path, safe=True)
+    return registry.source_label(config["data"]["study"]["source"])
+
+
 # ---------------------------------------------------------------------------
 # Builders
 # ---------------------------------------------------------------------------
 
 
-def build_task_split_map(
-    tasks_dir: Path | None = None,
-) -> dict[tuple[str, str], SplitKind]:
+def build_task_split_map() -> dict[tuple[str, str], SplitKind]:
     """Return ``{(task_name, study_name): split_kind}``.
 
     Per-dataset yamls override the task-level classification when they
     carry their own split spec; otherwise the task default is inherited
-    so multi-dataset paradigms still receive a badge.
+    so multi-dataset paradigms still receive a badge.  Where the stats JSON
+    counts the test subjects also seen in train or validation, that count
+    decides cross- vs within-subject.
     """
     out: dict[tuple[str, str], SplitKind] = {}
     # key: (device, task_name); a task's config.yaml is yielded before any dataset yaml
     task_kind: dict[tuple[str, str], SplitKind] = {}
-    for spec in iter_task_yamls(tasks_dir):
+    for spec in iter_task_yamls():
         if not spec.is_dataset_override:
             m = _CONFIG_NAME_TOLERANT.search(spec.yaml_text)
             if m is not None:
                 kind = classify_split_yaml(spec.yaml_text)
-                out[(spec.task_name, m.group(1))] = kind
+                out[(spec.task_name, _study_label(spec, m.group(1)))] = kind
                 task_kind[(spec.device, spec.task_name)] = kind
             continue
         m = _DATASET_NAME_TOLERANT.search(spec.yaml_text)
         if m is None:
             continue
-        ds_study = m.group(1)
-        if re.search(r"(split_by|test_split_query|valid_split_by):", spec.yaml_text):
+        ds_study = _study_label(spec, m.group(1))
+        if re.search(
+            r"(split_by|test_split_query|valid_split_by|group_by):", spec.yaml_text
+        ):
             out[(spec.task_name, ds_study)] = classify_split_yaml(spec.yaml_text)
         elif (spec.device, spec.task_name) in task_kind:
             out[(spec.task_name, ds_study)] = task_kind[(spec.device, spec.task_name)]
+    # the data decides cross-subject: no test subject seen in train or val (collect_stats)
+    for key, shared in _test_subjects_seen().items():
+        if key in out:
+            cross = out[key] == "cross_subject"
+            out[key] = (
+                "cross_subject"
+                if shared == 0
+                else ("within_subject" if cross else out[key])
+            )
     return out
 
 
-def default_studies_per_task(
-    tasks_dir: Path | None = None,
-) -> dict[str, list[str]]:
-    """Return ``{task_name: [device-default-study, ...]}``.
+def _test_subjects_seen() -> dict[tuple[str, str], int]:
+    """``{(task, study): test subjects also in train or val}`` from the stats JSON,
+    the default variant's where several share a study."""
+    path = _find_neuralbench_stats_path()
+    variants = json.loads(path.read_text("utf8")).get("variants", []) if path else []
+    labelled = [v for v in variants if v.get("test_subjects_seen") is not None]
+    # core variants last, so they win
+    labelled.sort(key=lambda v: v.get("variant") == "_primary")
+    return {(v["task"], v["study"]): v["test_subjects_seen"] for v in labelled}
 
-    Preserves *all* defaults when the same task appears under multiple
-    devices (e.g. ``meg/image`` and ``fmri/image``).  Order follows
-    sorted device-folder iteration -- the same order
-    :func:`iter_task_yamls` yields.
-    """
+
+def default_studies_per_task(device: str | None = None) -> dict[str, list[str]]:
+    """``{task_name: [default study, ...]}``, one per device (and task root) with
+    that task (``meg/image`` and ``fmri/image``), or only *device*'s, in
+    :func:`iter_task_yamls` order."""
     out: dict[str, list[str]] = {}
-    for spec in iter_task_yamls(tasks_dir):
-        if spec.is_dataset_override:
+    for spec in iter_task_yamls():
+        if spec.is_dataset_override or (device is not None and spec.device != device):
             continue
         m = _CONFIG_NAME_STRICT.search(spec.yaml_text)
         if m is not None:
-            out.setdefault(spec.task_name, []).append(m.group(1))
+            out.setdefault(spec.task_name, []).append(_study_label(spec, m.group(1)))
     return out
 
 
-def default_study_names(
-    tasks_dir: Path | None = None,
-) -> dict[str, str]:
-    """Return ``{task_name: default_study_name}`` from task config files.
-
-    Note: the same task name can appear under multiple device folders
-    (e.g., ``meg/image`` and ``fmri/image``).  When that happens this
-    helper returns one of the defaults arbitrarily; callers that need
-    to disambiguate per device should use
-    :func:`default_studies_per_task` instead.
-    """
-    return {
-        task: studies[0] for task, studies in default_studies_per_task(tasks_dir).items()
-    }
+def default_study_names() -> dict[str, str]:
+    """``{task_name: default study}``, the first device's for a task several
+    devices share (see :func:`default_studies_per_task`)."""
+    return {task: studies[0] for task, studies in default_studies_per_task().items()}
 
 
 # ---------------------------------------------------------------------------
@@ -245,11 +205,14 @@ def classify_split_yaml(yaml_text: str) -> SplitKind:
     1. ``test_split_query`` (PredefinedSplit) -- string matched against
        ``subject``/``release``/``split == 'eval'`` (cross-subject) vs
        ``session``/``run``/``sequence_id`` (within-subject).
-    2. ``split_by`` (SklearnSplit) -- ``subject``/``release`` →
-       cross-subject, ``_index`` → random, anything else (timeline,
+    2. ``split_by`` (SklearnSplit) -- ``subject``/``release``/``acquisition``
+       → cross-subject, ``_index`` → random, anything else (timeline,
        session, concept, text, sequence_id) → within-subject.
     3. ``valid_split_by`` as a last-resort proxy for the test split when
        a PredefinedSplit uses an opaque ``col_name`` column.
+
+    A ``ChronologicalSplit`` without a test query (contiguous stretches of
+    each recording) is ``within_subject``.
 
     The default when no split spec is found is ``within_subject``; this
     default is never actually hit on the current task set, but is safer
@@ -269,11 +232,15 @@ def classify_split_yaml(yaml_text: str) -> SplitKind:
             if "session" in low or "run " in low or "run=" in low or "sequence_id" in low:
                 return "within_subject"
 
+    if re.search(r"name:\s*ChronologicalSplit", yaml_text):
+        return "within_subject"
+
     # 2. split_by (direct SklearnSplit grouping key)
     m = re.search(r"^\s*split_by:\s*(\S+)", yaml_text, re.MULTILINE)
     if m:
         val = m.group(1)
-        if val in ("subject", "release"):
+        # acquisition: fNIRS hyperscanning dyads, which group whole subjects
+        if val in ("subject", "release", "acquisition"):
             return "cross_subject"
         if val == "_index":
             return "random"
@@ -299,39 +266,14 @@ def classify_split_yaml(yaml_text: str) -> SplitKind:
 
 
 def _find_neuralbench_stats_path() -> Path | None:
-    """Best-effort lookup for ``neuralbench_stats.json``.
+    """The first ``plots/neuralbench_stats.json`` of neuralbench or of a
+    ``neuralbench.tasks`` plugin, else ``None`` (no badges)."""
+    from neuralbench import registry
 
-    Tries, in order: the ``NEURALBENCH_STATS_JSON`` env var, the
-    sibling ``brainai-repo/brainai/bench/plots/neuralbench_stats.json``
-    (standard Meta-internal layout), and the importable
-    ``brainai.bench.plots`` package location.  Returns ``None`` if
-    nothing is found; callers must then gracefully omit the
-    example-count badge.
-    """
-    env = os.environ.get("NEURALBENCH_STATS_JSON")
-    if env and Path(env).exists():
-        return Path(env)
-
-    here = Path(__file__).resolve()
-    sibling = (
-        here.parent.parent.parent.parent
-        / "brainai-repo"
-        / "brainai"
-        / "bench"
-        / "plots"
-        / "neuralbench_stats.json"
-    )
-    if sibling.exists():
-        return sibling
-
-    try:
-        import brainai.bench.plots as _bp  # type: ignore[import-not-found]
-
-        pkg_path = Path(_bp.__file__).resolve().parent / "neuralbench_stats.json"
-        if pkg_path.exists():
-            return pkg_path
-    except ImportError:
-        pass
+    for plots_dir in registry._roots(Path(__file__).resolve().parent, "plots"):
+        path = plots_dir / "neuralbench_stats.json"
+        if path.exists():
+            return path
     return None
 
 
@@ -339,7 +281,7 @@ def build_task_n_examples_map() -> dict[tuple[str, str], int]:
     """Return ``{(task_name, study_name): n_examples}`` from the stats JSON.
 
     Reads the ``variants`` list in ``neuralbench_stats.json``; only the
-    core variant (``variant == "_primary"``) is retained per
+    default variant (``variant == "_primary"``) is retained per
     ``(task, study)`` pair.  Returns an empty dict when the stats file
     is unavailable -- callers should treat a missing entry as "unknown"
     and omit the example-count badge.
@@ -355,7 +297,7 @@ def build_task_n_examples_map() -> dict[tuple[str, str], int]:
         n = v.get("n_examples")
         if task is None or study is None or n is None:
             continue
-        # Keep the core variant for each (task, study) if present;
+        # Keep the default variant for each (task, study) if present;
         # otherwise accept the first seen (max n_subjects entry).
         if (task, study) in mapping and v.get("variant") != "_primary":
             continue

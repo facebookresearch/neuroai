@@ -38,7 +38,7 @@ class Test2024Fnirs(study.Study):
         fname = self.path / f"sub-{tl['subject']}-raw.fif"
 
         if not fname.exists():
-            # E.g. Artinis Octamon has 8 sources and 2 detectors
+            # e.g. Artinis Octamon: 8 sources, 2 detectors
             n_sources, n_detectors = 8, 2
             wavelengths = [760, 850]
             ch_names = [
@@ -55,11 +55,9 @@ class Test2024Fnirs(study.Study):
             data = np.ones((len(ch_names), 1)) * np.arange(n_times)[None, :] / sfreq
             raw = mne.io.RawArray(data, info, verbose=False)
 
-            # TODO: Enable the following so we can test distance-based processing
-            # montage = mne.channels.make_standard_montage('artinis-octamon')
-            # raw.set_montage(montage)
+            # TODO: "artinis-octamon" standard montage, to test distance-based processing
 
-            fname.parent.mkdir(exist_ok=True)
+            fname.parent.mkdir(parents=True, exist_ok=True)
             raw.save(fname, verbose=False)
 
         return mne.io.read_raw_fif(fname)

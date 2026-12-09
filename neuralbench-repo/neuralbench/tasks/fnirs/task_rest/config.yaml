@@ -1,0 +1,49 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
+# Task vs rest, by recording: affective image viewing vs eyes-open rest (eyes open
+# in both; the Guevara2026Resident variant's rest has them closed).  Single pictures
+# are not the target: each 2 s picture is followed by the next within 4-8 s, so
+# their hemodynamic responses overlap, and valence was not decodable even within
+# participant (3-class 0.34, emotional vs neutral 0.50).
+
+data:
+  study:
+    source:
+      name: Goodrick2026Multimodal
+    filter_images_and_rest:
+      name: QueryEvents
+      query: "task.isin(['images', 'rest']) & (type == 'Fnirs')"
+    split:
+      name: SklearnSplit
+      split_by: subject
+      valid_split_ratio: 0.2
+      test_split_ratio: 0.2
+      valid_random_state: 33
+      test_random_state: 33
+  target:
+    =replace=: true
+    name: LabelEncoder
+    event_types: Fnirs
+    event_field: task
+    return_one_hot: true
+    aggregation: trigger
+  trigger_event_type: Fnirs
+  start: 0.0
+  duration: 30.0
+  stride: 30.0
+  stride_drop_incomplete: true
+  summary_columns: [task]
+compute_class_weights: true
+brain_model_output_size: &brain_model_output_size 2
+trainer_config.monitor: val/bal_acc
+trainer_config.mode: max
+loss:
+  name: CrossEntropyLoss
+  kwargs:
+    label_smoothing: 0.1
+metrics: !!python/object/apply:neuralbench.metric_configs.get_classification_metric_configs
+  - *brain_model_output_size

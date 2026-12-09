@@ -1,0 +1,34 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
+# brainof.yaml for MEG: every sensor in native order, no re-referencing
+data:
+  neuro:
+    # as the authors' MEG preprocessing (dataset_maker/make_OMEGA.py and others)
+    frequency: 200.0
+    filter:
+      - 1.0
+      - 80.0
+    notch_filter:
+      - 50.0
+      - 60.0
+    baseline: null
+    scaler: null  # NtBrainOF z-scores each channel over the window
+    scale_factor: 1.0e+15  # T -> fT (T/m -> fT/m), as pretraining (fT, fT/cm): the z-score's 1e-8 std floor stays negligible
+    clamp: null
+brain_model_config:
+  =replace=: true
+  name: NtBrainOF
+  from_pretrained_name: han-ning/Brain-OF-Base
+downstream_model_wrapper:
+  aggregation: mean  # over the 128 latents, as the released head
+  # ARNESS cross-attention (to_q, to_kv) and latent self-attention (qkv), both
+  # with their output projections (proj): the authors' LoRA targets
+  lora_target_modules:
+    - to_q
+    - to_kv
+    - qkv
+    - proj

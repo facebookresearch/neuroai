@@ -12,7 +12,7 @@ import nibabel
 import pandas as pd
 
 from neuralfetch import download
-from neuralset.events import study
+from neuralset.events import fmri_derivatives, study
 from neuralset.utils import get_bids_filepath, get_masked_bold_image, read_bids_events
 
 
@@ -37,6 +37,9 @@ class Chang2019Bold5000(study.Study):
     Data Format:
         - BIDS-compliant dataset structure (OpenNeuro ds001499)
         - Preprocessed in MNI152NLin2009aSym space
+        - Optional preprocessed derivative trees under ``derivatives/`` add one
+          Fmri event per space (see :meth:`_fmri_run`); ``derivatives/fmriprep-fsaverage``
+          (fMRIPrep) gives the native fsaverage surface of all 510 runs
         - 510 total timelines
         - Event types: Fmri, Image
         - ImageNet class labels and scene categories provided
@@ -75,17 +78,24 @@ class Chang2019Bold5000(study.Study):
     """
     licence: tp.ClassVar[str] = "CC0-1.0"
     description: tp.ClassVar[str] = (
-        "Preprocessed BOLD data (in MNI152NLin2009aSym) for"
+        "Preprocessed BOLD data (in MNI152NLin2009aSym) for "
         "4 participants watching still images in 3T fMRI"
     )
     _info: tp.ClassVar[study.StudyInfo] = study.StudyInfo(
         num_timelines=510,
         num_subjects=4,
-        num_events_in_query=38,
+        num_events_in_query=45,
         event_types_in_query={"Fmri", "Image"},
         data_shape=(77, 94, 80, 194),
         frequency=0.5,
-        fmri_spaces=("custom",),
+        fmri_spaces={
+            "MNI152NLin6Asym",
+            "T1w",
+            "custom",
+            "fsLR",
+            "fsaverage",
+            "fsaverage6",
+        },
     )
 
     STIMULUS_URL: str = (
@@ -138,6 +148,24 @@ class Chang2019Bold5000(study.Study):
                         subject=str(subject), session=session, task=self.TASK, run=run
                     )
 
+    def model_post_init(self, log__: tp.Any) -> None:
+        super().model_post_init(log__)
+        self.version = "v2"  # + fMRIPrep's fsaverage and MNI152NLin6Asym events
+
+    def _fmri_run(self, timeline: dict[str, tp.Any]) -> dict[str, tp.Any]:
+        """The run's BIDS entities, so preprocessed trees under ``derivatives/`` attach."""
+        return {
+            "entities": {
+                "subject": f"{self.SUBJ_SUFFIX}{timeline['subject']}",
+                "session": timeline["session"],
+                "task": timeline["task"],
+                "run": timeline["run"],
+            },
+            "start": 0.0,
+            "frequency": self._get_fmri_frequency(),
+            "duration": self._get_bold_image(timeline).shape[-1] * self.TR_FMRI_S,
+        }
+
     def _load_timeline_events(self, timeline: dict[str, tp.Any]) -> pd.DataFrame:
         info = study.SpecialLoader(method=self._load_raw, timeline=timeline).to_json()
         fmri = {
@@ -170,6 +198,10 @@ class Chang2019Bold5000(study.Study):
         return get_masked_bold_image(
             self._get_bold_image(timeline), self._get_bold_mask(timeline)
         )
+
+    def _fmri_motion_filepath(self, timeline: dict[str, tp.Any]) -> Path | None:
+        bold = self._get_bold_image(timeline).get_filename()
+        return fmri_derivatives.confounds_filepath(bold)
 
     def _get_ns_img_events_df(
         self,
@@ -265,8 +297,7 @@ class Chang2019Bold5000(study.Study):
             match = re.match(r"([a-zA-Z_]+)(\d|[.])", stim_file)
             if match is not None:
                 return match.group(1)
-            else:
-                raise ValueError(f"'{stim_file}' has an unexpected pattern")
+            raise ValueError(f"'{stim_file}' has an unexpected pattern")
         elif img_type in ["imagenet", "rep_imagenet"]:
             return image_net_classes[stim_file.split("_")[0]]
         elif img_type in ["coco", "rep_coco"]:

@@ -1,0 +1,36 @@
+# Default [neuro] front-end for fMRI studies (hemodynamic surface projection).
+
+extractor = "FmriExtractor"
+frontend = "surface"
+frequency = "native"
+window = [0.0, 12.0]
+# Device-aware video ChunkEvents durations (hemodynamic): the slow BOLD response
+# needs long clips, not the fast-device 2/1 s default baked into video.toml.
+# Absence on a device TOML means "use video.toml's default". See build._DEVICE_CHUNK.
+chunk_max_duration = 60.0
+chunk_min_duration = 30.0
+default_mesh = "fsaverage5"
+default_space = "MNI152NLin2009cAsym"
+
+# Volumetric source template preference, most-preferred first; `default_space` is the fallback
+space_preference = [
+  "MNI152NLin2009cAsym",
+  "MNI152NLin2009aSym",
+  "MNI152NLin6Asym",
+]
+
+# Curated fsaverage target meshes for the SurfaceProjector; `default_mesh` is the
+# fallback. `n_vertices` is the total over both hemispheres (neuralset's
+# per-hemisphere FSAVERAGE_SIZES doubled). This table is the single source of
+# truth for the meshes the router supports (build._MESH_N_VERTICES and
+# defaults.resolve_mesh both read it).
+[mesh.fsaverage3]
+n_vertices = 1284
+[mesh.fsaverage4]
+n_vertices = 5124
+[mesh.fsaverage5]
+n_vertices = 20484
+[mesh.fsaverage6]
+n_vertices = 81924
+[mesh.fsaverage7]
+n_vertices = 327684

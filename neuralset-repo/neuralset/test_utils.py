@@ -99,7 +99,7 @@ def test_approx_match_sample_specific_case2() -> None:
             14210, 14600, 14750, 16420, 16480, 16890,
             17060, 17210, 17930, 18120, 18600, 19090, 19640, 19830]
     # fmt: on
-    # should work (but not by matching 0 with 0 as one is an offset that disappears later)
+    # must match, though not 0 with 0 (one is an offset that disappears later)
     _ = utils.approx_match_samples(seq0, seq1, abs_tol=10, max_missing=3)
 
 
@@ -126,6 +126,8 @@ def test_event_types_helper() -> None:
     "kwargs,expected",
     [
         ({}, "en_core_web_lg"),  # default -> English
+        ({"language": "ca"}, "ca_core_news_lg"),
+        ({"language": "Catalan"}, "ca_core_news_lg"),
         ({"language": "dutch"}, "nl_core_news_lg"),
         ({"language": "nl"}, "nl_core_news_lg"),  # ISO code
         ({"language": "Dutch"}, "nl_core_news_lg"),  # case-insensitive
@@ -138,7 +140,6 @@ def test_event_types_helper() -> None:
 def test_get_spacy_model_language_resolution(
     mocker: tp.Any, kwargs: dict, expected: str
 ) -> None:
-    """Language names/ISO codes resolve to the right (vector-bearing) spaCy model."""
     loader = mocker.patch.object(utils, "_get_model", side_effect=lambda m: m)
     assert utils.get_spacy_model(**kwargs) == expected
     loader.assert_called_once_with(expected)
@@ -150,7 +151,6 @@ def test_get_spacy_model_unknown_language() -> None:
 
 
 def test_spacy_model_name_resolves_without_loading(mocker: tp.Any) -> None:
-    """Resolution alone never loads or installs a model."""
     loader = mocker.patch.object(utils, "_get_model")
     installer = mocker.patch.object(utils, "install_spacy_model")
     assert utils.spacy_model_name(language="de") == "de_core_news_lg"
@@ -178,20 +178,20 @@ def test_train_test_split_by_group():
     assert X_train.shape[0] + X_test.shape[0] == n_examples
 
 
-@pytest.mark.parametrize("mode", ["bidirectional", "causal"])
+@pytest.mark.parametrize("causal", [False, True])
 @pytest.mark.parametrize(
     "n_samples,context,stride",
     [(5, 8, 4), (8, 8, 4), (20, 8, 8), (21, 8, 3), (50, 10, 1)],
 )
-def test_strided_windows(n_samples: int, context: int, stride: int, mode: tp.Any) -> None:
-    windows = utils.strided_windows(n_samples, context, stride, mode=mode)
+def test_strided_windows(n_samples: int, context: int, stride: int, causal: bool) -> None:
+    windows = utils.strided_windows(n_samples, context, stride, causal=causal)
     kept = [
         i for _, keep_start, keep_stop in windows for i in range(keep_start, keep_stop)
     ]
     assert kept == list(range(n_samples))
     for start, keep_start, keep_stop in windows:
         assert start <= keep_start < keep_stop <= min(start + context, n_samples)
-        if mode == "causal":  # up to the end of the window
+        if causal:  # up to the end of the window
             assert keep_stop == min(start + context, n_samples)
     assert min(windows[-1][0] + context, n_samples) == n_samples
     with pytest.raises(ValueError):

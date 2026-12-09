@@ -20,7 +20,7 @@ from exca.steps import backends, patterns
 
 from neuralset import base
 
-from . import etypes, utils
+from . import etypes, fmri_derivatives, utils
 
 # re-export: study implementations use study.SpecialLoader
 from .utils import SpecialLoader as SpecialLoader  # isort: skip  # pylint: disable=W0611
@@ -28,33 +28,16 @@ from .utils import SpecialLoader as SpecialLoader  # isort: skip  # pylint: disa
 logger = logging.getLogger(__name__)
 
 
-def _check_folder_path(path: base.PathLike, name: str) -> Path:
-    """Create `path` if missing; require its parent to already exist.
-
-    Raises RuntimeError if the parent is missing, so a misconfigured study
-    root fails fast instead of creating directories at the wrong location.
-    """
-    path = Path(path)
-    if not path.parent.exists():
-        raise RuntimeError(f"Parent folder {path.parent} of {name} must exist first.")
-    path.mkdir(exist_ok=True)
-    return path
-
-
 def _identify_study_subfolder(path: str | Path, name: str) -> Path:
-    """If provided with path and study name, if
-    path / name or path / name.lower() exist then returns the first.
-    This way path can be generic for all studies provided the actual study
-    folder is a sub-folder with its name.
+    """The existing ``path / name`` (else ``path / name.lower()``) subfolder, so that
+    one path serves all studies; ``path`` itself if already named after the study
+    or if neither exists.
     """
     path = Path(path)
-    path = _check_folder_path(path, name=f"{name}.path")
     if path.name.lower() != name.lower():
-        # use the subfolder with capitalized or uncapitalized name if it exists,
-        # this enables using same folder everywhere
         for n in (name, name.lower()):
             if (path / n).exists():
-                logger.debug("Updating study path to %s", path)
+                logger.debug("Updating study path to %s", path / n)
                 return path / n
     return path
 
@@ -67,30 +50,28 @@ def _scan_package_for_studies(base_dir: Path, base_module: str, name: str) -> No
     ``__init_subclass__`` registrations fire (:meth:`Study.catalog`, and the
     close-match suggestions of a failed lookup).
 
-    Matches class definitions (``class Name``), module-level aliases
-    (``Name =``), and string literals (``"Name"``).
+    A module is imported only if its source contains *name* (class definition,
+    alias, string literal, ...), until *name* is registered.
     """
     for fp in base_dir.rglob("*.py"):
         if fp.name.startswith(("test_", "_")) or "-" in fp.stem:
             continue
         rel = fp.relative_to(base_dir).with_suffix("")
         module = base_module + "." + ".".join(rel.parts)
-        try:
-            text = fp.read_text("utf8")
-        except FileNotFoundError:
-            continue  # editable installs can race with file creation
-        if not name or name in text:
-            importlib.import_module(module)
-            if name and name in STUDIES:
-                logger.debug("study %r found in %s", name, module)
-                return
+        if not fp.exists():
+            continue  # dangling link: removed since a strict editable install
+        if name and name not in fp.read_text("utf8"):
+            continue
+        importlib.import_module(module)
+        if name and name in STUDIES:
+            logger.debug("study %r found in %s", name, module)
+            return
 
 
 @functools.lru_cache(maxsize=1)
 def _get_study_packages() -> tuple[str, ...]:
-    """Return deduplicated module paths registered under the
-    ``neuralset.studies`` entry-point group.  Each value is a dotted
-    module path used as the scan root for study discovery.
+    """Deduplicated dotted module paths registered under the ``neuralset.studies``
+    entry-point group: the scan roots of study discovery.
     """
     packages = dict.fromkeys(
         ep.value for ep in importlib.metadata.entry_points(group="neuralset.studies")
@@ -100,7 +81,7 @@ def _get_study_packages() -> tuple[str, ...]:
     return result
 
 
-def _resolve_study(name: str = "") -> tp.Type["Study"] | None:
+def _resolve_study(name: str = "") -> type["Study"] | None:
     """Look up *name* in STUDIES, scanning external packages if needed.
 
     Returns the class if found, None otherwise.
@@ -219,9 +200,9 @@ class EventsTransform(base.Step):
         raise NotImplementedError
 
 
-# STUDY V2
+# STUDY
 STUDY_PATHS: dict[str, Path] = {}
-STUDIES: dict[str, tp.Type["Study"]] = {}
+STUDIES: dict[str, type["Study"]] = {}
 
 
 def _dict_to_kv(d: dict[str, tp.Any]) -> str:
@@ -246,7 +227,9 @@ class Study(patterns.Scatter, base.Step):  # type: ignore[misc]
 
     Subclass ``Study`` to create an interface to a new dataset. Override
     :meth:`iter_timelines` to enumerate :term:`timelines <timeline>` and
-    :meth:`_load_timeline_events` to load events for each one.
+    :meth:`_load_timeline_events` to load events for each one. Define a reusable
+    subclass-only base with ``class MyBase(Study, register=False)``; the opt-out
+    does not affect its named subclasses.
 
     Parameters
     ----------
@@ -264,17 +247,19 @@ class Study(patterns.Scatter, base.Step):  # type: ignore[misc]
     query : Query or None
         Optional timeline selection, applied before loading (e.g.
         ``"timeline_index < 5"``); filter loaded rows with ``QueryEvents``.
+    exclude_events : str, tuple of str, or None
+        Types and subclasses to omit before validation and caching.
 
     Examples
     --------
     .. code-block:: python
 
-        # Direct instantiation:
+        # direct instantiation; path becomes /data/studies/MyStudy
+        # (or an existing /data/studies/mystudy)
         study = MyStudy(path="/data/studies")
-        # path auto-resolves to /data/studies/MyStudy if that subfolder exists
         events = study.run()
 
-        # By name (auto-imports the study class):
+        # by name (auto-imports the study class):
         study = Study(name="MyStudy", path="/data/studies")
         events = study.run()
 
@@ -288,11 +273,11 @@ class Study(patterns.Scatter, base.Step):  # type: ignore[misc]
     """
 
     CACHE_TYPE: tp.ClassVar[str | None] = "ValidatedParquet"
-
     path: Path
     timelines: TimelineLoader = TimelineLoader()
     version: str = ""
     query: base.Query | None = None
+    exclude_events: str | tuple[str, ...] | None = None
 
     # internal
     _cls_string: str = ""  # cache
@@ -300,6 +285,7 @@ class Study(patterns.Scatter, base.Step):  # type: ignore[misc]
         None  # iter_timelines() memo; dropped at pickle
     )
     _inline_loader: TimelineLoader | None = None
+    _register_study: tp.ClassVar[bool] = False
 
     # Class level info
     _info: tp.ClassVar[None | StudyInfo] = None  # for easy testing
@@ -310,7 +296,7 @@ class Study(patterns.Scatter, base.Step):  # type: ignore[misc]
     description: tp.ClassVar[str] = ""
 
     @classmethod
-    def catalog(cls) -> dict[str, tp.Type["Study"]]:
+    def catalog(cls) -> dict[str, type["Study"]]:
         """All registered Study subclasses, keyed by name.
 
         Triggers lazy imports so that studies from all installed
@@ -345,8 +331,7 @@ class Study(patterns.Scatter, base.Step):  # type: ignore[misc]
         ) -> None: ...  # override needed: __new__ breaks mypy field detection
 
     def __new__(cls, /, **kwargs: tp.Any) -> "Study":
-        # __new__ because discovery must happen before DiscriminatedModel dispatches
-        # (model_validator runs too late — after __new__ already picked the class)
+        # discovery must precede DiscriminatedModel dispatch: a validator runs too late
         name = kwargs.get(cls._exca_discriminator_key, "")
         if name:
             _resolve_study(name)
@@ -395,45 +380,94 @@ class Study(patterns.Scatter, base.Step):  # type: ignore[misc]
         )
 
     def iter_timelines(self) -> tp.Iterator[dict[str, tp.Any]]:
+        """Yield one dict per timeline, with at least a ``subject`` key.
+
+        .. code-block:: python
+
+            for subject in range(20):
+                for session in range(10):
+                    yield dict(subject=subject, session=session)
+        """
         raise NotImplementedError
-        # # example:
-        # for subject in range(20):
-        #     for session in range(10):
-        #         yield dict(subject=subject, session=session)
 
     def _load_timeline_events(self, timeline: dict[str, tp.Any]) -> pd.DataFrame:
+        """Events of one timeline (a dict yielded by :meth:`iter_timelines`).
+
+        .. code-block:: python
+
+            event = dict(
+                type="Eeg",
+                start=0,
+                duration=100,
+                filepath=f"{timeline['subject']}-{timeline['session']}.fif",
+            )
+            return pd.DataFrame([event])
+        """
         raise NotImplementedError
-        # # example
-        # event = dict(
-        #     type="Eeg",
-        #     subject=params["subject"],
-        #     start=0,
-        #     duration=100,
-        #     filepath=f"{params['subject']}-{params['session']}.fif",
-        # )
-        # return pd.DataFrame([event])
+
+    def _add_fmri_derivatives(
+        self, timeline: dict[str, tp.Any], events: pd.DataFrame
+    ) -> pd.DataFrame:
+        """Append one ``Fmri`` event per derivative file of the timeline's run.
+
+        The run is the raw BOLD event of ``events``, else :meth:`_fmri_run`.
+        Derivative trees are discovered under ``path`` (see
+        :mod:`neuralset.events.fmri_derivatives`). Timelines without a run, or
+        that already include derivatives, are unchanged. Override to skip some
+        timelines.
+        """
+        if fmri_derivatives.has_raw_bold(events):  # derivatives matched by file name
+            trees = fmri_derivatives.find_derivatives(self.path)
+            return fmri_derivatives.augment_events(events, trees)
+        run = self._fmri_run(timeline)
+        if run is None:
+            return events
+        # declared run (preprocessed data only)
+        trees = fmri_derivatives.find_derivatives(self.path)
+        return fmri_derivatives.add_run_events(events, trees, run)
+
+    def _fmri_run(self, timeline: dict[str, tp.Any]) -> dict[str, tp.Any] | None:
+        """The timeline's BIDS run, for studies without raw BOLD files.
+
+        Override to return ``{"entities": {...}, "frequency": ..., ...}``: BIDS
+        entities as written in the derivative file names (those not given match
+        any value), and the fields copied to its ``Fmri`` events (see
+        :func:`neuralset.events.fmri_derivatives.add_run_events`).
+        """
+        return None
+
+    def _fmri_motion_filepath(self, timeline: dict[str, tp.Any]) -> str | Path | None:
+        """Head-motion parameters of the timeline's run, for its ``Fmri`` events read
+        by a study method (:class:`SpecialLoader`).
+
+        Events with a file path find them next to it (see
+        :class:`~neuralset.extractors.FmriCleaner`). Override to return the run's
+        confounds table (``*_desc-confounds_timeseries.tsv``) or
+        ``Movement_Regressors.txt`` (HCP).
+        """
+        return None
 
     def _download(self, overwrite: bool = False) -> None:
-        """Download dataset.
+        """Download the dataset into ``path``, to be implemented by each study.
 
-        Needs to be overridden by user. Overrides MUST accept ``overwrite``
-        (see :meth:`download`): when True the study should redo the work --
-        ignore success markers/exists-gates and force per-file re-transfer or
-        re-verification rather than trusting mere existence on disk.
+        Overrides MUST accept ``overwrite`` (the ``neuralfetch download`` CLI always
+        passes it): when True the study should redo the work -- ignore success
+        markers/exists-gates and force per-file re-transfer or re-verification
+        rather than trusting mere existence on disk.
         """
         raise NotImplementedError("Dataset not available to download yet.")
 
     @tp.final
     def download(self, **kwargs: tp.Any) -> None:
-        # ``**kwargs`` (notably ``overwrite``) is forwarded verbatim to
-        # ``_download``; every ``_download`` override must therefore accept it,
-        # or ``neuralfetch download <Study>`` raises TypeError before doing any
-        # work (the CLI always passes ``overwrite=``).
+        """Download the dataset into ``path``, then clear the study's cache.
+
+        ``kwargs`` (e.g. ``overwrite``) go to :meth:`_download`.
+        """
         self._check_requirements()
-        # The study subfolder is settled in ``model_post_init`` (see there), so
-        # ``download()`` never reassigns ``self.path`` and is safe to call on a
-        # frozen post-``run()`` instance.
-        self.path.mkdir(parents=True, exist_ok=True)
+        if not self.path.parent.exists():
+            msg = f"Parent folder {self.path.parent} of {type(self).__name__}.path"
+            raise RuntimeError(f"{msg} must exist first.")
+        self.path.mkdir(exist_ok=True)
         self._download(**kwargs)
         if not self.path.exists():
             raise RuntimeError(f"Path does not exist: {self.path}")
@@ -442,22 +476,25 @@ class Study(patterns.Scatter, base.Step):  # type: ignore[misc]
         if not any(self.path.iterdir()):
             raise RuntimeError(f"Directory is empty: {self.path}")
         logger.info(f"Success: Study downloaded to {self.path}.")
-        if hasattr(base.Step, "lookup"):  # exca >=0.5.24
-            self.lookup().clear_cache()  # type: ignore[attr-defined]
-        else:
-            self.clear_cache()  # type: ignore
+        self.lookup().clear_cache()
 
     def _cls_kwargs(self) -> dict[str, tp.Any]:
-        """Descriptor for the study instance parametrization"""
+        """Non-standard fields set on the study (none supported yet)."""
         cls_kwargs: tp.Any = self.model_dump(serialize_as_any=True, exclude_defaults=True)
-        # Exclude standard fields from class kwargs
-        for p in ["infra", "timelines", "version", "path", "name", "query"]:
+        for p in [
+            "infra",
+            "timelines",
+            "version",
+            "path",
+            "name",
+            "query",
+            "exclude_events",
+        ]:
             cls_kwargs.pop(p, None)
         if cls_kwargs:
-            # should the class parameter be part of the timeline? or does
-            # it select a subset? the behavior is unclear and should be
-            # specified precisely first.
-            msg = "Class parameters are not yet supported, bring up your use-case!"
+            msg = f"Class parameters ({list(cls_kwargs)}) are not yet supported: "
+            msg += "whether they extend the timeline or select a subset of it is "
+            msg += "unspecified, bring up your use-case!"
             raise RuntimeError(msg)
 
         return cls_kwargs
@@ -477,22 +514,23 @@ class Study(patterns.Scatter, base.Step):  # type: ignore[misc]
 
     def model_post_init(self, log__: tp.Any) -> None:
         super().model_post_init(log__)
-        if type(self) is Study:
+        if not type(self)._register_study:
             raise TypeError(
-                "Study cannot be instantiated directly — use a subclass, "
+                f"{type(self).__name__} cannot be instantiated directly — use a subclass, "
                 "or pass name= to dispatch: Study(name='MyStudy2024', path=...)"
             )
         name = self.__class__.__name__
-        # frozen post-run() -> download() can't reassign self.path; settle it here (#153)
+        # settled here: download() can't reassign path on a frozen post-run() study
         self.path = _identify_study_subfolder(self.path, name)
         if self.path.name.lower() != name.lower():
             self.path = self.path / name
         STUDY_PATHS[self.__class__.__name__] = self.path  # record for path lookup
 
-    def __init_subclass__(cls, **kwargs: tp.Any) -> None:
+    def __init_subclass__(cls, *, register: bool = True, **kwargs: tp.Any) -> None:
         name = cls.__name__
         super().__init_subclass__(**kwargs)
-        if not name.startswith("_"):
+        cls._register_study = register
+        if register and not name.startswith("_"):
             existing = STUDIES.get(name)
             if existing is not None and existing is not cls:
                 raise RuntimeError(
@@ -511,9 +549,8 @@ class Study(patterns.Scatter, base.Step):  # type: ignore[misc]
 
     def __setstate__(self, state: dict[str, tp.Any]) -> None:
         super().__setstate__(state)
-        # Re-register for SpecialLoader in spawn workers. Pickle cycle
-        # resolution can call us mid-build with empty ``__dict__``;
-        # the assembled call follows.
+        # re-register for SpecialLoader in spawn workers; pickle cycles may call
+        # this mid-build (empty __dict__) before the assembled call
         if "path" in self.__dict__:
             STUDY_PATHS[self.__class__.__name__] = self.path
 
@@ -521,8 +558,12 @@ class Study(patterns.Scatter, base.Step):  # type: ignore[misc]
         """Load and standardize one timeline's events."""
         cls_name = self.__class__.__name__
         if "subject" not in timeline:
-            raise RuntimeError("timeline dict must contain 'subject' key")
-        out = self._load_timeline_events(timeline)
+            msg = f"timeline dict must contain 'subject' key, got {timeline}"
+            raise RuntimeError(msg)
+        out = self._add_fmri_derivatives(timeline, self._load_timeline_events(timeline))
+        if self.exclude_events is not None:
+            names = etypes.EventTypesHelper(self.exclude_events).names
+            out = out.loc[~out.type.isin(names)].copy()
         # Core columns are always overwritten
         out.loc[:, "subject"] = f"{cls_name}/{timeline['subject']}"
         out.loc[:, "timeline"] = self._to_timeline_string(timeline)
@@ -559,8 +600,7 @@ class Study(patterns.Scatter, base.Step):  # type: ignore[misc]
         return utils.standardize_events(out)
 
     def _branch_excludes(self) -> list[str]:
-        # query only selects which timelines run; the input is empty (a source).
-        # Neither defines a timeline.
+        # neither defines a timeline: query selects them, the input is empty (source)
         return ["query", self._INPUT]
 
     def _all_timelines(self) -> list[dict[str, tp.Any]]:
@@ -627,32 +667,28 @@ class Study(patterns.Scatter, base.Step):  # type: ignore[misc]
         return utils.standardize_events(out, auto_fill=False)
 
     def build(self) -> pd.DataFrame:
-        """alias for run"""
+        """Alias for :meth:`run`."""
         return self.run()
 
     def study_summary(self, apply_query: bool = True) -> pd.DataFrame:
-        """Returns a dataframe with 1 row per timeline and study attributes as columns.
-        :code:`query` parameter is used on this dataframe for subselection
+        """One row per timeline (sorted by subject), with its dict keys and ``timeline``
+        as columns; :code:`query` selects timelines on this dataframe.
 
-        Parameter
-        ---------
-        apply_query: bool
-            if False returns the full summary, otherwise filter it
-            according to the query
+        Parameters
+        ----------
+        apply_query : bool
+            Filter the summary with :code:`query` (if set).
 
-        Virtual query columns
-        ---------------------
-        The following columns are **not** present in the returned DataFrame
-        but are auto-generated by :func:`~neuralset.events.transforms.query_with_index`
-        when ``apply_query=True`` and the ``query`` string references them:
+        Notes
+        -----
+        :func:`~neuralset.events.transforms.query_with_index` resolves these
+        columns when the query references them (they are absent from the result),
+        numbered in the summary's subject order:
 
-        :code:`subject_index`: int
-            the index of the subject in the study
-        :code:`timeline_index`: int
-            the index of the timeline in the study (equivalent to "index")
-        :code:`subject_timeline_index`: int
-            the index of the timeline among a subject's timelines in the study
-            (used for querying at most :code:`n` timelines per subjects)
+        - :code:`subject_index`: index of the subject in the study
+        - :code:`timeline_index`: index of the timeline in the study
+        - :code:`subject_timeline_index`: index of the timeline among its subject's
+          (e.g. :code:`subject_timeline_index < n` for at most :code:`n` per subject)
         """
         name = self.__class__.__name__
         tls = self._all_timelines()
@@ -663,3 +699,51 @@ class Study(patterns.Scatter, base.Step):  # type: ignore[misc]
         if apply_query and self.query is not None:
             out = utils.query_with_index(out, self.query)
         return out
+
+
+class ConcatStudies(base.Step):
+    """Concatenated events of independent steps: studies, or chains starting with one.
+
+    Parameters
+    ----------
+    steps : dict of str to Step
+        The steps to run; a study among them defaults to this step's ``path`` and
+        ``infra``, so it is cached on its own.
+    path : Path or None
+        Default ``path`` of the studies in ``steps``.
+    """
+
+    CACHE_TYPE: tp.ClassVar[str | None] = "ValidatedParquet"
+    steps: dict[str, base.Step]
+    path: Path | None = None
+
+    @classmethod
+    def _exclude_from_cls_uid(cls) -> list[str]:
+        return super()._exclude_from_cls_uid() + ["path"]
+
+    @pydantic.model_validator(mode="before")
+    @classmethod
+    def _study_defaults(cls, value: tp.Any) -> tp.Any:
+        if not isinstance(value, dict) or not isinstance(value.get("steps"), dict):
+            return value
+        defaults = {k: value[k] for k in ("path", "infra") if value.get(k) is not None}
+        steps = dict(value["steps"])
+        for key, step in steps.items():
+            name = step.get("name") if defaults and isinstance(step, dict) else None
+            if name is None:
+                continue
+            subclasses = base.Step._get_discriminated_subclasses()
+            step_cls = subclasses.get(name) or _resolve_study(name)
+            if step_cls is not None and issubclass(step_cls, Study):
+                steps[key] = {**defaults, **step}
+        return {**value, "steps": steps}
+
+    @property
+    def label(self) -> str:
+        """The class names of ``steps`` joined by ``+``, e.g. a pooled dataset's name."""
+        return "+".join(type(step).__name__ for step in self.steps.values())
+
+    def _run(self) -> pd.DataFrame:
+        if not self.steps:
+            raise ValueError("ConcatStudies requires at least one step")
+        return pd.concat([step.run() for step in self.steps.values()], ignore_index=True)

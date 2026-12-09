@@ -15,49 +15,53 @@ documentation site covers both.
       An open-source benchmark suite for NeuroAI models, developed at Meta
       FAIR and documented on this site. One CLI and one Python API download a
       dataset, preprocess it, train a model on it, and report a metric --
-      across dozens of brain-modelling tasks on EEG, MEG, fMRI and EMG. It is
-      a research tool that exists independently of any competition.
+      across dozens of brain-modeling tasks on EEG, MEG, iEEG, fMRI, fNIRS,
+      EMG and ECG. It is a research tool that exists independently of any
+      competition.
 
    .. grid-item-card:: :fas:`trophy` What is the challenge?
       :class-card: sd-shadow-sm
 
       A competition on shift-robust decoding of biosignals, hosted and
-      operated by Yneuro, Inria and UC San Diego. Four tracks, submissions
-      from 21 September to 21 November 2026 on Codabench, winners announced
-      at the Brain & Body Workshop at NeurIPS 2026. The `competition website
+      operated by Yneuro, Inria and UC San Diego. Four tracks, with
+      submissions on Codabench from 21 September to 21 November 2026 (now
+      closed) and winners announced at the Brain & Body Workshop at NeurIPS
+      2026. The `competition website
       <https://neural-interfaces26.github.io/>`_ is the authoritative source
       for all of that.
 
 .. admonition:: How the two fit together
    :class: important
 
-   The challenge uses NeuralBench as its **starter kit**. Every track maps
-   onto a NeuralBench task, so ``neuralbench <device> <task>`` reproduces
-   that track's baseline on public data today, and the 2026 competition
-   corpora are released through NeuralBench when submissions open on
-   21 September 2026.
+   The challenge used NeuralBench as its **starter kit**, and the kit still
+   works now that submissions have closed. Every track maps onto a
+   NeuralBench task, so ``neuralbench <device> <task>`` reproduces that
+   track's baseline on public data, including the training releases of the
+   2026 Track 2 and Track 3 corpora.
 
    The two are not interchangeable. NeuralBench gives you the data pipeline,
-   the baselines, and a number to beat; **scoring happens on Codabench**,
+   the baselines, and a number to beat; **scoring happened on Codabench**,
    against labels that stay confidential, and the numbers on these pages are
    sanity checks rather than leaderboard entries. Nothing in the rules
-   requires you to train with NeuralBench either -- see
+   required training with NeuralBench either -- see
    :doc:`Training a model <plot_pretrain_mae>` for the
    bring-your-own-model route.
 
-The competition is organised as **four tracks**, each isolating one kind of
+The competition is organized as **four tracks**, each isolating one kind of
 distribution shift:
 
-1. **Track 1 -- EEG-to-Image** (cross-stimulus): retrieve the image a
+1. **Track 1 -- EEG-to-Image** (cross-stimulus, and cross-subject in the
+   sealed phase): retrieve the image a
    subject is viewing from a single EEG epoch, ranked against held-out
    candidates in a frozen DINOv2 embedding space. Headline metric:
    **Top-5 retrieval accuracy** (higher is better).
-2. **Track 2 -- BCI decoding** (cross-session): decode one of three cued
-   mental commands (motor imagery, mental calculation, word association)
-   from short EEG windows, training on a user's earlier sessions and
-   scoring on their later ones without recalibration. Headline metric:
-   **balanced accuracy**, computed for each session of each subject, then
-   averaged over sessions (higher is better).
+2. **Track 2 -- BCI decoding** (cross-session, cross-participant): decode
+   one of three cued mental commands (motor imagery, mental calculation,
+   word association) from short EEG windows, training on the early
+   sessions of the public participants and scoring on their later sessions
+   and on new participants. Headline metric: **balanced accuracy**,
+   averaged across participant, session and recording-context cells
+   (higher is better).
 3. **Track 3 -- Sleep onset** (cross-night, cross-user): predict the
    seconds remaining until the first N2 epoch, from four-channel wearable
    EEG recorded at home. The evaluation cohort holds both sleepers seen
@@ -65,17 +69,17 @@ distribution shift:
    **W-bMAE in seconds** (lower is better) -- absolute error computed
    inside four time-to-onset ranges, weighted 10x / 5x / 3x / 1x from the
    nearest range outwards, then macro-averaged over seen and unseen
-   subjects. The Muse warm-up scores W-bMAE per recording, averaged over
+   subjects. The Muse warm-up scored W-bMAE per recording, averaged over
    recordings, which is what this starter kit computes.
 4. **Track 4 -- EMG-to-Pose** (cross-user): regress 20 hand-joint angle
    trajectories from 16-channel wrist sEMG, on users and movement stages
    never seen during training. Headline metric: **mean absolute angular
-   error**, reported in degrees by the competition and logged in radians
-   here (lower is better).
+   error**, averaged per subject, reported in degrees by the competition
+   and logged in radians here (lower is better).
 
-All four tracks accept both task-specific models and foundation models, and
-all four are scored under the same reproducibility audit -- the organisers
-re-run the top three submissions of each track.
+All four tracks accepted both task-specific models and foundation models, and
+all four were scored under the same reproducibility audit -- the organizers
+re-ran the top three submissions of each track.
 """
 
 # %%
@@ -90,14 +94,13 @@ re-run the top three submissions of each track.
 #    download anything large.
 # 3. Pick your track below and read its page. Each one names the matching
 #    NeuralBench task and the exact commands that reproduce its baseline.
-# 4. Register for that track on Codabench, from the `competition website
-#    <https://neural-interfaces26.github.io/>`_.
-# 5. Start the track's ``--download`` early -- on the default corpora of
+# 4. Start the track's ``--download`` early -- on the default corpora of
 #    Tracks 1 and 4 it is the long pole, measured in hours, so start on the
 #    smaller dataset the track page names (see `Budgeting disk and the first
 #    download`_).
-# 6. Iterate on your model, then read :doc:`How to Submit a Model
-#    <plot_submission_guide>`.
+# 5. Iterate on your model. :doc:`How to submit a model
+#    <plot_submission_guide>` shows how a run maps onto the Codabench
+#    submission format.
 
 # %%
 # Starter kit pages
@@ -108,7 +111,7 @@ re-run the top three submissions of each track.
 # - :doc:`Track 2 -- BCI decoding <plot_track2_eeg_to_bci>`
 # - :doc:`Track 3 -- Sleep onset <plot_track3_sleep_onset>`
 # - :doc:`Track 4 -- EMG-to-Pose <plot_track4_emg_to_pose>`
-# - :doc:`How to Submit a Model <plot_submission_guide>`
+# - :doc:`How to submit a model <plot_submission_guide>`
 #
 # The training page is track-agnostic: it shows how to pretrain a
 # foundation model and hand it to ``neuralbench``, whichever track you
@@ -124,10 +127,10 @@ re-run the top three submissions of each track.
 # Representative results
 # ----------------------
 #
-# The table below summarises NeuralBench results on **publicly
+# The table below summarizes NeuralBench results on **publicly
 # available datasets that are similar in paradigm and modality** to
-# the ones the competition will use. These numbers are *not* the
-# competition leaderboard -- the official tracks will use distinct
+# the ones the competition used. These numbers are *not* the
+# competition leaderboard -- the official tracks used distinct
 # datasets, hidden evaluation sets, and rerun protocols. They are
 # useful as a sanity check that your training pipeline behaves like
 # the published baselines on the closest open data.
@@ -142,9 +145,9 @@ re-run the top three submissions of each track.
 #      - Sleep (bMAE s, lower)
 #      - EMG pose (MAE deg, lower)
 #    * - Chance
-#      - 2.22 +/- 0.31
-#      - 24.81 +/- 1.03
-#      - 205.42 +/- 0.01
+#      - 2.50 +/- 0.09
+#      - 24.06 +/- 1.04
+#      - 205.42 +/- 0.00
 #      - --
 #    * - Dummy
 #      - 2.50 +/- 0.00
@@ -152,14 +155,14 @@ re-run the top three submissions of each track.
 #      - 299.90 +/- 0.00
 #      - --
 #    * - EEGNet
-#      - 28.13 +/- 0.14
-#      - 58.58 +/- 0.34
-#      - 143.30 +/- 0.40
+#      - 26.65 +/- 0.53
+#      - 60.10 +/- 0.14
+#      - 137.54 +/- 1.01
 #      - --
 #    * - REVE (foundation model)
-#      - 84.75 +/- 0.38
-#      - 68.04 +/- 0.73
-#      - 134.89 +/- 2.02
+#      - 83.10 +/- 0.51
+#      - 72.00 +/- 0.38
+#      - 134.27 +/- 7.53
 #      - --
 #    * - VEMG2Pose
 #      - --
@@ -167,9 +170,13 @@ re-run the top three submissions of each track.
 #      - --
 #      - 16.46 +/- 0.17
 #
+# Each cell is the mean +/- standard deviation over three seeds. The Image
+# column is ``test/full_retrieval/top5_acc_subject-agg`` of ``image`` on
+# ``Gifford2022Large`` (``--dataset gifford2022``), not on the task's
+# default NOD-EEG.
 # The BCI and Sleep columns are the benchmark versions of the tasks,
-# ``motor_imagery`` and ``sleep_onset``, on their default datasets
-# (``Stieger2021Continuous`` and Sleep-EDF). Tracks 2 and 3 use
+# ``motor_imagery`` and ``sleep_onset``, on ``Stieger2021Continuous``
+# (``--dataset stieger2021``) and Sleep-EDF. Tracks 2 and 3 use
 # ``_motor_imagery_stream`` and ``_sleep_onset_stream``, which default to the
 # competition's training releases instead (``Dreyer2026Proteus`` and
 # ``Interaxon2026Muse``), so their scores are not comparable with these
@@ -203,7 +210,7 @@ re-run the top three submissions of each track.
 #    :widths: 16 30 27 27
 #
 #    * - Track
-#      - Default dataset
+#      - Dataset
 #      - ``DATA_DIR`` (raw)
 #      - ``CACHE_DIR`` (prepared)
 #    * - 1 -- Image
@@ -282,7 +289,7 @@ re-run the top three submissions of each track.
 #
 # Each finished job logs Lightning's test-metric table and returns the same
 # numbers as a dictionary, which is what lands on disk. From a real
-# ``sleep_onset`` job:
+# ``sleep_onset`` job, abridged:
 #
 # .. code-block:: python
 #
@@ -310,39 +317,49 @@ re-run the top three submissions of each track.
 #
 # .. code-block:: bash
 #
-#    # 1. Run the three EEG tracks (cached automatically)
-#    neuralbench eeg image _motor_imagery_stream _sleep_onset_stream -m eegnet reve
+#    # 1. Run the three EEG tracks (cached automatically); --dataset applies
+#    #    to every task listed, so Track 1 gets its own command
+#    neuralbench eeg image --dataset gifford2022 -m eegnet reve
+#    neuralbench eeg _motor_imagery_stream _sleep_onset_stream -m eegnet reve
 #
 #    # 2. Aggregate cached results -- no retraining
-#    neuralbench eeg image _motor_imagery_stream _sleep_onset_stream -m eegnet reve --plot-cached
+#    neuralbench eeg image --dataset gifford2022 -m eegnet reve --plot-cached
+#    neuralbench eeg _motor_imagery_stream _sleep_onset_stream -m eegnet reve --plot-cached
 #
 #    # 3. Track 4 lives under another device -- aggregate separately
 #    neuralbench emg pose -m vemg2pose --plot-cached
 #
 # ``--plot-cached`` aggregates within a single device, so the EMG
-# track is collected by its own invocation. Each one produces, under
-# ``<SAVE_DIR>/outputs/<device>/core/default/`` (e.g. ``eeg`` or ``emg``):
+# track is collected by its own invocation. Every invocation rewrites its
+# device's output folder, so copy Track 1's tables before the second
+# ``eeg`` call. Each one produces, under
+# ``<SAVE_DIR>/outputs/<device>/core/<strategy>/`` (``lpft_no-agg_attentive`` with a
+# foundation model such as REVE, else ``default``):
 #
 # - ``core_bar_chart.png`` -- bar chart per task and model.
 # - ``core_results_table.csv`` -- raw per-task metrics.
 # - ``core_rank_table.csv`` -- ranks per task.
 #
+# ``core/`` holds each task's default dataset only. Track 1 runs ``image`` on
+# a non-default dataset, so its results land in ``full/<strategy>/`` instead
+# (``full_table.csv`` and ``full_bar_chart_letter.png``).
+#
 # For programmatic access to the same data, instantiate
 # :class:`~neuralbench.main.BenchmarkAggregator` directly. The
-# :doc:`/neuralbench/auto_examples/results/plot_visualize_results`
+# :doc:`/neuralbench/auto_examples/guides/01_visualize_results`
 # tutorial walks through the full Python API, including how to
-# customise the loss-to-metric mapping and the output directory.
+# customize the loss-to-metric mapping and the output directory.
 
 # %%
 # Resources and dependencies
 # ---------------------------
 #
-# This starter kit relies on the following organiser-maintained
+# This starter kit relies on the following organizer-maintained
 # open-source libraries:
 #
 # - :doc:`NeuralBench </neuralbench/index>` (this package): unified
 #   benchmark suite.
-# - :doc:`NeuralSet </neuralset/index>`
+# - `NeuralSet <https://facebookresearch.github.io/neuroai/stable/neuralset/index.html>`__
 #   (`paper <https://arxiv.org/abs/2605.03169>`_): data loading, study
 #   registry, event system.
 # - `Braindecode <https://github.com/braindecode/braindecode>`_ and
@@ -361,17 +378,17 @@ re-run the top three submissions of each track.
 # -------------------------------
 #
 # The Track 2 and Track 3 pages run on the training releases of the
-# competition corpora, but three pieces of the competition setup are still
+# competition corpora, but three pieces of the competition setup are
 # missing here:
 #
-# 1. **Official Track 2 split (MI / Calc / Word, 20 subjects, 6
-#    sessions, Graz + BrainHero).** The training release is on NEMAR as
+# 1. **Official Track 2 split (MI / Calc / Word, later sessions and new
+#    participants, Graz + BrainHero).** The training release is on NEMAR as
 #    ``nm000290`` (112 runs from 14 sessions of 10 participants, 41 EEG
 #    channels at 500 Hz), and is the default dataset of
 #    ``_motor_imagery_stream``, as a local subject-disjoint baseline, not
-#    the official cross-session split or the sealed evaluation. Add
-#    ``--dataset dreyer2023`` for ``Dreyer2023Large``, 2 classes on held-out
-#    subjects, the corpus Codabench currently scores the warm-up against.
+#    the official cross-session and cross-participant split or the sealed
+#    evaluation. Add ``--dataset dreyer2023`` for ``Dreyer2023Large``, 2
+#    classes on held-out subjects, the corpus of the early warm-up.
 #    ``Scherer2015Individually`` covers the cross-session, multi-command
 #    side of the task.
 # 2. **Sealed Muse sleep-onset score.** The training set is on NEMAR as
@@ -388,7 +405,6 @@ re-run the top three submissions of each track.
 #    evaluation cohort). The numbers above are sanity checks, not
 #    leaderboard scores.
 #
-# Each item will be folded into the relevant track page once it lands.
 # If you spot something out of date, or anything else in this starter
 # kit that could be clearer, please open an issue or a pull request on
 # `the neuroai repository <https://github.com/facebookresearch/neuroai>`_.

@@ -4,16 +4,7 @@
 # This source code is licensed under the license found in the
 # LICENSE file in the root directory of this source tree.
 
-"""Multi-modal synthetic study used by the docs Code Builder page.
-
-Generates a single shared dataset on disk that exposes events for every
-neuro modality (MEG / EEG / iEEG / EMG / fMRI / Spikes / fNIRS) and every
-stimulus type (Word / Image / Audio / Video / classification ``Stimulus``)
-the Code Builder exposes — so any (neuro × stim) combination yields a
-runnable script.
-"""
-
-from __future__ import annotations
+"""Multi-modal synthetic study used by the docs Code Builder page."""
 
 import typing as tp
 
@@ -72,14 +63,9 @@ def _make_meg_like(folder, fname, ch_type, n_chans, sfreq, rng):
 def _make_fnirs(folder, fname, n_chans, sfreq, rng):
     """Write a minimal SNIRF v1.1 file with continuous-wave amplitude data.
 
-    Hand-rolled with h5py (also used by `_make_spikes` for the synthetic
-    NWB file) to avoid pulling in `pysnirf2` just for testing. h5py +
-    imageio[ffmpeg] are declared in `neuralset[tutorials]` so the docs
-    Code Builder install line picks them up automatically. Covers the
-    smallest schema MNE's `read_raw_snirf` accepts: `formatVersion`, a
-    `nirs` group with `metaDataTags`, `probe` (wavelengths + 2D
-    source/detector positions), and one `data1` block with one
-    `measurementList<i>` per channel.
+    Hand-rolled with h5py (declared in ``neuralset[tutorials]``, as for
+    ``_make_spikes``) to avoid a ``pysnirf2`` dependency; covers the smallest schema
+    MNE's ``read_raw_snirf`` accepts.
     """
     import h5py
 
@@ -87,7 +73,7 @@ def _make_fnirs(folder, fname, n_chans, sfreq, rng):
     if fp.exists():
         return
     n_samples = int(sfreq * _DURATION_S)
-    # fNIRS raw amplitude is positive (light intensity), not a centred signal.
+    # positive light intensity, not a centered signal
     data = rng.rand(n_samples, n_chans).astype("float64") * 0.1 + 0.5
     time = np.arange(n_samples, dtype="float64") / sfreq
     n_optodes = max(1, n_chans // 2)
@@ -212,11 +198,11 @@ def _make_spikes(folder, fname, rng, n_units=8, rate_hz=5.0):
 class ExampleMultiModal(study.Study):
     """Multi-modal synthetic study (2 subjects × 2 runs).
 
-    Each timeline carries one minute of synthetic recordings for **every**
-    neuro modality the Code Builder supports (MEG / EEG / iEEG / EMG / fMRI),
-    plus 20 image, word, audio and ``Stimulus`` events. Used by
-    ``docs/neuralset/code_builder.rst`` so any (neuro × stim) combination
-    has data to chew on without an external download.
+    Each timeline carries one minute of synthetic recordings for every neuro
+    modality the Code Builder supports (MEG / EEG / iEEG / EMG / fMRI / fNIRS /
+    Spikes), plus 20 events of each stimulus type (Word / Image / Audio / Video /
+    ``Stimulus``), so any (neuro × stim) combination yields a runnable script
+    without an external download.
     """
 
     _info: tp.ClassVar[study.StudyInfo] = study.StudyInfo(
@@ -243,12 +229,7 @@ class ExampleMultiModal(study.Study):
 
     def model_post_init(self, log__: tp.Any) -> None:
         super().model_post_init(log__)
-        # purely sequential and uncached (None => inline loader, no caching).
-        # Events embed absolute filepaths under `self.path`. Study's cache
-        # UID excludes `path` (it varies per machine), so a cache populated
-        # under one path keeps returning stale filepaths after the user
-        # moves the studies folder. The dataset is tiny (~2 MB) and cheap
-        # to regenerate; skip the events cache so the demo stays robust.
+        # inline, uncached: cache uid excludes path but events embed absolute filepaths
         self.timelines.infra = None
 
     def iter_timelines(self) -> tp.Iterator[dict[str, tp.Any]]:
@@ -315,7 +296,7 @@ class ExampleMultiModal(study.Study):
                 "subject": str(timeline["subject"]),
             }
         )
-        # stim events (uniformly spread across the recording)
+        # stim events: one per second from t=1s
         rng = np.random.RandomState(int(timeline["run"]))
         classes = ("face", "object", "scene")
         for i in range(_N_STIM):

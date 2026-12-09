@@ -10,7 +10,7 @@ Track 3 -- Sleep onset (cross-user latency prediction)
 Given continuous four-channel wearable EEG recorded at home, predict the
 seconds remaining until the **first N2 epoch** -- the first epoch scored
 N2, not the start of a run of consecutive N2 epochs. The competition tests
-generalisation across nights and across sleepers on one consumer device:
+generalization across nights and across sleepers on one consumer device:
 training and evaluation use the same Muse headband, the same home protocol
 and the same target. Precise onset timing replaces full hypnogram
 reconstruction because a sparse wearable montage supports it poorly.
@@ -31,7 +31,7 @@ reconstruction because a sparse wearable montage supports it poorly.
     far more than one ten minutes out. W-bMAE is then computed separately
     over seen subjects (new nights from people in the training set) and
     unseen subjects, and the ranking score is the **macro-average of those
-    two**, weighting night-to-night and inter-person generalisation
+    two**, weighting night-to-night and inter-person generalization
     equally.
   - *Warm-up phase*: **W-bMAE** on the public Muse data, computed for each
     recording over its non-empty ranges, then averaged over recordings, with
@@ -40,7 +40,7 @@ reconstruction because a sparse wearable montage supports it poorly.
   ``_sleep_onset_stream`` logs the warm-up score as
   ``test/wbmae_stream_mean`` (``neuralbench.metrics.BinnedMAE`` with
   ``bin_weights``, per recording); ``test/bmae`` is the unweighted bMAE over
-  all windows. Nothing in the start kit computes the seen/unseen
+  all windows. Nothing in the starter kit computes the seen/unseen
   macro-average.
 - **Data**: continuous Muse wearable EEG sampled at **128 Hz**, with
   ``n2_onset`` annotations on the training cohort and a separate hidden
@@ -83,24 +83,24 @@ reconstruction because a sparse wearable montage supports it poorly.
 #   </neuralbench/auto_examples/quickstart/01_run_first_task>` -- get a task
 #   running on a 1.5 GB dataset before you download anything large.
 # - `Official Track 3 guide <https://neural-interfaces26.github.io/tracks.html>`__
-#   -- registration, rules, data access, prizes, leaderboard. Authoritative
-#   on every competition matter; this page only covers the code.
-# - :doc:`How to Submit a Model <plot_submission_guide>`.
+#   -- rules, data access, prizes, leaderboard. Authoritative on every
+#   competition matter; this page only covers the code.
+# - :doc:`How to submit a model <plot_submission_guide>`.
 
 # %%
 # Where to find this task in NeuralBench
 # --------------------------------------
 #
-# NeuralBench has two versions of this task. **Use ``_sleep_onset_stream``
-# for the competition, in both phases.**
+# NeuralBench has two versions of this task. **``_sleep_onset_stream`` is
+# the one that matches the competition, in both phases.**
 #
 # - ``_sleep_onset_stream`` scores each recording one 5 s window at a time,
-#   forward in time from the start of the recording, as Codabench does, and
+#   forward in time from the start of the recording, as Codabench did, and
 #   its ``test/wbmae_stream_mean`` is the warm-up leaderboard's measurement.
 #   A model's optional ``reset_state()`` is called on a fresh copy of the
-#   model at the start of each recording (``data.stream_by: [timeline]``,
+#   model at the start of each recording (``stream_by: timeline_id``,
 #   see :doc:`Modifying the training loop
-#   </neuralbench/auto_examples/advanced/modify_training_loop>`).
+#   </neuralbench/auto_examples/guides/04_modify_training_loop>`).
 #   Validation stays batched; set ``data.val_batch_size: 1`` to select
 #   checkpoints on streams too, at several times the training cost. The
 #   leading underscore only keeps the task out of ``neuralbench eeg all``.
@@ -113,7 +113,9 @@ reconstruction because a sparse wearable montage supports it poorly.
 #   polysomnography). Its scores are not comparable with
 #   ``_sleep_onset_stream``'s, as the test windows differ.
 #
-# Both versions share the split, target and loss. ``_sleep_onset_stream``
+# Both versions share the target and loss, and the split of the PSG datasets
+# (on Muse, ``sleep_onset`` holds out whole participants instead of the
+# supplied session split). ``_sleep_onset_stream``
 # also feeds the signal unprocessed (see the note above), adds the
 # per-recording W-bMAE, defaults to the Muse data, and selects Sleep-EDF with
 # ``--dataset kemp2000analysis``:
@@ -142,6 +144,7 @@ reconstruction because a sparse wearable montage supports it poorly.
 #
 #    .. literalinclude:: ../../../../neuralbench-repo/neuralbench/tasks/eeg/_sleep_onset_stream/config.yaml
 #       :language: yaml
+#       :lines: 7-
 
 # %%
 # Split and model selection
@@ -156,7 +159,7 @@ reconstruction because a sparse wearable montage supports it poorly.
 # participant-level 60 / 20 / 20 by ``SklearnSplit`` -- on Sleep-EDF's 78
 # participants that is **46 train / 16 validation / 16 test**.
 #
-# Those 40 Muse test recordings *are* the Codabench warm-up evaluation set.
+# Those 40 Muse test recordings *were* the Codabench warm-up evaluation set.
 # A ``_sleep_onset_stream`` ``test/wbmae_stream_mean`` and a warm-up
 # leaderboard score are therefore the same measurement.
 #
@@ -184,8 +187,8 @@ reconstruction because a sparse wearable montage supports it poorly.
 #   30.0}``). From a source checkout (``pip install -e``), edit
 #   ``config.yaml`` directly, or add your own ``datasets/*.yaml`` variant
 #   beside the existing ones and select it with ``--dataset``. Both routes
-#   are described in :doc:`Adding a New Task
-#   </neuralbench/auto_examples/adding_task/create_new_task>`.
+#   are described in :doc:`Adding a new task
+#   </neuralbench/auto_examples/guides/02_add_task>`.
 
 # %%
 # Reproducing the baseline
@@ -221,7 +224,8 @@ reconstruction because a sparse wearable montage supports it poorly.
 #    #    three seeds (concurrent on SLURM).
 #    neuralbench eeg _sleep_onset_stream -m eegnet
 #
-#    # 6. Full baseline -- foundation model (REVE), fine-tuned end to end.
+#    # 6. Full baseline -- foundation model (REVE): an attentive probe, then
+#    #    fine-tuned end to end (the default lpft_no-agg_attentive preset).
 #    #    ~69M parameters against EEGNet's ~1.5k, all of them trainable here,
 #    #    so this one wants a datacentre GPU rather than a laptop; it also
 #    #    applies its own preprocessing (200 Hz, filtered, scaled) instead of
@@ -235,9 +239,11 @@ reconstruction because a sparse wearable montage supports it poorly.
 #
 # Steps 5 and 6 cache the test-metric dictionary under ``SAVE_DIR`` --
 # ``test/wbmae_stream_mean`` is the headline number -- and re-running the
-# same command with ``--plot-cached`` turns those cached metrics into comparison plots and CSV
-# tables without retraining. On SLURM they return as soon as the grid is
-# queued, so the numbers appear in the job logs rather than your terminal; see
+# same command with ``--plot-cached`` turns those cached metrics into
+# comparison plots and CSV tables without retraining. Those plots and tables
+# rank on the unweighted ``test/bmae``; read ``test/wbmae_stream_mean`` from
+# each run's dictionary. On SLURM they return as soon as the grid is queued, so
+# the numbers appear in the job logs rather than your terminal; see
 # :ref:`reading-results`.
 
 # %%
@@ -267,7 +273,7 @@ reconstruction because a sparse wearable montage supports it poorly.
 # The competition's own shift is cross-user on a single device. The default
 # Muse data come from that device, home protocol and target, so on them only
 # the split (no unseen sleeper in the test, see `Split and model selection`_) and
-# the seen/unseen macro-average differ from what you will be scored on. Prior
+# the seen/unseen macro-average differ from what the sealed phase scored. Prior
 # filters, exact hardware generation and N2 scoring methodology are
 # undocumented. An existing copy can be placed directly at
 # ``DATA_DIR/Interaxon2026Muse``; downloaded copies live under
@@ -289,7 +295,7 @@ reconstruction because a sparse wearable montage supports it poorly.
 #    # 20 SLURM jobs), then ~6 min per EEGNet seed and ~8 min per REVE seed
 #    neuralbench eeg _sleep_onset_stream --dataset kemp2000analysis
 #
-#    # PhysioNet/CinC Challenge 2018: 994 labelled subjects, by far the most
+#    # PhysioNet/CinC Challenge 2018: 994 labeled subjects, by far the most
 #    # sleepers, providing a larger cross-user proxy than the public Muse set.
 #    # Also by far the largest: ~285 GB raw
 #    # plus ~40 GB of cache.
@@ -300,7 +306,7 @@ reconstruction because a sparse wearable montage supports it poorly.
 #
 # They add a second, artificial shift on top, because the only public
 # sleep-onset data with scored hypnograms is clinical polysomnography. On
-# them, three more axes differ from what you will be scored on:
+# them, three more axes differ from what the sealed phase scored:
 #
 # 1. **Hardware**: research-grade PSG vs the consumer-grade Muse headband
 #    (4-channel frontotemporal EEG, no EOG). Expect to drop or re-map
@@ -314,7 +320,7 @@ reconstruction because a sparse wearable montage supports it poorly.
 #    ``SleepOnsetMarker`` events, so the model interface does not
 #    change.
 #
-# Submission outputs (per the competition):
+# Submission outputs the competition accepted:
 #
 # - a direct onset estimate ``tau_hat`` in seconds, **or**
 # - per-window time-to-onset predictions, **or**

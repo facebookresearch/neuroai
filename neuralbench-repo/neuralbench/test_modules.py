@@ -4,41 +4,28 @@
 # This source code is licensed under the license found in the
 # LICENSE file in the root directory of this source tree.
 
-"""Tests for :mod:`neuralbench.modules`.
-
-Covers ``DownstreamWrapper`` / ``DownstreamWrapperModel`` (aggregation, probe
-head, probe_layer capture, preprocessor / channel-adapter wiring, dict-output
-routing, LoRA injection) and ``ChannelProjection`` (identity / bipolar inits).
-"""
-
+import copy
 import functools
+import typing as tp
 
 import pytest
 import torch
 from braindecode.models import BENDR, CBraMod, Labram
 from torch import nn
+from torch.nn import functional as F
 
 from neuraltrain.models.common import ChannelMerger, FourierEmb
 from neuraltrain.models.preprocessor import OnTheFlyPreprocessor
 
-from .modules import (
-    ChannelProjection,
-    DownstreamWrapper,
-    DownstreamWrapperModel,
-    LoraConfig,
-)
-from .registry import _resolve_model_config_path, load_yaml_config
-
-# ---------------------------------------------------------------------------
-# DownstreamWrapper -- basic + probe_layer
-# ---------------------------------------------------------------------------
+from . import modules
+from .registry import load_model_config
 
 
 def test_downstream_wrapper():
     B, F, Fp = 8, 10, 3
     dummy_batch = {"input": torch.randn(B, F)}
-    wrapped = DownstreamWrapper().build(nn.Linear(F, 4), dummy_batch, Fp)
-    assert isinstance(wrapped, DownstreamWrapperModel)
+    wrapped = modules.DownstreamWrapper().build(nn.Linear(F, 4), dummy_batch, Fp)
+    assert isinstance(wrapped, modules.DownstreamWrapperModel)
     assert wrapped(**dummy_batch).shape == (B, Fp)
 
 
@@ -46,35 +33,77 @@ def test_downstream_wrapper_probe_layer():
     B, F, Fp = 8, 10, 3
     model = nn.Sequential(nn.Linear(F, 16), nn.Linear(16, 4))
     dummy_batch = {"input": torch.Tensor(B, F)}
-    wrapped = DownstreamWrapper(probe_layer="0").build(model, dummy_batch, Fp)
-    # Probe is sized from layer "0"'s output (16), not the final layer (4).
-    assert wrapped.probe.in_features == 16
+    wrapped = modules.DownstreamWrapper(probe_layer="0").build(model, dummy_batch, Fp)
+    assert wrapped.probe.in_features == 16, (
+        "sized from the final layer, not the probed one"
+    )
     assert wrapped(**dummy_batch).shape == (B, Fp)
+
+
+class _ResidualNet(nn.Module):
+    """Residual sums in the parent's forward, as in REVE: no submodule outputs
+    the stream between blocks."""
+
+    def __init__(self, emb: int):
+        super().__init__()
+        self.layers = nn.ModuleList(
+            [nn.ModuleList([nn.Linear(emb, emb), nn.Linear(emb, emb)]) for _ in range(2)]
+        )
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        for block in self.layers:
+            attn, ff = block.children()
+            x = attn(x) + x
+            x = ff(x) + x
+        return x
+
+
+def test_downstream_wrapper_probe_layer_input():
+    B, T, D, Fp = 4, 5, 6, 3
+    model = _ResidualNet(D)
+    x = torch.randn(B, T, D)
+    wrapped = modules.DownstreamWrapper(
+        probe_layer="layers.1.0", probe_layer_input=True, aggregation="mean"
+    ).build(model, {"x": x}, Fp)
+    assert wrapped(x=x).shape == (B, Fp)
+    attn, ff = model.layers[0].children()
+    wrapped.probe = nn.Identity()  # what the probe reads
+    with torch.no_grad():
+        h = attn(x) + x
+        stream = ff(h) + h  # the residual stream after the first block
+        embedding = wrapped(x=x)
+    torch.testing.assert_close(embedding, stream.mean(1))
+
+
+@pytest.mark.parametrize(
+    "kwargs, match",
+    [
+        ({"probe_layer_input": True}, "requires probe_layer"),
+        ({"probe_layer": "0", "model_output_key": "logits"}, "model_output_key"),
+        (
+            {"aggregation": "mean", "probe_config": "attention"},
+            "requires aggregation=None",
+        ),
+    ],
+)
+def test_downstream_wrapper_rejects_inconsistent_configs(kwargs, match):
+    with pytest.raises(ValueError, match=match):
+        modules.DownstreamWrapper(**kwargs)
 
 
 def test_downstream_wrapper_probe_layer_invalid():
     model = nn.Sequential(nn.Linear(10, 8), nn.Linear(8, 4))
     with pytest.raises(AttributeError, match="not in Sequential"):
-        DownstreamWrapper(probe_layer="no_such_layer").build(
+        modules.DownstreamWrapper(probe_layer="no_such_layer").build(
             model, {"input": torch.Tensor(2, 10)}, 3
         )
-
-
-def test_downstream_wrapper_probe_layer_requires_no_output_key():
-    with pytest.raises(ValueError, match="model_output_key"):
-        DownstreamWrapper(probe_layer="0", model_output_key="logits")
-
-
-def test_downstream_wrapper_probe_batch_dim_requires_probe_layer():
-    with pytest.raises(ValueError, match="probe_batch_dim only applies"):
-        DownstreamWrapper(probe_batch_dim=1)
 
 
 def test_downstream_wrapper_probe_layer_rejects_tuple_capture():
     # nn.RNN returns (output, h_n); probing a non-tensor capture must raise.
     model = nn.RNN(input_size=10, hidden_size=8, batch_first=True)
     with pytest.raises(TypeError, match="tensor-returning"):
-        DownstreamWrapper(probe_layer="").build(
+        modules.DownstreamWrapper(probe_layer="").build(
             model, {"input": torch.Tensor(2, 5, 10)}, 3
         )
 
@@ -102,12 +131,18 @@ class _SeqFirstProbeNet(nn.Module):
         return self.head(self.enc(x).mean(0))
 
 
-@pytest.mark.parametrize("aggregation", ["mean", "flatten", "first"])
-def test_downstream_wrapper_probe_layer_seq_first(aggregation):
-    # A (T, B, D) capture is auto-detected and moved to batch-first, so the
-    # standard aggregations apply with no special-casing.
-    B, T, F, D, Fp = 8, 5, 10, 6, 3
-    wrapped = DownstreamWrapper(probe_layer="enc", aggregation=aggregation).build(
+@pytest.mark.parametrize(
+    "aggregation, B",
+    [
+        ("mean", 8),
+        ("flatten", 8),
+        ("first", 8),
+        ("mean", 5),  # batch == sequence length
+    ],
+)
+def test_downstream_wrapper_probe_layer_seq_first(aggregation, B):
+    T, F, D, Fp = 5, 10, 6, 3
+    wrapped = modules.DownstreamWrapper(probe_layer="enc", aggregation=aggregation).build(
         _SeqFirstProbeNet(F, D), {"x": torch.Tensor(B, T, F)}, Fp
     )
     assert (
@@ -115,31 +150,6 @@ def test_downstream_wrapper_probe_layer_seq_first(aggregation):
         == {"mean": D, "flatten": T * D, "first": D}[aggregation]
     )
     assert wrapped(x=torch.Tensor(B, T, F)).shape == (B, Fp)
-
-
-def test_downstream_wrapper_probe_layer_batch_seq_collision():
-    # Two-pass detection resolves the batch axis even when batch == seq length.
-    n, F, D, Fp = 5, 10, 6, 3
-    wrapped = DownstreamWrapper(probe_layer="enc", aggregation="mean").build(
-        _SeqFirstProbeNet(F, D), {"x": torch.Tensor(n, n, F)}, Fp
-    )
-    assert wrapped.probe.in_features == D
-    assert wrapped(x=torch.Tensor(n, n, F)).shape == (n, Fp)
-
-
-def test_downstream_wrapper_probe_layer_batch_dim_override():
-    # Explicit probe_batch_dim=1 skips auto-detection for the (T, B, D) capture.
-    B, T, F, D, Fp = 8, 5, 10, 6, 3
-    wrapped = DownstreamWrapper(
-        probe_layer="enc", aggregation="mean", probe_batch_dim=1
-    ).build(_SeqFirstProbeNet(F, D), {"x": torch.Tensor(B, T, F)}, Fp)
-    assert wrapped.probe.in_features == D
-    assert wrapped(x=torch.Tensor(B, T, F)).shape == (B, Fp)
-
-
-# ---------------------------------------------------------------------------
-# Probe head
-# ---------------------------------------------------------------------------
 
 
 class _TokenModel2D(nn.Module):
@@ -166,14 +176,63 @@ class _TokenModel3D(nn.Module):
         return self.lin(x).reshape(x.shape[0], *self.shape)
 
 
-def test_mean_aggregation_passes_pooled_output_through():
-    B, F, E, Fp = 8, 10, 5, 3
-    dummy_batch = {"input": torch.randn(B, F)}
-    wrapped = DownstreamWrapper(aggregation="mean").build(
-        nn.Linear(F, E), dummy_batch, Fp
-    )
-    assert wrapped.probe.in_features == E
-    assert wrapped(**dummy_batch).shape == (B, Fp)
+class _PooledModel(nn.Module):
+    """Returns a pooled per-sample embedding ``(B, emb)``, like BIOT."""
+
+    def __init__(self, n_in: int, emb: int):
+        super().__init__()
+        self.lin = nn.Linear(n_in, emb)
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        return self.lin(x)
+
+
+# aggregation -> expected probe in_features, as a function of (n_tokens, emb)
+_AGG_EXPECTED_IN = {
+    "mean": lambda n_tokens, emb: emb,
+    "first": lambda n_tokens, emb: emb,
+    "flatten": lambda n_tokens, emb: n_tokens * emb,
+    2: lambda n_tokens, emb: 2 * emb,
+    4: lambda n_tokens, emb: 4 * emb,
+}
+
+
+_B, _F, _C, _P, _E = 8, 10, 3, 4, 5
+_TOKEN_MODELS = {
+    "2d": (lambda: _TokenModel2D(_F, _P, _E), _P),
+    "3d": (lambda: _TokenModel3D(_F, _C, _P, _E), _C * _P),
+}
+
+
+@pytest.mark.parametrize(
+    "output, aggregation",
+    [("2d", agg) for agg in _AGG_EXPECTED_IN]
+    + [("3d", "mean"), ("3d", "flatten")]
+    + [("pooled", agg) for agg in ("mean", "flatten", None)],
+)
+def test_aggregation(output, aggregation):
+    dummy = {"x": torch.randn(_B, _F)}
+    if output == "pooled":
+        model, expected = _PooledModel(_F, _E), _E  # passthrough
+    else:
+        make, n_tokens = _TOKEN_MODELS[output]
+        model = make()
+        expected = _AGG_EXPECTED_IN[aggregation](n_tokens, _E)
+    wrapped = modules.DownstreamWrapper(aggregation=aggregation).build(model, dummy, 3)
+    assert wrapped.probe.in_features == expected
+    assert wrapped(**dummy).shape == (_B, 3)
+
+
+@pytest.mark.parametrize("aggregation", ["first", 2])
+@pytest.mark.parametrize(
+    "output, match", [("3d", "needs a 2-D"), ("pooled", "already pooled")]
+)
+def test_aggregation_rejects_token_reduction(aggregation, output, match):
+    model = _PooledModel(_F, _E) if output == "pooled" else _TOKEN_MODELS[output][0]()
+    with pytest.raises(ValueError, match=match):
+        modules.DownstreamWrapper(aggregation=aggregation).build(
+            model, {"x": torch.randn(_B, _F)}, 3
+        )
 
 
 @pytest.mark.parametrize("ndim", [2, 3])
@@ -181,7 +240,7 @@ def test_attention_probe_is_trainable_on_frozen_backbone(ndim):
     B, F, C, P, E, Fp = 8, 10, 3, 4, 5, 3
     model = _TokenModel2D(F, P, E) if ndim == 2 else _TokenModel3D(F, C, P, E)
     dummy = {"x": torch.randn(B, F)}
-    wrapped = DownstreamWrapper(
+    wrapped = modules.DownstreamWrapper(
         aggregation=None, probe_config="attention", layers_to_unfreeze=[""]
     ).build(model, dummy, Fp)
     probe_params = list(wrapped.probe.parameters())
@@ -190,14 +249,17 @@ def test_attention_probe_is_trainable_on_frozen_backbone(ndim):
     assert wrapped(**dummy).shape == (B, Fp)
 
 
-def test_attention_probe_requires_no_aggregation():
-    with pytest.raises(ValueError, match="requires aggregation=None"):
-        DownstreamWrapper(aggregation="mean", probe_config="attention")
-
-
-# ---------------------------------------------------------------------------
-# DownstreamWrapper -- output-key routing, preprocessor, channel adapters
-# ---------------------------------------------------------------------------
+@pytest.mark.parametrize(
+    "pool",
+    [modules.Mean(dim=(1, 2)), modules.AttentivePool(emb_dim=8, num_heads=2)],
+    ids=["mean", "attentive"],
+)
+def test_pooling_skips_all_zero_tokens(pool):
+    tokens = torch.randn(2, 3, 4, 8)  # (B, n_chans, n_patches, emb)
+    padded = torch.cat([tokens, torch.zeros(2, 2, 4, 8)], dim=1)  # 2 padded channels
+    with torch.no_grad():
+        torch.testing.assert_close(pool(padded), pool(tokens))
+        assert pool(torch.zeros(1, 2, 4, 8)).isfinite().all()
 
 
 class LinearOutDict(nn.Module):
@@ -217,55 +279,34 @@ def test_downstream_wrapper_routes_selected_dict_key():
     inner = LinearOutDict(F, n_outputs)
     dummy_batch = {"x": torch.randn(B, F)}
 
-    out_key1 = DownstreamWrapper(
+    out_key1 = modules.DownstreamWrapper(
         model_output_key="key1", aggregation="flatten", probe_config=None
     ).build(inner, dummy_batch, n_outputs)(**dummy_batch)
-    out_key2 = DownstreamWrapper(
+    out_key2 = modules.DownstreamWrapper(
         model_output_key="key2", aggregation="flatten", probe_config=None
     ).build(inner, dummy_batch, n_outputs)(**dummy_batch)
 
     assert out_key1.shape == (B, n_outputs)
-    # key2 == 2*key1 pins routing to the value, not just the shape.
-    assert torch.allclose(out_key2, 2 * out_key1)
+    assert torch.allclose(out_key2, 2 * out_key1), "routed by shape, not by key"
 
 
-def test_downstream_wrapper_with_preprocessor():
-    B, C, T, Fp = 4, 18, 200, 3
-    raw_input = torch.randn(B, C, T) * 1000.0
-    dummy_batch = {"input": raw_input.clone()}
-
-    wrapped = DownstreamWrapper(
-        on_the_fly_preprocessor=OnTheFlyPreprocessor(
-            scaler="StandardScaler", scale_dim=-1
-        ),
-        aggregation="flatten",
-    ).build(nn.Identity(), dummy_batch, Fp)
-    assert wrapped.preprocessor is not None
-    out = wrapped(**{"input": raw_input.clone()})
-    assert out.shape == (B, Fp)
-
-    no_preproc = DownstreamWrapper(aggregation="flatten").build(
-        nn.Identity(), dummy_batch, Fp
-    )
-    out_no_preproc = no_preproc(**{"input": raw_input.clone()})
-    assert not torch.allclose(out, out_no_preproc), "preprocessor did not alter output"
-
-
-@pytest.mark.parametrize("after", [False, True])
-def test_downstream_wrapper_preprocess_after_adapter(after: bool):
+@pytest.mark.parametrize("adapter, after", [(False, False), (True, False), (True, True)])
+def test_downstream_wrapper_preprocessor(adapter: bool, after: bool):
     B, C_in, T, C_target = 4, 8, 100, 3
-    dummy_batch = {"input": torch.randn(B, C_in, T)}
-    wrapped = DownstreamWrapper(
+    dummy_batch = {"input": 1000.0 * torch.randn(B, C_in, T)}
+    wrapped = modules.DownstreamWrapper(
         on_the_fly_preprocessor=OnTheFlyPreprocessor(
             scaler="StandardScaler", scale_dim=-1
         ),
-        channel_adapter_config=ChannelProjection(n_target_channels=C_target),
+        channel_adapter_config=(
+            modules.ChannelProjection(n_target_channels=C_target) if adapter else None
+        ),
         preprocess_after_adapter=after,
         aggregation=None,
         probe_config=None,
     ).build(nn.Identity(), dummy_batch, T)
     std = wrapped(**dummy_batch).std(dim=-1)
-    assert torch.allclose(std, torch.ones_like(std)) == after
+    assert torch.allclose(std, torch.ones_like(std)) == (after or not adapter)
 
 
 def test_downstream_wrapper_with_channel_merger():
@@ -279,10 +320,9 @@ def test_downstream_wrapper_with_channel_merger():
         "subject_ids": subject_ids,
     }
 
-    wrapped = DownstreamWrapper(
+    wrapped = modules.DownstreamWrapper(
         channel_adapter_config=ChannelMerger(
             n_virtual_channels=C_virtual,
-            per_subject=False,
             fourier_emb_config=FourierEmb(n_dims=3),
         ),
         aggregation="flatten",
@@ -297,35 +337,12 @@ def test_downstream_wrapper_with_channel_merger():
         subject_ids=subject_ids,
     )
     assert out.shape == (B, C_virtual * T)
-    # The merger is position-conditioned: different positions -> different output.
     out_other = wrapped(
         input=raw_input.clone(),
         channel_positions=torch.rand(B, C_in, 3),
         subject_ids=subject_ids,
     )
-    assert not torch.allclose(out, out_other)
-
-
-def test_downstream_wrapper_with_channel_projection():
-    B, C_in, T, C_target = 4, 32, 200, 18
-    raw_input = torch.randn(B, C_in, T)
-    dummy_batch = {"input": raw_input.clone()}
-
-    wrapped = DownstreamWrapper(
-        channel_adapter_config=ChannelProjection(
-            n_target_channels=C_target, max_norm=1.0
-        ),
-        aggregation="flatten",
-        probe_config=None,
-    ).build(nn.Identity(), dummy_batch, C_target * T)
-    assert wrapped.channel_adapter is not None
-    assert not wrapped._adapter_needs_positions
-    assert wrapped(**{"input": raw_input.clone()}).shape == (B, C_target * T)
-
-
-# ---------------------------------------------------------------------------
-# ChannelProjection -- identity / bipolar init
-# ---------------------------------------------------------------------------
+    assert not torch.allclose(out, out_other), "the merger ignores channel positions"
 
 
 def _identity_expected(
@@ -375,7 +392,7 @@ def _identity_expected(
     ],
 )
 def test_channel_projection_identity_patterns(target, inputs, rename, max_norm):
-    proj = ChannelProjection(
+    proj = modules.ChannelProjection(
         n_target_channels=len(target),
         init="identity",
         target_channel_names=target,
@@ -452,8 +469,7 @@ def _bipolar_expected(
     ],
 )
 def test_channel_projection_bipolar_patterns(target, inputs, rename):
-    # Build the same-shape adapter with init='random' under the same seed and
-    # assert W_bipolar - W_kaiming == pattern.
+    # same-shape adapter, init='random', same seed: W_bipolar - W_kaiming == pattern
     kwargs: dict = dict(
         n_target_channels=len(target),
         target_channel_names=target,
@@ -461,63 +477,47 @@ def test_channel_projection_bipolar_patterns(target, inputs, rename):
         max_norm=None,
     )
     torch.manual_seed(0)
-    bipolar = ChannelProjection(init="bipolar", **kwargs).build(
+    bipolar = modules.ChannelProjection(init="bipolar", **kwargs).build(
         n_in_channels=len(inputs), input_channel_names=inputs
     )
     torch.manual_seed(0)
-    kaiming = ChannelProjection(init="random", **kwargs).build(n_in_channels=len(inputs))
+    kaiming = modules.ChannelProjection(init="random", **kwargs).build(
+        n_in_channels=len(inputs)
+    )
 
     expected = _bipolar_expected(target, inputs, rename)
     assert torch.allclose(bipolar.weight - kaiming.weight, expected, atol=1e-6)
     assert bipolar.bias is not None
     assert torch.allclose(bipolar.bias, torch.zeros_like(bipolar.bias))
 
-    # Rows left at the Kaiming baseline must stay non-zero, else BIOT's
-    # |STFT(0)| would freeze their gradient.
     pattern_row_abs = expected.abs().sum(dim=(1, 2))
+    msg = "rows at the Kaiming baseline stay non-zero, else BIOT's |STFT(0)| freezes them"
     for i in range(len(target)):
         if pattern_row_abs[i] == 0:
-            assert bipolar.weight[i].abs().sum() > 0
+            assert bipolar.weight[i].abs().sum() > 0, msg
 
 
 @pytest.mark.parametrize(
     "init,target_names",
     [("identity", ["A", "B"]), ("bipolar", ["A-B", "C-D"])],
 )
-def test_channel_projection_rejects_wrong_target_length(init, target_names):
+def test_channel_projection_name_errors(init, target_names):
+    kwargs = dict(init=init, max_norm=None, target_channel_names=target_names)
     with pytest.raises(ValueError, match="target_channel_names"):
-        ChannelProjection(
-            init=init,
-            max_norm=None,
-            n_target_channels=3,
-            target_channel_names=target_names,
-        )
-
-
-@pytest.mark.parametrize(
-    "init,target_names",
-    [("identity", ["A", "B"]), ("bipolar", ["A-B", "C-D"])],
-)
-def test_channel_projection_requires_input_names_at_build(init, target_names):
-    proj = ChannelProjection(
-        init=init,
-        max_norm=None,
-        n_target_channels=len(target_names),
-        target_channel_names=target_names,
-    )
+        modules.ChannelProjection(n_target_channels=3, **kwargs)
+    proj = modules.ChannelProjection(n_target_channels=len(target_names), **kwargs)
     with pytest.raises(ValueError, match="input_channel_names"):
         proj.build(n_in_channels=2)
 
 
 def test_channel_projection_identity_end_to_end():
-    # Identity-init adapter is a pass-through inside a DownstreamWrapper.
     target = ["Fp1", "Fp2", "Cz", "O1"]
     B, T = 3, 20
     raw_input = torch.randn(B, len(target), T)
     dummy_batch = {"input": raw_input.clone()}
 
-    wrapped = DownstreamWrapper(
-        channel_adapter_config=ChannelProjection(
+    wrapped = modules.DownstreamWrapper(
+        channel_adapter_config=modules.ChannelProjection(
             n_target_channels=len(target),
             init="identity",
             target_channel_names=target,
@@ -526,48 +526,14 @@ def test_channel_projection_identity_end_to_end():
         aggregation="flatten",
         probe_config=None,
     ).build(nn.Identity(), dummy_batch, len(target) * T, input_channel_names=target)
-    out = wrapped(**{"input": raw_input.clone()})
-    assert torch.allclose(out, raw_input.flatten(1))
-
-
-def test_channel_projection_bipolar_end_to_end():
-    # Bipolar-init adapter computes (A - B) for covered pairs end-to-end.
-    target = ["FP1-F7", "F7-T7"]
-    inputs = ["Fp1", "F7", "T7"]
-    B, T = 3, 20
-    raw_input = torch.randn(B, len(inputs), T)
-    dummy_batch = {"input": raw_input.clone()}
-
-    wrapped = DownstreamWrapper(
-        channel_adapter_config=ChannelProjection(
-            n_target_channels=len(target),
-            init="bipolar",
-            target_channel_names=target,
-            max_norm=None,
-        ),
-        aggregation="flatten",
-        probe_config=None,
-    ).build(nn.Identity(), dummy_batch, len(target) * T, input_channel_names=inputs)
-    adapter = wrapped.channel_adapter
-    assert adapter is not None
-    # Strip the Kaiming baseline to isolate the bipolar pattern's contribution.
-    with torch.no_grad():
-        adapter.weight.copy_(_bipolar_expected(target, inputs))
-    out = wrapped(**{"input": raw_input.clone()}).reshape(B, len(target), T)
-    assert torch.allclose(out[:, 0, :], raw_input[:, 0, :] - raw_input[:, 1, :])
-    assert torch.allclose(out[:, 1, :], raw_input[:, 1, :] - raw_input[:, 2, :])
-
-
-# ---------------------------------------------------------------------------
-# DownstreamWrapper -- LoRA injection
-# ---------------------------------------------------------------------------
+    out = wrapped(input=raw_input.clone())
+    assert torch.allclose(out, raw_input.flatten(1)), (
+        "identity init is not a pass-through"
+    )
 
 
 class _TinyAttn(nn.Module):
-    """Toy attention block with named Q/K/V/O ``nn.Linear`` leaves.
-
-    PEFT matches ``target_modules`` on leaf names, so only the names matter.
-    """
+    """Q/K/V/O ``nn.Linear`` leaves: PEFT matches ``target_modules`` on leaf names."""
 
     def __init__(self, d: int = 16):
         super().__init__()
@@ -585,13 +551,13 @@ _QKVO = ["to_q", "to_k", "to_v", "to_out"]
 
 def _lora_wrapper(
     *, targets, r=4, target_modules=None, aggregation="mean"
-) -> DownstreamWrapper:
+) -> modules.DownstreamWrapper:
     """A frozen-backbone LoRA wrapper; only the target lists vary between tests."""
-    return DownstreamWrapper(
+    return modules.DownstreamWrapper(
         layers_to_unfreeze=[""],
         aggregation=aggregation,
         probe_config="linear",
-        lora_config=LoraConfig(
+        lora_config=modules.LoraConfig(
             r=r, lora_alpha=2 * r, lora_dropout=0.0, target_modules=target_modules
         ),
         lora_target_modules=targets,
@@ -646,17 +612,6 @@ def test_downstream_wrapper_lora_wraps_freezes_and_trains():
     assert all(g.abs().sum() > 0 for n, g in grads.items() if "lora_B" in n)
 
 
-def test_downstream_wrapper_lora_target_module_resolution():
-    # Missing targets raise; an explicit lora_config subset wins over the YAML list.
-    dummy_batch = {"x": torch.randn(2, 5, 16)}
-
-    with pytest.raises(ValueError, match="LoRA requires target_modules"):
-        _lora_wrapper(targets=None).build(_TinyAttn(), dummy_batch, 3)
-
-    override = _lora_wrapper(targets=_QKVO, target_modules=["to_q"])
-    assert _lora_leaf_names(override.build(_TinyAttn(), dummy_batch, 3)) == {"to_q"}
-
-
 class _QkvProjAttn(nn.Module):
     """Attention with ``qkv`` + ``proj`` linear leaves (the LoRA targets)."""
 
@@ -671,10 +626,7 @@ class _QkvProjAttn(nn.Module):
 
 
 class _AttnWithDecoyProj(nn.Module):
-    """``attn.qkv``/``attn.proj`` beside decoy ``proj`` leaves that must be skipped.
-
-    Mirrors EEGPT, where a bare ``proj`` would also match a patch-embed Conv2d.
-    """
+    """``attn.qkv``/``attn.proj`` beside decoy ``proj`` leaves, as in EEGPT."""
 
     def __init__(self, d: int = 16):
         super().__init__()
@@ -688,17 +640,43 @@ class _AttnWithDecoyProj(nn.Module):
         return self.attn(x)
 
 
-def test_downstream_wrapper_lora_dotted_target_skips_decoy_proj():
+def test_downstream_wrapper_lora_target_module_resolution():
     dummy_batch = {"x": torch.randn(2, 5, 16)}
-    wrapped = _lora_wrapper(targets=["qkv", "attn.proj"]).build(
-        _AttnWithDecoyProj(), dummy_batch, 3
-    )
 
-    lora_names = [n for n, _ in wrapped.wrapped_model.named_parameters() if "lora_" in n]
-    assert any("attn.qkv." in n for n in lora_names)
-    assert any("attn.proj." in n for n in lora_names)
-    assert not any("patch_embed" in n for n in lora_names)
-    assert not any("tokenizer" in n for n in lora_names)
+    with pytest.raises(ValueError, match="LoRA requires target_modules"):
+        _lora_wrapper(targets=None).build(_TinyAttn(), dummy_batch, 3)
+
+    override = _lora_wrapper(targets=_QKVO, target_modules=["to_q"])
+    names = _lora_leaf_names(override.build(_TinyAttn(), dummy_batch, 3))
+    assert names == {"to_q"}, (
+        "the explicit lora_config subset must win over the YAML list"
+    )
+    dotted = _lora_wrapper(targets=["qkv", "attn.proj"])
+    wrapped = dotted.build(_AttnWithDecoyProj(), dummy_batch, 3)
+    lora = {n.split(".lora_")[0] for n, _ in _lora_params(wrapped).items()}
+    assert {".".join(name.split(".")[-2:]) for name in lora} == {"attn.qkv", "attn.proj"}
+
+
+def test_cbramod_yaml_probes_the_encoder_not_proj_out():
+    config = load_model_config("cbramod")
+    wrapper_config = config["downstream_model_wrapper"]
+    torch.manual_seed(0)
+    backbone = CBraMod(n_chans=4, n_times=400, n_outputs=2, return_encoder_output=True)
+    batch = {"x": torch.randn(2, 4, 400)}
+    wrapped = modules.DownstreamWrapper(
+        probe_layer=wrapper_config["probe_layer"],
+        aggregation=wrapper_config["aggregation"],
+    ).build(backbone, batch, 2)
+    reference = copy.deepcopy(backbone)
+    reference.proj_out = nn.Identity()
+    wrapped.eval()
+    reference.eval()
+    wrapped.probe = nn.Identity()  # what the probe reads
+    with torch.no_grad():
+        embedding = wrapped(**batch)
+        features = reference(**batch)  # (batch, channels, patches, emb)
+    msg = "the encoder output, as CBraMod fine-tunes (proj_out=Identity)"
+    torch.testing.assert_close(embedding, features.mean(dim=(1, 2)), msg=msg)
 
 
 @pytest.mark.parametrize(
@@ -723,8 +701,7 @@ def test_downstream_wrapper_lora_dotted_target_skips_decoy_proj():
 def test_downstream_wrapper_lora_yaml_targets_reach_eval_output(
     model_name, model, n_chans, n_times
 ):
-    config = load_yaml_config(_resolve_model_config_path(model_name))
-    assert config is not None
+    config = load_model_config(model_name)
     targets = config["downstream_model_wrapper"]["lora_target_modules"]
     torch.manual_seed(0)
     batch = {"x": torch.randn(2, n_chans, n_times)}
@@ -755,8 +732,7 @@ def test_downstream_wrapper_lora_yaml_targets_reach_eval_output(
 
 
 def test_downstream_wrapper_labram_qkv_lora_applied_once():
-    # Unmerged attention must match peft's merged weights: the delta lands exactly once.
-    # Compared at the attention output; layer scale shrinks the gap at the model output.
+    # at the attention output: layer scale shrinks the gap at the model output
     torch.manual_seed(0)
     batch = {"x": torch.randn(2, 128, 200)}
     backbone = Labram(n_chans=128, n_times=200, n_outputs=2)
@@ -775,4 +751,74 @@ def test_downstream_wrapper_labram_qkv_lora_applied_once():
         wrapped.wrapped_model.merge_adapter()
         wrapped(**batch)
     unmerged, merged = outs
-    torch.testing.assert_close(unmerged, merged)
+    torch.testing.assert_close(unmerged, merged, msg="LoRA delta not applied once")
+
+
+class _MhaAttn(nn.Module):
+    """Whole ``nn.MultiheadAttention`` as the LoRA target, called as a module."""
+
+    def __init__(self, d: int):
+        super().__init__()
+        self.mha = nn.MultiheadAttention(d, num_heads=2, batch_first=True)
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        return self.mha(x, x, x, need_weights=False)[0]
+
+
+class _BypassMhaAttn(_MhaAttn):
+    """Reads the MHA's weights without calling it, as CodeBrain on CPU."""
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        d = x.shape[-1]
+        value = F.linear(x, self.mha.in_proj_weight, self.mha.in_proj_bias)
+        return self.mha.out_proj(value[..., 2 * d :])
+
+
+class _ScanningMhaAttn(_MhaAttn):
+    """Scans its parameters mid-forward, as braindecode's pretrained CBraMod."""
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        lazy = nn.parameter.UninitializedParameter
+        if any(isinstance(p, lazy) for p in self.parameters()):
+            raise ValueError("lazy parameters")
+        return super().forward(x)
+
+
+@pytest.mark.parametrize("attn_cls", [_MhaAttn, _BypassMhaAttn, _ScanningMhaAttn])
+def test_mha_lora_delta_applied_once(attn_cls):
+    from peft.tuners.lora.layer import MultiheadAttention as LoraMultiheadAttention
+
+    torch.manual_seed(0)
+    batch = {"x": torch.randn(2, 5, 16)}
+    reference = attn_cls(16)
+    wrapped = _lora_wrapper(targets=["mha"], aggregation="flatten").build(
+        copy.deepcopy(reference), batch, 3
+    )
+    lora: tp.Any = next(
+        m for m in wrapped.modules() if isinstance(m, LoraMultiheadAttention)
+    )
+    out_proj: tp.Any = lora.base_layer.out_proj
+    with torch.no_grad():
+        for layer in (lora, out_proj):
+            nn.init.normal_(layer.lora_B["default"].weight)
+        reference.mha.in_proj_weight.add_(lora.get_delta_weight("default"))
+        reference.mha.out_proj.weight.add_(out_proj.get_delta_weight("default"))
+    root: tp.Any = wrapped.wrapped_model
+    outs: list[torch.Tensor] = []
+    root.base_model.model.register_forward_hook(lambda m, a, out: outs.append(out))
+    for training in (False, True):
+        wrapped.train(training)
+        reference.train(training)
+        with torch.no_grad():
+            wrapped(**batch)
+            out, expected = outs.pop(), reference(**batch)
+            torch.testing.assert_close(
+                out, expected, msg="the MHA must see W + delta once"
+            )
+    wrapped(**batch).pow(2).mean().backward()
+    lora_params = _lora_params(wrapped)
+    assert lora_params
+    grads = [p.grad for p in lora_params.values()]
+    assert all(g is not None and g.abs().sum() > 0 for g in grads), (
+        "an adapter does not train"
+    )

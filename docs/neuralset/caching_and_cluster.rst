@@ -63,7 +63,7 @@ each step's output feeds the next.  Each step can carry its own
    chain.run()  # Double is cached; if AddOne changes, only it re-runs
 
 Setting ``infra`` on the chain itself makes the **whole chain run as a
-single Slurm job**.
+single job** (e.g. one Slurm job).
 
 ----
 
@@ -80,7 +80,7 @@ caching each result independently.  It supports batch dispatch
    import exca
    import typing as tp
 
-   class Squarer(ns.base._Module):
+   class Squarer(ns.BaseModel):
        coeff: float = 1.0
        infra: exca.MapInfra = exca.MapInfra()
 
@@ -112,7 +112,7 @@ supports Slurm job arrays for parameter sweeps.
 
    import exca
 
-   class Train(ns.base._Module):
+   class Train(ns.BaseModel):
        lr: float = 1e-3
        infra: exca.TaskInfra = exca.TaskInfra()
 
@@ -208,7 +208,8 @@ Extractors — MapInfra
 
 :term:`Extractors <Extractor>` use ``MapInfra`` to cache **per event**.
 The :term:`prepare` method precomputes results for all events in one
-pass — :class:`~neuralset.dataloader.Segmenter` calls it automatically.
+pass; :meth:`SegmentDataset.prepare() <neuralset.dataloader.SegmentDataset.prepare>`
+calls it on every extractor of a dataset.
 
 Local caching, then scaling to a cluster:
 
@@ -225,7 +226,7 @@ Local caching, then scaling to a cluster:
 
    # Dispatch to Slurm — events batched across GPU workers
    # Requires: `pip install transformers` (or `pip install "neuralset[all]"`)
-   extractor = ns.extractors.HuggingFaceText(
+   extractor = ns.extractors.HuggingFaceWord(
        model_name="gpt2",
        infra={"cluster": "slurm", "folder": "/cache",
               "gpus_per_node": 1, "timeout_min": 120},
@@ -242,11 +243,12 @@ NeuralTrain uses ``TaskInfra`` for full training runs.
 
 .. code-block:: python
 
+   import exca
    from neuraltrain import utils
 
    class MyExperiment(utils.BaseExperiment):
        lr: float = 1e-3
-       # infra: TaskInfra inherited from BaseExperiment
+       infra: exca.TaskInfra = exca.TaskInfra()  # redeclared for @infra.apply
 
        @infra.apply
        def run(self):
@@ -279,8 +281,9 @@ These fields are shared across all three infra types.
    Controls cache behavior:
 
    - ``"cached"`` *(default)* — use cache if available, compute otherwise.
-   - ``"force"`` — recompute and overwrite.
-   - ``"retry"`` — recompute only if previous run errored.
+   - ``"force"`` — recompute and overwrite (for steps, downstream steps
+     recompute too).
+   - ``"retry"`` — recompute only if previous run errored (not on ``MapInfra``).
    - ``"read-only"`` — read from cache; error if missing.
 
 ``keep_in_ram``
@@ -292,14 +295,17 @@ Execution backends
 
 ``Backend`` selects the execution target via the ``backend`` key:
 
-- ``"Cached"`` — local execution with disk caching.
+- ``"Cached"`` — in-process execution with disk caching.
+- ``"LocalProcess"`` — a local subprocess.
+- ``"ProcessPool"`` / ``"ThreadPool"`` — a local process or thread pool.
 - ``"Slurm"`` — Slurm cluster (supports ``gpus_per_node``,
   ``partition``, ``timeout_min``, etc.).
-- ``"SubmititDebug"`` — simulates Slurm locally (same pickling path,
-  useful for debugging serialization issues).
+- ``"Auto"`` — Slurm if available, otherwise local.
+- ``"SubmititDebug"`` — runs inline but through submitit, for debugging.
 
 ``MapInfra`` and ``TaskInfra`` use the ``cluster`` key instead:
-``"slurm"``, ``"processpool"``, ``"auto"``, or ``None`` (sequential).
+``None`` (in-process), ``"local"``, ``"slurm"``, ``"auto"`` or ``"debug"``,
+plus ``"processpool"`` and ``"threadpool"`` for ``MapInfra``.
 Both accept Slurm parameters: ``slurm_partition``, ``gpus_per_node``,
 ``timeout_min``, ``cpus_per_task``, ``slurm_constraint``, etc.
 
@@ -310,8 +316,8 @@ Cache management
 
 .. code-block:: python
 
-   step.has_cache()      # True if result is cached
-   step.clear_cache()    # remove cached result
+   step.lookup().cached()        # True if result is cached
+   step.lookup().clear_cache()   # remove cached result
 
 **TaskInfra**:
 
@@ -332,7 +338,8 @@ analysis scripts to prevent accidental recomputation.
 
 **Cache invalidation** is automatic: changing any configuration field
 that participates in the UID produces a new cache entry.  Old
-entries are not deleted — remove them manually or with ``clear_cache()``.
+entries are not deleted — remove them manually or, for steps, with
+``lookup().clear_cache()``.
 
 ----
 

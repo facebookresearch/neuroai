@@ -217,7 +217,7 @@ class Experiment(pydantic.BaseModel):
             val_dataloaders=loaders["val"],
         )
 
-        # DDP has synchronised the weights, so only one rank writes them
+        # DDP has synchronized the weights, so only one rank writes them
         if trainer.is_global_zero:
             self.checkpoint_path.parent.mkdir(parents=True, exist_ok=True)
             encoder = self._best_encoder(trainer, mae_module)

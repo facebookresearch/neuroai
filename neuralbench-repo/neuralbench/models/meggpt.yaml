@@ -1,0 +1,42 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
+data:
+  neuro:
+    frequency: 250.0
+    # the band of the Cam-CAN LCMV MEG-GPT was pretrained on
+    filter:
+      - 1.0
+      - 80.0
+    baseline: null
+brain_model_config:
+  =replace=: true
+  name: NtMegGpt
+  from_pretrained_name: braindecode/meggpt-pretrained  # v0_camcan_rest
+downstream_model_wrapper:
+  # MEG-GPT reads 52 source-space parcels: a trainable sensor mixing into 52 virtual
+  # parcels stands in for the LCMV projection, z-scored per channel and window after
+  # it as pretraining z-scored each parcel. The tokenizer's straight-through
+  # gradient lets the mixing train.
+  channel_adapter_config:
+    n_target_channels: 52
+  on_the_fly_preprocessor:
+    scaler: StandardScaler
+    scale_dim: -1
+  preprocess_after_adapter: true
+  model_output_key: null
+  aggregation: mean
+  probe_config: linear
+  # layers.*.attn.{q,k,v,out}_proj; patch_k/v pool patches (Identity at patch_len 1)
+  lora_target_modules:
+    - q_proj
+    - k_proj
+    - v_proj
+    - out_proj
+trainer_config:
+  precision: bf16-mixed  # the tokenizer runs in fp32 anyway; fp32 layers overflow an H100
+
+# Paper protocol (Huang et al. 2026): Cam-CAN rest, 0.5-125 Hz with 50 and 100 Hz notches (Sec. 2.5.1), individual-MRI LCMV to Glasser52 parcels on 1-80 Hz (OHBA's Cam-CAN source-reconstruction scripts), 250 Hz, z-scored per parcel; zero-shot decoding pools the decoder outputs over time and flattens them over parcels into a classifier.

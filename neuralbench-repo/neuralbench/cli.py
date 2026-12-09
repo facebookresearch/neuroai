@@ -13,24 +13,68 @@ config assembly are delegated to :mod:`neuralbench.registry` and
 """
 
 import argparse
+import importlib.metadata
+import json
 import logging
 import os
+import subprocess
 import sys
 import traceback
 import typing as tp
+from contextlib import nullcontext
+from pathlib import Path
 
-from neuralbench.experiment_config import build_experiment_configs
-from neuralbench.plots._constants import DEFAULT_EVAL_MODE
-from neuralbench.registry import (
-    ALL_DEVICES,
-    ALL_DOWNSTREAM_WRAPPERS,
-    ALL_MODELS,
-    ALL_TASKS,
-    ALL_UNVALIDATED_TASKS,
-    _format_datasets_epilog,
-)
+from neuralbench import registry
+from neuralbench.experiment_config import UnreleasedDatasetError, build_experiment_configs
 
 logger = logging.getLogger(__name__)
+
+
+def setup_logging() -> None:
+    """INFO logs, without the chatty third-party loggers and duplicated lines."""
+    logging.basicConfig(level=logging.INFO)
+    for name in ("numexpr", "fontTools", "fontTools.subset", "fontTools.ttLib"):
+        logging.getLogger(name).setLevel(logging.WARNING)
+    logging.getLogger("matplotlib.font_manager").setLevel(logging.WARNING)
+    for name in ("exca", "neuralset"):  # they have their own handlers
+        logging.getLogger(name).propagate = False
+
+
+def _package_version() -> str | None:
+    try:
+        return importlib.metadata.version("neuralbench")
+    except importlib.metadata.PackageNotFoundError:  # a source tree on sys.path
+        return None
+
+
+def _code_commit() -> str | None:
+    """The commit of the git checkout neuralbench runs from, ``None`` for a release."""
+    git = ["git", "-C", str(Path(__file__).resolve().parent)]
+    try:
+        # untracked: a release installed in another repository's virtual environment
+        tracked = subprocess.run(
+            [*git, "ls-files", "--error-unmatch", "cli.py"],
+            capture_output=True,
+            timeout=10,
+        )
+        head = subprocess.run(
+            [*git, "rev-parse", "HEAD"], capture_output=True, text=True, timeout=10
+        )
+    except (OSError, subprocess.SubprocessError):  # no git
+        return None
+    if tracked.returncode or head.returncode:
+        return None
+    return head.stdout.strip()
+
+
+def _version_text() -> str:
+    """The installed neuralbench, then each device's suites and their versions."""
+    lines = [f"neuralbench {_package_version() or '(not installed)'}"]
+    for device in registry.BENCHMARK_VERSIONS:
+        tasks = ["all", registry.EXTENDED, *registry.SUITES.get(device, {})]
+        suites = filter(None, (registry.selected_suite(device, t, None) for t in tasks))
+        lines.append(", ".join(f"{name} v{version}" for name, version in suites))
+    return "\n".join(lines)
 
 
 def run_benchmark(
@@ -50,6 +94,7 @@ def run_benchmark(
     prepare: bool = False,
     download: bool = False,
     plot_cached: bool = False,
+    sweep: list[str] | None = None,
 ) -> list[dict[str, tp.Any]]:
     """Run one or more NeuralBench experiments from Python.
 
@@ -63,7 +108,10 @@ def run_benchmark(
     device : str
         Brain recording device (``"eeg"``, ``"meg"``, ``"fmri"``, ...).
     task : str or list of str
-        Task name(s), ``"all"``, or ``"all_multi_dataset"``.
+        Task name(s), ``"all"``, ``"all_multi_dataset"``, or a suite name such as
+        ``"lite"`` (a fixed task/dataset subset, run on its own and without *dataset*).
+        ``"task:dataset1,dataset2"`` runs a task on those datasets, overriding
+        *dataset* for that task.
     model : str or list of str or None
         Predefined model name(s), ``"all"``, ``"all_classic"``, ``"all_fm"``,
         ``"all_baseline"`` (chance / dummy / classical sklearn pipelines),
@@ -71,17 +119,22 @@ def run_benchmark(
     dataset : str or list of str or None
         Dataset variant(s) or ``"all"``. ``None`` uses the base config.
     space : str or list of str or None
-        Data-representation variant(s) from the task's ``spaces/`` folder, or
-        ``"all"`` for the base config plus every variant. ``None`` uses each
-        model's ``default_space``, else the base config. Spaces outside a
-        dataset's ``available_spaces`` or a model's ``compatible_spaces`` are
-        skipped.
+        fMRI only (no other device defines spaces). Data-representation
+        variant(s), by the stem of a file in ``defaults/fmri/spaces/`` or in the
+        task's own ``spaces/`` folder, or ``"all"`` for the base config plus every
+        variant. ``None`` uses each model's ``default_space``, else the dataset's.
+        Spaces a dataset does not offer (its ``default_space``, its task's
+        ``spaces/`` files and its ``available_spaces``) or outside a model's
+        ``compatible_spaces`` are skipped.
     checkpoint : str or None
-        Path to a model checkpoint to reload.
+        Path to a model checkpoint to reload, or what the model's config class
+        reads instead (``adapt_neuralbench_config``).
     downstream_wrapper : str or list of str or None
         Adaptation-strategy preset name(s) from
-        ``defaults/downstream_wrappers.yaml``, or ``"all"``.  Swept over
-        foundation models only.
+        ``defaults/downstream_wrappers.yaml``, or a group from
+        ``registry.DOWNSTREAM_WRAPPER_GROUPS`` (``"all"``, ``"main"``).  Swept
+        over foundation models only.  ``None`` uses
+        ``registry.DEFAULT_DOWNSTREAM_WRAPPER``.
     grid : bool
         Expand the task-specific hyperparameter grid.
     debug : bool
@@ -100,6 +153,12 @@ def run_benchmark(
     plot_cached : bool
         Generate plots and tables from cached results only, without
         running any new experiments.
+    sweep : list of str or None
+        Axes of ``defaults/sweep/``, or groups of them
+        (:data:`neuralbench.sweep.AXIS_GROUPS`), each swept on its own: degradation
+        axes (``"train_qty"``, ``"snr"``, ``"channels"``, ``"spatial"`` for fMRI) are
+        reduced to robustness scores, sensitivity axes compared with the unchanged run
+        (:mod:`neuralbench.sweep`).
 
     Returns
     -------
@@ -108,19 +167,7 @@ def run_benchmark(
         other mode launches experiments and returns an empty list, the results
         being written to the results folder.
     """
-    logging.basicConfig(level=logging.INFO)
-    logging.getLogger("numexpr").setLevel(logging.WARNING)
-    # fontTools.subset emits very chatty INFO logs while matplotlib embeds
-    # font subsets into vector outputs (e.g. PDFs); mute them.
-    logging.getLogger("fontTools").setLevel(logging.WARNING)
-    logging.getLogger("fontTools.subset").setLevel(logging.WARNING)
-    logging.getLogger("fontTools.ttLib").setLevel(logging.WARNING)
-    logging.getLogger("matplotlib.font_manager").setLevel(logging.WARNING)
-    # exca and neuralset attach their own StreamHandlers; disable propagation
-    # to the root logger to avoid duplicate log lines.
-    logging.getLogger("exca").propagate = False
-    logging.getLogger("neuralset").propagate = False
-
+    setup_logging()
     if plot_cached and (force or retry or prepare):
         raise ValueError(
             "Cannot use force, retry, or prepare flags when plotting cached results."
@@ -142,71 +189,118 @@ def run_benchmark(
         prepare=prepare,
         download=download,
         quiet=plot_cached,
+        sweep=sweep,
     )
+    suite = registry.selected_suite(device, task, dataset)
+    if suite is not None:
+        logger.info("%s v%s (neuralbench %s)", *suite, _package_version())
 
     if download:
         return []
-
     if plot_cached:
         os.environ["CUDA_VISIBLE_DEVICES"] = ""
-
     from neuralbench.main import BenchmarkAggregator
+    from neuralset.extractors.hf import HuggingFaceMixin
 
-    agg = BenchmarkAggregator(
-        # ConfDicts, which the pydantic model coerces into Experiment instances.
-        experiments=configs,  # type: ignore[arg-type]
-        debug=debug,
-        device=device,
-        eval_mode=DEFAULT_EVAL_MODE if downstream_wrapper is None else None,
-    )
-
-    if not plot_cached:
-        agg.prepare()
-
-    results = []
-    if plot_cached:
+    # cached results need no model weights: fetch no snapshot (~7 GB on eeg all)
+    with HuggingFaceMixin.no_snapshot_download() if plot_cached else nullcontext():
+        agg = BenchmarkAggregator(
+            # ConfDicts, which the pydantic model coerces into Experiment instances.
+            experiments=configs,  # type: ignore[arg-type]
+            debug=debug,
+            device=device,
+            sweep_axes=sweep or [],
+        )
+        if not plot_cached:
+            agg.prepare()
+            return []
         logger.info("--- PREPARING GLOBAL PLOTS AND TABLES ---")
         results = agg.run(cached_only=True)
+        if results:
+            name, version = suite or (None, None)
+            info = {
+                "suite": name,
+                "version": version,
+                "neuralbench": _package_version(),
+                "commit": _code_commit(),
+            }
+            path = agg.device_output_dir / "version.json"
+            path.write_text(json.dumps(info, indent=1) + "\n", "utf8")
+            logger.info("Saved the suite and code versions to %s", path)
+        return results
 
-    return results
+
+_TASK_CHOICES = [
+    *registry.TASK_ALIASES,
+    *registry.ALL_SUITES,
+    *registry.ALL_TASKS,
+    *registry.ALL_UNVALIDATED_TASKS,
+]
+
+
+def _task_arg(token: str) -> str:
+    """A task name, aggregate or suite, optionally followed by ``:datasets``."""
+    name, sep, datasets = token.partition(":")
+    if name not in _TASK_CHOICES:
+        raise argparse.ArgumentTypeError(
+            f"invalid choice: {name!r} (choose from {', '.join(_TASK_CHOICES)})"
+        )
+    if sep and not all(datasets.split(",")):
+        raise argparse.ArgumentTypeError(f"empty dataset name in {token!r}")
+    return token
 
 
 def run_benchmark_cli() -> None:
-    """CLI entry point for ``neuralbench``.
-
-    Parses command-line arguments and delegates to :func:`run_benchmark`.
-    """
+    """CLI entry point for ``neuralbench``: parses the arguments of :func:`run_benchmark`."""
     parser = argparse.ArgumentParser(
         description="Run neuralbench.",
-        epilog=_format_datasets_epilog(),
+        epilog=registry._format_datasets_epilog(),
         formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    parser.add_argument(
+        "--version",
+        action="version",
+        version=_version_text(),
+        help="Print the neuralbench version and the version of each suite.",
     )
     parser.add_argument(
         "device",
         type=str,
-        choices=ALL_DEVICES,
+        choices=registry.ALL_DEVICES,
         help="Brain device on which the desired task relies.",
     )
     parser.add_argument(
         "task",
-        type=str,
         nargs="+",
-        choices=["all", "all_multi_dataset"] + ALL_TASKS + ALL_UNVALIDATED_TASKS,
+        type=_task_arg,
         metavar="TASK",
         help=(
-            "Task(s) to run. Use 'all' to run all tasks, "
+            "Task(s) to run. Use 'all' to run all tasks on their default dataset "
+            "(NeuralBench-<Device>), 'extended' to run them on every dataset that "
+            "ships (NeuralBench-<Device>-Extended, in full for EEG only; as "
+            "'all --dataset all'), "
             "'all_multi_dataset' to run only tasks with multiple dataset variants, "
-            "or specify one or more task names (listed per device below)."
+            f"a suite ({', '.join(registry.ALL_SUITES)}) to run its fixed task/dataset subset, "
+            "or specify one or more task names (listed per device below). "
+            "TASK:DATASET1,DATASET2 runs a task on those datasets (study names, "
+            "file stems or 'all'), e.g. image:gifford2022,xu2025alljoined; "
+            "tasks without one follow --dataset."
         ),
     )
     parser.add_argument(
-        "-g", "--grid", action="store_true", help="Run task-specific grid."
+        "-g",
+        "--grid",
+        action="store_true",
+        help=(
+            "Expand the task's grid.yaml, if it has one (e.g. ieeg _neuroprobe), on top "
+            "of the default seed grid."
+        ),
     )
     parser.add_argument(
         "-d",
         "--debug",
         action="store_true",
-        help="Run in debug mode (locally and smaller config, with infra.mode='force').",
+        help="Run in debug mode (locally, on a data subset, 2 epochs of 5 batches).",
     )
     parser.add_argument(
         "--max-neuro-hours-per-epoch",
@@ -231,7 +325,7 @@ def run_benchmark_cli() -> None:
         action="store_true",
         help="Run single experiment to prepare cache.",
     )
-    model_choices = ["all", "all_classic", "all_fm", "all_baseline"] + ALL_MODELS
+    model_choices = [*registry.MODEL_ALIASES, *registry.ALL_MODELS]
     parser.add_argument(
         "-m",
         "--model",
@@ -248,12 +342,14 @@ def run_benchmark_cli() -> None:
         "--checkpoint",
         type=str,
         help=(
-            "Path to a model checkpoint to reload. If this follows the format "
-            "`wandb:entity/project/grid`, it will be used to find all available checkpoint paths "
-            "for a specific wandb grid."
+            "Path to a model checkpoint to reload, or what the model config class's "
+            "adapt_neuralbench_config reads instead."
         ),
     )
-    wrapper_choices = ["all"] + list(ALL_DOWNSTREAM_WRAPPERS.keys())
+    wrapper_choices = [
+        *registry.DOWNSTREAM_WRAPPER_GROUPS,
+        *registry.ALL_DOWNSTREAM_WRAPPERS,
+    ]
     parser.add_argument(
         "-w",
         "--downstream-wrapper",
@@ -262,7 +358,8 @@ def run_benchmark_cli() -> None:
         metavar="WRAPPER",
         help=(
             "Adaptation strategy preset(s) to sweep over; applied to foundation "
-            f"models only. Choose from: {', '.join(wrapper_choices)}."
+            f"models only (default: {registry.DEFAULT_DOWNSTREAM_WRAPPER}). Choose from: "
+            f"{', '.join(wrapper_choices)}."
         ),
     )
     parser.add_argument(
@@ -273,7 +370,7 @@ def run_benchmark_cli() -> None:
     parser.add_argument(
         "--pdb",
         action="store_true",
-        help="Launch pdb on exception.",
+        help="On an exception, open the pdb post-mortem debugger instead of exiting.",
     )
     parser.add_argument(
         "--plot-cached",
@@ -299,11 +396,28 @@ def run_benchmark_cli() -> None:
         nargs="+",
         default=None,
         help=(
-            "Data representation(s) to run on, by the stem of their file in the "
-            "task's spaces/ folder (merged over the base config.yaml). "
+            "fMRI only. Data representation(s) to run on, by the stem of their "
+            "file in defaults/fmri/spaces/ or in the task's own spaces/ folder "
+            "(merged over the base config.yaml). "
             "Use 'all' for the base config plus every space. Spaces a dataset "
             "or model does not support are skipped with a warning. "
             "Example: --space mni fsaverage5 or --space all"
+        ),
+    )
+    from neuralbench.sweep import AXIS_GROUPS, available_axes
+
+    sweep_choices = [*available_axes(), *AXIS_GROUPS]
+    parser.add_argument(
+        "--sweep",
+        nargs="+",
+        choices=sweep_choices,
+        metavar="AXIS",
+        help=(
+            "Axes of defaults/sweep/, each swept on its own: degradation axes are "
+            "reduced to robustness scores, sensitivity axes compared with the "
+            "unchanged run. Groups: "
+            + "; ".join(f"{g} = {' '.join(a)}" for g, a in AXIS_GROUPS.items())
+            + f". Choose from: {', '.join(sweep_choices)}."
         ),
     )
     args = parser.parse_args()
@@ -325,7 +439,10 @@ def run_benchmark_cli() -> None:
             prepare=args.prepare,
             download=args.download,
             plot_cached=args.plot_cached,
+            sweep=args.sweep,
         )
+    except UnreleasedDatasetError as error:  # nothing to run: a message, not a traceback
+        sys.exit(f"neuralbench: error: {error}")
     except Exception:
         if not args.pdb:
             raise

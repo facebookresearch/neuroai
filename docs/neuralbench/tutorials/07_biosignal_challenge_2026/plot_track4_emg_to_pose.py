@@ -9,15 +9,16 @@ Track 4 -- EMG-to-Pose (cross-user regression)
 
 Given 16-channel surface EMG (sEMG) recorded from a wristband during
 everyday movement, predict the corresponding trajectory of 20 hand-joint
-angles. The competition tests **cross-user** generalisation, and adds two
+angles. The competition tests **cross-user** generalization, and adds two
 more held-out axes on top, so a model has to survive changes in anatomy,
 wristband placement and kinematic context at once.
 
 - **Shift**: held-out users, held-out movement stages, and unseen
   combinations of known users and stages.
-- **Headline metric**: mean absolute angular error (lower is better). The
-  task trains and logs radians; the competition and the paper report the
-  same quantity in degrees.
+- **Headline metric**: mean absolute angular error, averaged within each
+  subject and then equally across subjects (lower is better). The task
+  trains and logs radians; the competition and the paper report the error
+  in degrees.
 - **Data**: ``emg2pose`` / NM000281 (193 participants, 25,253
   recordings, 370 hours, 29 movement stages, 2 kHz). The hidden evaluation
   cohort follows the same protocol, pairing 16-channel wrist sEMG with
@@ -37,9 +38,9 @@ wristband placement and kinematic context at once.
 #   </neuralbench/auto_examples/quickstart/01_run_first_task>` -- get a task
 #   running on a 1.5 GB dataset before you download anything large.
 # - `Official Track 4 guide <https://neural-interfaces26.github.io/tracks.html>`__
-#   -- registration, rules, data access, prizes, leaderboard. Authoritative
-#   on every competition matter; this page only covers the code.
-# - :doc:`How to Submit a Model <plot_submission_guide>`.
+#   -- rules, data access, prizes, leaderboard. Authoritative on every
+#   competition matter; this page only covers the code.
+# - :doc:`How to submit a model <plot_submission_guide>`.
 #
 # Note that this is the one track on another device: its tasks live under
 # ``neuralbench emg``, not ``neuralbench eeg``, which also means it is
@@ -60,7 +61,8 @@ wristband placement and kinematic context at once.
 #   task keeps the ``user_stage`` one -- unseen combinations of known users
 #   and stages -- so a single ``test/mae`` means something.
 # - **Headline metric key**: ``test/mae`` (radians; x57.29578 for
-#   degrees).
+#   degrees), pooled over windows. ``test/mae_subject_mean`` averages per
+#   subject first, as the competition's metric does.
 #
 # **What the config is.** A NeuralBench task is one ``config.yaml``, and
 # nothing else: a YAML overlay on the ``neuralbench/defaults/`` configs naming
@@ -72,6 +74,7 @@ wristband placement and kinematic context at once.
 #
 #    .. literalinclude:: ../../../../neuralbench-repo/neuralbench/tasks/emg/pose/config.yaml
 #       :language: yaml
+#       :lines: 7-
 
 # %%
 # Split and model selection
@@ -80,7 +83,7 @@ wristband placement and kinematic context at once.
 # **Split.** The emg2pose paper's own train / validation / test partition
 # is used verbatim: ``PredefinedSplit`` reads the ``split`` column the
 # study carries from the upstream metadata rather than drawing folds here,
-# so nothing is randomised and ``valid_split_by`` is left unset.
+# so nothing is randomized and ``valid_split_by`` is left unset.
 #
 # The paper scores three held-out scenarios separately -- unseen users,
 # unseen movement stages, and unseen *combinations* of the two -- and a
@@ -92,9 +95,10 @@ wristband placement and kinematic context at once.
 # So this is **not** a held-out-user split. Both the users and the movement
 # stages in the test set appear elsewhere in the data; what the model has
 # never seen is a given user performing a given stage. That is also exactly
-# the partition Codabench scores during warm-up, so a ``test/mae`` here and
-# a warm-up leaderboard score measure the same thing -- after converting
-# radians to the degrees Codabench reports.
+# the partition Codabench scored during warm-up, so the errors here and a
+# warm-up leaderboard score come from the same windows -- after converting
+# radians to the degrees Codabench reported. ``test/mae_subject_mean`` is the
+# one that, like the competition's metric, averages per subject first.
 #
 # **Model selection.** The checkpoint with the lowest **``val/mae``** is
 # kept -- validation mean absolute angular error in radians, the same
@@ -116,8 +120,8 @@ wristband placement and kinematic context at once.
 #   :func:`~neuralbench.evaluate_model` (``overrides={"data.duration":
 #   2.0}``). From a source checkout (``pip install -e``), edit
 #   ``config.yaml`` directly, or add a ``datasets/*.yaml`` variant and select
-#   it with ``--dataset``. Both routes are described in :doc:`Adding a New
-#   Task </neuralbench/auto_examples/adding_task/create_new_task>`.
+#   it with ``--dataset``. Both routes are described in :doc:`Adding a new
+#   task </neuralbench/auto_examples/guides/02_add_task>`.
 
 # %%
 # Reproducing the baseline
@@ -147,7 +151,7 @@ wristband placement and kinematic context at once.
 #    #    and re-run.
 #    neuralbench emg pose -m vemg2pose --download
 #
-#    # 2. Preprocess into CACHE_DIR -- window the 25232 recordings and pair
+#    # 2. Preprocess into CACHE_DIR -- window the ~25k recordings and pair
 #    #    them with the joint-angle trajectories once, so every later run reads
 #    #    the cache instead. ~25 min spread over 128 SLURM jobs. Budget
 #    #    ~440 GB: more than the raw download, because the 20 joint angles are

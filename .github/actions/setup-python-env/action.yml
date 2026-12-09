@@ -1,6 +1,6 @@
 name: Setup Python environment
 description: >
-  Shared composite action that installs uv, creates a .venv, restores caches,
+  Shared composite action that installs uv, creates a .venv, restores the data cache,
   and installs all packages (neuralset, neuralfetch, neuraltrain, neuralbench)
   editable. All packages live under <pkg>-repo/.
 
@@ -11,14 +11,15 @@ inputs:
       Set to 'false' for jobs that only need the env (e.g. mypy).
     required: false
     default: 'true'
+  install-neuralreport:
+    description: Install NeuralReport and its resource extra alongside the other packages.
+    required: false
+    default: 'false'
 
 outputs:
   data-cache-hit:
     description: Whether the data cache (HF / Torch / neuralset / MNE) was restored.
     value: ${{ steps.data-cache.outputs.cache-hit }}
-  venv-cache-hit:
-    description: Whether the .venv cache was restored.
-    value: ${{ steps.cache-venv.outputs.cache-hit }}
 
 runs:
   using: composite
@@ -32,31 +33,19 @@ runs:
         MONTH=$(date +%Y-%m)
         {
           echo "MONTH=$MONTH"
-          echo "DATA_CACHE_KEY=data-v1-$MONTH"
-          echo "VENV_CACHE_KEY=venv-v1-$MONTH-main"
+          echo "DATA_CACHE_KEY=data-v2-$MONTH"
           echo "DATA_CACHE_PATH<<EOF"
           echo "~/.cache/huggingface"
           echo "~/.cache/torch/hub"
           echo "~/.cache/neuralset"
           echo "~/.mne"
+          echo "~/nilearn_data"
           echo "EOF"
         } >> "$GITHUB_ENV"
 
-    # ── .venv cache ──────────────────────────────────────────
-    # One cache entry per month (~5-6 GB, includes ~1 GB spacy models).
-    # Monthly rotation keeps dependencies reasonably fresh without
-    # per-commit cache churn. Uses explicit restore + save so the
-    # multi-GB upload runs as a visible mid-job step instead of in
-    # post-job cleanup (which cancel-in-progress can kill).
-    - name: Restore .venv
-      id: cache-venv
-      uses: actions/cache/restore@v4
-      with:
-        path: ./.venv
-        key: ${{ env.VENV_CACHE_KEY }}
-
-    - name: Create .venv (on cache miss)
-      if: steps.cache-venv.outputs.cache-hit != 'true'
+    # ── .venv ────────────────────────────────────────────────
+    # no .venv cache: installing ≈ restoring, and its ~4 GB evicts the data cache
+    - name: Create .venv
       shell: bash
       # --seed installs pip into the venv so `python -m spacy download`
       # works (spacy invokes pip internally to fetch model wheels).
@@ -64,20 +53,23 @@ runs:
 
     - name: Install / sync packages
       shell: bash
-      # All editables in a single resolution pass. transformers pinned for
-      # reproducibility (pyproject leaves it open); 4.43+ is required by peft.
+      env:
+        INSTALL_NEURALREPORT: ${{ inputs.install-neuralreport }}
+      # one resolution pass; unpinned: latest dependencies, as users get them
       run: |
         source .venv/bin/activate
-        uv pip install \
-          --config-settings editable_mode=strict \
-          -e neuralset-repo/.[dev,all] \
-          -e neuralfetch-repo/.[dev] \
-          -e neuraltrain-repo/.[lightning,dev,models,metrics] \
-          -e neuralbench-repo/.[dev,wandb,models] \
-          'transformers==4.57.6'
+        packages=(
+          -e 'neuralset-repo/.[dev,all]'
+          -e 'neuralfetch-repo/.[dev,bids]'
+          -e 'neuraltrain-repo/.[lightning,dev,models,metrics]'
+          -e 'neuralbench-repo/.[dev,wandb,models]'
+        )
+        if [[ "$INSTALL_NEURALREPORT" == 'true' ]]; then
+          packages+=(-e 'neuralreport-repo/.[resources]' pytest-xdist)
+        fi
+        uv pip install --config-settings editable_mode=strict "${packages[@]}"
 
-    - name: Download spacy models (on cache miss)
-      if: steps.cache-venv.outputs.cache-hit != 'true'
+    - name: Download spacy models
       shell: bash
       # ~560 MB each. Pre-installed to avoid flaky runtime
       # downloads from GitHub.

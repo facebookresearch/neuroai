@@ -26,6 +26,7 @@ import neuralset as ns
 from neuralset.events import etypes
 from neuralset.events import transforms as _transf
 from neuralset.events.transforms import utils as _tutils
+from neuralset.extractors.text import HuggingFaceText
 
 logging.getLogger("exca").setLevel(logging.DEBUG)
 
@@ -49,13 +50,18 @@ def _make_test_events() -> tuple[list[str], pd.DataFrame]:
     return sentence, events
 
 
-def test_context() -> None:
-    sentence, events = _make_test_events()
-    transform = _transf.AddConcatenationContext()
-    events = transform(events)
-    for i, row in events.iterrows():
-        assert isinstance(i, int)
-        assert row["context"] == " ".join(sentence[: i + 1])
+@pytest.mark.parametrize(
+    "cls",
+    [
+        _transf.AddContextToWords,
+        _transf.AddConcatenationContext,
+        _transf.AssignWordSplitAndContext,
+    ],
+)
+def test_removed_context_transforms(cls: type[_transf.EventsTransform]) -> None:
+    config = {"sentence_only": False, "max_context_len": 1024}
+    with pytest.raises(ValueError, match="add AddAlignedTexts"):
+        cls.model_validate(config)
 
 
 class FeatEnhancer(_transf.EventsTransform):
@@ -76,32 +82,17 @@ def test_transforms_on_study() -> None:
         STUDY_FOLDER = neuralfetch.utils.root_study_folder()
     except RuntimeError as e:
         pytest.skip(str(e))
-    name = "PallierListen2023"
-    name = "PallierRead2023"
-    name = "Gwilliams2022Neural"
-    name = "Armeni2022Sherlock"
     steps: list[tp.Any] = [
-        {"name": name, "path": STUDY_FOLDER, "query": "timeline_index < 1"},
-        # {"name": "AddText"},
-        # {"name": "AddSentenceToWords", "override_sentences": True},
-        # {"name": "AssignSentenceSplit", "min_duration": 3},
-        # {"name": "AddContextToWords"},  # , "sentence_only": True},
-        {"name": "AddSentenceToWords", "max_unmatched_ratio": 0.05},
         {
-            "name": "AddContextToWords",
-            "sentence_only": False,
-            "max_context_len": 1024,
-            "split_field": "",
+            "name": "Bel2026PetitListen",
+            "path": STUDY_FOLDER,
+            "query": "timeline_index < 1",
         },
+        {"name": "AddSentenceToWords", "max_unmatched_ratio": 0.05},
+        {"name": "AddAlignedTexts"},
     ]
     events = ns.Chain(steps=steps).run()
-    assert "context" in events.columns
-    # assert "split" in events.columns
-    events.loc[
-        # events.type == "Word", ["text", "sentence_char", "sentence", "split", "context"]
-        events.type == "Word",
-        ["text", "sentence_char", "sentence", "context"],
-    ].to_csv(f"{name}.csv", sep=";")
+    assert "AlignedText" in events.type.values
 
 
 def _make_test_dataframe(duplicate: int = -1) -> pd.DataFrame:
@@ -143,41 +134,19 @@ def test_standard_text_enhancement(
 ) -> None:
     df = _make_test_dataframe()
     df = _transf.AddSentenceToWords()(df)
-    # in a standard pipeline, this could be cached at some point, which may change some values
+    # caching may change some values
     cd: tp.Any = CacheDict(folder=tmp_path)
     with cd.write() as writer:
         writer["test"] = df
     df = cd["test"]
     df = cd["test"]
-    assert set(df.loc[[37, 38]].type.unique()) == {
-        "Word"
-    }  # just to be sure we set sentence to Words
+    assert set(df.loc[[37, 38]].type.unique()) == {"Word"}
     df.loc[[37, 38], "sentence"] = [np.nan, ""]
     df = _transf.AssignSentenceSplit(max_unmatched_ratio=0.05)(df)
-    df = _transf.AddContextToWords(sentence_only=False)(df)
-    assert df.type[2] == "Word"
-    assert df.split[2] == "test"  # deterministic split -> should always be test
-    assert df.type[70] == "Word"
-    assert df.split[70] == "train"  # deterministic split -> should always be train
-    assert np.isnan(df.split[0])  # full text -> no split
-    last = len(df) - 1
-    assert df.context[last].startswith("Quand")  # wshould be a long context
-    df = _transf.AddContextToWords(sentence_only=True)(df)
-    assert df.context[last] == "C'est véritablement utile puisque c'est joli"
-    df = _transf.AddContextToWords(max_context_len=3)(df)
-    assert df.context[last] == "utile puisque c'est joli"
-    # try full pipeline as one transform:
-    df = _make_test_dataframe()
-    df.loc[:, "context"] = np.nan
-    df = _transf.AssignWordSplitAndContext(max_context_len=2)(df)
-    # if recwarn:
-    #     # setting an item of incompatible dtype (for context column)
-    #     raise AssertionError(f"Got warnings: {[w.message for w in recwarn.list]}")
-    #     # new unknown issue:
-    #     # AssertionError: Got warnings: [ResourceWarning('unclosed file <_io.BufferedReader name=33>'), ResourceWarning('unclosed file <_io.BufferedReader name=35>')]
-
-    assert df.context[last] == "puisque c'est joli"
-    # test sentence
+    assert df.type[2] == df.type[70] == "Word"
+    assert (df.split[2], df.split[70]) == ("test", "train"), "the split is deterministic"
+    assert np.isnan(df.split[0]), "the full text gets no split"
+    df = _transf.AddSentenceToWords()(_make_test_dataframe())
     sentence_row = df.loc[df.type == "Sentence"].iloc[0]
     sentence = ns.events.Event.from_dict(sentence_row)
     assert sentence.type == "Sentence"
@@ -187,35 +156,21 @@ def test_standard_text_enhancement(
 
 
 def test_standard_multi_timeline() -> None:
-    # try full pipeline as one transform:
     df = _make_test_dataframe()
-    df2 = df.copy()
-    df2["timeline"] = "tl2"
-    df = pd.concat([df, df2], ignore_index=True)
+    df = pd.concat([df, df.assign(timeline="tl2")], ignore_index=True)
+    ksplit = _transf.AssignSentenceSplit()(_transf.AddSentenceToWords()(df))
+    ksplit = _transf.AssignKSplits(k=3)(ksplit)
+    expected = {"4ee9472d-ksplit1/2", "4ee9472d-ksplit2/2", "4ee9472d-ksplit1/1"}
+    assert set(ksplit.loc[ksplit.type == "Word"].split) == expected
+    ksplit = _transf.AssignKSplits(k=2, groupby="timeline")(ksplit)
+    expected = {"4ee9472d-ksplit1/2", "4ee9472d-ksplit2/2"}
+    assert set(ksplit.loc[ksplit.type == "Word"].split) == expected, "repeated timelines"
     assert df.type[70] == "Word"
     df.loc[70, "type"] = "Phoneme"
-    df = _transf.AssignWordSplitAndContext(max_context_len=2)(df)
-    # override + all the same split (fast track)
-    df = _transf.AssignWordSplitAndContext(
-        max_context_len=2, override_sentences=True, ratios=(1, 0, 0)
-    )(df)
+    df = _transf.AssignSentenceSplit()(_transf.AddSentenceToWords()(df))
+    df = _transf.AddSentenceToWords(override_sentences=True)(df)
+    df = _transf.AssignSentenceSplit(ratios=(1, 0, 0))(df)
     assert all(x == "train" for x in df.loc[df.type == "Word"].split)
-
-
-def test_assign_k_splits() -> None:
-    # try full pipeline as one transform:
-    df = _make_test_dataframe()
-    df2 = df.copy()
-    df2["timeline"] = "tl2"
-    df = pd.concat([df, df2], ignore_index=True)
-    df = _transf.AssignWordSplitAndContext(max_context_len=2)(df)
-    df = _transf.AssignKSplits(k=3)(df)
-    expected = {"4ee9472d-ksplit1/2", "4ee9472d-ksplit2/2", "4ee9472d-ksplit1/1"}
-    assert set(df.loc[df.type == "Word"].split) == expected
-    df = _transf.AssignKSplits(k=2, groupby="timeline")(df)
-    # expected = {"lpp_split_1", "lpp_split_2", "tl2_split_1", "tl2_split_2"}
-    expected = {"4ee9472d-ksplit1/2", "4ee9472d-ksplit2/2"}  # finds repetitions
-    assert set(df.loc[df.type == "Word"].split) == expected
 
 
 def test_merge_sentences() -> None:
@@ -229,49 +184,11 @@ def test_merge_sentences() -> None:
     assert tuple(len(ss) for ss in merged) == (3, 2)
 
 
-@pytest.mark.parametrize(
-    "change_timeline,split_field,expected",
-    [
-        (False, "split", "b b b. c c c. d d d"),
-        (True, "split", "d d d"),
-        (False, "", "a a a. b b b. c c c. d d d"),
-    ],
-)
-def test_add_context_to_words(
-    change_timeline: bool, split_field: str, expected: str
-) -> None:
-    words = []
-    ind = 0
-    timeline = "lpp"
-    for letter_idx, word in enumerate("abcd"):
-        if word == "d" and change_timeline:
-            timeline = "lpp2"
-        for i in range(3):
-            words.append(
-                {
-                    "text": word,
-                    "type": "Word",
-                    "sentence": (f"{word} " * 3).strip() + ". ",
-                    "sentence_char": 2 * i,
-                    "text_char": letter_idx * 100 + 2 * i,
-                    "start": ind,
-                    "duration": 0.2,
-                    "timeline": timeline,
-                    "split": "test" if word == "a" else "train",
-                }
-            )
-            ind += 1
-    df = pd.DataFrame(words)
-    df = _transf.AddContextToWords(sentence_only=False, split_field=split_field)(df)
-    assert list(df.context)[-1] == expected
-
-
 def _make_sentence_events(
     text: str = "he runs. she eats",
     words: tp.Sequence[str] = tuple("he runs. she eats".split()),
     add_sentence_to_words: bool = True,
 ) -> pd.DataFrame:
-    """make dataset and apply Sentence transform"""
     common = dict(timeline="foo", language="english")
     events = [dict(type="Text", start=-0.1, duration=len(words), text=text, **common)]
     events += [
@@ -285,21 +202,18 @@ def _make_sentence_events(
 
 
 def test_sentence_to_word_standard() -> None:
-    # two sentences + punctucation
     text = "he runs. she eats"
     words = "he runs she eats".split()
     df = _make_sentence_events(text, words)
     assert df.iloc[2].sentence == "he runs. "
     assert df.iloc[-1].sentence == "she eats"
     assert (df[df.type == "Sentence"].language == "english").all()
+    df = _make_sentence_events("he runs. yes", "he runs yes".split())
+    assert df[df.type == "Sentence"].text.tolist() == ["he runs. ", "yes"]
 
-    # tokenization
     words = "I don't run".split()
-    text = "I don't run"
-    df = _make_sentence_events(text, words)
-    assert sum(df.type == "Word") == len(words) == 3
-    # TODO capitalization
-    # TODO paragraphs
+    df = _make_sentence_events("I don't run", words)
+    assert sum(df.type == "Word") == len(words) == 3, "tokenization"
 
 
 def test_add_sentence_to_words_multiple_text_contexts() -> None:
@@ -327,7 +241,7 @@ def test_sentence_to_word_missing_word(caplog: pytest.LogCaptureFixture) -> None
     assert "Approximately matched" in caplog.text
     assert sum(df.type == "Word") == len(words) == 2
     assert df.iloc[2].sentence == df.iloc[3].sentence
-    msg = "found 'pince' to start at the wrong character in {text!r}"
+    msg = f"found 'pince' to start at the wrong character in {text!r}"
     assert df.loc[3].sentence_char == 10, msg
 
 
@@ -346,8 +260,7 @@ def test_sentence_to_word_cases(
 ) -> None:
     df = _make_sentence_events(text, words)
     assert sum(df.type == "Word") == len(words)
-    assert df.iloc[0].text == text  # Text
-    assert df.iloc[1].text == text  # Sentence
+    assert df.iloc[0].text == df.iloc[1].text == text, "the Text and its Sentence"
     assert df.iloc[2].sentence == df.iloc[-1].sentence == text
     msg = f"found {words[-1]!r} to start at wrong char in {text!r}"
     assert df.iloc[-1].sentence_char == exp_char, msg
@@ -380,14 +293,14 @@ def test_sentence_to_word_cases(
             ["salut", "va", "oui", "tranquille"],
             [0, 10, 0, 5],
         ),
-        # accent-insensitive matching (French)
+        # accents
         ("tout à fait", ["tout", "a", "fait"], [0, 5, 7]),
         ("il répondit doucement", ["il", "repondit", "doucement"], [0, 3, 12]),
         ("grâce à toi", ["grace", "a", "toi"], [0, 6, 8]),
-        # ligature-insensitive matching (French œ)
+        # ligatures
         ("une œuvre d'art", ["une", "oeuvre", "art"], [0, 4, 12]),
         ("le cœur bat", ["le", "coeur", "bat"], [0, 3, 8]),
-        # ligature in phase 2 gap: text_char must not shift
+        # a ligature in a phase-2 gap
         ("l'œuvre rare", ["zz", "oeuvre", "rare"], [-1, 2, 8]),
         ("cœur rouge", ["coeur", "rogue"], [0, 5]),
         ("coeur rouge", ["cœur", "rogue"], [0, 6]),
@@ -402,10 +315,10 @@ def test_match_text_words(
 
 
 def test_failure_case() -> None:
-    text = "It's supposed to be cement. Well? Well it's copper “Really?”"  # "?" can make a mess for match list
+    text = "It's supposed to be cement. Well? Well it's copper “Really?”"
     words = text.split()
     info = _tutils.TextWordMatcher(text).match(words)
-    assert all(i for i in info)
+    assert all(i for i in info), "question marks broke the match"
 
 
 def test_duplicate() -> None:
@@ -413,15 +326,14 @@ def test_duplicate() -> None:
     words = text.split()
     words = words[:2] + words[1:]
     info = _tutils.TextWordMatcher(text).match(words)
-    assert set(info[1]) == {"sentence"}  # should have sentence but not sentence_char
+    assert set(info[1]) == {"sentence"}, "a duplicate gets its sentence, no sentence_char"
 
 
 def test_gap_sentence_at_boundary() -> None:
-    """Unmatched word at a sentence boundary gets the correct sentence."""
     text = "He ran.She walked slowly."
     info = _tutils.TextWordMatcher(text).match(["He", "ran", "She's", "walked", "slowly"])
     assert info[2]["text_char"] == 7
-    assert info[2]["sentence"] == "She walked slowly."
+    assert info[2]["sentence"] == "She walked slowly.", "unmatched at a sentence boundary"
 
 
 def test_unreliable_gap_keeps_gap_sentence() -> None:
@@ -434,31 +346,76 @@ def test_unreliable_gap_keeps_gap_sentence() -> None:
 
 
 def test_pending_word_between_repeated_sentence_strings() -> None:
-    """An unmatched word sandwiched between two same-string sentences is not back-filled."""
     text = "Hi. Yes please. Hi. End now."
     info = _tutils.TextWordMatcher(text).match(["Hi", "QQQQ", "Hi", "End", "now"])
     assert info[1].get("text_char") is None
-    assert info[1].get("sentence") != "Hi. ", info[1]
+    msg = f"back-filled between two same-string sentences: {info[1]}"
+    assert info[1].get("sentence") != "Hi. ", msg
 
 
 def test_gap_punctuated_word_offset() -> None:
-    """Punctuation in a gap word must not shift text_char of subsequent words."""
     text = "aaa hello! world bbb"
     info = _tutils.TextWordMatcher(text).match(["aaa", "hello!", "world", "bbb"])
     assert info[1].get("text_char") == 4
-    assert info[2].get("text_char") == 11
+    assert info[2].get("text_char") == 11, "punctuation in a gap word shifted the next"
+
+
+@pytest.mark.parametrize("apostrophe", ["'", "\u2019"])
+def test_contraction_before_homograph(apostrophe: str) -> None:
+    dont = f"don{apostrophe}t"
+    text = f"take my advice: examine him carefully. {dont} do it before us, {dont} worry."
+    words = ["take", "my", "advice", "examine", "him", "carefully", dont, "do", "it"]
+    words += ["before", "us", dont, "wory"]
+    info = _tutils.TextWordMatcher(
+        text, language="english", merge_contractions=True
+    ).match(words)
+    assert info[6]["text_char"] == text.index(dont)
+    assert info[6]["sentence"] == f"{dont} do it before us, {dont} worry."
+    assert info[6]["sentence_char"] == 0
+    assert info[7]["text_char"] == text.index("do", text.index(dont) + 1)
+    assert info[7]["sentence_char"] == 6
+    assert info[12]["text_char"] == text.index("worry")  # gap right of a merged token
+    assert all(i for i in info)
+
+
+@pytest.mark.parametrize(
+    "text,language,tokens",
+    [
+        (
+            "I'd've gone, you wouldn't've; IT\u2019S what it 's for.",
+            "english",
+            ["I'd've", "gone", ",", "you", "wouldn't've", ";", "IT\u2019S", "what"]
+            + ["it", "'s", "for", "."],
+        ),
+        (
+            "Lorsqu'il vient, puisqu'elle part, quoiqu'on dise, quelqu'un attend "
+            "jusqu'au soir sur la presqu\u2019\u00eele.",
+            "french",
+            ["Lorsqu'il", "vient", ",", "puisqu'elle", "part", ",", "quoiqu'on"]
+            + ["dise", ",", "quelqu'un", "attend", "jusqu'au", "soir", "sur", "la"]
+            + ["presqu\u2019\u00eele", "."],
+        ),
+    ],
+)
+def test_contraction_tokens(text: str, language: str, tokens: list[str]) -> None:
+    matcher = _tutils.TextWordMatcher(text, language=language, merge_contractions=True)
+    assert [tok.text for tok in matcher.tokens] == tokens
 
 
 def test_duplicate_full_pipeline(recwarn: pytest.WarningsRecorder) -> None:
-    # try full pipeline as one transform:
     df = _make_test_dataframe(duplicate=2)
-    df = _transf.AssignWordSplitAndContext(max_context_len=6, max_unmatched_ratio=0.02)(
-        df
-    )
+    df = _transf.AddSentenceToWords(max_unmatched_ratio=0.02)(df)
+    df = _transf.AssignSentenceSplit(max_unmatched_ratio=0.02)(df)
+    df = _transf.AddAlignedTexts()(df)
     ws = [x.message for x in recwarn if "removed in Pydantic V3" not in str(x.message)]
-    assert not ws  # setting an item of incompatible dtype (for context column)
-    # no restart after duplicate:
-    assert df.loc[6].context == "Peut-être bien que cet"
+    assert not ws, f"unexpected warnings (e.g. incompatible dtype on setitem): {ws}"
+    (aligned,) = ns.events.utils.extract_events(df, types="AlignedText")
+    assert isinstance(aligned, etypes.AlignedText)
+    spans = zip(aligned.word_char_starts, aligned.word_char_stops)
+    words = [aligned.text[start:stop] for start, stop in spans]
+    assert words[:5] == ["Peut-être", "bien", "que", "cet", "homme"], (
+        "the duplicate must be left out, without shifting the following words"
+    )
 
 
 def test_remove_missing() -> None:
@@ -472,7 +429,6 @@ def test_remove_missing() -> None:
 
 @pytest.mark.parametrize("use_string_dtype", [False, True], ids=["object", "string"])
 def test_remove_missing_na_treated_as_missing(use_string_dtype: bool) -> None:
-    """NA values in the target field should be treated as missing (removed)."""
     df = _make_test_dataframe()
     n_words = (df.type == "Word").sum()
     df.loc[:, "context"] = "valid"
@@ -484,8 +440,103 @@ def test_remove_missing_na_treated_as_missing(use_string_dtype: bool) -> None:
         df["context"] = df["context"].astype("string")
     out = _transf.RemoveMissing()(df)
     remaining_words = (out.type == "Word").sum()
-    assert remaining_words == n_words - 3
+    assert remaining_words == n_words - 3, "NaN, '' and NA are all missing"
     assert (out.type == "Text").sum() == 1
+
+
+def test_ensure_texts_concatenates_unspaced_languages() -> None:
+    rows = [
+        dict(
+            type="Word", text=w, start=float(k), duration=0.5, timeline="t", language=lang
+        )
+        for lang, words in [("zh", "我喜欢猫"), ("en", ["I", "like", "cats"])]
+        for k, w in enumerate(words)
+    ]
+    for lang, expected in [("zh", "我喜欢猫"), ("en", "I like cats")]:
+        df = pd.DataFrame([r for r in rows if r["language"] == lang])
+        df = ns.events.standardize_events(df)
+        out = _transf.EnsureTexts(punctuation=None)(df)
+        (text,) = ns.events.utils.extract_events(out, types="Text")
+        assert isinstance(text, etypes.Text)
+        assert text.text == expected
+
+
+@pytest.fixture
+def blank_chinese(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Parse texts with a blank Chinese spaCy pipeline (character tokens, a
+    sentencizer), so that the tests run without zh_core_web_lg."""
+    spacy = pytest.importorskip("spacy")
+    nlp = spacy.blank("zh")
+    nlp.add_pipe("sentencizer")
+    for module in (_tutils, _transf.text):
+        monkeypatch.setattr(module, "parse_text", lambda text, language="": nlp(text))
+
+
+@pytest.mark.parametrize("language", ["zh", "ZH", "Chinese"])
+def test_ensure_texts_ends_unspaced_sentences_with_their_full_stop(
+    blank_chinese: None, language: str
+) -> None:
+    rows = [
+        dict(type="Word", text=w, start=float(k), duration=0.5, timeline="t")
+        for k, w in enumerate(["我", "喜欢", "猫"])
+    ]
+    df = ns.events.standardize_events(pd.DataFrame(rows).assign(language=language))
+    (text,) = ns.events.utils.extract_events(_transf.EnsureTexts()(df), types="Text")
+    assert isinstance(text, etypes.Text)
+    assert text.text == "我喜欢猫。"
+
+
+@pytest.mark.parametrize(
+    "sentences",
+    [
+        # single-character words, and a two-character one spaCy may tokenize otherwise
+        [
+            ["我", "喜", "欢", "这", "个", "样", "子"],
+            ["一下", "这", "些", "草", "房", "子"],
+        ],
+        # a one-character word between repeats of the same character
+        [["哈哈", "哈", "哈哈哈"]],
+        # a punctuation-only word
+        [["我", "喜欢", "猫", "，", "你", "呢"], ["我", "也", "是"]],
+    ],
+)
+def test_text_word_matcher_aligns_unspaced_text_on_characters(
+    blank_chinese: None, sentences: list[list[str]]
+) -> None:
+    text = "".join("".join(sent) + "。" for sent in sentences)
+    words = [w for sent in sentences for w in sent]
+    matches = _tutils.TextWordMatcher(text, language="zh").match(words)
+    expected, pos = [], 0
+    for sent in sentences:
+        for w in sent:
+            expected.append(pos)
+            pos += len(w)
+        pos += 1  # the full stop
+    assert [m.get("text_char") for m in matches] == expected
+    assert [m["sentence"] for m in matches] == [
+        "".join(sent) + "。" for sent in sentences for _ in sent
+    ]
+
+
+def test_aligned_texts_keep_the_last_word_of_an_ensured_text() -> None:
+    # the Text ends at 1.3 + (3.4 - 1.3), 4e-16 s before "sat" does
+    rows = [
+        dict(type="Word", text=w, start=start, duration=duration, timeline="t")
+        for w, start, duration in [
+            ("the", 1.3, 0.4),
+            ("cat", 2.3, 0.4),
+            ("sat", 3.3, 0.1),
+        ]
+    ]
+    df = ns.events.standardize_events(pd.DataFrame(rows))
+    texts = _transf.EnsureTexts(punctuation=None)(df)
+    (text,) = ns.events.utils.extract_events(texts, types="Text")
+    assert text.start + text.duration < 3.3 + 0.1, "the rounding this test is about"
+    (aligned,) = ns.events.utils.extract_events(
+        _transf.AddAlignedTexts()(texts), types="AlignedText"
+    )
+    assert isinstance(aligned, etypes.AlignedText)
+    assert len(aligned.word_starts) == 3
 
 
 def test_ensure_texts() -> None:
@@ -496,13 +547,10 @@ def test_ensure_texts() -> None:
     assert "Text" in result.type.values
     text_row = result[result.type == "Text"].iloc[0]
     assert text_row.timeline == "foo"
-    # already has Text -> no-op
-    assert len(_transf.EnsureTexts()(result)) == len(result)
-    # spacy adds capitalization + period
+    assert len(_transf.EnsureTexts()(result)) == len(result), "a Text exists already"
     spacy_result = _transf.EnsureTexts(punctuation="spacy")(df)
     spacy_text = spacy_result[spacy_result.type == "Text"].iloc[0].text
-    assert spacy_text[0].isupper()
-    # multiple timelines
+    assert spacy_text[0].isupper(), "spacy capitalizes"
     df2 = df.copy()
     df2["timeline"] = "bar"
     both = ns.events.standardize_events(pd.concat([df, df2], ignore_index=True))
@@ -533,15 +581,12 @@ def test_ensure_texts_encloses_words() -> None:
 @pytest.mark.skipif("CI" in os.environ, reason="DL punctuation model not in CI")
 def test_ensure_texts_fullstop() -> None:
     _, df = _make_test_events()
+    df["text"] = df.text.str.rstrip(".")  # else restoration has nothing to add
     df = ns.events.standardize_events(df)
-    try:
-        result = _transf.EnsureTexts(punctuation="fullstop")(df)
-    except TypeError as e:
-        if "grouped_entities" in str(e):
-            pytest.skip("deepmultilingualpunctuation incompatible with transformers")
-        raise
+    result = _transf.EnsureTexts(punctuation="fullstop")(df)
     text_row = result[result.type == "Text"].iloc[0]
     assert text_row.text != " ".join(df[df.type == "Word"].text)
+    assert "." in text_row.text
 
 
 @pytest.mark.parametrize("use_extra", [False, True])
@@ -558,7 +603,6 @@ def test_event_aligner(
         etypes.Word(start=1, duration=2, text="blublu", timeline="tl1", **extra),
         etypes.Image(start=2, duration=1, filepath=fp, timeline="tl1", **extra),
         etypes.Word(start=4, duration=1, text="other", timeline="tl1", **extra),
-        #
         etypes.Meg(
             start=0, duration=10, filepath=fp, timeline="tl2", frequency=10, subject="s1"
         ),
@@ -576,7 +620,7 @@ def test_event_aligner(
     out = ns.events.standardize_events(out)
     assert all(x in ["tl1", "tl2"] for x in out.origin_timeline)
     segments = {
-        seg.trigger.text: seg  # type: ignore[union-attr]
+        seg.trigger.text: seg  # type: ignore[attr-defined]
         for seg in ns.segments.list_segments(out, out.type == "Word")
     }
     assert len(segments) == 2
@@ -595,12 +639,8 @@ def test_short_aligned_timeline_name() -> None:
 
 def test_query_events():
     _, events = _make_test_events()
-    transform = _transf.QueryEvents(query="text == 'a'")
-    new_events = transform(events)
+    new_events = _transf.QueryEvents(query="text == 'a'")(events)
     assert (new_events.text == "a").all()
-
-
-def test_query_events_invalid():
     with pytest.raises(ValueError):
         _transf.QueryEvents(query="text = 'a'")
 
@@ -613,6 +653,7 @@ def test_query_events_invalid():
         "timeline_index < 3",
         "subject == 'subject1' and timeline_index < 2",
         "type in ['Word', 'Audio']",
+        "text == '@'",
     ],
 )
 def test_check_query_valid(query: str) -> None:
@@ -620,22 +661,18 @@ def test_check_query_valid(query: str) -> None:
 
 
 @pytest.mark.parametrize(
-    "query",
+    "query,match",
     [
-        "text = 'a'",
-        "index >=",
-        "def foo():",
-        "import os",
+        ("text = 'a'", "is not valid"),
+        ("index >=", "is not valid"),
+        ("def foo():", "is not valid"),
+        ("import os", "is not valid"),
+        ("index == @my_var", "uses '@'"),
     ],
 )
-def test_check_query_invalid_syntax(query: str) -> None:
-    with pytest.raises(ValueError, match="is not valid"):
+def test_check_query_invalid(query: str, match: str) -> None:
+    with pytest.raises(ValueError, match=match):
         ns.base.validate_query(query)
-
-
-def test_check_query_rejects_at_variable() -> None:
-    with pytest.raises(ValueError, match="@"):
-        ns.base.validate_query("index == @my_var")
 
 
 def _make_index_test_events() -> pd.DataFrame:
@@ -664,6 +701,7 @@ def _make_index_test_events() -> pd.DataFrame:
         ("subject_timeline_index < 1", 6, {"s1", "s2", "s3"}, 3),
         ("subject_index < 2 and subject_timeline_index == 0", 4, {"s1", "s2"}, 2),
         ("subject == 's1'", 4, {"s1"}, 2),
+        ("subject == 's1' or text == 'x_index'", 4, {"s1"}, 2),
     ],
 )
 def test_query_events_index_columns(
@@ -686,13 +724,6 @@ def test_query_events_index_ambiguous():
 
 
 def test_query_events_index_preserves_insertion_order():
-    """Index columns reflect row appearance order (sort=False), not sorted key order.
-
-    Subjects are grouped with subj_b first. With sort=False, timeline_index
-    numbers follow appearance order, so timeline_index < 2 returns subj_b's
-    timelines. With the old sort=True it would alphabetically reorder and
-    return subj_a's timelines instead.
-    """
     events_list = []
     for subject in ["subj_b", "subj_a"]:
         for tl in ["tl1", "tl2"]:
@@ -706,74 +737,37 @@ def test_query_events_index_preserves_insertion_order():
                     timeline=f"{subject}_{tl}",
                 )
             )
-    events = pd.DataFrame(events_list)
-    # subj_b appears first ⇒ subject_index 0 should be subj_b
+    events = pd.DataFrame(events_list)  # subj_b first
     result = _transf.QueryEvents(query="subject_index < 1")(events)
-    assert set(result.subject) == {"subj_b"}
-    # timeline_index < 2 keeps the first 2 timelines (both from subj_b)
+    assert set(result.subject) == {"subj_b"}, "indices follow appearance, not sorting"
     result2 = _transf.QueryEvents(query="timeline_index < 2")(events)
     assert set(result2.subject) == {"subj_b"}
     assert set(result2.timeline) == {"subj_b_tl1", "subj_b_tl2"}
 
 
-def test_create_column_query_value():
+def test_create_column():
     _, events = _make_test_events()
-    transform = _transf.CreateColumn(
+    new_events = _transf.CreateColumn(
         column="split",
         default_value="train",
         query_row="text == 'a'",
         query_value="test",
         on_column_exists="ignore",
-    )
-    new_events = transform(events)
+    )(events)
     assert (new_events[new_events.split == "train"].text != "a").all()
     assert (new_events[new_events.split == "test"].text == "a").all()
-
-
-def test_create_column_query_column_name():
-    _, events = _make_test_events()
-    transform = _transf.CreateColumn(
-        column="new_duration",
-        default_value=-1.0,
-        query_row="text == 'a'",
-        query_column_name="duration",
-        on_column_exists="ignore",
-    )
-    new_events = transform(events)
-    assert (new_events[new_events.text == "a"].new_duration == 0.5).all()
-    assert (new_events[new_events.text != "a"].new_duration == -1.0).all()
-
-
-def test_create_column_error():
-    with pytest.raises(pydantic.ValidationError):
-        _ = _transf.CreateColumn(
-            column="type",
-            default_value="train",
+    is_a = events.text == "a"
+    for default in (-1.0, None):
+        new_events = _transf.CreateColumn(
+            column="new_duration",
+            default_value=default,
             query_row="text == 'a'",
-            query_value="test",
-            query_column_name="test",
-            on_column_exists="raise",
-        )
-
-
-def test_create_column_default_value_none():
-    _, events = _make_test_events()
-    transform = _transf.CreateColumn(
-        column="new_col",
-        query_row="text == 'a'",
-        query_column_name="duration",
-    )
-    new_events = transform(events)
-    assert "new_col" in new_events.columns
-    matched = new_events[new_events.text == "a"]
-    assert (matched.new_col == 0.5).all()
-    unmatched = new_events[new_events.text != "a"]
-    assert unmatched.new_col.isna().all()
-
-
-def test_create_column_exists_error():
-    _, events = _make_test_events()
-    transform = _transf.CreateColumn(
+            query_column_name="duration",
+        )(events.copy())
+        assert (new_events[is_a].new_duration == 0.5).all()
+        others = new_events[~is_a].new_duration
+        assert (others.isna() if default is None else others == default).all()
+    exists = _transf.CreateColumn(
         column="type",
         default_value="train",
         query_row="text == 'a'",
@@ -781,7 +775,16 @@ def test_create_column_exists_error():
         on_column_exists="raise",
     )
     with pytest.raises(ValueError):
-        _ = transform(events)
+        exists(events)
+    with pytest.raises(pydantic.ValidationError):  # a value and a column
+        _transf.CreateColumn(
+            column="type",
+            default_value="train",
+            query_row="text == 'a'",
+            query_value="test",
+            query_column_name="test",
+            on_column_exists="raise",
+        )
 
 
 def test_select_idx():
@@ -830,11 +833,9 @@ class Nothing(_transf.EventsTransform):
 
 
 def _custom_study(test_data_path: Path, tmp_path: Path) -> ns.Chain:
-    from neuralset.extractors.test_audio import create_wav
-
     create_wav(tmp_path / "noise.wav", fs=44100, duration=10)
     steps: list[tp.Any] = [
-        # no multiproc in tests
+        # in-process
         {"name": "Test2023Meg", "path": test_data_path, "timelines": {"infra": None}},
         FakeChapter(path=tmp_path, infra="Cached"),  # type: ignore
         "Nothing",
@@ -854,7 +855,6 @@ def test_chunk(test_data_path: Path, tmp_path: Path) -> None:
 
 
 def test_configure_event_loader(test_data_path: Path) -> None:
-    """Test type filtering and proper param merging."""
     base_events = pd.DataFrame(
         [
             dict(
@@ -876,7 +876,6 @@ def test_configure_event_loader(test_data_path: Path) -> None:
             ),
         ]
     )
-    # Add a plain filepath row to verify it's left unchanged
     events = pd.concat(
         [
             base_events,
@@ -900,21 +899,17 @@ def test_configure_event_loader(test_data_path: Path) -> None:
     result = transform(events)
 
     fmri_rows = result[result.type == "Fmri"]
-    # Method URI should have merged params
     assert fmri_rows.iloc[0].filepath == "method:_load?timeline=tl1&space=MNI"
-    # Plain filepath should be unchanged
-    assert fmri_rows.iloc[1].filepath == "/plain/path.nii"
-    # Meg event should NOT be updated
-    assert "space=MNI" not in result[result.type == "Meg"].iloc[0].filepath
-
-    # Multiple event types via tuple
+    assert fmri_rows.iloc[1].filepath == "/plain/path.nii", "a plain path is kept"
+    meg_path = result[result.type == "Meg"].iloc[0].filepath
+    assert "space=MNI" not in meg_path, "only the configured event types"
     multi = _transf.ConfigureEventLoader(
         event_types=("Fmri", "Meg"),
         params={"preprocessing": "hp"},
     )
     assert all("preprocessing=hp" in fp for fp in multi(base_events).filepath)
 
-    # SpecialLoader JSON filepath branch
+    # SpecialLoader JSON filepaths
     study_events = ns.Study(
         name="Test2023Fmri",
         path=test_data_path,
@@ -931,20 +926,15 @@ def test_configure_event_loader(test_data_path: Path) -> None:
 
 
 def test_per_step_validation_in_chain() -> None:
-    """Validation fires at each EventsTransform._run, even inside a chain."""
-
     class DropType(_transf.EventsTransform):
-        """Bad transform that drops the required 'type' column."""
-
         def _run(self, events: pd.DataFrame) -> pd.DataFrame:
             return events.drop(columns=["type"])
 
     _, events = _make_test_events()
     transform = DropType()
-    with pytest.raises(ValueError, match='"type" column'):
-        transform(events)
-    with pytest.raises(ValueError, match='"type" column'):
-        transform._run(events)
+    for run in (transform, transform._run):  # _run validates too, as in a chain
+        with pytest.raises(ValueError, match='"type" column'):
+            run(events)
 
 
 def create_wav(fp: Path, fs: int = 44100, duration: float = 10) -> None:
@@ -962,53 +952,20 @@ def test_deterministic_splitter() -> None:
 
 
 def test_cluster_assignment():
-    test_cases = [
+    test_cases: list[dict[str, tp.Any]] = [
         {
             "clusters": [0, 0, 0, 0, 1, 1, 1, 2, 2, 3],
-            "expected_splits": [
-                "train",
-                "train",
-                "train",
-                "train",
-                "val",
-                "val",
-                "val",
-                "test",
-                "test",
-                "train",
-            ],
+            "expected_splits": "train train train train val val val test test train",
             "ratios": {"train": 0.5, "val": 0.3, "test": 0.2},
         },
         {
             "clusters": [0, 0, 1, 1, 2, 2, 3, 3, 4, 5],
-            "expected_splits": [
-                "train",
-                "train",
-                "train",
-                "train",
-                "train",
-                "train",
-                "train",
-                "train",
-                "test",
-                "val",
-            ],
+            "expected_splits": "train train train train train train train train test val",
             "ratios": {"train": 0.85, "val": 0.10, "test": 0.05},
         },
         {
             "clusters": [0, 0, 1, 1, 1, 2, 3, 4, 4, 5],
-            "expected_splits": [
-                "train",
-                "train",
-                "val",
-                "val",
-                "val",
-                "train",
-                "test",
-                "test",
-                "test",
-                "test",
-            ],
+            "expected_splits": "train train val val val train test test test test",
             "ratios": {"train": 0.3, "val": 0.3, "test": 0.4},
         },
     ]
@@ -1019,8 +976,7 @@ def test_cluster_assignment():
         )
         clusters = case["clusters"]
         result = splitter._cluster_assignment(clusters)
-        expected_splits = case["expected_splits"]
-        assert result == expected_splits
+        assert result == case["expected_splits"].split(), case["ratios"]
 
 
 def test_sentences_dataset():
@@ -1063,15 +1019,50 @@ def test_sentences_dataset():
     events_empty_split = mock_events[mock_events["split"] == ""]
     n_empty = len(events_empty_split)
     n_non_sent = len(not_sentence_event)
-    assert n_empty == n_non_sent, "Non-Sentence events should have NaN split"
+    assert n_empty == n_non_sent, "non-Sentence events must get an empty split"
 
     splits = mock_events["split"]
     assert splits[0] == splits[2], "Similar sentences should be grouped"
     assert splits[0] != splits[3], "Dissimilar sentences should not be grouped"
 
 
+def test_similarity_splitter_cache(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sentences = [
+        "I want to play with the cat",
+        "I have a dog",
+        "I want to play with the beautiful cat",
+        "I am living in Brooklyn",
+    ]
+    events = pd.DataFrame(
+        [
+            dict(type="Sentence", start=0, timeline="", duration=0.1, text=s)
+            for s in sentences
+        ]
+    )
+
+    def clusters(threshold: float) -> list[int]:
+        splitter = _transf.SimilaritySplitter(
+            extractor=ns.extractors.text.TfidfEmbedding(),
+            threshold=threshold,
+            cache_folder=tmp_path,
+        )
+        return splitter.compute_clusters(events)["cluster_id"].tolist()
+
+    first = clusters(0.5)
+    assert first[0] == first[2] != first[3], "the first call must cluster"
+    # another CPU can break near-ties differently: the stored clusters win
+    monkeypatch.setattr(
+        _transf.SimilaritySplitter,
+        "_similarity_clustering",
+        lambda self, embeddings: list(range(len(embeddings))),
+    )
+    assert clusters(0.5) == first, "the stored clusters must be read back"
+    assert clusters(0.6) == [0, 1, 2, 3], "another threshold must not read them"
+
+
 def create_image(path: Path, pixel_value: int) -> None:
-    """Generates a synthetic image with a uniform pixel value and saves it to the specified path."""
     image_shape = (100, 100)
     img_array = np.ones(image_shape, dtype=np.uint8) * pixel_value
     img = Image.fromarray(img_array)
@@ -1080,7 +1071,6 @@ def create_image(path: Path, pixel_value: int) -> None:
 
 @pytest.fixture
 def image_fpaths(tmp_path: Path):
-    """Create images with different pixel values and returns their paths."""
     pixel_values = [1, 1, 250, 30]
     filepaths = [tmp_path / f"image_{k + 1}.png" for k in range(len(pixel_values))]
 
@@ -1110,7 +1100,7 @@ def test_similarity_splitter(image_fpaths: list[Path]) -> None:
 
     n_empty = len(events_empty_split)
     n_non_img = len(not_image_event)
-    assert n_empty == n_non_img, "Non-Image events should have NaN split values"
+    assert n_empty == n_non_img, "non-Image events must get an empty split"
 
     splits = events["split"]
     assert splits[0] == splits[1], "Similar images should be grouped"
@@ -1153,15 +1143,85 @@ def test_sklearn_split() -> None:
         ("test", 1): 2,
         ("test", 0): 2,
     }
-    # duplicate groups within split_by → error
+    # several labels within a split_by group
     events["label"] = events.index % 2
     with pytest.raises(ValueError, match="Stratified splitting requires unique values"):
         _transf.SklearnSplit(test_split_ratio=0.2, stratify_by="label", **kw)(events)
+    events = events.drop(columns="label")
+    splitter = _transf.SklearnSplit(test_split_ratio=0.2, **kw)
+
+    def mapping(df: pd.DataFrame) -> dict[str, str]:
+        return dict(zip(df.timeline, df.split))
+
+    reference = mapping(splitter(events.copy()))
+    shuffled = events.sample(frac=1.0, random_state=0).reset_index(drop=True)
+    assert mapping(splitter(shuffled)) == reference, "the split depends on the row order"
+
+
+def _subject_words(subjects: list[str]) -> pd.DataFrame:
+    """Two Word events per subject, one timeline each."""
+    n = 2 * len(subjects)
+    return pd.DataFrame(
+        {
+            "type": ["Word"] * n,
+            "start": [float(i) for i in range(n)],
+            "duration": [1.0] * n,
+            "timeline": [subjects[i // 2] for i in range(n)],
+            "subject": [subjects[i // 2] for i in range(n)],
+        }
+    )
+
+
+def test_deterministic_split() -> None:
+    subjects = [f"Study2025/{i:03d}" for i in range(500)]
+    splitter = _transf.DeterministicSplit(split_by="subject", test_split_ratio=0.2)
+
+    def mapping(df: pd.DataFrame) -> dict[str, str]:
+        return dict(zip(df.subject, df.split))
+
+    reference = mapping(splitter(_subject_words(subjects)))
+    fractions = pd.Series(reference).value_counts(normalize=True)
+    assert 0.15 < fractions["test"] < 0.25 and 0.15 < fractions["val"] < 0.25
+    subset = _subject_words(subjects[::3]).sample(frac=1.0, random_state=0)
+    assert mapping(splitter(subset)) == {s: reference[s] for s in subjects[::3]}, (
+        "a group's split must depend on its own value only, not on the other groups"
+    )
+    sibling = [subject.replace("Study2025/", "Study2025Rest/") for subject in subjects]
+    output = mapping(splitter(_subject_words(sibling)))
+    msg = "the same ID in another study must be another group"
+    assert [output[s] for s in sibling] != [reference[s] for s in subjects], msg
+    strip = _transf.DeterministicSplit(
+        split_by="subject", test_split_ratio=0.2, remove_regex="^[^/]+/"
+    )
+    stripped = mapping(strip(_subject_words(subjects)))
+    output = mapping(strip(_subject_words(sibling)))
+    msg = "the same group once the study prefix is removed"
+    assert [output[s] for s in sibling] == [stripped[s] for s in subjects], msg
+    with pytest.raises(Exception):
+        _transf.DeterministicSplit(remove_regex="(")
+    with pytest.raises(ValueError, match="must be <= 1.0"):
+        _transf.DeterministicSplit(valid_split_ratio=0.6, test_split_ratio=0.6)
+
+
+@pytest.mark.parametrize("n_groups", [3, 4, 6])
+def test_deterministic_split_fills_empty_splits(n_groups: int) -> None:
+    events = _subject_words([f"Study2025/{i}" for i in range(n_groups)])
+    for seed in range(20):
+        output = _transf.DeterministicSplit(
+            split_by="subject", valid_random_state=seed, test_random_state=seed
+        )(events)
+        assert set(output.split) == {"train", "val", "test"}, seed
+
+
+def test_hash_score() -> None:
+    score = _tutils.hash_score("01", 33, "test")
+    assert 0 <= score < 1
+    assert score == _tutils.hash_score("01", 33, "test")
+    assert score != _tutils.hash_score("01", 33, "val")
+    assert score != _tutils.hash_score("01", 34, "test")
 
 
 def test_no_circular_import_extractors() -> None:
-    """Regression: extractors must load when neuralset.__init__ hasn't
-    pre-imported events (the path submitit pickle workers take)."""
     ns_path = str(Path(__file__).resolve().parents[2])
     result = subprocess.run(
         [
@@ -1176,4 +1236,206 @@ def test_no_circular_import_extractors() -> None:
         text=True,
         timeout=120,
     )
-    assert result.returncode == 0, result.stderr
+    msg = "extractors must load without neuralset.__init__ (as in submitit workers)"
+    assert result.returncode == 0, f"{msg}\n{result.stderr}"
+
+
+@pytest.mark.parametrize(
+    "transform_cls,field,kwargs",
+    [
+        (
+            _transf.AddAlignedTexts,
+            "event_type_to_split_by",
+            {"event_type_to_split_by": "Mge"},
+        ),
+        (
+            _transf.ChunkEvents,
+            "event_type_to_split_by",
+            {"event_type_to_chunk": "Meg", "event_type_to_split_by": "Mge"},
+        ),
+        (_transf.RemoveMissing, "event_types", {"event_types": ["Word", "Mge"]}),
+        (
+            _transf.AlignEvents,
+            "trigger_type",
+            {"trigger_type": "Mge", "trigger_field": "text", "types_to_align": "Meg"},
+        ),
+        (
+            _transf.AlignEvents,
+            "types_to_align",
+            {
+                "trigger_type": "Word",
+                "trigger_field": "text",
+                "types_to_align": ("Word", "Mge"),
+            },
+        ),
+        (_transf.ConfigureEventLoader, "event_types", {"event_types": ("Word", "Mge")}),
+    ],
+)
+def test_invalid_transform_event_type(
+    transform_cls: type[_transf.EventsTransform],
+    field: str,
+    kwargs: dict[str, tp.Any],
+) -> None:
+    with pytest.raises(pydantic.ValidationError, match="Unknown event type") as err:
+        transform_cls.model_validate(kwargs)
+    assert err.value.errors()[0]["loc"] == (field,)
+
+
+@pytest.mark.parametrize(
+    "text_type,event_type,splits",
+    [
+        ("Text", "Meg", ("train", "val", "test")),
+        ("Sentence", "Meg", ("train", "val", "test")),
+        ("Text", "ExperimentSplit", ("session_a", "session_b", "session_c")),
+    ],
+)
+@HuggingFaceText.no_snapshot_download()
+def test_add_aligned_texts_split_by(
+    text_type: tp.Literal["Text", "Sentence"],
+    event_type: str,
+    splits: tuple[str, str, str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    if event_type == "ExperimentSplit":
+        # registered after importing transforms: no fixed list of event types
+        monkeypatch.setattr(etypes.Event, "_CLASSES", etypes.Event._CLASSES.copy())
+
+        class ExperimentSplit(etypes.Event):
+            pass
+
+    # the real timing emitter, without a language model
+    monkeypatch.setattr(
+        HuggingFaceText,
+        "_get_data",
+        lambda self, items: [
+            np.zeros((len(item.event.word_starts), 1)) for item in items
+        ],
+    )
+    extractor = HuggingFaceText(frequency=0)
+    # boundaries at 1.5 and 2.5 s: "runs" straddles one, "she" and "eats" start on them
+    words = "he runs she eats".split()
+    onsets = [0.0, 1.0, 1.5, 2.5]
+    durations = [0.5, 0.75, 0.5, 0.5]
+    rows = [
+        dict(type="Word", text=w, start=start, duration=duration, timeline="t")
+        for w, start, duration in zip(words, onsets, durations)
+    ]
+    rows.append(
+        dict(
+            type="Text", text="He runs. She eats!", start=-0.1, duration=4.2, timeline="t"
+        )
+    )
+    pieces = [
+        dict(
+            type=event_type,
+            filepath=":x.fif",
+            frequency=10.0,
+            subject="s",
+            start=start,
+            duration=duration,
+            split=split,
+            timeline="t",
+        )
+        for start, duration, split in [
+            (0, 1.5, splits[0]),
+            (1.5, 1, splits[1]),
+            (2.5, 1.5, splits[2]),
+        ]
+    ]
+
+    def aligned(pieces: list[dict[str, tp.Any]]) -> list[etypes.AlignedText]:
+        events = pd.DataFrame(rows + pieces).assign(language="english")
+        df = ns.events.standardize_events(events)
+        transform = _transf.AddAlignedTexts(
+            text_type=text_type, event_type_to_split_by=event_type
+        )
+        out = transform(df)
+        original_words = out.loc[out.type == "Word"].sort_values("start")
+        np.testing.assert_allclose(
+            original_words.duration, durations, err_msg="source Words are not clipped"
+        )
+        texts = etypes.EventTypesHelper("AlignedText").extract(out)
+        return sorted(texts, key=lambda e: e.start)  # type: ignore
+
+    texts = aligned(pieces)
+    spans = [zip(t.word_char_starts, t.word_char_stops) for t in texts]
+    assert [[t.text[a:b].lower() for a, b in s] for t, s in zip(texts, spans)] == [
+        ["he", "runs"],
+        ["she"],
+        ["eats"],
+    ], "one AlignedText per split (and sentence), with its own words"
+    for t, (low, high) in zip(texts, [(-np.inf, 1.5), (1.5, 2.5), (2.5, np.inf)]):
+        stop = t.start + t.duration
+        assert low <= t.start and stop <= high + 1e-9
+        assert np.all(t.start + t.word_starts + t.word_durations <= stop + 1e-9)
+        assert not t.overlapping_words(stop, stop + 0.1).size
+        timed = list(extractor._get_timed_arrays([t], t.start, t.duration))
+        np.testing.assert_allclose([a.duration for a in timed], t.word_durations)
+        assert all(a.start + a.duration <= stop + 1e-9 for a in timed)
+    if text_type == "Text":
+        assert [t.start for t in texts][1:] == [1.5, 2.5]
+    starts = np.concatenate([t.start + t.word_starts for t in texts])
+    np.testing.assert_allclose(starts, onsets)
+    np.testing.assert_allclose(np.concatenate([t.word_durations for t in texts]), 0.5)
+    unsplit = aligned([{**p, "split": "test"} for p in pieces])
+    assert len(unsplit) == (1 if text_type == "Text" else 2)
+    np.testing.assert_allclose(
+        np.concatenate([t.word_durations for t in unsplit]),
+        durations,
+        err_msg="a single split keeps the original durations",
+    )
+
+
+def test_add_aligned_texts(tmp_path: Path) -> None:
+    words = "he runs she eats".split()
+    rows = [
+        dict(type="Word", text=w, start=float(i), duration=0.5, timeline=tl)
+        for tl in ("text", "words")
+        for i, w in enumerate(words)
+    ]
+    # a Text in one timeline, built from the Words in the other
+    rows.append(
+        dict(
+            type="Text",
+            text="He runs. She eats!",
+            start=-0.1,
+            duration=4.2,
+            timeline="text",
+        )
+    )
+    df = ns.events.standardize_events(pd.DataFrame(rows).assign(language="english"))
+    out = _transf.AddAlignedTexts(drop_words=True, event_type_to_split_by=None)(df)
+    assert set(out.type) == {"Text", "AlignedText"}
+    # standardize_events + parquet round trip of the array cells
+    cache: tp.Any = CacheDict(folder=tmp_path, cache_type="ValidatedParquet")
+    with cache.write() as writer:
+        writer["events"] = out
+    events = etypes.EventTypesHelper("AlignedText").extract(cache["events"])
+    assert sorted(event.timeline for event in events) == ["text", "words"]
+    for event in events:
+        assert isinstance(event, etypes.AlignedText)
+        spans = zip(event.word_char_starts, event.word_char_stops)
+        texts = [event.text[start:stop] for start, stop in spans]
+        assert [text.lower() for text in texts] == words
+        np.testing.assert_allclose(event.start + event.word_starts, [0, 1, 2, 3])
+        np.testing.assert_allclose(event.word_durations, 0.5)
+    sentence = dict(type="Sentence", text="He runs. She eats!", start=-0.1)
+    sentence.update(duration=4.2, timeline="text", language="english")
+    df = pd.concat([df, pd.DataFrame([sentence])], ignore_index=True)
+    out = _transf.AddAlignedTexts(text_type="Sentence")(ns.events.standardize_events(df))
+    aligned = etypes.EventTypesHelper("AlignedText").extract(out)
+    sentence_texts = tp.cast(list[etypes.AlignedText], aligned)
+    sentences = [e.text for e in sentence_texts if e.timeline == "text"]
+    assert sentences == ["He runs.", "She eats!"], (
+        "one AlignedText per sentence of the Texts, whatever the Sentence events"
+    )
+    for timeline in ("text", "words"):
+        in_timeline = [e for e in sentence_texts if e.timeline == timeline]
+        spanned = [
+            e.text[start:stop]
+            for e in in_timeline
+            for start, stop in zip(e.word_char_starts, e.word_char_stops)
+        ]
+        assert [text.lower() for text in spanned] == words
+        starts = [e.start + e.word_starts for e in in_timeline]
+        np.testing.assert_allclose(np.concatenate(starts), [0, 1, 2, 3])

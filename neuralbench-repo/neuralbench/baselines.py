@@ -4,59 +4,21 @@
 # This source code is licensed under the license found in the
 # LICENSE file in the root directory of this source tree.
 
-"""Fit-once baselines for neuralbench tasks (dummy + classical sklearn).
+"""Fit-once baselines: the distribution-based :class:`DummyPredictor` and classical
+sklearn/pyriemann pipelines.
 
-This module owns the fit-once baseline family: the shared build-context and
-base config (:class:`FitOnceBuildContext`, :class:`BaseFitOnceModelConfig`), the
-distribution-based :class:`DummyPredictor`, and the classical sklearn/pyriemann
-pipelines below.
-
-These baselines are fit once at model-build time from the training (optionally
-train+val) set and wrapped as a ``torch.nn.Module`` so they flow through the
-standard Lightning eval loop (metrics, logging, caching).  Intended to be used
-with ``eval_only: true`` to skip the training loop entirely.
-
-Supported pipelines
--------------------
-``XdawnTsLR``
-    ``XdawnCovariances -> TangentSpace -> StandardScaler -> LogisticRegressionCV``.
-    Classical ERP / P300 classification convention (moabb).
-``CovTsLR``
-    ``Covariances -> TangentSpace -> StandardScaler -> LogisticRegressionCV``.
-    Classical oscillatory / motor-imagery classification convention (moabb
-    ``TSLR.yml``).  Keeps the full tangent-space feature vector, which
-    strictly dominates CSP+LR (log-variance components) on the same
-    covariance features.
-``CoSpectraLogLR``
-    ``CoSpectra -> upper-tri log1p flatten -> StandardScaler ->
-    LogisticRegressionCV``.  Spectral classification baseline (SSVEP / steady
-    state).  Unlike the other pyriemann leaves it linearises the co-spectral
-    matrices with a plain ``log1p`` on the diagonal (per-channel PSD) rather
-    than a Riemannian tangent space, trading geometric symmetry for a much
-    simpler pipeline with no frequency-specific plumbing.
-``CovTsRidge``
-    ``Covariances -> TangentSpace -> StandardScaler -> RidgeCV``.
-    Continuous-target regression baseline (e.g. age prediction); handles both
-    univariate and multi-output targets via sklearn's native multi-output
-    Ridge.
-
-The ``StandardScaler`` step puts all tangent-space features on a common scale
-so the linear head's regularization penalty is not dominated by the most
-heavily-scaled (typically diagonal) entries.  The ``CV`` heads pick the
-regularizer via LOO (Ridge, closed form) or k-fold (LogReg) so behaviour is
-stable across tasks/modalities without per-task hyper-tuning.
-
-Every baseline here is a pydantic :class:`BaseFitOnceModelConfig` subclass whose
-``build_from_context`` consumes the training data once (via the lazy
-materializers on :class:`FitOnceBuildContext`) and returns an eval-only
-``nn.Module``.
+They are fit once at model-build time on the training (and validation) set and
+wrapped as eval-only modules, so they run through the standard Lightning
+evaluation loop; configs set ``eval_only: true``.
 """
 
 import dataclasses
+import functools
 import logging
 import typing as tp
 
 import numpy as np
+import pydantic
 import torch
 from pyriemann.estimation import CoSpectra, Covariances, Shrinkage, XdawnCovariances
 from pyriemann.tangentspace import TangentSpace
@@ -68,49 +30,49 @@ from sklearn.preprocessing import StandardScaler
 from torch import nn
 
 from neuraltrain.models.base import BaseBrainModelConfig, BrainModelBuildContext
+from neuraltrain.models.common import INVALID_POS_VALUE
 from neuraltrain.models.utils import inject_from_context
 
 LOGGER = logging.getLogger(__name__)
 
+ChannelReduction: tp.TypeAlias = tp.Callable[[torch.Tensor, torch.Tensor], torch.Tensor]
+"""``(neuro, channel_positions) -> features`` collapse applied while streaming."""
+
 
 @dataclasses.dataclass(frozen=True)
 class FitOnceBuildContext(BrainModelBuildContext):
-    """Build context for fit-once baselines (:class:`DummyPredictor`, sklearn).
-
-    Extends :class:`BrainModelBuildContext` with the baseline-specific,
-    lazily-materialized fit data (and the CTC blank index) these models need
-    but which would otherwise pollute the general shape/data context.  The
-    neuralbench factory builds this subclass only for
-    :class:`BaseFitOnceModelConfig` models.
+    """:class:`BrainModelBuildContext` of the fit-once baselines, which the factory
+    builds for :class:`BaseFitOnceModelConfig` models only.
 
     Attributes
     ----------
     ctc_blank_idx : int or None
-        Blank-token index for CTC sequence tasks, derived from the configured
-        loss by the factory (``None`` for non-CTC tasks).  Consumed only by
+        Blank-token index of a CTC loss (``None`` for other tasks), for
         :class:`DummyPredictor`'s most-frequent-character baseline.
     load_targets : callable or None
-        Lazily loads the (train, optionally train+val) target tensor on demand.
-        Injected by the factory so this package stays decoupled from the
-        data/runner layer.
+        Loads the (train, optionally train+val) targets on demand.
     load_neuro_targets : callable or None
-        Lazily loads the ``(neuro, target)`` tensors for fit-once baselines.
+        Same for the ``(neuro, target)`` tensors.
+    load_reduced_neuro_targets : callable or None
+        Same, applying a ``(neuro, channel_positions)`` reduction per batch while
+        streaming, so only the reduced features are held (the full ``(N, C, T)``
+        pool is ~220 GiB on the iEEG contact union).
     """
 
     ctc_blank_idx: int | None = None
     load_targets: tp.Callable[[], torch.Tensor] | None = None
     load_neuro_targets: tp.Callable[[], tuple[torch.Tensor, torch.Tensor]] | None = None
+    load_reduced_neuro_targets: (
+        tp.Callable[
+            [ChannelReduction],
+            tuple[torch.Tensor, torch.Tensor],
+        ]
+        | None
+    ) = None
 
 
 class BaseFitOnceModelConfig(BaseBrainModelConfig):
-    """Base for fit-once baseline configs built from a :class:`FitOnceBuildContext`.
-
-    These models are not trained: they fit a closed-form or sklearn-style
-    predictor on the full training pool at build time.  They override
-    :meth:`build_from_context` only to narrow the context type to
-    :class:`FitOnceBuildContext` (whose baseline-specific fields feed their
-    ``build``); the injection is otherwise identical to the base.
-    """
+    """Base of the fit-once baselines, built from a :class:`FitOnceBuildContext`."""
 
     def build_from_context(  # type: ignore[override]
         self, ctx: FitOnceBuildContext
@@ -121,29 +83,23 @@ class BaseFitOnceModelConfig(BaseBrainModelConfig):
 # Soft threshold for logging a memory warning; no hard cap.
 _MEMORY_WARN_BYTES = 5 * 1024**3  # 5 GiB
 
-# Maximum number of training trials used to fit the classical pipelines.  The
-# iterative Riemannian mean (``mean_riemann``) is numerically fragile at very
-# large N (observed failure at N=223k on the multilabel artifact task with
-# OAS-shrunk covariances), and the linear classifier head is already saturated
-# well below this cap.  Large datasets are uniformly subsampled (stratified by
-# label where possible) prior to ``pipe.fit``.
-_DEFAULT_MAX_FIT_SAMPLES = 20_000
-
 
 class SklearnBaseline(BaseFitOnceModelConfig):
     """Abstract base for classical sklearn/pyriemann baselines.
 
-    Subclasses implement :meth:`_normalise_targets` and :meth:`_build_pipeline`;
-    this class owns the shared fit-time plumbing (flat-trial dropping,
-    subsampling, PD-fallback metric retry), the ``build`` template method,
-    and the shared covariance-pipeline hyperparameters.
+    Subclasses implement :meth:`_normalise_targets` and :meth:`_head`, and may
+    replace the covariance pipeline of :meth:`_build_pipeline`; this class owns
+    the fit-time plumbing (flat-trial dropping, subsampling, PD-fallback metric
+    retry).
 
     Parameters
     ----------
     max_fit_samples
         Cap on the number of training trials passed to ``pipe.fit``.  Larger
         datasets are uniformly (or stratified) subsampled; set ``<= 0`` to
-        disable the cap.
+        disable the cap.  The iterative Riemannian mean is fragile at very large
+        N (it failed at N=223k on the multilabel artifact task), and the linear
+        head saturates well below the default.
     random_state
         Seed used for stratified / uniform subsampling.
     min_trial_variance
@@ -165,7 +121,7 @@ class SklearnBaseline(BaseFitOnceModelConfig):
         :class:`pyriemann.estimation.Shrinkage`).
     """
 
-    max_fit_samples: int = _DEFAULT_MAX_FIT_SAMPLES
+    max_fit_samples: int = 20_000
     random_state: int = 0
     min_trial_variance: float = 1e-8
     cov_estimator: str = "oas"
@@ -182,16 +138,7 @@ class SklearnBaseline(BaseFitOnceModelConfig):
         ) = None,
         frequency: float | None = None,
     ) -> "SklearnBaselineModel":
-        """Fit the underlying sklearn pipeline and wrap as ``nn.Module``.
-
-        Parameters are named/typed like ``BrainModelBuildContext`` /
-        ``FitOnceBuildContext`` fields, so the base ``build_from_context``
-        injects them.  The fit data
-        is loaded lazily via ``load_neuro_targets`` (injected by the factory,
-        which handles the train+val concatenation).  The sampling rate is taken
-        from the dataset (``frequency``) when available, falling back to the
-        config value otherwise.
-        """
+        """Fit the pipeline on the context's ``load_neuro_targets`` and wrap it."""
         assert load_neuro_targets is not None, (
             "SklearnBaseline requires `load_neuro_targets` in the build context."
         )
@@ -204,14 +151,7 @@ class SklearnBaseline(BaseFitOnceModelConfig):
         y_train: np.ndarray | torch.Tensor,
         frequency: float | None = None,
     ) -> "SklearnBaselineModel":
-        """Fit the underlying sklearn pipeline and wrap as ``nn.Module``."""
-        # Keep ``X`` in its incoming dtype (typically f32) through the
-        # flat-trial drop and subsampling steps so we don't transiently
-        # double its footprint.  The f32 -> f64 widen is deferred until
-        # after ``_maybe_subsample`` caps N at ``max_fit_samples``, making
-        # the unavoidable copy bounded.  pyriemann's ``Covariances``
-        # promotes f32 inputs internally, so the early pipeline stages are
-        # unaffected.
+        # widened to f64 only once subsampling has capped N, bounding the copy
         X = np.asarray(X_train)
         y = (
             y_train.detach().cpu().numpy()
@@ -253,6 +193,11 @@ class SklearnBaseline(BaseFitOnceModelConfig):
             self._kind,
             output_dim,
         )
+        return self._wrap_pipeline(pipe, output_dim)
+
+    def _wrap_pipeline(self, pipe: Pipeline, output_dim: int) -> "SklearnBaselineModel":
+        """The eval-only module serving *pipe*; :class:`_ReducedBaseline` replays
+        its reduction there."""
         return SklearnBaselineModel(pipe, kind=self._kind, output_dim=output_dim)
 
     # ------------------------------------------------------------------
@@ -268,6 +213,10 @@ class SklearnBaseline(BaseFitOnceModelConfig):
         """
         raise NotImplementedError
 
+    def _head(self, target_info: dict[str, tp.Any]) -> tp.Any:
+        """The (unfitted) final estimator of the pipeline."""
+        raise NotImplementedError
+
     def _build_pipeline(
         self,
         *,
@@ -276,14 +225,22 @@ class SklearnBaseline(BaseFitOnceModelConfig):
         ts_metric: str,
         frequency: float | None = None,
     ) -> Pipeline:
-        """Build (but do not fit) the sklearn pipeline for this baseline.
+        """Build (but do not fit) the pipeline: by default ``Covariances ->
+        Shrinkage -> TangentSpace -> StandardScaler -> head``.
 
-        ``ts_metric`` is supplied by :meth:`_fit_with_fallback`; leaves that
-        have no :class:`TangentSpace` step should simply ignore it.  ``frequency``
-        is the dataset sampling rate (``None`` when unresolved); only spectral
-        leaves (e.g. :class:`CoSpectraLogLR`) consume it.
+        ``ts_metric`` comes from :meth:`_fit_with_fallback`, ``frequency`` is the
+        dataset sampling rate (``None`` when unresolved).  The scaler keeps the
+        head's regularizer from being dominated by the most heavily-scaled
+        (typically diagonal) tangent-space features, without which a fixed
+        regularizer collapses predictions toward the training mean.
         """
-        raise NotImplementedError
+        return make_pipeline(
+            Covariances(estimator=self.cov_estimator),
+            Shrinkage(shrinkage=self.cov_shrinkage),
+            TangentSpace(metric=ts_metric),
+            StandardScaler(),
+            self._head(target_info),
+        )
 
     def _compute_output_dim(self, y: np.ndarray, target_info: dict[str, tp.Any]) -> int:
         """Output dimensionality of the wrapped :class:`SklearnBaselineModel`."""
@@ -292,25 +249,6 @@ class SklearnBaseline(BaseFitOnceModelConfig):
     def _describe_target(self, target_info: dict[str, tp.Any]) -> str:
         """One-line human-readable description of the target for logging."""
         return self._kind
-
-    def _cov_ts_steps(self, ts_metric: str) -> list[tp.Any]:
-        """``Covariances -> Shrinkage -> TangentSpace -> StandardScaler``
-        prefix shared by the non-Xdawn Riemannian leaves (:class:`CovTsLR`,
-        :class:`CovTsRidge`).
-
-        The trailing :class:`~sklearn.preprocessing.StandardScaler` puts all
-        tangent-space features on a common scale so the linear head's
-        regularization penalty is not dominated by the most heavily-scaled
-        (typically diagonal) entries -- without it, a fixed regularizer
-        collapses predictions toward the training mean on tasks where the
-        raw-feature variance is small.
-        """
-        return [
-            Covariances(estimator=self.cov_estimator),
-            Shrinkage(shrinkage=self.cov_shrinkage),
-            TangentSpace(metric=ts_metric),
-            StandardScaler(),
-        ]
 
     # ------------------------------------------------------------------
     # Shared fit-time helpers
@@ -398,18 +336,12 @@ class SklearnBaseline(BaseFitOnceModelConfig):
         y: np.ndarray,
         build_fn: tp.Callable[[str], Pipeline],
     ) -> Pipeline:
-        """Fit the pipeline with progressively more robust TangentSpace metrics.
+        """Fit the pipeline, retrying with more robust TangentSpace metrics.
 
-        The default (usually ``"riemann"``) uses an iterative Frechet mean on
-        the cone of PD matrices and occasionally fails with ``ValueError:
-        Matrices must be positive definite`` on large / noisy EEG datasets
-        (observed on the multilabel artifact task).  We retry first with
-        ``"logeuclid"`` (closed-form log-Euclidean mean) and, if that also
-        fails -- which can happen because ``pyriemann``'s ``expm`` rejects
-        symmetric matrices with negative eigenvalues -- we fall back to
-        ``"euclid"`` (simple arithmetic mean of covariances), which is
-        numerically bulletproof for PD inputs.  Pipelines without a
-        TangentSpace step are unaffected because they never raise this error.
+        The iterative Frechet mean of ``"riemann"`` occasionally fails with
+        "Matrices must be positive definite" on large, noisy EEG datasets (the
+        multilabel artifact task), and so can ``"logeuclid"`` (``expm`` rejects
+        negative eigenvalues); ``"euclid"`` (the arithmetic mean) cannot.
         """
         pd_error = "positive definite"
         candidates = list(dict.fromkeys([self.ts_metric, "logeuclid", "euclid"]))
@@ -444,33 +376,24 @@ class SklearnBaseline(BaseFitOnceModelConfig):
         raise last_err
 
 
-# ----------------------------------------------------------------------
-# Classifier hierarchy
-# ----------------------------------------------------------------------
-_DEFAULT_LR_CS: tp.Final[tuple[float, ...]] = tuple(
-    10.0**k for k in range(-3, 4)
-)  # (1e-3, 1e-2, 1e-1, 1, 10, 100, 1000)
-_DEFAULT_LR_CV: tp.Final[int] = 5
-
-
 class SklearnClassifier(SklearnBaseline):
     """Abstract classifier base.
 
-    Owns the target-normalisation logic (single-label vs multilabel, one-hot
+    Owns the target-normalization logic (single-label vs multilabel, one-hot
     collapse) and the :class:`~sklearn.linear_model.LogisticRegressionCV` head.
 
     Parameters
     ----------
     lr_Cs
-        Grid of inverse regularisation strengths for
+        Grid of inverse regularization strengths for
         :class:`~sklearn.linear_model.LogisticRegressionCV`.  A length-one
         grid degenerates to a fixed-``C`` fit.
     lr_cv
         Number of stratified CV folds used to select ``C`` from ``lr_Cs``.
     """
 
-    lr_Cs: tuple[float, ...] = _DEFAULT_LR_CS
-    lr_cv: int = _DEFAULT_LR_CV
+    lr_Cs: tuple[float, ...] = tuple(10.0**k for k in range(-3, 4))
+    lr_cv: int = 5
 
     _kind: tp.ClassVar[tp.Literal["classifier", "regressor"]] = "classifier"
     # Whether this leaf supports ``(N, L)`` multilabel targets.  Set False on
@@ -496,6 +419,9 @@ class SklearnClassifier(SklearnBaseline):
         n_classes = target_info["n_classes"]
         suffix = ", multilabel" if target_info["is_multilabel"] else ""
         return f"n_classes={n_classes}{suffix}"
+
+    def _head(self, target_info: dict[str, tp.Any]) -> tp.Any:
+        return self._build_lr_head(is_multilabel=target_info["is_multilabel"])
 
     def _build_lr_head(
         self, is_multilabel: bool
@@ -564,7 +490,7 @@ class XdawnTsLR(SklearnClassifier):
             Shrinkage(shrinkage=self.cov_shrinkage),
             TangentSpace(metric=ts_metric),
             StandardScaler(),
-            self._build_lr_head(is_multilabel=False),
+            self._head(target_info),
         )
 
 
@@ -572,22 +498,10 @@ class CovTsLR(SklearnClassifier):
     """Covariances + Shrinkage + TangentSpace + LogisticRegression.
 
     Classical oscillatory / motor-imagery classification convention
-    (moabb ``TSLR.yml``).  Supports multilabel targets via
+    (moabb ``TSLR.yml``), keeping the full tangent-space feature vector, which
+    dominates CSP+LR on the same covariances.  Supports multilabel targets via
     :class:`OneVsRestClassifier`.
     """
-
-    def _build_pipeline(
-        self,
-        *,
-        y: np.ndarray,
-        target_info: dict[str, tp.Any],
-        ts_metric: str,
-        frequency: float | None = None,
-    ) -> Pipeline:
-        return make_pipeline(
-            *self._cov_ts_steps(ts_metric),
-            self._build_lr_head(is_multilabel=target_info["is_multilabel"]),
-        )
 
 
 class _UpperTriLog1p(TransformerMixin, BaseEstimator):
@@ -621,6 +535,15 @@ class _UpperTriLog1p(TransformerMixin, BaseEstimator):
         return feats.reshape(n, -1)
 
 
+class _CappedCoSpectra(CoSpectra):
+    """:class:`CoSpectra` whose Welch window is capped to the trial length."""
+
+    def transform(self, X: np.ndarray) -> np.ndarray:
+        # a power of two: pyriemann rounds the window up to one
+        window = min(self.window, 2 ** int(np.log2(X.shape[-1])))
+        return CoSpectra(**self.get_params() | {"window": window}).transform(X)
+
+
 class CoSpectraLogLR(SklearnClassifier):
     """CoSpectra + upper-tri log1p + StandardScaler + LogisticRegressionCV.
 
@@ -633,13 +556,9 @@ class CoSpectraLogLR(SklearnClassifier):
     and raw values on the off-diagonal (cross-spectra), then feeds the
     concatenated features to a CV-selected logistic regression.
 
-    Unlike the other pyriemann-based leaves this baseline does **not**
-    tangent-space the spectral matrices: the asymmetry buys a much simpler
-    pipeline with no per-frequency geometry, at the cost of a slightly
-    noisier linearisation.  In internal benchmarks (MAMEM3, Nakanishi2015)
-    it matched the tangent-space variant on mean accuracy while avoiding
-    the filter-bank / stimulus-frequency plumbing that MOABB's
-    ``SSVEP_TS+LR`` relies on.
+    It does not tangent-space the spectral matrices: on MAMEM3 and Nakanishi2015
+    this matched the tangent-space variant, without the filter-bank /
+    stimulus-frequency plumbing of MOABB's ``SSVEP_TS+LR``.
 
     Parameters
     ----------
@@ -652,7 +571,8 @@ class CoSpectraLogLR(SklearnClassifier):
     window
         Welch-style FFT window length in samples; rounded up to the next
         power of two by pyriemann.  The resulting frequency resolution is
-        ``frequency / next_pow2(window)`` Hz.
+        ``frequency / next_pow2(window)`` Hz.  Trials shorter than it take the
+        largest power of two they fit (64 samples for 1 s at 120 Hz).
     overlap
         Fractional overlap between consecutive Welch windows (0--1).
     fmin, fmax
@@ -675,14 +595,10 @@ class CoSpectraLogLR(SklearnClassifier):
         ts_metric: str,
         frequency: float | None = None,
     ) -> Pipeline:
-        # ``ts_metric`` is irrelevant here (no TangentSpace step); the
-        # PD-fallback loop will never trigger because CoSpectra + log1p
-        # never raises "positive definite" errors.
-        del ts_metric
-        # Data-derived sampling rate takes precedence over the config value.
-        fs = self.frequency if frequency is None else frequency
+        del ts_metric  # no TangentSpace step
+        fs = self.frequency if frequency is None else frequency  # the data's first
         return make_pipeline(
-            CoSpectra(
+            _CappedCoSpectra(
                 window=self.window,
                 overlap=self.overlap,
                 fmin=self.fmin,
@@ -691,16 +607,45 @@ class CoSpectraLogLR(SklearnClassifier):
             ),
             _UpperTriLog1p(),
             StandardScaler(),
-            self._build_lr_head(is_multilabel=target_info["is_multilabel"]),
+            self._head(target_info),
         )
 
 
-# ----------------------------------------------------------------------
-# Regressor hierarchy
-# ----------------------------------------------------------------------
-_DEFAULT_RIDGE_ALPHAS: tp.Final[tuple[float, ...]] = tuple(
-    10.0**k for k in range(-3, 4)
-)  # (1e-3, 1e-2, 1e-1, 1, 10, 100, 1000)
+class _MeanSlope(TransformerMixin, BaseEstimator):
+    """``(N, C, T)`` -> ``(N, 2C)``: per-channel window mean, then linear-fit slope."""
+
+    def fit(self, X: np.ndarray, y: np.ndarray | None = None) -> "_MeanSlope":
+        return self
+
+    def transform(self, X: np.ndarray) -> np.ndarray:
+        if X.ndim != 3:
+            raise ValueError(f"_MeanSlope expects (N, C, T) input, got shape {X.shape}")
+        t = np.arange(X.shape[-1], dtype=np.float64)
+        t -= t.mean()
+        slope = X @ t / (t @ t)  # per sample, the scaler absorbs the rate
+        return np.concatenate([X.mean(axis=-1), slope], axis=-1)
+
+
+class MeanSlopeLR(SklearnClassifier):
+    """Per-channel window mean and slope + StandardScaler + LogisticRegressionCV.
+
+    Classical fNIRS feature baseline: the mean and slope of each HbO / HbR
+    channel over the window summarize a block-design hemodynamic response.
+    """
+
+    def _build_pipeline(
+        self,
+        *,
+        y: np.ndarray,
+        target_info: dict[str, tp.Any],
+        ts_metric: str,
+        frequency: float | None = None,
+    ) -> Pipeline:
+        return make_pipeline(
+            _MeanSlope(),
+            StandardScaler(),
+            self._head(target_info),
+        )
 
 
 class SklearnRegressor(SklearnBaseline):
@@ -709,14 +654,14 @@ class SklearnRegressor(SklearnBaseline):
     Parameters
     ----------
     ridge_alphas
-        Grid of regularisation strengths for
+        Grid of regularization strengths for
         :class:`~sklearn.linear_model.RidgeCV`.  ``RidgeCV`` selects the best
         alpha via closed-form leave-one-out CV (effectively free on top of a
         single ``Ridge.fit``).  A length-one grid degenerates to a fixed-alpha
         fit.
     """
 
-    ridge_alphas: tuple[float, ...] = _DEFAULT_RIDGE_ALPHAS
+    ridge_alphas: tuple[float, ...] = tuple(10.0**k for k in range(-3, 4))
     _kind: tp.ClassVar[tp.Literal["classifier", "regressor"]] = "regressor"
 
     def _normalise_targets(
@@ -731,31 +676,16 @@ class SklearnRegressor(SklearnBaseline):
     def _describe_target(self, target_info: dict[str, tp.Any]) -> str:
         return "regression"
 
+    def _head(self, target_info: dict[str, tp.Any]) -> tp.Any:
+        return RidgeCV(alphas=list(self.ridge_alphas))
+
 
 class CovTsRidge(SklearnRegressor):
     """Covariances + Shrinkage + TangentSpace + StandardScaler + RidgeCV.
 
-    Continuous-target regression baseline (e.g. age prediction); handles both
-    univariate and multi-output targets via sklearn's native multi-output
-    Ridge.  Covariance-pipeline hyperparameters (``cov_estimator``,
-    ``ts_metric``, ``cov_shrinkage``) are inherited from
-    :class:`SklearnBaseline`; the ``alpha`` grid is inherited from
-    :class:`SklearnRegressor` and selected via leave-one-out CV inside
-    :class:`~sklearn.linear_model.RidgeCV`.
+    Continuous-target regression baseline (e.g. age prediction), univariate or
+    multi-output.
     """
-
-    def _build_pipeline(
-        self,
-        *,
-        y: np.ndarray,
-        target_info: dict[str, tp.Any],
-        ts_metric: str,
-        frequency: float | None = None,
-    ) -> Pipeline:
-        return make_pipeline(
-            *self._cov_ts_steps(ts_metric),
-            RidgeCV(alphas=list(self.ridge_alphas)),
-        )
 
 
 class SklearnBaselineModel(nn.Module):
@@ -763,7 +693,7 @@ class SklearnBaselineModel(nn.Module):
 
     The fitted pipeline is stored as a plain attribute (not a submodule) so
     torch does not try to move it to GPU or register parameters.  A dummy
-    zero-requires-grad parameter keeps Lightning's optimiser-construction
+    zero-requires-grad parameter keeps Lightning's optimizer-construction
     happy when paired with ``lr: 0.0`` + ``eval_only: true``.
 
     For classifiers, :meth:`forward` returns ``predict_proba`` (shape
@@ -797,16 +727,9 @@ class SklearnBaselineModel(nn.Module):
         """
         x_np = x.detach().cpu().numpy().astype(np.float64, copy=False)
 
-        # Walk the transform chain explicitly so we can sanitize non-finite
-        # intermediate features.  The covariance -> tangent-space leg can
-        # emit NaN at predict time on DC-railed / saturated trials: the
-        # per-trial covariance is effectively rank-deficient and the fixed
-        # ``Shrinkage`` diagonal is not large enough to make it PD, so
-        # ``TangentSpace.logm`` returns NaN.  Such trials would otherwise
-        # crash the final estimator's ``predict`` / ``predict_proba``.
-        # Imputing with zeros (the tangent-space / standardized mean) makes
-        # the final linear head fall back to the training-mean prediction
-        # for those trials, which is the principled chance-level answer.
+        # Saturated trials have rank-deficient covariances whose tangent-space
+        # features are NaN; zeros (the standardized mean) give them the head's
+        # training-mean prediction instead of crashing it.
         x_feat = x_np
         for _, step in self._pipe.steps[:-1]:
             x_feat = step.transform(x_feat)
@@ -823,12 +746,352 @@ class SklearnBaselineModel(nn.Module):
             x_feat = np.nan_to_num(x_feat, nan=0.0, posinf=0.0, neginf=0.0)
         final = self._pipe.steps[-1][1]
         if self._kind == "classifier":
-            out = final.predict_proba(x_feat)
+            # predict_proba has a column per class seen in training only: a class
+            # missing from the (subsampled) training set gets zero probability
+            out = np.zeros((len(x_feat), self.output_dim))
+            out[:, final.classes_.astype(int)] = final.predict_proba(x_feat)
         else:
             out = final.predict(x_feat)
             if out.ndim == 1:
                 out = out[:, None]
         return torch.from_numpy(out).to(device=x.device, dtype=torch.float32)
+
+
+# ----------------------------------------------------------------------
+# Channel-reduced baselines
+# ----------------------------------------------------------------------
+# stft's reflect pad indexes its leading axis with a CUDA grid dimension
+_MAX_STFT_ROWS = 65535
+
+
+def _recorded_channels(
+    x: torch.Tensor, channel_positions: torch.Tensor, caller: str
+) -> torch.Tensor:
+    """``(B, C)`` mask of the channels each trial actually recorded.
+
+    A channel counts as recorded when its ``channel_positions`` row is not
+    ``INVALID_POS_VALUE`` in every dimension -- the sentinel
+    ``ChannelPositions`` writes into the union slots ``_get_channels`` did not
+    fill.
+    """
+    if x.ndim != 3:
+        raise ValueError(f"{caller} expects (B, C, T) input, got shape {x.shape}")
+    if channel_positions.shape[:2] != x.shape[:2]:
+        raise ValueError(
+            f"{caller} expects channel_positions of shape (B, C, D) matching "
+            f"the (B, C) of x{tuple(x.shape)}; got {tuple(channel_positions.shape)}"
+        )
+    return ~(channel_positions == INVALID_POS_VALUE).all(dim=-1)
+
+
+def _localised_trials(channel_positions: torch.Tensor) -> torch.Tensor:
+    """``(B,)`` whether a trial recorded a contact with a known position.
+
+    ``ChannelPositions(zero_unknown=True)`` puts a recorded contact without a
+    position at the origin, which :func:`brain_volumes` reads as octant 7.
+    """
+    unknown = (channel_positions == 0).all(dim=-1)
+    unrecorded = (channel_positions == INVALID_POS_VALUE).all(dim=-1)
+    return (~unknown & ~unrecorded).any(dim=-1)
+
+
+def brain_volumes(
+    x: torch.Tensor, channel_positions: torch.Tensor, caller: str, n_volumes: int
+) -> torch.Tensor:
+    """``(B, C)`` brain volume of each channel, ``-1`` where unrecorded.
+
+    The volumes split the brain about the coordinate origin, the anterior
+    commissure of the MNI and ACPC montages ``ChannelPositions`` scales without
+    offset: bit 0 is right (x >= 0), bit 1 anterior (y >= 0), bit 2 superior
+    (z >= 0), the first ``log2(n_volumes)`` of them in use -- 1 whole brain,
+    2 hemispheres, 4 quadrants, 8 octants.
+    """
+    if n_volumes not in (1, 2, 4, 8):
+        raise ValueError(
+            f"{caller} splits the brain into 1, 2, 4 or 8 volumes, got {n_volumes}"
+        )
+    recorded = _recorded_channels(x, channel_positions, caller)
+    if channel_positions.shape[-1] != 3:
+        raise ValueError(
+            f"{caller} splits the brain into octants of 3D positions, got "
+            f"{channel_positions.shape[-1]}D channel_positions; set "
+            f"channel_positions.n_spatial_dims: 3"
+        )
+    n_bits = n_volumes.bit_length() - 1
+    bits = (channel_positions[..., :n_bits] >= 0).long()
+    weights = 2 ** torch.arange(n_bits, device=bits.device)
+    return (bits * weights).sum(dim=-1).masked_fill(~recorded, -1)
+
+
+def _mean_per_volume(
+    values: torch.Tensor, volumes: torch.Tensor, n_volumes: int
+) -> torch.Tensor:
+    """Average ``(B, C, ...)`` into ``(B, n_volumes, ...)``; an empty volume reads 0.
+
+    ``C`` is the study-wide contact union, so dividing by it would scale every
+    trial by its own subject's montage size.
+    """
+    # masking the values too, not just the divisor: ``OnTheFlyPreprocessor``
+    # retires a bad channel by invalidating its position, leaving its data
+    weights = nn.functional.one_hot(volumes + 1, n_volumes + 1)[..., 1:]
+    weights = weights.to(values.dtype)
+    trailing = (1,) * (values.ndim - 2)
+    counts = weights.sum(dim=1).clamp(min=1).view(*weights.shape[::2], *trailing)
+    return torch.einsum("bc...,bcv->bv...", values, weights) / counts
+
+
+def channel_mean(
+    x: torch.Tensor, channel_positions: torch.Tensor, *, n_volumes: int
+) -> torch.Tensor:
+    """Mean waveform ``(B, n_volumes, T)`` of the channels each trial recorded per
+    brain volume.
+
+    See :func:`brain_volumes` for the volumes.
+    """
+    volumes = brain_volumes(x, channel_positions, "channel_mean", n_volumes)
+    return _mean_per_volume(x, volumes, n_volumes)
+
+
+def spectrogram_channel_mean(
+    x: torch.Tensor,
+    channel_positions: torch.Tensor,
+    *,
+    n_volumes: int,
+    n_fft: int,
+    hop_length: int | None = None,
+) -> torch.Tensor:
+    """Mean power spectrogram ``(B, n_volumes, F, T')`` of the channels each trial
+    recorded per brain volume.
+
+    Every channel is transformed on the same frequency grid, so that grid
+    survives the average -- where :func:`channel_mean` cancels oscillations
+    that reach two contacts in opposite phase, this keeps their band power.
+    See :func:`brain_volumes` for the volumes.
+
+    Power is averaged linearly and compressed with ``log1p`` only afterwards,
+    so the 1/f dynamic range cannot let a single low-frequency bin dominate the
+    head's regularizer.
+    """
+    volumes = brain_volumes(x, channel_positions, "spectrogram_channel_mean", n_volumes)
+    whole_trial = x.shape[-1] < n_fft  # e.g. 1 s at 120 Hz under n_fft=128
+    if whole_trial:
+        n_fft = hop_length = x.shape[-1]
+    rows = x.reshape(-1, x.shape[-1]).float()
+    trials = torch.arange(x.shape[0], device=x.device).repeat_interleave(x.shape[1])
+    # one bin per (trial, volume)
+    bins = trials * n_volumes + volumes.reshape(-1)
+    keep = volumes.reshape(-1) >= 0
+    rows, bins = rows[keep], bins[keep]
+    if not rows.shape[0]:
+        raise ValueError(
+            f"spectrogram_channel_mean has nothing to transform: all "
+            f"{x.shape[1]} channels of all {x.shape[0]} trials read as unrecorded, "
+            f"their channel_positions row being {INVALID_POS_VALUE} throughout"
+        )
+    window = torch.hann_window(n_fft, device=x.device)
+    spectra = torch.cat(
+        [
+            torch.stft(
+                chunk,
+                n_fft=n_fft,
+                hop_length=hop_length,
+                window=window,
+                center=not whole_trial,
+                return_complex=True,
+            )
+            for chunk in rows.split(_MAX_STFT_ROWS)
+        ]
+    )
+    power = spectra.real**2 + spectra.imag**2
+    n_bins = x.shape[0] * n_volumes
+    totals = power.new_zeros(n_bins, *power.shape[-2:])
+    totals.index_add_(0, bins, power)
+    counts = torch.bincount(bins, minlength=n_bins).clamp(min=1)
+    means = torch.log1p(totals / counts.view(-1, 1, 1))
+    return means.view(x.shape[0], n_volumes, *power.shape[-2:])
+
+
+class _FlattenTrials(TransformerMixin, BaseEstimator):
+    """Flatten ``(N, ...)`` trials into the ``(N, prod(...))`` a linear head takes."""
+
+    def fit(self, X: np.ndarray, y: np.ndarray | None = None) -> "_FlattenTrials":
+        return self
+
+    def transform(self, X: np.ndarray) -> np.ndarray:
+        return X.reshape(X.shape[0], -1)
+
+
+class ReducedBaselineModel(SklearnBaselineModel):
+    """:class:`SklearnBaselineModel` that replays its leaf's channel reduction.
+
+    ``channel_positions`` is named rather than swept into ``**kwargs`` because
+    that is what both the dummy-batch builder and
+    :meth:`neuralbench.pl_module.BrainModule._model_inputs` inspect to decide
+    whether to hand a model the positions at all.
+    """
+
+    def __init__(
+        self,
+        pipe: Pipeline,
+        kind: tp.Literal["classifier", "regressor"],
+        output_dim: int,
+        reduce_fn: ChannelReduction,
+    ):
+        super().__init__(pipe, kind=kind, output_dim=output_dim)
+        self._reduce_fn = reduce_fn
+
+    def forward(  # type: ignore[override]
+        self,
+        x: torch.Tensor,
+        channel_positions: torch.Tensor,
+        **kwargs: tp.Any,
+    ) -> torch.Tensor:
+        return super().forward(self._reduce_fn(x, channel_positions), **kwargs)
+
+
+class _ReducedBaseline(SklearnBaseline):
+    """Fit-time plumbing shared by the leaves that collapse the channel axis.
+
+    Unlike the covariance leaves, these never see the raw ``(N, C, T)`` pool:
+    the channel axis is collapsed per batch as the data streams in, because on
+    the iEEG contact union the full pool is ~220 GiB and the tangent-space
+    alternative reaches ~374k features.
+
+    Parameters
+    ----------
+    n_brain_volumes
+        Volumes the contacts are averaged into; see :func:`brain_volumes`. A fit
+        pool that mixes trials with and without contact positions is averaged
+        whole-brain instead (one volume).
+    """
+
+    n_brain_volumes: tp.Literal[1, 2, 4, 8]
+    _fit_volumes: int | None = pydantic.PrivateAttr(default=None)
+
+    def _build_pipeline(
+        self,
+        *,
+        y: np.ndarray,
+        target_info: dict[str, tp.Any],
+        ts_metric: str,
+        frequency: float | None = None,
+    ) -> Pipeline:
+        return make_pipeline(_FlattenTrials(), StandardScaler(), self._head(target_info))
+
+    def _reduction(self, n_volumes: int) -> ChannelReduction:
+        """The collapse this leaf both fits on and replays at predict time."""
+        raise NotImplementedError
+
+    def build(  # type: ignore[override]
+        self,
+        load_reduced_neuro_targets: (
+            tp.Callable[[ChannelReduction], tuple[torch.Tensor, torch.Tensor]] | None
+        ) = None,
+        frequency: float | None = None,
+    ) -> SklearnBaselineModel:
+        assert load_reduced_neuro_targets is not None, (
+            f"{type(self).__name__} requires `load_reduced_neuro_targets` in the "
+            "build context."
+        )
+        volumes, whole_brain = self._reduction(self.n_brain_volumes), self._reduction(1)
+        localised: list[torch.Tensor] = []
+        pooled: list[torch.Tensor] = []
+
+        def reduce(x: torch.Tensor, channel_positions: torch.Tensor) -> torch.Tensor:
+            localised.append(_localised_trials(channel_positions))
+            if self.n_brain_volumes > 1:
+                pooled.append(whole_brain(x, channel_positions).detach().cpu())
+            return volumes(x, channel_positions)
+
+        X_train, y_train = load_reduced_neuro_targets(reduce)
+        n_unlocalised = int((~torch.cat(localised)).sum())
+        self._fit_volumes = self.n_brain_volumes
+        # unlocalized trials: every contact in octant 7, unlike the localized ones
+        if self.n_brain_volumes > 1 and 0 < n_unlocalised < len(X_train):
+            LOGGER.warning(
+                "%s: %d/%d fit trials have no contact with a position; averaging "
+                "the contacts whole-brain instead of in %d volumes.",
+                type(self).__name__,
+                n_unlocalised,
+                len(X_train),
+                self.n_brain_volumes,
+            )
+            X_train, self._fit_volumes = torch.cat(pooled), 1
+        return self._build_from_arrays(X_train, y_train, frequency=frequency)
+
+    def _wrap_pipeline(self, pipe: Pipeline, output_dim: int) -> SklearnBaselineModel:
+        n_volumes = self._fit_volumes or self.n_brain_volumes
+        return ReducedBaselineModel(
+            pipe,
+            kind=self._kind,
+            output_dim=output_dim,
+            reduce_fn=self._reduction(n_volumes),
+        )
+
+
+class _ChannelMeanBaseline(_ReducedBaseline):
+    """Collapses the channel axis to the mean waveform per brain volume."""
+
+    def _reduction(self, n_volumes: int) -> ChannelReduction:
+        return functools.partial(channel_mean, n_volumes=n_volumes)
+
+
+class _SpectrogramMeanBaseline(_ReducedBaseline):
+    """Collapses the channel axis to the mean spectrogram per brain volume.
+
+    Parameters
+    ----------
+    n_fft
+        STFT window length in samples, yielding ``n_fft // 2 + 1`` frequency bins
+        spanning 0 Hz to Nyquist; a trial shorter than this is one whole-trial frame.
+    hop_length
+        Stride between consecutive windows in samples; ``None`` keeps torch's
+        ``n_fft // 4``.
+    """
+
+    n_fft: int
+    hop_length: int | None = None
+
+    def _reduction(self, n_volumes: int) -> ChannelReduction:
+        return functools.partial(
+            spectrogram_channel_mean,
+            n_volumes=n_volumes,
+            n_fft=self.n_fft,
+            hop_length=self.hop_length,
+        )
+
+
+class ChannelMeanRidge(_ChannelMeanBaseline, SklearnRegressor):
+    """Per-volume channel mean + flatten + StandardScaler + RidgeCV.
+
+    The handcrafted regression / retrieval baseline for devices whose channel
+    axis is too wide for a covariance pipeline: features scale as ``V * T``
+    rather than ``C(C+1)/2``, keeping only the spatial structure of the
+    :func:`brain_volumes`.
+    """
+
+
+class ChannelMeanLR(_ChannelMeanBaseline, SklearnClassifier):
+    """Per-volume channel mean + flatten + StandardScaler + LogisticRegressionCV.
+
+    Classification counterpart of :class:`ChannelMeanRidge`.
+    """
+
+
+class SpectrogramMeanRidge(_SpectrogramMeanBaseline, SklearnRegressor):
+    """Per-volume mean spectrogram + flatten + StandardScaler + RidgeCV.
+
+    Spectral counterpart of :class:`ChannelMeanRidge`, for the same wide channel
+    axes: it keeps the band power that averaging waveforms cancels, trading the
+    ``V * T`` features of the waveform mean for ``V * (n_fft // 2 + 1) * T'``.
+    """
+
+
+class SpectrogramMeanLR(_SpectrogramMeanBaseline, SklearnClassifier):
+    """Per-volume mean spectrogram + flatten + StandardScaler + LogisticRegressionCV.
+
+    Classification counterpart of :class:`SpectrogramMeanRidge`.
+    """
 
 
 def _normalise_classification_targets(
@@ -857,11 +1120,7 @@ def _normalise_classification_targets(
         n_classes = int(y_train.shape[1])
         row_sums = y_train.sum(axis=1)
         if np.any(row_sums != 1):
-            # Multilabel: force strictly {0, 1} so OneVsRestClassifier's
-            # LabelBinarizer recognises it as ``multilabel-indicator`` rather
-            # than ``multiclass-multioutput`` (any cell with value > 1 would
-            # otherwise trigger ``ValueError: Multioutput target data is not
-            # supported with label binarization``).
+            # strictly {0, 1}: OneVsRestClassifier reads counts > 1 as multioutput
             y_bin = (np.asarray(y_train) > 0).astype(np.int64)
             return y_bin, n_classes, True
         return y_train.argmax(axis=1).astype(np.int64), n_classes, False
@@ -899,20 +1158,11 @@ class DummyPredictor(BaseFitOnceModelConfig):
 
     Parameters
     ----------
-    mode: tp.Literal[
-        "most_frequent",
-        "most_frequent_multilabel",
-        "stratified_multilabel",
-        "mean",
-        "auto",
-    ]
+    mode: tp.Literal["most_frequent", "stratified_multilabel", "mean", "auto"]
         Strategy used to derive predictions from the training targets.
 
         - ``"most_frequent"``: predict the most frequent class (single-label
           classification, constant output).
-        - ``"most_frequent_multilabel"``: predict the most frequent binary
-          value per class independently (multilabel classification, constant
-          output per class).
         - ``"stratified_multilabel"``: sample each class label independently
           from a Bernoulli distribution with probability equal to the class
           prevalence in the training set (multilabel classification,
@@ -929,13 +1179,7 @@ class DummyPredictor(BaseFitOnceModelConfig):
         Lightning's ``seed_everything``).  Ignored by the other modes.
     """
 
-    mode: tp.Literal[
-        "most_frequent",
-        "most_frequent_multilabel",
-        "stratified_multilabel",
-        "mean",
-        "auto",
-    ] = "auto"
+    mode: tp.Literal["most_frequent", "stratified_multilabel", "mean", "auto"] = "auto"
     random_state: int | None = None
 
     def build(
@@ -947,7 +1191,7 @@ class DummyPredictor(BaseFitOnceModelConfig):
         """Fit the dummy predictor on the (train, optionally train+val) targets.
 
         The training targets are loaded lazily via ``load_targets`` (injected
-        from the context by the factory).  CTC objectives are signalled by
+        from the context by the factory).  CTC objectives are signaled by
         ``ctc_blank_idx`` (a scalar the factory derives from the loss) and
         dispatched to the sequence baseline.
         """
@@ -963,11 +1207,7 @@ class DummyPredictor(BaseFitOnceModelConfig):
         blank_idx: int | None = None,
         n_classes: int | None = None,
     ) -> "DummyPredictorModel | DummyCtcSequenceModel":
-        # CTC sequence tasks: ``y_train`` is ``(n_samples, max_length)`` of
-        # blank-padded label ids rather than a class / multilabel row.  When
-        # the caller signals a CTC objective (``blank_idx`` set), ignore the
-        # classification ``mode`` and emit a constant most-frequent-character
-        # sequence (see ``DummyCtcSequenceModel``).
+        # CTC: blank-padded (n_samples, max_length) label sequences, whatever mode
         if blank_idx is not None:
             return self._build_ctc_sequence(y_train, blank_idx, n_classes)
 
@@ -998,9 +1238,6 @@ class DummyPredictor(BaseFitOnceModelConfig):
                 raise NotImplementedError()
             out = torch.nn.functional.one_hot(most_frequent_ind, num_classes=n_classes)
             return DummyPredictorModel(out=out.float())
-        if mode == "most_frequent_multilabel":
-            out = (y_train > 0).int().mode(dim=0)[0]
-            return DummyPredictorModel(out=out.float())
         if mode == "stratified_multilabel":
             if y_train.ndim != 2:
                 raise ValueError(
@@ -1017,13 +1254,13 @@ class DummyPredictor(BaseFitOnceModelConfig):
     def _build_ctc_sequence(
         y_train: torch.Tensor, blank_idx: int, n_classes: int | None
     ) -> "DummyCtcSequenceModel":
-        """Most-frequent-character CTC baseline (analogue of ``most_frequent``).
+        """Most-frequent-character CTC baseline (analog of ``most_frequent``).
 
         Given blank-padded label sequences ``y_train`` of shape
         ``(n_samples, max_length)``, predict the most frequent non-blank
         character repeated ``L_median`` times, where ``L_median`` is the
         median number of real (non-blank) tokens per sequence.  The median
-        minimises the L1 length penalty under edit-distance error rates.
+        minimizes the L1 length penalty under edit-distance error rates.
         """
         y = y_train.long()
         if y.ndim != 2:

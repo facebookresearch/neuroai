@@ -8,6 +8,7 @@
 # Warm-up benchmark on the supplied session split, not the sealed protocol.
 
 data:
+  # no whole-recording statistic may reach the model: Muse's N2 onsets all sit 300 s before the end
   neuro:
     frequency: native
     filter: null
@@ -58,12 +59,13 @@ data:
   start: 0.0
   duration: 5.0
   stride: 5.0
+  # the bMAE bins, drawn equally as the headline metric weighs them
   sampler:
     name: RegressionBinSampler
     bin_edges: [0.0, 40.0, 90.0, 300.0, 600.0]
   summary_columns: [n2_onset]
   test_batch_size: 1
-  stream_by: [timeline]
+stream_by: timeline_id
 brain_model_output_size: &brain_model_output_size 1
 trainer_config:
   monitor: val/wbmae_stream_mean
@@ -80,9 +82,10 @@ loss:
 metrics: !!python/object/apply:operator.add
   - !!python/object/apply:neuralbench.metric_configs.get_sleep_onset_metric_configs []
   - - log_name: wbmae_stream_mean  # W-bMAE per recording, averaged over recordings
-      name: GroupedMetric
+      name: PerGroupMetric
       metric_name: BinnedMAE
       kwargs:
         bin_boundaries: [0.0, 40.0, 90.0, 300.0, 600.0]
         bin_weights: [10.0, 5.0, 3.0, 1.0]
       reduction: mean
+      group_by: timeline_id

@@ -1,0 +1,45 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
+# GeoNIRS's preprocessing has no band-pass (paper App. B.1: OD, QC, MBLL, 5 Hz,
+# z-score); here it takes the fNIRS default band-pass: unfiltered inputs let
+# recording-level drift carry the label (task_rest's Morales control).
+# The authors' preprocessing scored lower here (#5145: NB-fNIRS Core LP-FT 21.0 vs 30.3).
+data:
+  channel_positions:
+    include_optodes: true
+    normalize: null
+    center_on_montage: true  # as GeoNIRS was pretrained: not centered on the task's picks
+    # its whole-montage center re-opens each raw recording: cached on disk, as in diver1.yaml
+    infra:
+      folder: !!python/name:neuralbench.config_manager.CACHE_DIR
+      cluster: null
+brain_model_config:
+  =replace=: true
+  name: GeoNirs
+  center_positions: false  # centered on the whole montage above
+downstream_model_wrapper:
+  model_output_key: null
+  aggregation: flatten
+  probe_config: linear
+  # every nn.Linear the encoder runs; MultiheadAttention bypasses its out_proj
+  lora_target_modules:
+    - patch_projection
+    - linear1
+    - linear2
+    - geometry_projection.0
+    - geometry_projection.2
+    - q_proj
+    - k_proj
+    - v_proj
+    - channel_compressor.out_proj
+    - ffn.0
+    - ffn.3
+    - main.1
+    - main.4
+    - skip
+
+# Paper config (Li et al. 2026, GeoNIRS benchmark/downstream/downstream.yaml): 5 Hz, per-recording z-score of HbO / HbR, 2 s patches; flatten + dropout 0.1 + linear head on train-standardized features; linear probe (head lr 1e-4), LoRA r4 on every nn.Linear, full fine-tune (backbone lr 1e-5, cross-modal decoders frozen); AdamW wd 0.05, 3 warmup epochs then cosine to 1e-6; 30 epochs, early stopping patience 15, batch 16, class-weighted CE.

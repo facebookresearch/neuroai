@@ -4,25 +4,29 @@
 # This source code is licensed under the license found in the
 # LICENSE file in the root directory of this source tree.
 
+# Getzmann2024Resting (Dortmund Vital Study) reports `age` at session 1, so
+# session 2 (~5 years later) is excluded.
 data:
   study:
     source:
-      name: Shirazi2024Hbn
+      name: Getzmann2024Resting
     filter_resting_state_with_age:
       name: QueryEvents
-      query: "(type == 'Eeg') & (task == 'task-RestingState') & (duration > 180.0) & age.notnull()"
+      query: "(type == 'Eeg') & (session == '1') & (n_markers == 0) & (duration > 180.0) & age.notnull()"
+    # the file's first 120 s: start_offset_s moves the recording on the timeline, not
+    # where its file is read (see CropTimelines)
     crop_timelines:
       name: CropTimelines
       event_type: Eeg
       start_offset_s: 60.0
       max_duration_s: 120.0
     split:
-      name: PredefinedSplit
-      test_split_query: "release in ['R5']"
-      col_name: split
-      valid_split_by: release
-      valid_split_ratio: 0.091  # 1/11
+      name: SklearnSplit
+      split_by: subject
+      valid_split_ratio: 0.2
+      test_split_ratio: 0.2
       valid_random_state: 33
+      test_random_state: 33
   target:
     =replace=: true
     name: EventField
@@ -33,8 +37,10 @@ data:
   start: 0.0
   duration: 2.0
   stride: 2.0
-  summary_columns: [release, age]
+  summary_columns: [age]
 brain_model_output_size: &brain_model_output_size 1
+target_scaler:
+  dim: 1
 trainer_config:
   monitor: val/pearsonr
   mode: max

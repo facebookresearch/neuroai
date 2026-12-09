@@ -2,10 +2,10 @@
 Training a model -- masked prediction on EEG
 =================================================
 
-Every track accepts two kinds of entry: a **task-specific model**, trained on
+Every track accepted two kinds of entry: a **task-specific model**, trained on
 that track's task alone, and a **foundation model**, one network reused across
-tasks rather than rebuilt for each. Neither is privileged, and how you obtain a
-foundation model is up to you -- any data, any objective.
+tasks rather than rebuilt for each. Neither was privileged, and how to obtain a
+foundation model was up to each team -- any data, any objective.
 
 This page is a working template for the foundation-model route: pretrain a
 small encoder by masked prediction on unlabelled EEG with ``neuraltrain``'s
@@ -16,7 +16,7 @@ entry: the encoder is small and the corpus is four datasets.
 
 .. note::
    Already have a model of your own? Skip to `Evaluating a model of your
-   own`_. Nothing about the competition requires ``neuraltrain``,
+   own`_. Nothing about the competition required ``neuraltrain``,
    ``neuralset`` or PyTorch Lightning.
 """
 
@@ -24,24 +24,24 @@ entry: the encoder is small and the corpus is four datasets.
 # 1. Install, and download the corpus
 # -----------------------------------
 #
-# ``ssl_example`` ships in the repository rather than the wheel, its encoder
-# sits behind the ``models`` extra, and ``Stieger2021Continuous`` needs
-# ``moabb``:
+# ``ssl_example`` ships in the repository rather than the wheel, and
+# ``Stieger2021Continuous`` needs ``moabb``:
 #
 # .. code-block:: bash
 #
 #    git clone https://github.com/facebookresearch/neuroai
 #    cd neuroai
-#    pip install './neuraltrain-repo[lightning,models]' 'moabb>=1.7.1'
+#    pip install './neuraltrain-repo[lightning]' 'moabb>=1.7.1'
+#    cd neuraltrain-repo  # ssl_example is imported from here
 #
 # It pretrains on four EEG datasets -- those behind tracks 1-3
 # (``Gifford2022Large``, ``Stieger2021Continuous``, ``Kemp2000Analysis``) plus
 # resting-state ``Miltiadous2023Dice`` -- some 240 subjects in all.
 #
 # **Repoint the paths before the first run.** ``DATADIR``, ``CACHEDIR`` and
-# ``SAVEDIR`` sit at the top of ``defaults.py``, all three under
-# ``~/.cache/neuralset`` and independent of the ``DATA_DIR`` you configured
-# for ``neuralbench``. The four datasets want well over 1 TB
+# ``SAVEDIR`` sit at the top of ``ssl_example/grids/defaults.py``, all three
+# under ``~/.cache/neuralset`` and independent of the ``DATA_DIR`` you
+# configured for ``neuralbench``. The four datasets want well over 1 TB
 # (``Stieger2021Continuous`` ~940 GB, ``Gifford2022Large`` ~220 GB).
 #
 # Training reads what is on disk and never fetches, so download first -- once
@@ -63,7 +63,6 @@ entry: the encoder is small and the corpus is four datasets.
 #
 # .. code-block:: bash
 #
-#    cd neuraltrain-repo
 #    python -m ssl_example.grids.test_run
 
 # %%
@@ -95,6 +94,7 @@ entry: the encoder is small and the corpus is four datasets.
 #
 #    .. literalinclude:: ../../../../neuraltrain-repo/ssl_example/grids/defaults.py
 #       :language: python
+#       :lines: 7-
 #
 # Three parts of that config are what make it self-supervised, and the parts
 # to keep when you swap in your own data:
@@ -104,7 +104,7 @@ entry: the encoder is small and the corpus is four datasets.
 # - **There is no target extractor**: the input is its own target.
 # - **The split holds out whole subjects**, because striding turns one
 #   recording into hundreds of near-duplicate windows and splitting over
-#   windows would mostly measure memorisation.
+#   windows would mostly measure memorization.
 #
 # ``mask_ratio`` is the knob that matters most -- hide too little and
 # reconstruction becomes trivial copying. ``ssl_example/grids/run_grid.py``
@@ -128,28 +128,31 @@ entry: the encoder is small and the corpus is four datasets.
 #
 #    neuralbench eeg motor_imagery -m mae \
 #        --checkpoint <the encoder.ckpt path printed above> \
-#        -w linear_probe_mean
+#        -w frozen_mean_linear
 #
-# ``-w linear_probe_mean`` freezes the encoder and trains only a **linear
+# ``-w frozen_mean_linear`` freezes the encoder and trains only a **linear
 # probe** on the mean-pooled tokens, at the learning rate the benchmark uses
 # for its own probes -- which is what makes the score a property of the
 # pretrained representation, and comparable to the published numbers. Leave
-# ``-w`` out to fine-tune end to end; ``-w lora_r4_flatten`` sits in between.
+# ``-w`` out for the default ``lpft_no-agg_attentive`` (an attentive probe,
+# then full fine-tuning); ``-w lplora-r8_mean_linear`` sits in between.
 #
 # .. literalinclude:: ../../../../neuralbench-repo/neuralbench/models/mae.yaml
 #    :language: yaml
+#    :lines: 7-
 #
 # To confirm the pretraining bought you anything, compare against the same
 # architecture with no checkpoint (drop ``--checkpoint``) and against the
 # task-specific baselines on the track pages. The example pretrains on the
 # data of tracks 1-3, so a probe scored there has already seen that data
-# unlabelled -- allowed, but silent on generalising to an unseen dataset.
+# unlabelled -- allowed, but silent on generalizing to an unseen dataset.
 #
 # .. warning::
-#    ``mae.yaml``'s ``dim`` and ``patch_size`` must match the encoder you
-#    pretrained, and nothing checks that they do. On a mismatch
+#    ``brain_model_config`` in ``mae.yaml`` (``dim``, ``patch_size``, and any
+#    ``transformer_config`` you changed) must match the encoder you
+#    pretrained, and nothing checks that it does. On a mismatch
 #    ``neuralbench`` logs ``Size mismatch`` and **keeps the randomly
-#    initialised layer**, which reads as a failed pretraining run rather than
+#    initialized layer**, which reads as a failed pretraining run rather than
 #    a misconfiguration -- so check the log before trusting a score. Channel
 #    count is the one thing you never have to match.
 
@@ -159,14 +162,14 @@ entry: the encoder is small and the corpus is four datasets.
 #
 # Change the config rather than the code:
 #
-# - **More data**: add any study from the :doc:`NeuralFetch catalog
-#   </neuralfetch/index>` to ``STUDIES``. Unlabelled EEG is the one resource
+# - **More data**: add any study from ``neuralfetch.studies`` to
+#   ``STUDIES``. Unlabelled EEG is the one resource
 #   pretraining scales with, so this matters more than any architecture
 #   choice. The competition also points at `EEGDash <https://eegdash.org/>`_
 #   for several hundred further EEG corpora.
 # - **A bigger encoder**: raise ``brain_model_config.dim`` and
-#   ``transformer_config.depth``, mirroring any ``dim`` or ``patch_size``
-#   change into ``mae.yaml`` -- see the warning above.
+#   ``transformer_config.depth``, mirroring both into ``mae.yaml`` -- see the
+#   warning above.
 # - **Longer training**: raise ``n_epochs`` and ``patience``, and run on SLURM
 #   through ``run_grid.py``.
 #
@@ -211,4 +214,4 @@ entry: the encoder is small and the corpus is four datasets.
 # - :doc:`Track 2 -- BCI decoding <plot_track2_eeg_to_bci>`
 # - :doc:`Track 3 -- Sleep onset <plot_track3_sleep_onset>`
 # - :doc:`Track 4 -- EMG-to-Pose <plot_track4_emg_to_pose>`
-# - :doc:`How to Submit a Model <plot_submission_guide>`
+# - :doc:`How to submit a model <plot_submission_guide>`

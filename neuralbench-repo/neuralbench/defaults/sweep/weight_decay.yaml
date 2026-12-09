@@ -1,0 +1,17 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
+# Absolute levels around the shared default, 0.05 (defaults/config.yaml). The frozen
+# probes (downstream_wrappers.yaml) and SiT set 0.0 instead.
+kind: sensitivity
+label: Weight decay
+applies_to: [foundation, task_specific]
+set:
+  - lightning_optimizer_config.optimizer.kwargs.weight_decay
+levels:
+  "0.005": 0.005
+  default: default
+  "0.5": 0.5

@@ -32,9 +32,7 @@ class _BaseTest2024Eeg(study.Study):
 
         if not fname.exists():
             montage, eeg_ch_names = None, []
-            if (
-                "eeg" in self.ch_types
-            ):  # Use actual EEG ch_names to enable layout-based extractors
+            if "eeg" in self.ch_types:  # 10-20 names, for layout-based extractors
                 montage = mne.channels.make_standard_montage("standard_1020")
                 eeg_ch_names = montage.ch_names
             ch_names = [
@@ -52,7 +50,7 @@ class _BaseTest2024Eeg(study.Study):
             if montage is not None:
                 raw = raw.set_montage(montage, on_missing="ignore")
 
-            fname.parent.mkdir(exist_ok=True)
+            fname.parent.mkdir(parents=True, exist_ok=True)
             raw.save(fname, verbose=False)
 
         return mne.io.read_raw_fif(fname)

@@ -9,6 +9,7 @@
 # pylint: disable=attribute-defined-outside-init
 
 import typing as tp
+import warnings
 from collections import defaultdict
 
 import numpy as np
@@ -22,6 +23,7 @@ import torchvision.transforms as T
 from scipy.stats import binom
 from torchmetrics.utilities.data import dim_zero_cat
 
+from neuraltrain.metrics import utils as metric_utils
 from neuraltrain.utils import all_subclasses
 
 
@@ -36,6 +38,7 @@ class OnlinePearsonCorr(torchmetrics.regression.PearsonCorrCoef):
     ----------
     dim : int
         The dimension along which to compute the correlation coefficient.
+
         - ``dim=0``: correlate across samples (each column is a separate output).
           Uses Welford online accumulation, so batch sizes may vary.
         - ``dim=1``: correlate across features/time within each sample, then
@@ -112,27 +115,29 @@ class OnlinePearsonCorr(torchmetrics.regression.PearsonCorrCoef):
                     default=torch.zeros(self.num_outputs, device=self.device),
                     dist_reduce_fx=None,
                 )
+            metric_utils.add_range_states(self, self.num_outputs)
             self._initialized = True
 
         super().update(preds, target)
+        metric_utils.update_ranges(self, preds, target)
 
     def compute(self):
         if self.dim == 1:
             corrs = dim_zero_cat(self.sample_corrs)
             if self.reduction == "mean":
                 return torch.nanmean(corrs)
-            elif self.reduction == "sum":
+            if self.reduction == "sum":
                 return torch.nansum(corrs)
-            else:
-                return corrs
+            return corrs
 
-        corrcoef = super().compute()
+        # constant predictions score 0 (see metric_utils.zero_where_constant)
+        corrcoef = metric_utils.zero_where_constant(self, super().compute())
         if self.reduction == "mean":
             return torch.nanmean(corrcoef)
-        elif self.reduction == "sum":
+        if self.reduction == "sum":
             return torch.nansum(corrcoef)
-        else:  # No reduction
-            return corrcoef
+        # No reduction
+        return corrcoef
 
     def reset(self) -> None:
         self._initialized = False
@@ -215,6 +220,8 @@ class Rank(torchmetrics.Metric):
     is_differentiable: bool = False
     higher_is_better: bool = False
     full_state_update: bool = True
+    #: predictions per score matrix (300k windows x 12k stimuli at once: OOM)
+    chunk_size: int = 4096
 
     def __init__(
         self,
@@ -273,7 +280,15 @@ class Rank(torchmetrics.Metric):
         ranks_gt = (scores > true_scores).nansum(dim=1)
         ranks_ge = (scores >= true_scores).nansum(dim=1) - 1
         ranks = (ranks_gt + ranks_ge) / 2
-        ranks[ranks < 0] = len(scores) // 2  # FIXME
+        nan_true = ranks < 0
+        if nan_true.any():
+            warnings.warn(
+                "Rank: predictions with a NaN score against their target (NaN "
+                "prediction or target, e.g. diverged training) are ranked at chance "
+                "among the candidates",
+                RuntimeWarning,
+            )
+        ranks[nan_true] = (scores.shape[1] - 1) / 2
         if retrieval_size is not None:
             ranks /= retrieval_size
         return ranks
@@ -285,16 +300,17 @@ class Rank(torchmetrics.Metric):
         x_labels: None | list[str] = None,
         y_labels: None | list[str] = None,
     ) -> torch.Tensor:
-        scores = self._compute_sim(x, y)
-
         if x_labels is not None and y_labels is not None:
-            # Use explicit mapping to match predictions and targets
+            # Use explicit mapping to match predictions and targets (first match)
+            position: dict[tp.Any, int] = {}
+            for k, label in enumerate(y_labels):
+                position.setdefault(label, k)
+            missing = [label for label in x_labels if label not in position]
+            if missing:
+                raise ValueError(f"{missing[0]!r} is not in y_labels")
             true_inds = torch.tensor(
-                [y_labels.index(x) for x in x_labels],
-                dtype=torch.long,
-                device=scores.device,
-            )[:, None]
-            true_scores = torch.take_along_dim(scores, true_inds, dim=1)
+                [position[label] for label in x_labels], dtype=torch.long
+            )
         else:
             # Assume 1:1 mapping of predictions and targets
             if x_labels is not None or y_labels is not None:
@@ -305,11 +321,19 @@ class Rank(torchmetrics.Metric):
                 raise ValueError(
                     f"x and y must have same first dim, got {x.shape=} vs {y.shape=}"
                 )
-            true_scores = torch.diag(scores)[:, None]
-
-        return self._compute_ranks_from_scores(
-            scores, true_scores, len(y) if self.relative else None
-        )
+            true_inds = torch.arange(len(x))
+        true_inds = true_inds.to(x.device)[:, None]
+        ranks = []
+        for start in range(0, len(x), self.chunk_size):
+            chunk = slice(start, start + self.chunk_size)
+            scores = self._compute_sim(x[chunk], y)
+            true_scores = torch.take_along_dim(scores, true_inds[chunk], dim=1)
+            ranks.append(
+                self._compute_ranks_from_scores(
+                    scores, true_scores, len(y) if self.relative else None
+                )
+            )
+        return torch.cat(ranks) if ranks else x.new_zeros(0)
 
     @torch.inference_mode()
     def update(
@@ -392,6 +416,8 @@ class TopkAcc(Rank):
     ----------
     topk :
         K in top-k, i.e. minimal rank to classify a prediction as a success.
+        A prediction ranked at chance (NaN score, see ``Rank``) is a success
+        when ``topk > (n_candidates - 1) / 2``.
     """
 
     is_differentiable: bool = False
@@ -491,7 +517,7 @@ class InverseNormalizedRank(Rank):
             )
         super().__init__(
             reduction=reduction,
-            relative=False,  # raw 0-based ranks; normalised per-query in compute
+            relative=False,  # raw 0-based ranks; normalized per-query in compute
             torchmetrics_kwargs=torchmetrics_kwargs,
         )
         # nanmedian, not median: robust to a degenerate per-query slice
@@ -692,7 +718,7 @@ class ImageSimilarity(torchmetrics.Metric):
         self,
         ground_truth: np.ndarray | torch.Tensor,
         predictions: np.ndarray | torch.Tensor,
-    ) -> tp.Tuple[float, float]:
+    ) -> tuple[float, float]:
         if isinstance(ground_truth, torch.Tensor):
             ground_truth = ground_truth.cpu()
         if isinstance(predictions, torch.Tensor):
@@ -738,17 +764,34 @@ class ImageSimilarity(torchmetrics.Metric):
         return torch.tensor(val, device=self.pred_features[0].device)  # type: ignore
 
 
-class GroupedMetric(torchmetrics.Metric):
+def _group_ids(
+    groups: dict[str, torch.Tensor], key: str, preds: torch.Tensor
+) -> torch.Tensor:
+    if key not in groups:
+        raise KeyError(f"No {key!r} group ids, got: {sorted(groups)}")
+    ids = groups[key].flatten()
+    if len(ids) != preds.shape[0]:
+        raise ValueError(f"{key} length ({len(ids)}) must match preds ({preds.shape[0]})")
+    return ids
+
+
+class PerGroupMetric(torchmetrics.Metric):
     """
     A wrapper around a torchmetrics.Metric that allows for computing metrics per group.
 
     With ``reduction`` set, ``compute`` reduces the per-group values to a scalar
-    (``"std"`` is the sample standard deviation), which LightningModule.log accepts.
+    (``"std"`` is the sample standard deviation), which LightningModule.log accepts;
+    groups whose value is NaN (e.g. Pearson r of a single sample or of a constant
+    target) are left out of it.
     Without it, ``compute`` returns a dict of group id to value, which self.log()
-    does not support; log it from the on_val_epoch_end and on_test_epoch_end methods:
+    does not support; log it from the on_val_epoch_end and on_test_epoch_end methods::
+
         metric_dict = {metric_name + "/" + k: v for k, v in grouped_metric.compute().items()}
         self.log_dict(metric_dict)
         grouped_metric.reset()
+
+    ``update`` reads each sample's group id from ``groups[group_by]``, e.g. the
+    batch's ``subject_id``.
     """
 
     def __init__(
@@ -756,8 +799,10 @@ class GroupedMetric(torchmetrics.Metric):
         metric_name: str,
         kwargs: dict[str, tp.Any] | None = None,
         reduction: tp.Literal["mean", "std"] | None = None,
+        group_by: str = "subject_id",
     ) -> None:
         super().__init__()
+        self.group_by = group_by
         if kwargs is None:
             kwargs = {}
         from neuraltrain.metrics.base import TORCHMETRICS_NAMES
@@ -782,24 +827,20 @@ class GroupedMetric(torchmetrics.Metric):
         self,
         preds: torch.Tensor,
         target: torch.Tensor,
-        groups: torch.Tensor | None = None,
+        groups: dict[str, torch.Tensor] | None = None,
     ) -> None:
         """
         Update each group's metric separately.
-        groups: a tensor or list of group identifiers, same shape as preds/target.
+        groups: group ids by field, each of one id per sample; None is one group.
 
         """
         if groups is None:
-            groups = torch.zeros(preds.shape[0])
+            ids = torch.zeros(preds.shape[0])
         else:
-            groups = groups.flatten()
-            if len(groups) != preds.shape[0]:
-                raise ValueError(
-                    f"groups length ({len(groups)}) must match preds ({preds.shape[0]})"
-                )
+            ids = _group_ids(groups, self.group_by, preds)
 
         # Use pandas.groupby, faster than computing masks by hand
-        groups_df = pd.DataFrame({"label": groups.tolist()})
+        groups_df = pd.DataFrame({"label": ids.tolist()})
         for group_id, group in groups_df.groupby("label", sort=False):
             mask = group.index.to_numpy()
             group_preds = preds[mask]
@@ -821,6 +862,8 @@ class GroupedMetric(torchmetrics.Metric):
         if self.reduction is None:
             return per_group
         values = torch.tensor(list(per_group.values()), device=self.device)
+        # skip groups whose value is undefined, e.g. Pearson r over a single sample
+        values = values[~values.isnan()]
         return values.mean() if self.reduction == "mean" else values.std()
 
     def reset(self) -> None:
@@ -828,7 +871,204 @@ class GroupedMetric(torchmetrics.Metric):
             metric.reset()  # type: ignore
 
     def __repr__(self) -> str:
-        return f"GroupedMetric({self.base_metric_cls.__name__})"
+        return f"{type(self).__name__}({self.base_metric_cls.__name__})"
+
+
+class _SetMetric(torchmetrics.Metric):
+    """Store the prediction, target and group ids of every sample, to score
+    them all at once: ``compute`` returns the value of each of ``metrics``."""
+
+    is_differentiable = False
+    full_state_update = False
+
+    def __init__(
+        self,
+        metrics: dict[str, dict[str, tp.Any]],
+        group_fields: list[str],
+        compute_on_cpu: bool = False,
+    ) -> None:
+        super().__init__(compute_on_cpu=compute_on_cpu)
+        from neuraltrain.metrics.base import BaseMetric  # circular import
+
+        self.metric_configs = {
+            name: BaseMetric.model_validate({"log_name": name, **config})
+            for name, config in metrics.items()
+        }
+        for name in self.metric_configs:
+            self._scorer(name)  # fail on bad kwargs before training
+        self.group_fields = group_fields
+        for state in ("preds", "target", *group_fields):
+            self.add_state(state, default=[], dist_reduce_fx="cat")
+        self.preds: list[torch.Tensor]
+        self.target: list[torch.Tensor]
+
+    def _scorer(self, name: str) -> torchmetrics.Metric:
+        scorer = self.metric_configs[name].build()
+        scorer.sync_on_compute = False  # states are already gathered
+        return scorer
+
+    def _score(self, name: str, preds: torch.Tensor, *args: tp.Any) -> torch.Tensor:
+        scorer = self._scorer(name).to(preds.device)
+        scorer.update(preds, *args)
+        return scorer.compute()
+
+    def _ids(self, field: str) -> torch.Tensor:
+        return dim_zero_cat(getattr(self, field))
+
+    def update(
+        self,
+        preds: torch.Tensor,
+        target: torch.Tensor,
+        groups: dict[str, torch.Tensor],
+    ) -> None:
+        self.preds.append(preds)
+        self.target.append(target)
+        for field in self.group_fields:
+            getattr(self, field).append(_group_ids(groups, field, preds))
+
+
+class PooledMetric(_SetMetric):
+    """Score one prediction per group (e.g. per recording) instead of one per sample.
+
+    The predictions of a group's samples are pooled into one, which each of
+    ``metrics`` scores against the target all of them share. Each group counts
+    once however many samples it has; :class:`PerGroupMetric` instead scores
+    each group separately.
+
+    Parameters
+    ----------
+    metrics :
+        Metric configs by name, e.g. ``{"acc": {"name": "Accuracy", "kwargs":
+        {...}}}``; ``compute`` returns their values by name.
+    pool :
+        ``"vote"`` pools class scores of shape ``(N, n_classes)`` into the
+        fraction of samples whose argmax is each class. ``"mean"`` averages
+        the predictions, e.g. for regression.
+    group_by :
+        Key of ``update``'s ``groups`` holding each sample's group id.
+    """
+
+    def __init__(
+        self,
+        metrics: dict[str, dict[str, tp.Any]],
+        pool: tp.Literal["vote", "mean"],
+        group_by: str = "timeline_id",
+    ) -> None:
+        super().__init__(metrics, group_fields=[group_by])
+        self.pool = pool
+        self.group_by = group_by
+
+    def update(
+        self,
+        preds: torch.Tensor,
+        target: torch.Tensor,
+        groups: dict[str, torch.Tensor],
+    ) -> None:
+        if self.pool == "vote":
+            if preds.ndim != 2 or preds.shape[1] < 2:
+                raise ValueError(
+                    "pool='vote' needs class scores of shape (N, n_classes), got "
+                    f"{tuple(preds.shape)}; use pool='mean' for regression"
+                )
+            preds = torch.nn.functional.one_hot(preds.argmax(dim=1), preds.shape[1])
+        super().update(preds, target, groups)
+
+    def compute(self) -> dict[str, torch.Tensor]:
+        preds = dim_zero_cat(self.preds).float()
+        target = dim_zero_cat(self.target)
+        group_ids, inverse = torch.unique(self._ids(self.group_by), return_inverse=True)
+        n_groups = len(group_ids)
+        sums = preds.new_zeros(n_groups, *preds.shape[1:]).index_add_(0, inverse, preds)
+        sizes = torch.bincount(inverse, minlength=n_groups)
+        pooled = sums / sizes.view(-1, *[1] * (preds.ndim - 1))
+        group_target = target.new_empty(n_groups, *target.shape[1:])
+        group_target.index_copy_(0, inverse, target)
+        mixed = (group_target[inverse] != target).reshape(len(target), -1).any(dim=1)
+        if mixed.any():
+            bad = inverse[mixed][0]
+            raise ValueError(
+                f"PooledMetric needs one target per group, but group "
+                f"{group_ids[bad].item()} has targets "
+                f"{target[inverse == bad].unique(dim=0).tolist()}"
+            )
+        return {
+            name: self._score(name, pooled, group_target) for name in self.metric_configs
+        }
+
+
+class RetrievalSetMetric(_SetMetric):
+    """Rank each prediction against the retrieval set of all the stimuli seen.
+
+    The retrieval set holds one target per stimulus, the mean of its samples'
+    targets, against which each of the ``Rank`` metrics ``metrics`` (e.g.
+    ``TopkAcc`` or ``InverseNormalizedRank``) scores the predictions.
+
+    Parameters
+    ----------
+    metrics :
+        ``Rank`` metric configs by name, e.g. ``{"top1_acc": {"name": "TopkAcc",
+        "topk": 1}}``.
+    aggregate_by :
+        Each entry scores ``metrics`` once more, after averaging the predictions
+        of each stimulus: within each subject (``"subject"``, values named
+        ``<name>_subject-agg``) or across all samples (``"instance"``,
+        ``<name>_instance-agg``). ``None`` ranks every sample (``<name>``).
+    group_by :
+        Key of ``update``'s ``groups`` holding each sample's stimulus id;
+        ``groups["subject_id"]`` holds its subject id.
+    compute_on_cpu :
+        Keep the states in CPU memory between updates. Multi-GPU sync over
+        NCCL can't gather CPU tensors: set it to ``False`` there.
+    """
+
+    def __init__(
+        self,
+        metrics: dict[str, dict[str, tp.Any]],
+        aggregate_by: tp.Sequence[tp.Literal["subject", "instance"] | None] = (None,),
+        group_by: str = "stimulus_id",
+        compute_on_cpu: bool = True,
+    ) -> None:
+        super().__init__(
+            metrics, group_fields=[group_by, "subject_id"], compute_on_cpu=compute_on_cpu
+        )
+        not_rank = [n for n in metrics if not isinstance(self._scorer(n), Rank)]
+        if not_rank:
+            raise ValueError(
+                f"RetrievalSetMetric needs Rank metrics, e.g. TopkAcc, got {not_rank}"
+            )
+        self.aggregate_by = list(aggregate_by)
+        self.group_by = group_by
+
+    def compute(self) -> dict[str, torch.Tensor]:
+        preds = dim_zero_cat(self.preds)
+        stimuli = self._ids(self.group_by).tolist()
+        retrieval_set, set_stimuli = metric_utils.agg_per_group(
+            dim_zero_cat(self.target), groups=stimuli, agg_func="mean"
+        )
+        if len(set_stimuli) < 2:
+            raise ValueError(
+                f"The retrieval set holds {len(set_stimuli)} candidate(s) over "
+                f"{len(stimuli)} samples, so there is nothing to rank against; for "
+                "one Audio or Video event spanning the recording, identify the "
+                "moments of the stimulus instead (neuralbench: a "
+                "WindowStimulusId in data.group_ids)"
+            )
+        values = {}
+        for aggregate_by in self.aggregate_by:
+            agg_preds, pred_stimuli, suffix = preds, stimuli, ""
+            if aggregate_by is not None:
+                subjects = None
+                if aggregate_by == "subject":
+                    subjects = self._ids("subject_id").tolist()
+                agg_preds, pred_stimuli = metric_utils.agg_retrieval_preds(
+                    preds, groups_pred=stimuli, subjects_pred=subjects
+                )
+                suffix = f"_{aggregate_by}-agg"
+            for name in self.metric_configs:
+                values[name + suffix] = self._score(
+                    name, agg_preds, retrieval_set, pred_stimuli, set_stimuli
+                )
+        return values
 
 
 class CharacterErrorRates(torchmetrics.text.CharErrorRate):

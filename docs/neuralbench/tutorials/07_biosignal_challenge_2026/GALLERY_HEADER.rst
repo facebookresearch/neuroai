@@ -1,11 +1,11 @@
-🏆 EEG/EMG Foundation Challenge 2026
-=====================================
+EEG/EMG Foundation Challenge 2026
+=================================
 
 Starter kit for the `EEG/EMG Foundation Challenge 2026
 <https://neural-interfaces26.github.io/>`_, whose four tracks ask one question
 each: does your model still work on a new stimulus, a new session, or a new
-person? The challenge runs from 21 September to 21 November 2026, and its
-winners are announced at the Brain & Body Workshop at NeurIPS 2026.
+person? The challenge ran from 21 September to 21 November 2026; its winners
+are presented at the Brain & Body Workshop at NeurIPS 2026.
 
 .. grid:: 1 2 2 2
    :gutter: 3
@@ -25,8 +25,8 @@ winners are announced at the Brain & Body Workshop at NeurIPS 2026.
       :img-top: https://neural-interfaces26.github.io/exports/bci-decoding.gif
       :class-card: sd-shadow-sm
 
-      **Cross-session.** Decode one of three cued mental commands on a day
-      the user was not calibrated on.
+      **Cross-session, cross-participant.** Decode one of three cued mental
+      commands on a later session, or from a new user.
 
    .. grid-item-card:: Track 3 -- Sleep onset
       :link: plot_track3_sleep_onset

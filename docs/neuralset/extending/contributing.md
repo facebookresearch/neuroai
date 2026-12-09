@@ -6,8 +6,11 @@ API (pydantic everywhere, lazy evaluation, the event abstraction).
 
 ## Ways to Contribute
 
-- **Bug reports** — open an issue with a minimal reproducer.
-- **Bug fixes** — include a regression test.
+- **Bug reports** — search existing GitHub issues first, then open one with
+  a minimal reproducer, expected vs. actual behavior, and your environment
+  (Python version, OS, package version).
+- **Bug fixes** — start from a failing test that reproduces the bug, and
+  reference the issue in the PR.
 - **New datasets or features** — please open an issue first to discuss.
 - **Documentation** — typo fixes, examples, tutorials are always welcome.
 
@@ -16,11 +19,11 @@ API (pydantic everywhere, lazy evaluation, the event abstraction).
 ## Fork & Pull-Request Workflow
 
 1. **Fork** the repository on GitHub and clone your fork locally.
-2. **Create a branch** from `main` (or the current dev branch):
+2. **Create a branch** from `main`:
    ```bash
    git checkout -b my-feature
    ```
-3. **Make your changes** — follow the code style below.
+3. **Make your changes** — follow the code quality rules below.
 4. **Run the checks** before committing:
    ```bash
    cd neuralset-repo
@@ -28,8 +31,8 @@ API (pydantic everywhere, lazy evaluation, the event abstraction).
    mypy neuralset/
    pytest neuralset/ -x -q
    ```
-5. **Commit** — pre-commit hooks will auto-format with black/isort and lint
-   with ruff. If a hook fails, fix the issue and commit again.
+5. **Commit** — pre-commit hooks format, lint and spell-check the changes.
+   If a hook fails, fix the issue and commit again.
 6. **Push** your branch and open a Pull Request against the upstream repo.
 7. A reviewer will check code quality, test coverage, and API consistency.
 
@@ -40,39 +43,19 @@ PRs are squash-merged; intermediate commit messages don't matter.
 
 ----
 
-## Reporting & Fixing Bugs
-
-- **Search first** — check existing GitHub issues to avoid duplicates.
-- **File a bug** with: a clear title, minimal reproduction steps, expected vs.
-  actual behaviour, and your environment (Python version, OS, package version).
-- **Fix a bug** — if you want to fix it yourself:
-  1. Write a failing test that reproduces the bug.
-  2. Implement the fix.
-  3. Verify the test now passes.
-  4. Open a PR referencing the issue.
-
-----
-
 ## Code Quality & Pre-Commit Hooks
 
 Pre-commit hooks run automatically on `git commit`:
 
 | Hook | What it does |
 |------|-------------|
-| **black** | Auto-formats Python code (line length, quotes, etc.) |
-| **isort** | Sorts and groups import statements |
-| **ruff** | Fast linter — catches style issues, unused imports, etc. |
+| **ruff** | Lints Python code (style issues, unused imports, etc.) |
+| **ruff-format** | Formats Python code |
+| **codespell** | Catches common misspellings |
+| **nbstripout** | Strips outputs from notebooks |
+| **check-added-large-files** | Blocks files over 500 KB |
 
-You can also run them manually:
-
-```bash
-cd neuralset-repo
-ruff check neuralset/           # lint
-mypy neuralset/                 # type check
-pytest neuralset/ -x -q         # tests
-```
-
-To run hooks on all files (useful before a PR):
+To run them on all files (useful before a PR):
 
 ```bash
 pre-commit run --all-files

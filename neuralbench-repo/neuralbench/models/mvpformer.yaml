@@ -1,0 +1,31 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
+brain_model_name: NtMVPFormer
+data:
+  neuro:
+    frequency: 512.0  # checkpoint rate; windows under a 2560-sample segment are padded
+    filter:
+      - 0.5
+      - 120.0
+    # upstream neither scales nor clips: its RMSNorm needs µV, volts fall under its eps
+    scaler: null
+    scale_factor: 1000000.0  # V -> µV
+    clamp: null
+brain_model_config:
+  =replace=: true
+  name: NtMVPFormer
+  from_pretrained_name: braindecode/mvpformer-s-pretrained
+downstream_model_wrapper:
+  channel_adapter_config: null  # ``channel_embedding`` is a pretrained 128-row table
+  # Q and V, per the paper; ``c_attn`` fuses K|V, so K comes along
+  lora_target_modules:
+    - q_attn
+    - c_attn
+trainer_config:
+  precision: bf16-mixed  # as pretrained; needs an Ampere or newer GPU
+
+# d_model 768, 12 layers, 12 heads, 4 KV heads, pretrained on 100 segments of 2560

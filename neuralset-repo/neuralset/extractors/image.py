@@ -29,7 +29,7 @@ CLUSTER_DEFAULTS: dict[str, tp.Any] = dict(
 
 
 def _fix_pixel_values(inputs: dict[str, tp.Any]) -> None:
-    # prevent nans (happening for uniform images)
+    # NaN pixel values on uniform images -> 0
     if "pixel_values" in inputs:
         nans = inputs["pixel_values"].isnan()
         if nans.any():
@@ -38,11 +38,7 @@ def _fix_pixel_values(inputs: dict[str, tp.Any]) -> None:
 
 
 class _ImageDataset(Dataset):
-    """PyTorch Dataset for loading and transforming image events.
-
-    This dataset wraps a sequence of image events and applies optional transformations
-    to each image when accessed.
-    """
+    """Dataset of image events, read and optionally transformed on access."""
 
     def __init__(self, events: tp.Sequence[etypes.Image], transform=None):
         self.events = events
@@ -63,8 +59,7 @@ class _ImageDataset(Dataset):
 
     @staticmethod
     def collate_fn(images: list[torch.Tensor]) -> tp.Any:
-        # we can't concatenate if the outputs have different sizes
-        # for huggingface -> transform is applied later
+        # different sizes -> list (the HuggingFace processor resizes later)
         if all(i.shape == images[0].shape for i in images):
             return torch.stack(images)
         return images
@@ -97,7 +92,7 @@ class _VideoImage(etypes.Image):
 def _huggingface_image_event_uid(event: etypes.Image | etypes.Video) -> str:
     if isinstance(event, etypes.Video):
         return event._splittable_event_uid()
-    return str(event.study_relative_path())
+    return event.study_relative_path()
 
 
 class HuggingFaceImageConfig(hf.HuggingFaceConfig):
@@ -115,7 +110,7 @@ class HuggingFaceImageConfig(hf.HuggingFaceConfig):
 
 
 class HuggingFaceImage(extractor_base.BaseStatic, hf.HuggingFaceMixin):
-    """Compute image embeddings using transformer-based models obtained through HuggingFace API.
+    """Compute image embeddings with transformer models from HuggingFace.
 
     Parameters
     ----------
@@ -123,10 +118,8 @@ class HuggingFaceImage(extractor_base.BaseStatic, hf.HuggingFaceMixin):
         HuggingFace model identifier.
     event_types : "Image", "Video" or ("Image", "Video")
         Video events are embedded frame by frame at ``frequency``.
-
     """
 
-    # class attributes
     event_types: str | tuple[str, ...] = "Image"
     requirements: tp.ClassVar[tuple[str, ...]] = (
         "torchvision>=0.15.2",
@@ -135,7 +128,6 @@ class HuggingFaceImage(extractor_base.BaseStatic, hf.HuggingFaceMixin):
     )
     model_name: str = "facebook/dinov2-base"
     hf_config: HuggingFaceImageConfig = HuggingFaceImageConfig()
-    # for precomputing/caching
     infra: MapInfra = MapInfra(version="v6", **CLUSTER_DEFAULTS)
     batch_size: int = 32
     imsize: int | None = None
@@ -179,23 +171,20 @@ class HuggingFaceImage(extractor_base.BaseStatic, hf.HuggingFaceMixin):
         )
         if len(events) > 1:
             dloader = tqdm(dloader, desc="Computing image embeddings")  # type: ignore
-        # Embed the images in batches
         with torch.no_grad():
             for batch_images in dloader:
                 if isinstance(batch_images, torch.Tensor):
                     batch_images = batch_images.to(self.model_device)
-                else:  # should be list of different sizes
+                else:  # list of images of different sizes
                     batch_images = [i.to(self.model_device) for i in batch_images]
                 with torch.no_grad():
                     latents = self._extract_batched_latents(batch_images)
                 for latent in latents:
-                    # notes: - aggregating with a batch would be slightly more efficient
-                    # but code would be messier
-                    # - aggregating in cuda avoids transferring too much data to cpu
-                    latent = self._aggregate_tokens(latent)
+                    # on device: less data to cpu; per image, as batching is messier
+                    latent = self._aggregate_tokens(latent).cpu().numpy()
                     if aggregate_layers:
                         latent = self._aggregate_layers(latent)
-                    yield latent.cpu().numpy()
+                    yield latent
 
     @infra.apply(
         item_uid=_huggingface_image_event_uid,
@@ -205,7 +194,7 @@ class HuggingFaceImage(extractor_base.BaseStatic, hf.HuggingFaceMixin):
     def _get_data(
         self, events: tp.Sequence[etypes.Image | etypes.Video]
     ) -> tp.Iterator[np.ndarray]:
-        # Outputs must follow input order, so batch consecutive images only.
+        # outputs in input order -> batch consecutive images only
         images: list[etypes.Image] = []
         for event in events:
             if isinstance(event, etypes.Video):
@@ -253,7 +242,7 @@ class HuggingFaceImage(extractor_base.BaseStatic, hf.HuggingFaceMixin):
             raise ValueError(msg)
         if self.imsize is not None:
             utils.warn_once(
-                f'The effect of "imsize"={self.imsize} might be cancelled by '
+                f'The effect of "imsize"={self.imsize} might be canceled by '
                 "the HuggingFace processor."
             )
         super().model_post_init(log__)
@@ -323,7 +312,6 @@ class HuggingFaceImage(extractor_base.BaseStatic, hf.HuggingFaceMixin):
             raise TypeError("Use HuggingFaceImage.__call__ for Video events.")
         # layer * patches * size
         latent = next(self._get_data([event]))
-        latent = np.array(latent, copy=False)  # make sure it's loaded from memmap
         if self.cache_n_layers is not None:
             latent = self._aggregate_layers(latent)
         # copy needed: memmap arrays are read-only
@@ -335,7 +323,7 @@ class ClipVersatileDiffusion(HuggingFaceImage):
     <https://huggingface.co/shi-labs/versatile-diffusion>`_ image-conditioning post-processing.
 
     ``normalize=True`` divides every token by the L2 norm of the first token (the CLS
-    token for CLIP), matching ``ClipImage`` with ``normalize=True``.
+    token for CLIP).
     """
 
     model_name: str = "openai/clip-vit-large-patch14"
@@ -378,17 +366,16 @@ class BaseClassicImageExtractor(extractor_base.BaseStatic):
     Parameters
     ----------
     imsize : int | None, default to None
-        Optionally resize images to imsize before passing them to the model. If None,
+        Resize images to ``(imsize, imsize)`` before computing the features. If None,
         use the original image size.
     """
 
-    # class attributes
     event_types: tp.Literal["Image"] = "Image"
     imsize: int | None = None
     infra: MapInfra = MapInfra(version="v5", **CLUSTER_DEFAULTS)
 
     @infra.apply(
-        item_uid=lambda event: str(event.study_relative_path()),
+        item_uid=lambda event: event.study_relative_path(),
         cache_type="MemmapArray",
     )
     def _get_data(self, events: list[etypes.Image]) -> tp.Iterator[np.ndarray]:
@@ -405,7 +392,7 @@ class BaseClassicImageExtractor(extractor_base.BaseStatic):
         raise NotImplementedError
 
     def get_static(self, event: etypes.Image) -> torch.Tensor:
-        return torch.Tensor(np.asarray(next(self._get_data([event]))))
+        return torch.tensor(next(self._get_data([event])))  # copy: memmap is read-only
 
 
 class RFFT2D(BaseClassicImageExtractor):
@@ -452,10 +439,8 @@ class RFFT2D(BaseClassicImageExtractor):
     def _ifft(
         fft: torch.Tensor, average_channels: bool, width: int, height: int
     ) -> torch.Tensor:
-        """Convenience function to return in image-space after an FFT.
-
-        Only supports "viewed as real" FFT.
-        """
+        """Image, scaled to a max of 1, from a complex ``_fft`` output or its flattened
+        viewed-as-real form."""
         if fft.ndim == 1:
             fft = fft.reshape(  # Unflatten and convert back to complex
                 1 if average_channels else 3,

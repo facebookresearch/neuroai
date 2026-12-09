@@ -1,0 +1,14 @@
+# Static embedding of each read sentence/displayed line, mean over its tokens.
+# Text units are retyped to Sentence in their task-local events chain.
+
+family = "embedding"
+timing = "discrete"
+stimulus = "sentence"
+window = [-0.2, 1.0]
+event_type = "Sentence"
+decoding_time_decimation = 2
+
+[extractor]
+name = "HuggingFaceSentence"
+model_name = "google-bert/bert-base-multilingual-cased"
+event_types = "Sentence"

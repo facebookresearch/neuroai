@@ -11,6 +11,16 @@
 #
 brain_model_name: cov_ts_lr
 eval_only: true
+# numpy / scikit-learn: no GPU needed.  The pipeline keeps every training window's
+# covariance in host memory, which on the large datasets (e.g. MEG speech, word,
+# image) exceeds the default 64 GB
+infra:
+  gpus_per_node: 0
+  slurm_partition: !!python/name:neuralbench.config_manager.SLURM_CPU_PARTITION
+  slurm_qos: !!python/name:neuralbench.config_manager.SLURM_CPU_QOS
+  slurm_constraint: ""  # no GPU-node feature on CPU nodes
+  mem_gb: 400
+  cpus_per_task: 24
 brain_model_config:
   =replace=: true
   name: CovTsLR

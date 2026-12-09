@@ -16,7 +16,6 @@ from neuralset.events import study
 
 
 class Xu2024Alljoined(study.Study):
-    url: tp.ClassVar[str] = "https://doi.org/10.82901/nemar.nm000133"
     """Alljoined: EEG responses to static images for EEG-to-Image decoding.
 
     8 participants viewing static images from the NSD stimulus set, recorded
@@ -32,6 +31,8 @@ class Xu2024Alljoined(study.Study):
     Notes:
         - sub-02, sub-07 and sub-08 have a single session.
     """
+
+    url: tp.ClassVar[str] = "https://doi.org/10.82901/nemar.nm000133"
 
     aliases: tp.ClassVar[tuple[str, ...]] = ("Alljoined1",)
 

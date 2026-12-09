@@ -1,0 +1,49 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
+# Age from the single ECG lead (`Erbs`) TDBRAIN records alongside its EEG.
+# Regression on raw years, with the target, loss and monitored metric taken
+# from `eeg/age` so the two devices stay comparable.
+data:
+  study:
+    source:
+      name: VanDijk2022Two
+    filter_age_known:
+      name: QueryEvents
+      query: "(type == 'Eeg') & age.notnull()"
+    # Not TDBRAIN's own DISC/REP division: it maps to 106 train against 1167
+    # test subjects, which wastes most of the cohort on evaluation.
+    split:
+      name: SklearnSplit
+      split_by: subject
+      valid_split_ratio: 0.2
+      test_split_ratio: 0.2
+      valid_random_state: 33
+      test_random_state: 33
+  target:
+    =replace=: true
+    name: EventField
+    event_types: Eeg
+    event_field: age
+    aggregation: single
+  trigger_event_type: Eeg
+  start: 0.0
+  # 30 s spans enough beats to carry HRV, and the recordings are only ~2 min
+  duration: 30.0
+  stride: 30.0
+  stride_drop_incomplete: true
+  summary_columns: [age]
+brain_model_output_size: &brain_model_output_size 1
+trainer_config:
+  monitor: val/pearsonr
+  mode: max
+  strategy: auto
+  patience: 7
+  n_epochs: 40
+loss:
+  name: MSELoss
+metrics: !!python/object/apply:neuralbench.metric_configs.get_regression_metric_configs
+  - *brain_model_output_size

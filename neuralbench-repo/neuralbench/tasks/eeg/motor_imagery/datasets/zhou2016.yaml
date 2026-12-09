@@ -8,6 +8,11 @@ data:
   study:
     source:
       name: Zhou2016Fully
+    # each run ends with a BAD_ACQ_SKIP annotation, loaded as a Stimulus with the
+    # default code -100: keep only the 3 classes
+    filter_valid_events:
+      name: QueryEvents
+      query: "(type == 'Eeg') | (code.isin([1, 2, 3]))"
     split:
       =replace=: true
       # Zhou2016: 4 subjects, 3 sessions per subject, 2 runs per session.
@@ -23,6 +28,7 @@ data:
       valid_split_by: session
       valid_split_ratio: 0.5
       valid_random_state: 33
+# left hand / right hand / feet: all of its classes
 brain_model_output_size: &brain_model_output_size 3
 metrics: !!python/object/apply:neuralbench.metric_configs.get_classification_metric_configs
   - *brain_model_output_size

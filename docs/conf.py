@@ -17,6 +17,8 @@ import sys
 import typing
 from typing import Dict  # noqa
 
+from docutils import nodes
+
 builtins.Any = typing.Any
 
 _docs_root = os.path.dirname(os.path.abspath(__file__))
@@ -26,10 +28,12 @@ for _repo in [
     "neuraltrain-repo",
     "neuralfetch-repo",
     "neuralbench-repo",
+    "neuralreport-repo",
 ]:
     _p = os.path.join(_repo_root, _repo)
     if _p not in sys.path:
         sys.path.insert(0, _p)
+sys.path.insert(0, os.path.join(_docs_root, "_ext"))
 
 
 # -- Project information -----------------------------------------------------
@@ -53,7 +57,137 @@ extensions = [
     "sphinx_design",
     "sphinx_gallery.gen_gallery",
     "sphinxcontrib.autodoc_pydantic",
+    "neuralbench_task",
+    "neuralbench_model",
+    "neuralbench_landing",
+    "docs_redirects",
+    "publications",
 ]
+
+# docs_redirects: old path -> new path, from the docs root
+_GUIDES = "neuralbench/auto_examples/guides"
+redirects = {
+    # the four NeuralBench galleries merged into guides/
+    "neuralbench/paper_figures.html": "neuralbench/summary_figures.html",
+    "neuralbench/full_benchmark.html": "neuralbench/run_benchmark.html",
+    "neuralbench/reference.html": "neuralbench/api.html",
+    # EEG tasks unvalidated since the last release: their index lists them
+    "neuralbench/tasks/eeg/depression_diagnosis.html": "neuralbench/tasks/eeg/index.html",
+    "neuralbench/tasks/eeg/parkinsons_diagnosis.html": "neuralbench/tasks/eeg/index.html",
+    "neuralbench/tasks/eeg/schizophrenia_diagnosis.html": "neuralbench/tasks/eeg/index.html",
+    "neuralbench/auto_examples/results/index.html": f"{_GUIDES}/index.html",
+    "neuralbench/auto_examples/results/plot_visualize_results.html": f"{_GUIDES}/01_visualize_results.html",
+    "neuralbench/auto_examples/adding_task/index.html": f"{_GUIDES}/index.html",
+    "neuralbench/auto_examples/adding_task/create_new_task.html": f"{_GUIDES}/02_add_task.html",
+    "neuralbench/auto_examples/adding_model/index.html": f"{_GUIDES}/index.html",
+    "neuralbench/auto_examples/adding_model/create_new_model.html": f"{_GUIDES}/03_add_model.html",
+    "neuralbench/auto_examples/advanced/index.html": f"{_GUIDES}/index.html",
+    "neuralbench/auto_examples/advanced/modify_training_loop.html": f"{_GUIDES}/04_modify_training_loop.html",
+    "neuralbench/auto_examples/advanced/save_test_predictions.html": f"{_GUIDES}/05_save_test_predictions.html",
+    # neuroai's NeuralTrain pages folded into the new layout
+    "neuraltrain/install.html": "neuraltrain/index.html",
+    "neuraltrain/project_example.html": "neuraltrain/examples.html",
+    "neuraltrain/tutorials.html": "neuraltrain/auto_examples/index.html",
+    "neuraltrain/reference/reference.html": "neuraltrain/reference.html",
+    "neuraltrain/auto_examples/data/index.html": "neuraltrain/auto_examples/index.html",
+    "neuraltrain/auto_examples/data/01_data.html": "neuraltrain/auto_examples/plot_03_training.html",
+    "neuraltrain/auto_examples/models/index.html": "neuraltrain/auto_examples/index.html",
+    "neuraltrain/auto_examples/models/02_models.html": "neuraltrain/auto_examples/plot_01_models.html",
+    "neuraltrain/auto_examples/objectives/index.html": "neuraltrain/auto_examples/index.html",
+    "neuraltrain/auto_examples/objectives/03_objectives.html": "neuraltrain/auto_examples/plot_02_objectives.html",
+    "neuraltrain/auto_examples/trainer/index.html": "neuraltrain/auto_examples/index.html",
+    "neuraltrain/auto_examples/trainer/04_trainer.html": "neuraltrain/auto_examples/plot_03_training.html",
+}
+# pages of the published site (dev/, 0.4/) that this layout drops: old -> nearest new page
+redirects.update(
+    {
+        "_static/neuralbench-parallel-coords.html": "neuralbench/index.html",
+        "neuralbench/auto_examples/adding_model/sg_execution_times.html": "neuralbench/auto_examples/guides/index.html",
+        "neuralbench/auto_examples/adding_task/sg_execution_times.html": "neuralbench/auto_examples/guides/index.html",
+        "neuralbench/auto_examples/advanced/sg_execution_times.html": "neuralbench/auto_examples/guides/index.html",
+        "neuralbench/auto_examples/results/sg_execution_times.html": "neuralbench/auto_examples/guides/index.html",
+        "neuralbench/generated/neuralbench.callbacks.RecordingLevelEval.html": "neuralbench/api.html",
+        "neuralbench/generated/neuralbench.callbacks.TestFullRetrievalMetrics.html": "neuralbench/api.html",
+        "neuralbench/generated/neuralbench.transforms.AddDefaultEvents.html": "neuralbench/api.html",
+        "neuralbench/generated/neuralbench.utils.make_weighted_sampler.html": "neuralbench/api.html",
+        "neuralbench/tasks/_TEMPLATE.html": "neuralbench/tasks/tasks.html",
+        "neuraltrain/auto_examples/data/sg_execution_times.html": "neuraltrain/auto_examples/index.html",
+        "neuraltrain/auto_examples/models/sg_execution_times.html": "neuraltrain/auto_examples/index.html",
+        "neuraltrain/auto_examples/objectives/sg_execution_times.html": "neuraltrain/auto_examples/index.html",
+        "neuraltrain/auto_examples/trainer/sg_execution_times.html": "neuraltrain/auto_examples/index.html",
+        "neuraltrain/reference/generated/neuraltrain.augmentations.augmentations.BandstopFilterFFT.html": "neuraltrain/reference.html",
+        "neuraltrain/reference/generated/neuraltrain.augmentations.augmentations.BandstopFilterFFTConfig.html": "neuraltrain/reference.html",
+        "neuraltrain/reference/generated/neuraltrain.augmentations.augmentations.ChannelsDropoutConfig.html": "neuraltrain/reference.html",
+        "neuraltrain/reference/generated/neuraltrain.augmentations.augmentations.FrequencyShiftConfig.html": "neuraltrain/reference.html",
+        "neuraltrain/reference/generated/neuraltrain.augmentations.augmentations.GaussianNoiseConfig.html": "neuraltrain/reference.html",
+        "neuraltrain/reference/generated/neuraltrain.augmentations.augmentations.SmoothTimeMaskConfig.html": "neuraltrain/reference.html",
+        "neuraltrain/reference/generated/neuraltrain.augmentations.augmentations.TrivialBrainAugment.html": "neuraltrain/reference.html",
+        "neuraltrain/reference/generated/neuraltrain.augmentations.augmentations.TrivialBrainAugmentConfig.html": "neuraltrain/reference.html",
+        "neuraltrain/reference/generated/neuraltrain.losses.base.BaseLoss.html": "neuraltrain/generated/neuraltrain.losses.base.BaseLoss.html",
+        "neuraltrain/reference/generated/neuraltrain.losses.base.BaseTorchLoss.html": "neuraltrain/generated/neuraltrain.losses.base.BaseTorchLoss.html",
+        "neuraltrain/reference/generated/neuraltrain.losses.losses.ClipLoss.html": "neuraltrain/generated/neuraltrain.losses.losses.ClipLoss.html",
+        "neuraltrain/reference/generated/neuraltrain.losses.losses.MultiLoss.html": "neuraltrain/generated/neuraltrain.losses.losses.MultiLoss.html",
+        "neuraltrain/reference/generated/neuraltrain.losses.losses.SigLipLoss.html": "neuraltrain/generated/neuraltrain.losses.losses.SigLipLoss.html",
+        "neuraltrain/reference/generated/neuraltrain.metrics.base.BaseMetric.html": "neuraltrain/generated/neuraltrain.metrics.base.BaseMetric.html",
+        "neuraltrain/reference/generated/neuraltrain.metrics.base.BaseTorchMetric.html": "neuraltrain/generated/neuraltrain.metrics.base.BaseTorchMetric.html",
+        "neuraltrain/reference/generated/neuraltrain.metrics.metrics.CharacterErrorRates.html": "neuraltrain/generated/neuraltrain.metrics.metrics.CharacterErrorRates.html",
+        "neuraltrain/reference/generated/neuraltrain.metrics.metrics.GroupedMetric.html": "neuraltrain/reference.html",
+        "neuraltrain/reference/generated/neuraltrain.metrics.metrics.ImageSimilarity.html": "neuraltrain/generated/neuraltrain.metrics.metrics.ImageSimilarity.html",
+        "neuraltrain/reference/generated/neuraltrain.metrics.metrics.OnlinePearsonCorr.html": "neuraltrain/generated/neuraltrain.metrics.metrics.OnlinePearsonCorr.html",
+        "neuraltrain/reference/generated/neuraltrain.metrics.metrics.Rank.html": "neuraltrain/generated/neuraltrain.metrics.metrics.Rank.html",
+        "neuraltrain/reference/generated/neuraltrain.metrics.metrics.TopkAcc.html": "neuraltrain/generated/neuraltrain.metrics.metrics.TopkAcc.html",
+        "neuraltrain/reference/generated/neuraltrain.metrics.metrics.TopkAccFromScores.html": "neuraltrain/generated/neuraltrain.metrics.metrics.TopkAccFromScores.html",
+        "neuraltrain/reference/generated/neuraltrain.models.base.BaseBrainDecodeModel.html": "neuraltrain/generated/neuraltrain.models.base.BaseBrainDecodeModel.html",
+        "neuraltrain/reference/generated/neuraltrain.models.base.BaseModelConfig.html": "neuraltrain/generated/neuraltrain.models.base.BaseModelConfig.html",
+        "neuraltrain/reference/generated/neuraltrain.models.common.BahdanauAttention.html": "neuraltrain/reference.html",
+        "neuraltrain/reference/generated/neuraltrain.models.common.ChannelDropout.html": "neuraltrain/reference.html",
+        "neuraltrain/reference/generated/neuraltrain.models.common.ChannelMerger.html": "neuraltrain/generated/neuraltrain.models.common.ChannelMerger.html",
+        "neuraltrain/reference/generated/neuraltrain.models.common.FourierEmb.html": "neuraltrain/generated/neuraltrain.models.common.FourierEmb.html",
+        "neuraltrain/reference/generated/neuraltrain.models.common.LayerScale.html": "neuraltrain/reference.html",
+        "neuraltrain/reference/generated/neuraltrain.models.common.Mlp.html": "neuraltrain/generated/neuraltrain.models.common.Mlp.html",
+        "neuraltrain/reference/generated/neuraltrain.models.common.NormDenormScaler.html": "neuraltrain/reference.html",
+        "neuraltrain/reference/generated/neuraltrain.models.common.SubjectLayers.html": "neuraltrain/generated/neuraltrain.models.common.SubjectLayers.html",
+        "neuraltrain/reference/generated/neuraltrain.models.common.TemporalDownsampling.html": "neuraltrain/generated/neuraltrain.models.common.TemporalDownsampling.html",
+        "neuraltrain/reference/generated/neuraltrain.models.conformer.Conformer.html": "neuraltrain/generated/neuraltrain.models.conformer.Conformer.html",
+        "neuraltrain/reference/generated/neuraltrain.models.conv_transformer.ConvTransformer.html": "neuraltrain/generated/neuraltrain.models.conv_transformer.ConvTransformer.html",
+        "neuraltrain/reference/generated/neuraltrain.models.conv_transformer.ConvTransformerModel.html": "neuraltrain/reference.html",
+        "neuraltrain/reference/generated/neuraltrain.models.diffusion_prior.DiffusionPrior.html": "neuraltrain/generated/neuraltrain.models.diffusion_prior.DiffusionPrior.html",
+        "neuraltrain/reference/generated/neuraltrain.models.fmri_mlp.FmriLinear.html": "neuraltrain/generated/neuraltrain.models.fmri_mlp.FmriLinear.html",
+        "neuraltrain/reference/generated/neuraltrain.models.fmri_mlp.FmriLinearModel.html": "neuraltrain/reference.html",
+        "neuraltrain/reference/generated/neuraltrain.models.fmri_mlp.FmriMlp.html": "neuraltrain/generated/neuraltrain.models.fmri_mlp.FmriMlp.html",
+        "neuraltrain/reference/generated/neuraltrain.models.fmri_mlp.FmriMlpModel.html": "neuraltrain/reference.html",
+        "neuraltrain/reference/generated/neuraltrain.models.freqbandnet.FreqBandNet.html": "neuraltrain/generated/neuraltrain.models.freqbandnet.FreqBandNet.html",
+        "neuraltrain/reference/generated/neuraltrain.models.freqbandnet.FreqBandNetModel.html": "neuraltrain/reference.html",
+        "neuraltrain/reference/generated/neuraltrain.models.green.Green.html": "neuraltrain/generated/neuraltrain.models.green.Green.html",
+        "neuraltrain/reference/generated/neuraltrain.models.labram.NtLabram.html": "neuraltrain/generated/neuraltrain.models.labram.NtLabram.html",
+        "neuraltrain/reference/generated/neuraltrain.models.linear.Linear.html": "neuraltrain/generated/neuraltrain.models.linear.Linear.html",
+        "neuraltrain/reference/generated/neuraltrain.models.linear.LinearModel.html": "neuraltrain/reference.html",
+        "neuraltrain/reference/generated/neuraltrain.models.luna.NtLuna.html": "neuraltrain/generated/neuraltrain.models.luna.NtLuna.html",
+        "neuraltrain/reference/generated/neuraltrain.models.preprocessor.OnTheFlyPreprocessor.html": "neuraltrain/generated/neuraltrain.models.preprocessor.OnTheFlyPreprocessor.html",
+        "neuraltrain/reference/generated/neuraltrain.models.preprocessor.OnTheFlyPreprocessorModel.html": "neuraltrain/reference.html",
+        "neuraltrain/reference/generated/neuraltrain.models.reve.NtReve.html": "neuraltrain/generated/neuraltrain.models.reve.NtReve.html",
+        "neuraltrain/reference/generated/neuraltrain.models.simpleconv.SimpleConv.html": "neuraltrain/generated/neuraltrain.models.simpleconv.SimpleConv.html",
+        "neuraltrain/reference/generated/neuraltrain.models.simpleconv.SimpleConvModel.html": "neuraltrain/reference.html",
+        "neuraltrain/reference/generated/neuraltrain.models.simpleconv.SimpleConvTimeAgg.html": "neuraltrain/generated/neuraltrain.models.simpleconv.SimpleConvTimeAgg.html",
+        "neuraltrain/reference/generated/neuraltrain.models.simpleconv.SimpleConvTimeAggModel.html": "neuraltrain/reference.html",
+        "neuraltrain/reference/generated/neuraltrain.models.simplerconv.SimplerConv.html": "neuraltrain/generated/neuraltrain.models.simplerconv.SimplerConv.html",
+        "neuraltrain/reference/generated/neuraltrain.models.simplerconv.SimplerConvModel.html": "neuraltrain/reference.html",
+        "neuraltrain/reference/generated/neuraltrain.models.transformer.TransformerEncoder.html": "neuraltrain/reference.html",
+        "neuraltrain/reference/generated/neuraltrain.optimizers.base.BaseLRScheduler.html": "neuraltrain/generated/neuraltrain.optimizers.base.BaseLRScheduler.html",
+        "neuraltrain/reference/generated/neuraltrain.optimizers.base.BaseOptimizer.html": "neuraltrain/generated/neuraltrain.optimizers.base.BaseOptimizer.html",
+        "neuraltrain/reference/generated/neuraltrain.optimizers.base.BaseTorchLRScheduler.html": "neuraltrain/generated/neuraltrain.optimizers.base.BaseTorchLRScheduler.html",
+        "neuraltrain/reference/generated/neuraltrain.optimizers.base.BaseTorchOptimizer.html": "neuraltrain/generated/neuraltrain.optimizers.base.BaseTorchOptimizer.html",
+        "neuraltrain/reference/generated/neuraltrain.optimizers.base.LightningOptimizer.html": "neuraltrain/generated/neuraltrain.optimizers.base.LightningOptimizer.html",
+        "neuraltrain/reference/generated/neuraltrain.utils.BaseExperiment.html": "neuraltrain/generated/neuraltrain.utils.BaseExperiment.html",
+        "neuraltrain/reference/generated/neuraltrain.utils.CsvLoggerConfig.html": "neuraltrain/generated/neuraltrain.utils.CsvLoggerConfig.html",
+        "neuraltrain/reference/generated/neuraltrain.utils.StandardScaler.html": "neuraltrain/generated/neuraltrain.utils.StandardScaler.html",
+        "neuraltrain/reference/generated/neuraltrain.utils.TimedIterator.html": "neuraltrain/generated/neuraltrain.utils.TimedIterator.html",
+        "neuraltrain/reference/generated/neuraltrain.utils.WandbInfra.html": "neuraltrain/generated/neuraltrain.utils.WandbInfra.html",
+        "neuraltrain/reference/generated/neuraltrain.utils.WandbLoggerConfig.html": "neuraltrain/generated/neuraltrain.utils.WandbLoggerConfig.html",
+        "neuraltrain/reference/generated/neuraltrain.utils.convert_to_pydantic.html": "neuraltrain/generated/neuraltrain.utils.convert_to_pydantic.html",
+        "neuraltrain/reference/generated/neuraltrain.utils.run_grid.html": "neuraltrain/generated/neuraltrain.utils.run_grid.html",
+    }
+)
 
 # autodoc-pydantic: needed to document pydantic fields (``extra``, ``start``,
 # ...) which vanilla autodoc skips.
@@ -85,6 +219,8 @@ exclude_patterns = [
     "sg_execution_times.rst",
     "**/GALLERY_HEADER.rst",
     "neuralset/walkthrough/concepts_overview.rst",
+    "**/_TEMPLATE.rst",
+    "scripts",
 ]
 
 # Prefix document path to section labels
@@ -110,9 +246,7 @@ font_awesome = "https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/"
 html_css_files = [
     "custom.css",
     "conf.css",
-    "neuralbench-results-table.css",
-    "neuralbench-category-radars.css",
-    "neuralbench-model-scatter.css",
+    "landing.css",
     f"{font_awesome}all.min.css",
     f"{font_awesome}fontawesome.min.css",
     f"{font_awesome}solid.min.css",
@@ -132,9 +266,6 @@ html_js_files = [
     "code-builder.js",
     "quickstart-axes.js",
     "sidebar-nav.js",
-    "neuralbench-results-table.js",
-    "neuralbench-category-radars.js",
-    "neuralbench-model-scatter.js",
 ]
 
 html_theme_options = {
@@ -171,10 +302,14 @@ html_static_path = ["_static"]
 html_title = "neuroai"
 html_short_title = "neuroai"
 html_show_sourcelink = False
-html_favicon = "_static/favicon.ico"
+html_favicon = (
+    "https://dl.fbaipublicfiles.com/neuroai/site-media/logos/neuroai-favicon-v1.ico"
+)
 
 # Sphinx copybutton config
 copybutton_prompt_text = ">>> "
+# Skip copy buttons on blocks marked ``:class: no-copybutton`` (e.g. pseudo-code).
+copybutton_selector = "div:not(.no-copybutton) > div.highlight pre"
 
 # Intersphinx mapping
 intersphinx_mapping = {
@@ -200,7 +335,7 @@ nitpick_ignore_regex = [
     (r"py:class", r"^\{.*"),  # dict/set literals
     (r"py:class", r"^-?\d[\d._e+-]*$"),  # numeric literals
     (r"py:class", r"^\.\.$"),
-    (r"py:class", r"^tp\.Literal$"),
+    (r"py:class", r"^tp\.(Literal|ClassVar|Any)$"),
     # (b) malformed type annotations in docstrings (real Python refs never
     # contain whitespace)
     (r"py:class", r".*\s.*"),
@@ -220,8 +355,11 @@ nitpick_ignore_regex = [
     (r"py:(class|func|meth)", r"^umap\..*"),
     (r"py:(class|func|meth)", r"^seaborn\..*"),
     (r"py:(class|func|meth)", r"^torchinfo\..*"),
+    (r"py:(class|func|meth)", r"^(braindecode|torchmetrics)\..*"),
+    # study classes: listed by the study explorer, no API pages
+    (r"py:class", r"^neuralfetch\.studies\..*"),
     # (e) private helpers referenced in public docstrings
-    (r"py:class", r".*\._[A-Za-z]\w*$"),
+    (r"py:\w+", r"^(.*\.)?_[A-Za-z]\w*$"),
 ]
 
 
@@ -286,6 +424,20 @@ def _resolve_short_paths(app, env, node, contnode):
             node,
             contnode,
         )
+    # a bare name (``BrainModelBuildContext``): the one documented object of that name
+    if "." not in original:
+        domain = env.get_domain("py")
+        matches = [name for name in domain.objects if name.endswith(f".{original}")]
+        if len(matches) == 1:
+            return domain.resolve_xref(
+                env,
+                node["refdoc"],
+                app.builder,
+                node["reftype"],
+                matches[0],
+                node,
+                contnode,
+            )
     return None
 
 
@@ -322,6 +474,8 @@ def setup(app):
     app.connect("builder-inited", _regen_code_builder_data)
     app.connect("builder-inited", _regen_neuralfetch_explore_studies)
     app.connect("missing-reference", _resolve_short_paths)
+    app.connect("html-page-context", _gallery_source_links)
+    app.connect("html-page-context", _landing_assets)
 
     listeners = app.events.listeners.get("autodoc-skip-member", [])
     for i, ev in enumerate(listeners):
@@ -348,6 +502,7 @@ _PACKAGE_TO_REPO = {
     "neuralfetch": "neuralfetch-repo",
     "neuraltrain": "neuraltrain-repo",
     "neuralbench": "neuralbench-repo",
+    "neuralreport": "neuralreport-repo",
 }
 
 
@@ -370,18 +525,12 @@ sphinx_gallery_conf = {
         "neuralset/walkthrough",
         "neuralset/extending",
         # neuraltrain
-        "neuraltrain/tutorials/01_data",
-        "neuraltrain/tutorials/02_models",
-        "neuraltrain/tutorials/03_objectives",
-        "neuraltrain/tutorials/04_trainer",
+        "neuraltrain/tutorials",
         # neuralfetch
         "neuralfetch/tutorials",
         # neuralbench
         "neuralbench/tutorials/01_quickstart",
-        "neuralbench/tutorials/02_results",
-        "neuralbench/tutorials/03_adding_task",
-        "neuralbench/tutorials/04_adding_model",
-        "neuralbench/tutorials/05_advanced",
+        "neuralbench/tutorials/02_guides",
         "neuralbench/tutorials/06_eeg_challenge",
         "neuralbench/tutorials/07_biosignal_challenge_2026",
     ],
@@ -390,18 +539,12 @@ sphinx_gallery_conf = {
         "neuralset/auto_examples/walkthrough",
         "neuralset/auto_examples/extending",
         # neuraltrain
-        "neuraltrain/auto_examples/data",
-        "neuraltrain/auto_examples/models",
-        "neuraltrain/auto_examples/objectives",
-        "neuraltrain/auto_examples/trainer",
+        "neuraltrain/auto_examples",
         # neuralfetch
         "neuralfetch/auto_examples",
         # neuralbench
         "neuralbench/auto_examples/quickstart",
-        "neuralbench/auto_examples/results",
-        "neuralbench/auto_examples/adding_task",
-        "neuralbench/auto_examples/adding_model",
-        "neuralbench/auto_examples/advanced",
+        "neuralbench/auto_examples/guides",
         "neuralbench/auto_examples/eeg_challenge",
         "neuralbench/auto_examples/biosignal_challenge_2026",
     ],
@@ -427,3 +570,31 @@ sphinx_gallery_conf = {
     "remove_config_comments": True,
     "within_subsection_order": "FileNameSortKey",
 }
+
+
+def _gallery_source_links(app, pagename, templatename, context, doctree):
+    """Point the theme's view/edit buttons of a gallery page at its committed example."""
+    repo = html_theme_options["source_repository"].rstrip("/")
+    branch = html_theme_options["source_branch"]
+    directory = html_theme_options["source_directory"].strip("/")
+    pairs = zip(sphinx_gallery_conf["examples_dirs"], sphinx_gallery_conf["gallery_dirs"])
+    for examples_dir, gallery_dir in pairs:
+        if not pagename.startswith(f"{gallery_dir}/"):
+            continue
+        name = pagename[len(gallery_dir) + 1 :]
+        basename = "GALLERY_HEADER.rst" if name == "index" else f"{name}.py"
+        source = f"{directory}/{examples_dir}/{basename}"
+        context["theme_source_view_link"] = f"{repo}/blob/{branch}/{source}?plain=true"
+        context["theme_source_edit_link"] = f"{repo}/edit/{branch}/{source}"
+        return
+
+
+def _landing_assets(app, pagename, templatename, context, doctree):
+    """Pages including _landing/header.html keep landing.css only."""
+    raws = doctree.findall(nodes.raw) if doctree is not None else []
+    if not any(r.get("source", "").endswith("_landing/header.html") for r in raws):
+        return
+    context["css_files"] = [
+        c for c in context["css_files"] if c.filename.endswith("landing.css")
+    ]
+    context["script_files"] = []

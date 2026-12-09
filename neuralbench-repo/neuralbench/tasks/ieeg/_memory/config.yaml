@@ -1,0 +1,51 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
+
+# Old or new object?  Recognition test after exploring a virtual square, each image
+# rated from 1 (sure new) to 6 (sure old) (SEEG, PachecoEstefan2021Volitional).
+
+data:
+  study:
+    source:
+      name: PachecoEstefan2021Volitional
+    # the window ends 0.2 s or more before the rating
+    select_test:
+      name: QueryEvents
+      query: "type == 'Ieeg' or (phase == 'retrieval' and duration >= 1.2)"
+    # held-out objects: each one is old for every participant, or new for every one
+    split:
+      name: SklearnSplit
+      split_by: code
+      valid_split_ratio: 0.2
+      test_split_ratio: 0.2
+      valid_random_state: 33
+      test_random_state: 33
+  target:
+    =replace=: true
+    name: LabelEncoder
+    event_types: Stimulus
+    event_field: condition
+    return_one_hot: true
+    aggregation: trigger
+    predefined_mapping:
+      new: 0
+      active: 1
+      passive: 1
+  trigger_event_type: Stimulus
+  start: 0.0
+  duration: 1.0
+  summary_columns: [description, condition]
+compute_class_weights: true  # 25% recalled
+brain_model_output_size: &brain_model_output_size 2
+trainer_config.monitor: val/bal_acc
+trainer_config.mode: max
+loss:
+  name: CrossEntropyLoss
+  kwargs:
+    label_smoothing: 0.1
+metrics: !!python/object/apply:neuralbench.metric_configs.get_classification_metric_configs
+  - *brain_model_output_size

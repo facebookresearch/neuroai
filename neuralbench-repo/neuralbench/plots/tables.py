@@ -6,8 +6,6 @@
 
 """Table generation and data aggregation helpers for benchmark results."""
 
-from __future__ import annotations
-
 import typing as tp
 import warnings
 from pathlib import Path
@@ -19,9 +17,13 @@ from neuralbench.plots._constants import (
     MODEL_DISPLAY_NAMES,
     AdaptationMode,
 )
-from neuralbench.plots._filters import multi_dataset_tasks
 from neuralbench.plots.ranking import compute_task_ranks
-from neuralbench.registry import SKLEARN_BASELINE_MODELS, feature_based_baseline
+from neuralbench.registry import (
+    FOLD_SEED_OFFSET,
+    SKLEARN_BASELINE_MODELS,
+    TASK_FOLDS,
+    feature_based_baselines,
+)
 
 # Synthetic ``brain_model_name`` assigned to the task-appropriate sklearn row
 # after collapsing; resolves to ``"Handcrafted"`` via ``MODEL_DISPLAY_NAMES``.
@@ -33,7 +35,7 @@ _FM_DISPLAY_SET: frozenset[str] = frozenset(FM_DISPLAY)
 # Metrics logged as a fraction but reported (and given a perfect score in
 # :data:`neuralbench.plots._constants.METRIC_PERFECT_SCORE`) as a percentage.
 SCALE_TO_PERCENT: frozenset[str] = frozenset(
-    {"test/bal_acc", "test/full_retrieval/top5_acc_subject-agg"}
+    {"test/bal_acc", "test/full/bal_acc", "test/full_retrieval/top5_acc_subject-agg"}
 )
 
 # ---------------------------------------------------------------------------
@@ -42,28 +44,25 @@ SCALE_TO_PERCENT: frozenset[str] = frozenset(
 
 
 def _collapse_feature_based_baselines(df: pd.DataFrame) -> pd.DataFrame:
-    """Collapse per-pipeline sklearn baselines into a single "Handcrafted" row.
-
-    For each task, keeps only the sklearn-baseline rows whose
-    ``brain_model_name`` matches :func:`~neuralbench.registry.feature_based_baseline` and
-    relabels the kept rows to :data:`_FEATURE_BASED_LABEL` (so they resolve to
-    ``"Handcrafted"`` via ``MODEL_DISPLAY_NAMES``).  Non-matching sklearn
-    rows are dropped; deep-learning and constant-predictor rows pass through
-    unchanged.
-
-    This gives the headline bar / box charts a clean three-bar baseline story
-    (Chance, Dummy, Handcrafted) while still leaving the per-pipeline
-    results available in the cache for deeper diagnostic plots.
-    """
-    required = {"brain_model_name", "task_name"}
-    if not required.issubset(df.columns):
-        return df
+    """Keep each task's own sklearn pipelines (:func:`feature_based_baselines`),
+    relabelled :data:`_FEATURE_BASED_LABEL` ("Handcrafted"), and drop the other
+    sklearn rows; every other row passes through."""
     is_sklearn = df["brain_model_name"].isin(SKLEARN_BASELINE_MODELS)
     if not is_sklearn.any():
         return df
-    preferred = df["task_name"].map(feature_based_baseline, na_action="ignore")
-    # Keep rows that are either non-sklearn OR the task-preferred sklearn pipeline.
-    keep = (~is_sklearn) | (df["brain_model_name"] == preferred)
+    devices = df["device"] if "device" in df.columns else [None] * len(df)
+    is_preferred = pd.Series(
+        [
+            not pd.isna(task)
+            and name in feature_based_baselines(task, None if pd.isna(device) else device)
+            for name, task, device in zip(
+                df["brain_model_name"], df["task_name"], devices, strict=True
+            )
+        ],
+        index=df.index,
+    )
+    # Keep rows that are either non-sklearn OR a task-preferred sklearn pipeline.
+    keep = (~is_sklearn) | is_preferred
     out = df.loc[keep].copy()
     out.loc[out["brain_model_name"].isin(SKLEARN_BASELINE_MODELS), "brain_model_name"] = (
         _FEATURE_BASED_LABEL
@@ -78,10 +77,12 @@ def _disambiguate_model_variants(df: pd.DataFrame) -> pd.DataFrame:
     wrappers, probe layers, checkpoints, or model hyperparameters on the same
     backbone) would otherwise collapse into a single ``model_name`` and be
     averaged together as if they were seeds.  For each model that carries more
-    than one ``model_variant``, the suffix lists only the ``key=value``
-    components that actually differ across its variants -- so labels stay
-    minimal (shared components, including the opaque ``cfg`` hash, are dropped)
-    and the canonical one-config-per-model case is left unchanged.
+    than one ``model_variant`` within a single (task, dataset) cell, the suffix
+    lists only the ``key=value`` components that actually differ across its
+    variants -- so labels stay minimal (shared components, including the opaque
+    ``cfg`` hash, are dropped).  A model with one config per cell keeps its
+    clean display name, even when that config differs between cells (e.g. the
+    task-appropriate sklearn pipeline behind "Handcrafted").
     """
     if "model_variant" not in df.columns:
         return df
@@ -90,20 +91,13 @@ def _disambiguate_model_variants(df: pd.DataFrame) -> pd.DataFrame:
     def _components(tag: str) -> set[str]:
         return {part for part in tag.split(";") if part}
 
+    key = [c for c in ("model_name", "task_name", "dataset_name") if c in df.columns]
+    n_per_cell = variant.groupby([df[c] for c in key], dropna=False).transform("nunique")
     labels = df["model_name"].copy()
     for base, idx in df.groupby("model_name").groups.items():
-        # The collapsed classical baseline intentionally uses a different
-        # task-appropriate sklearn pipeline per task (see
-        # ``_collapse_feature_based_baselines`` / ``FEATURE_BASED_BY_TASK``),
-        # so its ``model_variant`` differs across tasks.  Those are not
-        # competing configs on one task -- they are one headline "Handcrafted"
-        # baseline -- so keep it as a single entry instead of splitting it into
-        # per-pipeline ``Handcrafted [cfg=...]`` rows.
-        if base == MODEL_DISPLAY_NAMES.get(_FEATURE_BASED_LABEL, "Handcrafted"):
+        if n_per_cell.loc[idx].max() <= 1:
             continue
         tags = variant.loc[idx]
-        if tags.nunique() <= 1:
-            continue  # single config -> keep the clean display name
         shared = set.intersection(*(_components(t) for t in tags))
         for i in idx:
             distinguishing = sorted(_components(variant.loc[i]) - shared)
@@ -145,27 +139,16 @@ def _check_no_collisions(df: pd.DataFrame) -> None:
     )
 
 
-_STRATEGY_ABBREV: dict[str, str] = {
-    "finetune": "FT",
-    "linear_probe": "LP",
-    "attentive_probe": "AP",
-    "lpft": "LP-FT",
-}
-
-
 def eval_mode_suffix(eval_mode: str) -> str:
-    """Display-name suffix for an ``eval_mode`` tag (``"lora_r4"`` -> ``" (LoRA r4)"``).
+    """Display-name suffix for an ``eval_mode`` tag
+    (``"lplora-r8_no-agg_attentive"`` -> ``" (AP-LoRA r8)"``).
 
     Unknown tags get no suffix.
     """
-    mode = AdaptationMode.parse(eval_mode)
-    if mode.is_lora:
-        abbrev = f"LoRA r{mode.lora_rank}"
-    elif mode.strategy in _STRATEGY_ABBREV:
-        abbrev = _STRATEGY_ABBREV[mode.strategy]
-    else:
+    parts = AdaptationMode.parse(eval_mode).display_parts(abbreviated=True)
+    if parts is None:
         return ""
-    return f" ({abbrev} {mode.aggregation})" if mode.aggregation else f" ({abbrev})"
+    return f" ({' '.join(p for p in parts if p)})"
 
 
 def _result_is_foundation(row: dict[str, tp.Any]) -> bool:
@@ -179,9 +162,7 @@ def _result_is_foundation(row: dict[str, tp.Any]) -> bool:
 def foundation_eval_modes(results: list[dict[str, tp.Any]]) -> list[str]:
     """Distinct adaptation strategies among FM results, in canonical order."""
     modes = {
-        str(row.get("eval_mode") or "finetune")
-        for row in results
-        if _result_is_foundation(row)
+        str(row.get("eval_mode") or "ft") for row in results if _result_is_foundation(row)
     }
     return sorted(modes, key=lambda m: AdaptationMode.parse(m).sort_key)
 
@@ -194,8 +175,26 @@ def filter_results_for_eval_mode(
         row
         for row in results
         if not _result_is_foundation(row)
-        or str(row.get("eval_mode") or "finetune") == eval_mode
+        or str(row.get("eval_mode") or "ft") == eval_mode
     ]
+
+
+def merge_task_folds(results: list[dict[str, tp.Any]]) -> list[dict[str, tp.Any]]:
+    """The results of a task's extra folds (:data:`~neuralbench.registry.TASK_FOLDS`) as
+    extra seeds of the task (seed offset by ``FOLD_SEED_OFFSET`` per fold), so that the
+    task's score is the mean over its folds and seeds."""
+    offsets: dict[str, tuple[str, int]] = {}
+    for folds in TASK_FOLDS.values():
+        for fold, task in folds.items():
+            n = sum(1 for t, _ in offsets.values() if t == task)
+            offsets[fold] = (task, FOLD_SEED_OFFSET * (n + 1))
+    out = []
+    for result in results:
+        if result.get("task_name") in offsets:
+            task, offset = offsets[result["task_name"]]
+            result = {**result, "task_name": task, "seed": result["seed"] + offset}
+        out.append(result)
+    return out
 
 
 def build_results_df(
@@ -203,6 +202,7 @@ def build_results_df(
     loss_to_metric_mapping: dict[str, str],
     *,
     suffix_eval_mode: bool = True,
+    task_metrics: dict[str, str] | None = None,
 ) -> pd.DataFrame:
     """Transform raw experiment dicts into a plot-ready DataFrame.
 
@@ -210,8 +210,10 @@ def build_results_df(
     names carry their strategy (``"REVE (LoRA r32)"``) so each stays a distinct
     entry; pass ``False`` for frames already holding a single strategy.
     ``base_model_name`` always holds the unsuffixed display name.
+    ``task_metrics`` replaces the loss's headline metric for the tasks it names.
+    The extra folds of a task count as its seeds (:func:`merge_task_folds`).
     """
-    df = pd.DataFrame(results)
+    df = pd.DataFrame(merge_task_folds(results))
     df = _collapse_feature_based_baselines(df)
     df["model_name"] = df["brain_model_name"].map(
         lambda name: MODEL_DISPLAY_NAMES.get(name, name)
@@ -220,9 +222,9 @@ def build_results_df(
     df["base_model_name"] = df["model_name"]
     # cached results predating eval_mode are all finetunes
     if "eval_mode" not in df.columns:
-        df["eval_mode"] = "finetune"
+        df["eval_mode"] = "ft"
     else:
-        df["eval_mode"] = df["eval_mode"].fillna("finetune")
+        df["eval_mode"] = df["eval_mode"].fillna("ft")
     is_fm = df["base_model_name"].isin(_FM_DISPLAY_SET)
     # only FMs are swept over strategies, so only their tags decide suffixing
     if suffix_eval_mode and df.loc[is_fm, "eval_mode"].nunique() > 1:
@@ -234,8 +236,12 @@ def build_results_df(
         key = [c for c in ("model_name", "task_name", "dataset_name") if c in df.columns]
         swept = df.groupby(key, dropna=False)["space_name"].transform("nunique") > 1
         variant = df.get("model_variant", pd.Series("", index=df.index)).fillna("")
+        # astype(str): an all-None column (no spaces at all) is object dtype,
+        # which pandas >= 3 refuses to add to str even on an empty selection
         df.loc[swept, "model_variant"] = (
-            variant[swept] + ";space=" + df.loc[swept, "space_name"]
+            variant[swept].astype(str)
+            + ";space="
+            + df.loc[swept, "space_name"].astype(str)
         )
     df = _disambiguate_model_variants(df)
     df["loss_name"] = df.loss.apply(pd.Series).name
@@ -245,8 +251,10 @@ def build_results_df(
         raise KeyError(
             "No headline metric configured in loss_to_metric_mapping for "
             f"loss name(s) {unmapped}.  Add an entry to "
-            "neuralbench.aggregator.Aggregator.loss_to_metric_mapping."
+            "neuralbench.aggregator.BenchmarkAggregator.loss_to_metric_mapping."
         )
+    if task_metrics:
+        df["metric_name"] = df.task_name.map(task_metrics).fillna(df["metric_name"])
     df["metric_value"] = df.apply(lambda x: x[x["metric_name"]], axis=1)
     df.loc[df.metric_name.isin(SCALE_TO_PERCENT), "metric_value"] *= 100.0
     _check_no_collisions(df)
@@ -265,21 +273,15 @@ def _format_mean_std(mean: float, std: float) -> str:
     return f"{mean:0.3f} \u00b1 {std:0.3f}"
 
 
-def make_results_table(
-    df: pd.DataFrame,
-    output_dir: Path,
-    *,
-    facet_column: str = "task_name",
-    color_column: str = "model_name",
-) -> pd.DataFrame:
+def make_results_table(df: pd.DataFrame, output_dir: Path) -> pd.DataFrame:
     """Aggregate mean +/- std per task/model and save as CSV."""
-    agg_df = df.groupby([facet_column, "metric_name", color_column]).metric_value.agg(
+    agg_df = df.groupby(["task_name", "metric_name", "model_name"]).metric_value.agg(
         ["mean", "std"]
     )
     agg_df["perf"] = agg_df.apply(lambda x: _format_mean_std(x["mean"], x["std"]), axis=1)
     wide_df = agg_df.reset_index().pivot(
-        index=[facet_column, "metric_name"],
-        columns=color_column,
+        index=["task_name", "metric_name"],
+        columns="model_name",
         values="perf",
     )
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -314,16 +316,15 @@ def make_full_table(
     df: pd.DataFrame,
     output_dir: Path,
 ) -> pd.DataFrame | None:
-    """Per-dataset breakdown table for the Full variant: mean +/- std (over seeds) for each combination."""
-    if "dataset_name" not in df.columns:
+    """Export every Extended task/dataset combination, with mean +/- std over seeds.
+
+    Single-dataset tasks are included: this table is also the input to Lite-suite
+    selection and must cover the same tasks as the Extended leaderboard.
+    """
+    if df.empty or "dataset_name" not in df.columns:
         return None
 
-    multi_tasks = multi_dataset_tasks(df)
-    if not multi_tasks:
-        return None
-
-    sub = df[df.task_name.isin(multi_tasks)]
-    agg = sub.groupby(["task_name", "dataset_name", "metric_name", "model_name"])[
+    agg = df.groupby(["task_name", "dataset_name", "metric_name", "model_name"])[
         "metric_value"
     ].agg(["mean", "std"])
     agg["perf"] = agg.apply(lambda x: _format_mean_std(x["mean"], x["std"]), axis=1)
@@ -335,7 +336,7 @@ def make_full_table(
     output_dir.mkdir(parents=True, exist_ok=True)
     out_path = output_dir / "full_table.csv"
     wide.to_csv(out_path)
-    print(f"  Full-variant table saved to {out_path}")
+    print(f"  Extended table saved to {out_path}")
     return wide
 
 
@@ -347,20 +348,19 @@ def make_full_table(
 def print_skip_table(
     total: dict[tuple[str, str], int],
     skipped: dict[tuple[str, str], int],
-    failed: dict[tuple[str, str], int] | None = None,
+    failed: dict[tuple[str, str], int],
 ) -> None:
     """Print a tasks x models table of included / total experiment counts.
 
     *failed* is the subset of *skipped* whose job errored out, as opposed to
     not having run yet; those counts are marked with a trailing ``!n``.
     """
-    failed = failed or {}
     tasks = sorted({t for t, _ in total})
     models = sorted({m for _, m in total})
 
     cells: dict[tuple[str, str], str] = {}
-    model_totals: dict[str, tuple[int, int]] = {m: (0, 0) for m in models}
-    task_totals: dict[str, tuple[int, int]] = {t: (0, 0) for t in tasks}
+    model_totals: dict[str, tuple[int, int]] = dict.fromkeys(models, (0, 0))
+    task_totals: dict[str, tuple[int, int]] = dict.fromkeys(tasks, (0, 0))
     for task in tasks:
         for model in models:
             key = (task, model)

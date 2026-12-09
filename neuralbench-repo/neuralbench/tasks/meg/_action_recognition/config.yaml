@@ -1,0 +1,52 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
+# meg/action_recognition: which of HAD's 5 top-level action categories
+# (superclass_level0) the viewed clip depicted; balanced-accuracy chance is 20%.
+
+data:
+  study:
+    source:
+      name: Zhang2026LargeMeg
+    # events.tsv types video off / resp / begin / end as Stimulus too, and none
+    # of those carry a class; pipeline step because ``-d`` overwrites a query
+    filter_video_onsets:
+      name: QueryEvents
+      query: "(type == 'Meg') | (description == 'video on')"
+    # participants share clips in two disjoint groups; testing on one keeps
+    # every test clip unseen in training
+    split:
+      name: PredefinedSplit
+      test_split_query: >-
+        subject.str.removeprefix('Zhang2026LargeMeg/') in
+        ['02', '03', '10', '13', '15', '16', '19', '21', '23', '24', '25', '26']
+      valid_split_by: subject
+      valid_split_ratio: 0.2
+      valid_random_state: 33
+  target:
+    =replace=: true
+    name: LabelEncoder
+    event_types: Stimulus
+    event_field: superclass_level0
+    return_one_hot: true
+    aggregation: trigger
+  trigger_event_type: Stimulus
+  # first second of the 2 s clip: ends >1 s before the sports/non-sports button
+  # press (1st percentile 2.109 s), so motor preparation cannot leak the label
+  start: 0.0
+  duration: 1.0
+  drop_incomplete: true
+  summary_columns: [superclass_level0, class_name, stim_is_sports]
+brain_model_output_size: &brain_model_output_size 5
+# 6% (Eating and drinking) to 45% (Sports) of trials
+trainer_config.monitor: val/bal_acc
+trainer_config.mode: max
+loss:
+  name: CrossEntropyLoss
+  kwargs:
+    label_smoothing: 0.1
+metrics: !!python/object/apply:neuralbench.metric_configs.get_classification_metric_configs
+  - *brain_model_output_size

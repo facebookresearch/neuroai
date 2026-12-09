@@ -26,8 +26,18 @@ Studies
    :nosignatures:
 
    Study
+   EventsTransform
    SpecialLoader
    StudyInfo
+
+.. currentmodule:: neuralset.events.utils
+
+.. autosummary::
+   :toctree: generated/
+   :nosignatures:
+
+   standardize_events
+   query_with_index
 
 Events
 ------
@@ -39,6 +49,7 @@ Events
    :nosignatures:
 
    Action
+   AlignedText
    Artifact
    Audio
    Background
@@ -46,6 +57,7 @@ Events
    BaseSplittableEvent
    BaseText
    CategoricalEvent
+   Ecg
    Eeg
    Emg
    Event
@@ -55,6 +67,7 @@ Events
    Ieeg
    Image
    Keystroke
+   Kinematics
    Meg
    MneRaw
    Phoneme
@@ -90,10 +103,7 @@ Transforms
    :nosignatures:
 
    EnsureTexts
-   AddConcatenationContext
-   AddContextToWords
-   AddPartOfSpeech
-   AddPhonemes
+   AddAlignedTexts
    AddSentenceToWords
    AddSummary
 
@@ -105,7 +115,6 @@ Transforms
 
    AssignKSplits
    AssignSentenceSplit
-   AssignWordSplitAndContext
    SklearnSplit
 
 .. currentmodule:: neuralset.events.transforms.audio
@@ -136,6 +145,62 @@ Extractors — Base
    BaseExtractor
    BaseStatic
 
+Extractors — Batch transforms
+-----------------------------
+
+.. currentmodule:: neuralset.extractors.batch_transforms
+
+.. autosummary::
+   :toctree: generated/
+   :nosignatures:
+
+   Padding
+   BatchNormalization
+   BraindecodeAugmentation
+
+Extractors — Step pipelines (experimental)
+------------------------------------------
+
+.. currentmodule:: neuralset.extractors.steps
+
+.. autosummary::
+   :toctree: generated/
+   :nosignatures:
+
+   PipelineExtractor
+   BaseStepExtractor
+   EventSelector
+   Crop
+   Collate
+   Request
+
+Extractors — fMRI steps
+-----------------------
+
+.. currentmodule:: neuralset.extractors.steps.fmri
+
+.. autosummary::
+   :toctree: generated/
+   :nosignatures:
+
+   FmriPipeline
+   FmriRead
+   FmriClean
+   FmriResample
+   FmriPad
+   FmriMask
+   FmriUnmask
+   FmriSurface
+   FmriFsaverageSmooth
+   FmriAtlas
+   FmriGlasser
+   FmriCifti
+   FrameStandardize
+   FmriFlip
+   FmriCropOrPad
+   FmriFlatMap
+   FmriFlatUnmask
+
 Extractors — General
 --------------------
 
@@ -150,6 +215,17 @@ Extractors — General
    LabelEncoder
    Pulse
 
+Extractors — Kinematics
+-----------------------
+
+.. currentmodule:: neuralset.extractors.kinematics
+
+.. autosummary::
+   :toctree: generated/
+   :nosignatures:
+
+   KinematicsExtractor
+
 Extractors — Neuro
 -------------------
 
@@ -159,7 +235,7 @@ Extractors — Neuro
    :toctree: generated/
    :nosignatures:
 
-   ChannelPositions
+   EcgExtractor
    EegExtractor
    EmgExtractor
    FmriExtractor
@@ -168,7 +244,51 @@ Extractors — Neuro
    IeegExtractor
    MegExtractor
    MneRaw
+   SampleTimes
    SpikesExtractor
+
+Extractors — Channel references
+-------------------------------
+
+.. currentmodule:: neuralset.extractors.neuro
+
+.. autosummary::
+   :toctree: generated/
+   :nosignatures:
+
+   BipolarReference
+   CommonAverageReference
+
+Extractors — fMRI projections and cleaning
+------------------------------------------
+
+.. currentmodule:: neuralset.extractors.neuro
+
+.. autosummary::
+   :toctree: generated/
+   :nosignatures:
+
+   FmriCleaner
+   SurfaceProjector
+   MaskProjector
+   AtlasProjector
+   GlasserProjector
+   CiftiProjector
+
+Extractors — Channels
+---------------------
+
+.. currentmodule:: neuralset.extractors.channels
+
+.. autosummary::
+   :toctree: generated/
+   :nosignatures:
+
+   ChannelPositions
+   ChannelRegions
+   ChannelSpectra
+   ChannelType
+   MegChannelPositions
 
 Extractors — Audio
 ------------------
@@ -198,6 +318,8 @@ Extractors — Text
    :nosignatures:
 
    HuggingFaceText
+   HuggingFaceWord
+   HuggingFaceSentence
    SentenceTransformer
    SonarEmbedding
    SpacyEmbedding
@@ -214,6 +336,7 @@ Extractors — Image
    :toctree: generated/
    :nosignatures:
 
+   ClipVersatileDiffusion
    ColorHistogram
    HOG
    HuggingFaceImage
@@ -231,6 +354,17 @@ Extractors — Video
 
    HuggingFaceVideo
 
+Extractors — Multimodal
+-----------------------
+
+.. currentmodule:: neuralset.extractors.omni
+
+.. autosummary::
+   :toctree: generated/
+   :nosignatures:
+
+   QwenOmni
+
 Extractors — Meta
 -----------------
 
@@ -241,6 +375,7 @@ Extractors — Meta
    :nosignatures:
 
    AggregatedExtractor
+   ContinuousPCA
    CroppedExtractor
    ExtractorPCA
    HuggingFacePCA
@@ -257,6 +392,8 @@ DataLoader
    :nosignatures:
 
    Segment
+   list_segments
+   find_incomplete_segments
 
 .. currentmodule:: neuralset.dataloader
 
@@ -278,7 +415,6 @@ Splitting
    :nosignatures:
 
    DeterministicSplitter
-   chunk_events
 
 .. currentmodule:: neuralset.events.transforms.splitting
 

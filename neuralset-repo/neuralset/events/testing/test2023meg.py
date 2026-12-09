@@ -31,15 +31,14 @@ class Test2023Meg(study.Study):
             yield dict(subject=str(i))
 
     def _load_timeline_events(self, timeline: dict[str, tp.Any]) -> pd.DataFrame:
-        # FIXME should not be required? use spacy?
         info = study.SpecialLoader(method=self._load_raw, timeline=timeline).to_json()
         events = pd.DataFrame(
             [
-                # use ":" in name to avoid file existence check
                 dict(start=1.0, type="Word", text="hello", split="train"),
                 dict(start=2.0, type="Word", text="world", split="train"),
                 dict(start=11.0, type="Word", text="good", split="test"),
                 dict(start=12.0, type="Word", text="bye", split="test"),
+                # ":" in filepath: no file existence check
                 dict(start=1.0, type="Image", filepath="fake:hello.png", split="train"),
                 dict(start=2.0, type="Image", filepath="fake:world.png", split="train"),
                 dict(start=11.0, type="Image", filepath="fake:good.png", split="test"),
@@ -60,18 +59,15 @@ class Test2023Meg(study.Study):
         fif = self.path / f"sub-{tl['subject']}-raw.fif"
         if not fif.exists():
             n_chans = 20
-            # lets vary number of channels across subjects
-            n_chans += int(tl["subject"])
+            n_chans += int(tl["subject"])  # varies across subjects
             sfreq = 100.0
             n_times = 10_000
-            # Use some actual channel names (and some channel names not found in default layout) so
-            # we can test out channel position-related extractors
+            # layout names (+ one absent from it) for channel-position extractors
             layout = mne.channels.read_layout("Vectorview-mag")
             ch_names = layout.names[: n_chans - 1] + ["INVALID_CHANNEL"]
             ch_types = ["mag"] * (n_chans - 2) + ["grad", "misc"]
             info = mne.create_info(ch_names, sfreq=sfreq, ch_types=ch_types)
 
-            # Add some channel positions
             locs = np.random.rand(n_chans, 3)
             for i, loc in enumerate(locs):
                 if ch_names[i] != "INVALID_CHANNEL":
@@ -80,7 +76,7 @@ class Test2023Meg(study.Study):
             np.random.seed(0)
             data = np.ones((n_chans, 1)) * np.arange(n_times)[None, :] / sfreq
             raw = mne.io.RawArray(data, info, verbose=False)
-            fif.parent.mkdir(exist_ok=True)
+            fif.parent.mkdir(parents=True, exist_ok=True)
 
             raw.save(fif, verbose=False)
         return mne.io.Raw(fif, verbose=False)

@@ -1,0 +1,57 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
+# Which intonation contour does a heard sentence carry: neutral, question, or
+# emphasis on its first or third word?  Tang2017Intonational: 4 sentences x 4
+# contours x 3 speakers, each played many times.  Whole sentences are held out,
+# so test contours ride on unheard words.
+
+data:
+  study:
+    source:
+      name: Tang2017Intonational
+    # pipeline step, not ``source.query``: debug mode overwrites the latter
+    select_intonation:
+      name: QueryEvents
+      query: "task == 'intonation' and type in ['Ieeg', 'Audio']"
+    # one sentence each for val and test
+    split:
+      name: SklearnSplit
+      split_by: sentence_number
+      valid_split_ratio: 0.25
+      test_split_ratio: 0.25
+      valid_random_state: 33
+      test_random_state: 33
+  neuro:
+    # 32 channels of EC122 (runs 30, 40) and EC131 (run 48) are NaN throughout
+    fill_non_finite: 0.0
+  target:
+    =replace=: true
+    name: LabelEncoder
+    event_types: Audio
+    # 1 neutral, 2 question, 3 and 4 emphasis on word 1 or 3
+    event_field: sentence_type
+    return_one_hot: true
+    aggregation: trigger
+  trigger_event_type: Audio
+  # 2.2 s sentences played 3 s apart
+  start: 0.0
+  duration: 3.0
+  drop_incomplete: true
+  # 64 windows filled an H200 when fine-tuning DIVER-1 with the attentive probe:
+  # batches of 32, accumulated over 2 steps (an effective batch of 64)
+  batch_size: 32
+  summary_columns: [sentence_type, sentence_number]
+brain_model_output_size: &brain_model_output_size 4
+trainer_config.monitor: val/bal_acc
+trainer_config.accumulate_grad_batches: 2  # with data.batch_size: 32
+trainer_config.mode: max
+loss:
+  name: CrossEntropyLoss
+  kwargs:
+    label_smoothing: 0.1
+metrics: !!python/object/apply:neuralbench.metric_configs.get_classification_metric_configs
+  - *brain_model_output_size

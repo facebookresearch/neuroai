@@ -9,12 +9,16 @@ override-dependencies = ["docutils>=0.20"]
 exclude-newer = "3 days"
 
 # Packages we publish — exempt from the window above.
+[tool.uv.extra-build-dependencies]
+mamba-ssm = [{ requirement = "torch", match-runtime = true }]  # builds against torch
+
 [tool.uv.exclude-newer-package]
 exca = "2099-01-01"
 submitit = "2099-01-01"
 
 [tool.ruff]
 line-length = 90
+target-version = "py312"
 exclude = [
     "__editable__",
     "docs/pythonplusplus",
@@ -30,6 +34,16 @@ select = [
     "A",   # flake8-builtins (parity: redefined-builtin)
     "B006",  # mutable default argument (parity: dangerous-default-value)
     "PIE790",  # unnecessary-placeholder (rough parity: unnecessary-pass)
+    "UP",  # pyupgrade: native syntax for the target version
+    "C4",  # flake8-comprehensions
+    "RET505",  # no else after return
+    "PIE",  # flake8-pie (unnecessary range start, dict kwargs, ...)
+    "SIM118",  # `key in dict`, not `key in dict.keys()`
+    "FURB",  # refurb (str.removeprefix, `x or y`, regex flag names, ...)
+    "PLR1714",  # `x in {a, b}`, not `x == a or x == b`
+    "PTH123",  # pathlib: Path.open / read_text / write_text, not open()
+    "B007",  # unused loop variable
+    "B904",  # `raise ... from` inside `except`
 ]
 ignore = [
     "E501",  # line too long (formatter handles this)
@@ -37,6 +51,8 @@ ignore = [
     "E722",  # bare except (intentional in defensive data-loading code)
     "E731",  # lambda assignment (common pattern in tests)
     "E741",  # ambiguous variable name (l, O — intentional in math code)
+    "C408",  # dict(a=1) calls are fine
+    "UP040", "UP046", "UP047",  # PEP 695 type statements change runtime behaviour (pydantic)
 ]
 
 [tool.ruff.lint.isort]
@@ -61,7 +77,10 @@ plugins = ["pydantic.mypy"]
 [tool.codespell]
 # Use `codespell[toml]` for local runs — plain `codespell` ignores this config.
 # Ref: https://github.com/codespell-project/codespell#using-a-config-file
-skip = '.git,.git-meta,.gitignore,.gitattributes,*.css,*/.venv/*,*/.tox/*,*_explore_data.html'
+# `*/static/vendor/*`: third-party minified JS shipped verbatim, whose mangled
+# two-letter identifiers read as typos by the thousand.
+# `*/_static/landing/*.json`: the landing page's generated data (base64 arrays).
+skip = '.git,.git-meta,.gitignore,.gitattributes,*.css,*/.venv/*,*/.tox/*,*_explore_data.html,*/static/vendor/*,*/_static/landing/*.json'
 check-hidden = true
 # Ignore URLs: URL paths may contain sequences that look like typos
 ignore-regex = 'https?://\S+'
@@ -74,5 +93,12 @@ ignore-multiline-regex = 'bibtex[^\n]*= """[\s\S]*?"""|codespell:ignore-begin[\s
 # toi, rouge: French words ("you", "red") used in accent-insensitive matching tests
 # fo: test timeline identifier string
 # lond: London site code in Nieuwland2018 filenames
+# covert: "covert speech" (silent/imagined speech), not a "convert" typo
+# sems: plural of SEM (standard error of the mean), used as a variable name
 # notin: Python AST class ast.NotIn
-ignore-words-list = 'fro,toi,rouge,fo,lond,notin'
+# pary: the MartinezCagigal2023 "p-ary" cVEP dataset
+# ans: workspace response-style trigger
+# als: amyotrophic lateral sclerosis, in BCI study docstrings
+# foto: Stillova2015Role trigger channel name
+# baloon: Poldrack2016Phenome BART trial_type value, queried in fmri/risk_feedback
+ignore-words-list = 'fro,toi,rouge,fo,lond,covert,sems,notin,pary,ans,als,foto,baloon'

@@ -48,6 +48,15 @@ def test_clip_loss(norm_kind, temperature, symmetric, larger_retrieval_set):
         assert not out.isnan()
 
 
+def test_clip_scores_stay_float32_under_autocast():
+    loss = ClipLoss(norm_kind="xy")
+    estimate, candidate = torch.randn(8, 12).bfloat16(), torch.randn(8, 12)
+    with torch.autocast("cpu", dtype=torch.bfloat16):
+        scores = loss.get_scores(estimate, candidate)
+    assert scores.dtype == torch.float32
+    torch.testing.assert_close(scores, loss.get_scores(estimate.float(), candidate))
+
+
 @pytest.mark.parametrize("norm_kind", ["x", "y", "xy"])
 @pytest.mark.parametrize("temperature", [False, True])
 @pytest.mark.parametrize("bias", [False, True])
@@ -101,7 +110,7 @@ def test_multi_loss(weights):
     mse_loss = losses["mse"](y_pred, y_true)
     clip_loss = losses["clip"](y_pred, y_true)
     if weights is None:
-        weights = {name: 1.0 for name in losses}
+        weights = dict.fromkeys(losses, 1.0)
     total = sum([weights[name] * out[name] for name in losses])
 
     assert out["total"] == total
@@ -175,69 +184,74 @@ def _global_inputs() -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
     )
 
 
-def _distributed_clip_worker(
-    rank: int,
-    rank_sizes: tuple[int, ...],
-    rendezvous: str,
-) -> None:
-    world_size = len(rank_sizes)
+# equal and unequal batch splits across the 2 ranks
+_RANK_SIZES = ((3, 3), (2, 4))
+
+
+def _distributed_clip_worker(rank: int, rendezvous: str) -> None:
+    # one process group for all splits: spawning the workers takes seconds
     dist.init_process_group(
         "gloo",
         init_method=f"file://{rendezvous}",
         rank=rank,
-        world_size=world_size,
+        world_size=len(_RANK_SIZES[0]),
     )
     try:
-        inputs, candidates, weight = _global_inputs()
-        start = sum(rank_sizes[:rank])
-        rank_slice = slice(start, start + rank_sizes[rank])
-        local_inputs = inputs[rank_slice].clone().requires_grad_(True)
-        local_candidates = candidates[rank_slice].clone().requires_grad_(True)
-
-        module = _ProjectionLoss(distributed=True)
-        module.projection.weight.data.copy_(weight)
-        ddp_module = nn.parallel.DistributedDataParallel(module)
-        actual = ddp_module(local_inputs, local_candidates)
-        actual.backward()
-
-        misaligned = losses.DistributedClipLoss(
-            norm_kind="y", temperature=False, symmetric=False
-        )
-        extra_candidate = int(rank == 0)
-        with pytest.raises(ValueError, match="as many candidates as estimates"):
-            misaligned(torch.randn(2, 4), torch.randn(2 + extra_candidate, 4))
-
-        reference_inputs = inputs.clone().requires_grad_(True)
-        reference_candidates = candidates.clone().requires_grad_(True)
-        reference = _ProjectionLoss(distributed=False)
-        reference.projection.weight.data.copy_(weight)
-        expected = reference(reference_inputs, reference_candidates)
-        expected.backward()
-
-        assert local_inputs.grad is not None
-        assert local_candidates.grad is not None
-        assert reference_inputs.grad is not None
-        assert reference_candidates.grad is not None
-        torch.testing.assert_close(actual, expected)
-        torch.testing.assert_close(
-            module.projection.weight.grad, reference.projection.weight.grad
-        )
-        torch.testing.assert_close(
-            module.loss.temperature.grad, reference.loss.temperature.grad
-        )
-        torch.testing.assert_close(
-            local_inputs.grad / world_size, reference_inputs.grad[rank_slice]
-        )
-        torch.testing.assert_close(
-            local_candidates.grad / world_size,
-            reference_candidates.grad[rank_slice],
-        )
+        for rank_sizes in _RANK_SIZES:
+            _check_distributed_clip(rank, rank_sizes)
     finally:
         dist.destroy_process_group()
 
 
-@pytest.mark.parametrize("rank_sizes", [(3, 3), (2, 4)])
-def test_distributed_clip_loss(tmp_path, rank_sizes: tuple[int, ...]) -> None:
+def _check_distributed_clip(rank: int, rank_sizes: tuple[int, ...]) -> None:
+    world_size = len(rank_sizes)
+    inputs, candidates, weight = _global_inputs()
+    start = sum(rank_sizes[:rank])
+    rank_slice = slice(start, start + rank_sizes[rank])
+    local_inputs = inputs[rank_slice].clone().requires_grad_(True)
+    local_candidates = candidates[rank_slice].clone().requires_grad_(True)
+
+    module = _ProjectionLoss(distributed=True)
+    module.projection.weight.data.copy_(weight)
+    ddp_module = nn.parallel.DistributedDataParallel(module)
+    actual = ddp_module(local_inputs, local_candidates)
+    actual.backward()
+
+    misaligned = losses.DistributedClipLoss(
+        norm_kind="y", temperature=False, symmetric=False
+    )
+    extra_candidate = int(rank == 0)
+    with pytest.raises(ValueError, match="as many candidates as estimates"):
+        misaligned(torch.randn(2, 4), torch.randn(2 + extra_candidate, 4))
+
+    reference_inputs = inputs.clone().requires_grad_(True)
+    reference_candidates = candidates.clone().requires_grad_(True)
+    reference = _ProjectionLoss(distributed=False)
+    reference.projection.weight.data.copy_(weight)
+    expected = reference(reference_inputs, reference_candidates)
+    expected.backward()
+
+    assert local_inputs.grad is not None
+    assert local_candidates.grad is not None
+    assert reference_inputs.grad is not None
+    assert reference_candidates.grad is not None
+    torch.testing.assert_close(actual, expected)
+    torch.testing.assert_close(
+        module.projection.weight.grad, reference.projection.weight.grad
+    )
+    torch.testing.assert_close(
+        module.loss.temperature.grad, reference.loss.temperature.grad
+    )
+    torch.testing.assert_close(
+        local_inputs.grad / world_size, reference_inputs.grad[rank_slice]
+    )
+    torch.testing.assert_close(
+        local_candidates.grad / world_size,
+        reference_candidates.grad[rank_slice],
+    )
+
+
+def test_distributed_clip_loss(tmp_path) -> None:
     config = {
         "name": "DistributedClipLoss",
         "norm_kind": "xy",
@@ -268,10 +282,11 @@ def test_distributed_clip_loss(tmp_path, rank_sizes: tuple[int, ...]) -> None:
     for actual_gradient, expected_gradient in zip(actual_gradients, expected_gradients):
         torch.testing.assert_close(actual_gradient, expected_gradient, rtol=0, atol=0)
 
-    assert sum(rank_sizes) == _global_inputs()[0].shape[0]
+    for rank_sizes in _RANK_SIZES:
+        assert sum(rank_sizes) == _global_inputs()[0].shape[0]
     mp.spawn(
         _distributed_clip_worker,
-        args=(rank_sizes, str(tmp_path / "rendezvous")),
-        nprocs=len(rank_sizes),
+        args=(str(tmp_path / "rendezvous"),),
+        nprocs=len(_RANK_SIZES[0]),
         join=True,
     )

@@ -181,7 +181,7 @@ try:
             self,
             x: torch.Tensor,
             t: torch.Tensor,
-            text_cond: tp.Dict[str, torch.Tensor] | None = None,
+            text_cond: dict[str, torch.Tensor] | None = None,
             self_cond: torch.Tensor | None = None,
             clip_denoised: bool = True,
             cond_scale: float = 1.0,
@@ -210,7 +210,7 @@ try:
         def p_sample_loop_ddpm(
             self,
             shape: tuple[int],
-            text_cond: tp.Dict[str, torch.Tensor] | None = None,
+            text_cond: dict[str, torch.Tensor] | None = None,
             cond_scale: float = 1.0,
             generator: torch.Generator | None = None,
         ):
@@ -226,7 +226,7 @@ try:
                 image_embed = dalle2_modules.l2norm(image_embed) * self.image_embed_scale
 
             for i in tqdm(
-                reversed(range(0, self.noise_scheduler.num_timesteps)),
+                reversed(range(self.noise_scheduler.num_timesteps)),
                 desc="sampling loop time step",
                 total=self.noise_scheduler.num_timesteps,
                 disable=True,
@@ -252,7 +252,7 @@ try:
             self,
             image_embed: torch.Tensor,
             times: torch.Tensor,
-            text_cond: tp.Dict[str, torch.Tensor],
+            text_cond: dict[str, torch.Tensor],
             noise: torch.Tensor | None = None,
         ):
             noise = dalle2_modules.default(noise, lambda: torch.randn_like(image_embed))
@@ -322,19 +322,16 @@ try:
                     **kwargs,
                 )
                 return out
-            else:
-                if image_embed is not None:
-                    raise ValueError(
-                        "image_embed should not be passed to diffusion prior during evaluation/sampling mode, as generating conditioned on text_embed only, image embed is target during training"
-                    )
-                out_shape = (
-                    text_embed.shape[0],
-                    self.net.num_image_tokens,
-                    self.image_embed_dim,
+            if image_embed is not None:
+                raise ValueError(
+                    "image_embed should not be passed to diffusion prior during evaluation/sampling mode, as generating conditioned on text_embed only, image embed is target during training"
                 )
-                return self.p_sample_loop(
-                    out_shape, text_cond=dict(text_embed=text_embed)
-                )
+            out_shape = (
+                text_embed.shape[0],
+                self.net.num_image_tokens,
+                self.image_embed_dim,
+            )
+            return self.p_sample_loop(out_shape, text_cond=dict(text_embed=text_embed))
 
     DiffusionPriorModel = NewDiffusionPrior  # type: ignore
 
@@ -431,7 +428,9 @@ except ImportError:
 
 
 class DiffusionPrior(BaseModelConfig):
-    """Diffusion prior module adapted from MindEye [1]_.
+    """Diffusion prior module.
+
+    Adapted from MindEye [1]_.
 
     Although the parameters *text_embed* and *image_embed* appear to refer
     specifically to text and image data, they can represent any embedding:
@@ -453,7 +452,7 @@ class DiffusionPrior(BaseModelConfig):
         classifier-free guidance.
     predict : {"x_start", "v"}
         Prediction target: ``"x_start"`` predicts the clean embedding
-        directly; ``"v"`` uses the velocity parameterisation from Imagen.
+        directly; ``"v"`` uses the velocity parameterization from Imagen.
 
     References
     ----------

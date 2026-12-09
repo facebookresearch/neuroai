@@ -44,7 +44,7 @@ class OnTheFlyPreprocessor(BaseModelConfig):
     min_temporal_samples :
         If provided, right-pad the time axis with zeros up to this length. Models
         whose patch size is fixed by a pretrained checkpoint (e.g. REVE's
-        ``Linear(200, 512)``) cannot tokenise a shorter window at all; padding on
+        ``Linear(200, 512)``) cannot tokenize a shorter window at all; padding on
         the right leaves the trigger aligned with the patch start. Applied after
         scaling, so the padding stays at zero rather than being recentred, and
         the real samples keep the statistics they were scaled by. No-op when the
@@ -134,12 +134,12 @@ class OnTheFlyPreprocessorModel(nn.Module):
                 keepdim=True,
             )
             loc, iqr = stats[1], stats[2] - stats[0]
-            iqr[iqr == 0.0] = 1.0  # Avoid division by zero
+            iqr = torch.where(iqr == 0.0, 1.0, iqr)  # avoid division by zero
             x_out = (x_out - loc) / iqr
         elif self.scaler == "StandardScaler":
             x_out = x_out - x_out.mean(dim=self.scale_dim, keepdim=True)
             std = x_out.std(dim=self.scale_dim, keepdim=True)
-            std[std == 0.0] = 1.0  # Avoid division by zero
+            std = torch.where(std == 0.0, 1.0, std)  # out of place: std's grad needs it
             x_out = x_out / std
         elif self.scaler == "QuantileAbsScaler":
             q = torch.quantile(
@@ -148,12 +148,13 @@ class OnTheFlyPreprocessorModel(nn.Module):
                 dim=self.scale_dim,  # type: ignore
                 keepdim=True,
             )
-            q[q == 0.0] = 1.0
+            q = torch.where(q == 0.0, 1.0, q)
             x_out = x_out / q
         elif self.scaler == "MinMaxScaler":
-            x_min, x_max = torch.aminmax(x_out, dim=-1, keepdim=True)
+            x_min = x_out.amin(dim=-1, keepdim=True)
+            x_max = x_out.amax(dim=-1, keepdim=True)
             denom = x_max - x_min
-            denom[denom == 0.0] = 1.0
+            denom = torch.where(denom == 0.0, 1.0, denom)
             x_out = 2.0 * (x_out - x_min) / denom - 1.0
 
         if self.clamp is not None:

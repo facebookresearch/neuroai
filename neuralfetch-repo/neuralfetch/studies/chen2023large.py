@@ -20,7 +20,6 @@ from .tuh_eeg import _fix_ch_name
 
 
 class Chen2023Large(study.Study):
-    url: tp.ClassVar[str] = "https://www.synapse.org/Synapse:syn50614194/files/"
     """FACED: EEG responses to emotion-eliciting video clips.
 
     This study provides 32-channel EEG recordings from 123 participants viewing
@@ -48,6 +47,8 @@ class Chen2023Large(study.Study):
         - Users should obtain the dataset directly from Synapse and cite the
           original publication and dataset DOI.
     """
+
+    url: tp.ClassVar[str] = "https://www.synapse.org/Synapse:syn50614194/files/"
 
     aliases: tp.ClassVar[tuple[str, ...]] = (
         "Finer-grained Affective Computing EEG Dataset",
@@ -217,7 +218,7 @@ class Chen2023Large(study.Study):
             scores = clip["score"][0][0]
             trial = clip["trial"][0][0][0]
             video_ind = clip["vid"][0][0][0]
-            scores_dict = dict(zip(item_names, scores.tolist()))
+            scores_dict = dict(zip(item_names, scores.tolist(), strict=True))
             ratings.append({"video_index": str(video_ind), "trial": trial, **scores_dict})
         ratings_df = pd.DataFrame(ratings)
         return ratings_df

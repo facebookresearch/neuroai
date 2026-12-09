@@ -1,0 +1,16 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
+# Additive white Gaussian noise at a target SNR in dB, as the extractor's batch
+# transform, on every split so that both training and evaluation see the
+# degraded signal. Each segment's noise is frozen (NoiseInjection.seed). The
+# highest SNR is the near-clean anchor.
+label: SNR (dB)
+x: data.neuro.batch_transform.target_snr_db
+data.neuro.batch_transform.name: [NoiseInjection]
+# each noisy segment back to its clean RMS (NoiseInjection.rescale)
+data.neuro.batch_transform.rescale: [true]
+data.neuro.batch_transform.target_snr_db: [-18, -12, -6, 24]

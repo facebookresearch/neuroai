@@ -99,6 +99,10 @@ class Hollenstein2018Zuco(study.Study):
     # 13: control sentence offset
     url: tp.ClassVar[str] = "https://osf.io/q3zws/"
 
+    def model_post_init(self, log__: tp.Any) -> None:
+        super().model_post_init(log__)
+        self.version = "v1"  # v1: Eeg rows read through _load_eeg (volts)
+
     def _download(self, overwrite: bool = False) -> None:
         with download.success_writer(self.path / "download_all") as already_done:
             if already_done and not overwrite:
@@ -177,7 +181,8 @@ class Hollenstein2018Zuco(study.Study):
         return fname
 
     def _load_timeline_events(self, timeline: dict[str, tp.Any]) -> pd.DataFrame:
-        info = study.SpecialLoader(method=self._load_raw, timeline=timeline).to_json()
+        # renamed from _load_raw: neuro caches key on this JSON, not on the version
+        info = study.SpecialLoader(method=self._load_eeg, timeline=timeline).to_json()
         eeg_events = pd.DataFrame(
             [
                 dict(
@@ -207,11 +212,12 @@ class Hollenstein2018Zuco(study.Study):
 
         return events
 
-    def _load_raw(self, timeline: dict[str, tp.Any]) -> mne.io.RawArray:
+    def _load_eeg(self, timeline: dict[str, tp.Any]) -> mne.io.RawArray:
         """Load EEG data from .mat file."""
         eeg_file = self._get_filename("eeg_file", timeline)
         eeg = sio.loadmat(eeg_file, simplify_cells=True)["EEG"]
         eeg_data = eeg["data"]
+        eeg_data *= 1e-6  # EEGLAB's microvolts to MNE's volts, in place
         ch_names = [ch["labels"] for ch in eeg["chanlocs"]]
         info = mne.create_info(ch_names, eeg["srate"], "eeg")
         raw = mne.io.RawArray(eeg_data, info)
@@ -291,7 +297,7 @@ class Hollenstein2018Zuco(study.Study):
             df[event_type[:-1]] = True
             et_dfs.append(df)
         et_data = pd.concat(et_dfs, ignore_index=True)
-        for event_type in et["eyeevent"].keys():
+        for event_type in et["eyeevent"]:
             et_data[event_type[:-1]] = et_data[event_type[:-1]].fillna(False)
         et_data["duration"] = et_data["endtime"] - et_data["latency"]  # fix duration
         et_data = et_data.rename(columns={"latency": "start"})
@@ -333,7 +339,7 @@ class Hollenstein2018Zuco(study.Study):
 
         # retrieve word bounds
         word_bounds = list(data["wordbounds"][0])
-        for i, (words_, bounds_) in enumerate(zip(words, word_bounds)):
+        for i, (words_, bounds_) in enumerate(zip(words, word_bounds, strict=True)):
             if np.isnan(bounds_).all():
                 # E.g. timeline='Hollenstein2018Zuco_subject-ZDN_task-task1-SR_run-SNR1_block-1'
                 bounds_ = np.full((len(words_), 4), np.nan)

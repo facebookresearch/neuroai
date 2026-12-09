@@ -4,6 +4,7 @@
 # This source code is licensed under the license found in the
 # LICENSE file in the root directory of this source tree.
 
+import json
 import typing as tp
 
 import mne
@@ -16,14 +17,14 @@ from neuralset.events import study
 class _BaseTest2025Ieeg(study.Study):
     """Clone of Test2023Meg but adapted for testing iEEG extractors."""
 
-    ch_types: tp.ClassVar[list[str]]
+    ch_types: tp.ClassVar[list[list[str]]]  # one list per subject
     sfreq: tp.ClassVar[float]
 
     def _download(self, overwrite: bool = False) -> None:
         raise NotImplementedError
 
     def iter_timelines(self) -> tp.Iterator[dict[str, tp.Any]]:
-        for i in range(3):
+        for i in range(len(self.ch_types)):
             yield dict(subject=str(i))
 
     def _load_raw(self, timeline: dict[str, tp.Any]) -> mne.io.RawArray:
@@ -31,15 +32,16 @@ class _BaseTest2025Ieeg(study.Study):
         fname = self.path / f"sub-{tl['subject']}-raw.fif"
 
         if not fname.exists():
+            ch_types = self.ch_types[int(tl["subject"])]
             ch_names = [
-                f"electrode-{i}-{tl['subject']}" for i in range(len(self.ch_types) - 1)
+                f"electrode-{tl['subject']}-{i}" for i in range(len(ch_types) - 1)
             ] + ["INVALID_CHANNEL"]
             n_times = int(self.sfreq * 5 * 60)
-            info = mne.create_info(ch_names, sfreq=self.sfreq, ch_types=self.ch_types)
+            info = mne.create_info(ch_names, sfreq=self.sfreq, ch_types=ch_types)
             data = np.ones((len(ch_names), 1)) * np.arange(n_times)[None, :] / self.sfreq
             raw = mne.io.RawArray(data, info, verbose=False)
 
-            fname.parent.mkdir(exist_ok=True)
+            fname.parent.mkdir(parents=True, exist_ok=True)
             raw.save(fname, verbose=False)
 
         return mne.io.read_raw_fif(fname)
@@ -74,7 +76,13 @@ class _BaseTest2025Ieeg(study.Study):
 
 
 class Test2025Ieeg(_BaseTest2025Ieeg):
-    ch_types: tp.ClassVar[list[str]] = ["seeg"] * 25 + ["ecog"] * 26
+    """Subjects have different channel counts and only share ``INVALID_CHANNEL``."""
+
+    ch_types: tp.ClassVar[list[list[str]]] = [
+        ["seeg"] * 25 + ["ecog"] * 26,
+        ["seeg"] * 5 + ["ecog"] * 6,
+        ["seeg"] * 13 + ["ecog"] * 13,
+    ]
     sfreq: tp.ClassVar[float] = 2048.0
 
     _info: tp.ClassVar[study.StudyInfo] = study.StudyInfo(
@@ -88,17 +96,20 @@ class Test2025Ieeg(_BaseTest2025Ieeg):
 
     def _load_raw(self, timeline: dict[str, tp.Any]) -> mne.io.RawArray:
         raw = super()._load_raw(timeline)
-
-        # Set bads
         raw.info["bads"] = ["INVALID_CHANNEL"]
-
-        # Add random montage
-        xyz_coords = np.random.randn(len(raw.ch_names), 3)  # convert from mm to meters
+        # random montage
+        xyz_coords = np.random.randn(len(raw.ch_names), 3)
         ch_pos = dict(zip(raw.ch_names, xyz_coords))
-        ch_pos["INVALID_CHANNEL"] = np.array(
-            [np.nan, np.nan, np.nan]
-        )  # Add dummy channel
+        ch_pos["INVALID_CHANNEL"] = np.array([np.nan, np.nan, np.nan])  # no position
         montage = mne.channels.make_dig_montage(ch_pos=ch_pos, coord_frame="mni_tal")
         raw = raw.set_montage(montage, on_missing="raise")
+
+        parcels = ["ctx-lh-insula", "ctx-lh-precentral", "Left-Hippocampus"]
+        ch_regions = {
+            ch: parcels[i % len(parcels)]
+            for i, ch in enumerate(raw.ch_names)
+            if ch != "INVALID_CHANNEL"
+        }
+        raw.info["description"] = json.dumps({"ch_regions": ch_regions})
 
         return raw

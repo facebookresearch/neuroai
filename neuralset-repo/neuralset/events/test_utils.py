@@ -14,6 +14,7 @@ from exca import cachedict
 from neuralset import segments
 from neuralset.events import etypes, utils
 
+from .test_etypes import FMRI_SHAPE_4D, _make_cifti, _make_gifti, _make_nifti
 from .test_study import FakeData2025
 
 
@@ -33,7 +34,7 @@ def test_extract_events(tmp_path: Path) -> None:
     # type filtering: missing type returns empty, EventTypesHelper equivalent
     assert not utils.extract_events(out, types="Stimulus")
     assert len(etypes.EventTypesHelper("Action").extract(out)) == len(actions)
-    # extract from a segment built via list_segments
+    # from a single segment
     seg0 = segs[0]
     seg0_events = utils.extract_events(seg0)
     assert len(seg0_events) >= 1
@@ -44,7 +45,7 @@ def test_special_loader_kwargs(tmp_path: Path) -> None:
     study = FakeData2025(**params)
     study._add_offset = 1
     df = study.run()
-    # def read data
+    # filepath: serialized SpecialLoader call, kwargs included
     image = etypes.Image.from_dict(next(iter(df.loc[df.type == "Image"].itertuples())))
     s = '{"cls":"FakeData2025","kwargs":{"offset":1},"method":"_get_img","timeline":{"run":0,"subject":12,"task":"motor"}}'
     assert image.filepath == s
@@ -52,9 +53,6 @@ def test_special_loader_kwargs(tmp_path: Path) -> None:
 
 
 def test_expand_bids_fmri(tmp_path: Path) -> None:
-    """expand_bids_fmri resolves a BIDS glob into per-space Fmri dicts."""
-    from .test_etypes import FMRI_SHAPE_4D, _make_cifti, _make_gifti, _make_nifti
-
     base = "sub-01_ses-01_task-rest_run-1_"
     _make_nifti(tmp_path, base + "space-T1w_desc-preproc_bold.nii.gz")
     _make_nifti(tmp_path, base + "space-T1w_desc-brain_mask.nii.gz", FMRI_SHAPE_4D[:-1])
@@ -80,12 +78,6 @@ def test_expand_bids_fmri(tmp_path: Path) -> None:
 
 
 def test_validated_parquet_no_nullable_dtypes(tmp_path: Path) -> None:
-    """ValidatedParquet round-trip must produce np.nan, not pd.NA.
-
-    The parent class reads with dtype_backend="numpy_nullable", turning
-    float64 into Float64. On Float64, diff() produces pd.NA (not np.nan)
-    and bool(pd.NA) raises TypeError — breaking any(series.diff() < 0).
-    """
     events = pd.DataFrame(
         [
             dict(type="Word", start=0.0, duration=0.5, timeline="t1"),
@@ -96,11 +88,12 @@ def test_validated_parquet_no_nullable_dtypes(tmp_path: Path) -> None:
     events.to_parquet(fp)
     ctx = cachedict.DumpContext(folder=tmp_path)
     loaded = utils.ValidatedParquet.__load_from_info__(ctx, "events.parquet")
-    assert np.isnan(loaded.start.diff().iloc[0])
+    assert np.isnan(loaded.start.diff().iloc[0]), (
+        "numpy_nullable Float64: diff() gives pd.NA, and any(diff < 0) raises"
+    )
 
 
 def test_mixed_type_column_parquet(tmp_path: Path) -> None:
-    """Columns with mixed types (int + str) should serialize to parquet."""
     events = pd.DataFrame(
         [
             {

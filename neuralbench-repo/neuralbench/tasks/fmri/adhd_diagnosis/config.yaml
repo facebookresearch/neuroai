@@ -1,0 +1,89 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
+# ADHD vs typically developing participants from resting-state fMRI (ADHD-200, ages 7-21). The
+# three ADHD subtypes are merged; the 26 Brown test participants have no diagnosis and are left
+# out. Split by participant, 20% test and 20% validation, as NB-MEG's participant tasks. TRs
+# differ across sites (1.5-2.5 s).
+# Sites: WashU (60 participants, all controls) and Pittsburgh (98, 4 with ADHD) are left out.
+# The scanner and protocol of a site show in the BOLD, so with them a site-only predictor
+# (each site's majority class in training) reached 68 % balanced accuracy on the test
+# participants (chance 50); without them 56 %. The five sites kept (KKI, NYU, NeuroIMAGE, OHSU,
+# Peking 1-3) all have both classes (27-57 % ADHD).
+# Confound: ADHD is diagnosed mostly in boys (78 % of the ADHD participants kept are male vs
+# 51 % of the controls), so sex alone scores 66 %; sex is readable from the BOLD (fmri/sex).
+data:
+  study:
+    source:
+      name: Brown2012Adhd200
+    filter_diagnosed:
+      name: QueryEvents
+      query: 'diagnosis.notna()'
+    # one class only: a site-only shortcut (see above)
+    drop_single_class_sites:
+      name: QueryEvents
+      query: 'site not in ["WashU", "Pittsburgh"]'
+    filter_fmri_space:
+      name: QueryEvents
+      query: 'type != "Fmri" or space == "MNI152NLin2009cAsym"'
+    adhd_status:
+      name: CreateColumn
+      column: adhd_status
+      query_row: 'diagnosis != "TDC"'
+      default_value: TDC
+      query_value: ADHD
+    # hash of the participant ID: pretraining can hold out the same test participants from
+    # any subset
+    split:
+      name: DeterministicSplit
+      split_by: subject
+      remove_regex: "^[^/]+/"
+      valid_split_ratio: 0.2
+      test_split_ratio: 0.2
+      valid_random_state: 33
+      test_random_state: 33
+    # sites differ in their share of ADHD (site alone predicts the label at 55 % in test): every
+    # site x split keeps the same number of runs per class, so the site carries no information on it
+    balance_site_classes:
+      name: BalanceClassesWithinGroups
+      event_type: Fmri
+      group_by: [site, split]
+      label_field: adhd_status
+  neuro:
+    infra:
+      keep_in_ram: false
+  target:
+    =replace=: true
+    name: LabelEncoder
+    event_types: Fmri
+    event_field: adhd_status
+    return_one_hot: true
+    aggregation: single
+    predefined_mapping: {TDC: 0, ADHD: 1}
+  trigger_event_type: Fmri
+  start: 0.0
+  duration: 14.0
+  stride: 14.0
+  summary_columns: [adhd_status, site]
+default_space: fsaverage5
+available_spaces:
+  [fsaverage4, fsaverage5, fsaverage6, mni2fsaverage4, mni2fsaverage5, mni2fsaverage6,
+   mni2schaefer100, mni2difumo64, schaefer400_tians3, schaefer400x7_tians3, schaefer400x17,
+   mni6_96, cifti2flat, fslr32k, mni2brainnetome246]
+compute_class_weights: true
+brain_model_output_size: &brain_model_output_size 2
+trainer_config.monitor: val/bal_acc
+trainer_config.mode: max
+loss:
+  name: CrossEntropyLoss
+  kwargs:
+    label_smoothing: 0.1
+metrics: !!python/object/apply:operator.add
+  - !!python/object/apply:neuralbench.metric_configs.get_classification_metric_configs
+    - *brain_model_output_size
+  # one vote per recording (participants have one to three rest runs)
+  - !!python/object/apply:neuralbench.metric_configs.get_timeline_metric_configs
+    - *brain_model_output_size

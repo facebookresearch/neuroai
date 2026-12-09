@@ -4,6 +4,10 @@
 # This source code is licensed under the license found in the
 # LICENSE file in the root directory of this source tree.
 
+# The model has its own ChannelMerger and output head, so no DownstreamWrapper on any
+# device: a wrapper here would default to a linear probe and build the model without
+# n_outputs (and on iEEG it would add a second ChannelMerger)
+downstream_model_wrapper: null
 brain_model_config:
   name: SimpleConvTimeAgg
   hidden: 320
@@ -25,7 +29,7 @@ brain_model_config:
       total_dim: 2000
       n_dims: 3
     dropout: 0.2
-    per_subject: false
+    subject_layer: null
     embed_ref: false
   subject_layers_config: null
   initial_linear: 270

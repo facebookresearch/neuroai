@@ -25,20 +25,20 @@ Data Format:
 
 Download Requirements:
     - AWS CLI must be installed
+    - Accept the NSD Terms and Conditions, submit the Data Access Agreement
+      form, then set ``NSD_ACCEPT_LICENCE=1``
     - Large dataset size (~several TB)
     - Data stored in AWS S3: s3://natural-scenes-dataset/
 """
 
 import functools
+import json
 import logging
 import os
 import subprocess
-import sys
 import tarfile
 import typing as tp
-import webbrowser
 from pathlib import Path
-from urllib.parse import urlencode
 
 import nibabel
 import numpy as np
@@ -49,17 +49,9 @@ from tqdm import trange
 
 from neuralfetch.download import success_writer
 from neuralset.events import study
-from neuralset.events import utils as event_utils
 from neuralset.utils import get_bids_filepath, read_bids_events
 
 logger = logging.getLogger(__name__)
-
-
-def get_nsd_tcs_marker() -> Path:
-    """Path to the NSD T&C acceptance marker in the user's config directory."""
-    xdg = os.environ.get("XDG_CONFIG_HOME")
-    config_dir = Path(xdg) if xdg else Path.home() / ".config"
-    return config_dir / "neuralfetch" / ".nsd_tcs_accepted"
 
 
 def get_allen2022massive_common_path(path: str | Path) -> Path:
@@ -117,7 +109,7 @@ def _loadmat(filename):
 _S3_BUCKET = "s3://natural-scenes-dataset"
 
 
-@functools.lru_cache(maxsize=None)
+@functools.cache
 def _get_roi_mask(path: Path) -> np.ndarray:
     roi_img: nibabel.Nifti1Image = nibabel.load(path)  # type: ignore[assignment]
     return roi_img.get_fdata() > 0
@@ -157,6 +149,7 @@ class Allen2022Massive(study.Study):
         url={https://www.nature.com/articles/s41593-021-00962-x}
     }
     """
+    url: tp.ClassVar[str] = "https://naturalscenesdataset.org/"
     licence: tp.ClassVar[str] = (
         "custom https://cvnlab.slite.page/p/IB6BSeW_7o/Terms-and-Conditions"
     )
@@ -216,79 +209,6 @@ class Allen2022Massive(study.Study):
         "https://docs.google.com/forms/d/e/"
         "1FAIpQLSduTPeZo54uEMKD-ihXmRhx0hBDdLHNsVyeo_kCb8qbyAkXuQ/viewform"
     )
-    NSD_TCS_TEXT: tp.ClassVar[str] = """\
-=== NSD Terms and Conditions ===
-(https://cvnlab.slite.page/p/IB6BSeW_7o/Terms-and-Conditions)
-
-Before you download the NSD data, please read the data sharing and usage \
-agreement below. You must agree to all terms and conditions before accessing \
-the data.
-
-Data Sharing and Usage Agreement
-
-Before I download or process the NSD dataset, I agree to the following terms \
-and conditions:
-1. The Center for Magnetic Resonance Research (CMRR) grants me non-exclusive, \
-royalty-free access to download and process this dataset.
-2. I will utilize this dataset only for research and educational purposes.
-3. I will not distribute this dataset or its components to any other individual \
-or entity.
-4. I will require anyone on my team who utilizes these data to comply with this \
-data use agreement.
-5. I will neither sell this dataset or its components nor monetize it.
-6. I will comply with any rules and regulations imposed by my institution and \
-its institutional review board in requesting these data.
-7. The NSD dataset is collected from human subjects and has been de-identified. \
-I will not retrieve or try to retrieve protected health information (PHI) of \
-the human subjects in this dataset. If I incidentally discover PHI information, \
-I will immediately inform the principal investigator.
-8. I agree that all presentations and publications resulting from any use of \
-this dataset must cite the relevant work using the suggested citation format \
-listed below.
-9. CMRR specifically disclaims any warranties including, but not limited to, \
-the implied warranties of merchantability and fitness for a particular purpose. \
-The dataset and the encompassing software provided hereunder is on an "as is" \
-basis, and CMRR has no obligation to provide maintenance, support, updates, \
-enhancements, or modifications.
-10. In no event shall CMRR be liable to any party for direct, indirect, \
-special, incidental, or consequential damages arising out of the use of this \
-dataset and the accompanying software, even if CMRR has been advised of the \
-possibility of such damage.
-11. In addition to the above-listed terms and conditions, I will also comply \
-with federal, state, local, and institutional policies and regulations.
-
-Citation Format
-
-If you make use of the NSD dataset, please cite the NSD data paper:
-  Allen, St-Yves, Wu, Breedlove, Prince, Dowdle, Nau, Caron, Pestilli, \
-Charest, Hutchinson, Naselaris*, & Kay*. A massive 7T fMRI dataset to bridge \
-cognitive neuroscience and artificial intelligence. Nature Neuroscience (2021).
-
-If you make use of the NSD synthetic data, please also cite the NSD synthetic \
-paper:
-  Gifford, Cichy, Naselaris, Kay. A 7T fMRI dataset of synthetic images for \
-out-of-distribution modeling of vision. Nature Communications (2026).
-
-In addition, please acknowledge the NSD funding sources using wording similar \
-to:
-  "Collection of the NSD dataset was supported by NSF IIS-1822683 and NSF \
-IIS-1822929."
-============================"""
-
-    NSD_DATA_COMPONENTS: tp.ClassVar[tuple[str, ...]] = (
-        "Task fMRI data (visually evoked responses to natural scenes)",
-    )
-    NSD_DATA_FORMAT: tp.ClassVar[tuple[str, ...]] = (
-        "Prepared data (extensively pre-processed data)",
-    )
-
-    NSD_ROLES: tp.ClassVar[tuple[str, ...]] = (
-        "Undergraduate student",
-        "Graduate student",
-        "Postdoc",
-        "Faculty",
-    )
-
     # ---- path helpers ----
 
     def _ts_path(self, subject: int, session: int, run: int) -> Path:
@@ -313,133 +233,13 @@ IIS-1822929."
 
     # ---- T&C ----
 
-    @staticmethod
-    def _prompt_required(prompt: str, field_name: str) -> str:
-        value = input(prompt).strip()
-        if not value:
-            raise ValueError(
-                f"{field_name} is required for the NSD Data Access Agreement."
-            )
-        return value
-
     def _check_nsd_data_access_agreement(self) -> None:
-        """Display T&C, collect user info, and submit the NSD Data Access Agreement form.
-
-        Skips if the user has already accepted.
-        The marker is stored in ``~/.config/neuralfetch/`` so it persists
-        across data paths and covers all NSD studies automatically.
-        """
-        marker = get_nsd_tcs_marker()
-        if marker.exists():
-            logger.info("NSD Data Access Agreement already accepted (marker file found).")
-            return
-
-        accept = os.environ.get("NSD_ACCEPT_LICENCE", "").lower() in ("1", "true", "yes")
-        if not accept:
-            raise PermissionError(
-                "NSD dataset requires accepting the Data Access Agreement before "
-                "downloading. Set NSD_ACCEPT_LICENCE=1 to enable the interactive "
-                "consent flow, then re-run download()."
-            )
-
-        if not sys.stdin or not getattr(sys.stdin, "isatty", lambda: False)():
+        if os.environ.get("NSD_ACCEPT_LICENCE", "").lower() not in ("1", "true", "yes"):
             raise RuntimeError(
-                "NSD Data Access Agreement requires an interactive session. "
-                "Please run study.download() from a login node or interactive "
-                "terminal first, then resubmit your batch job."
-            )
-
-        print("\n" + self.NSD_TCS_TEXT + "\n")
-        response = input("Do you agree to the NSD Terms and Conditions? [y/N]: ")
-        if response.lower() not in ("y", "yes"):
-            raise PermissionError(
-                "NSD dataset requires acceptance of the Terms and Conditions. "
-                "Please review: https://cvnlab.slite.page/p/IB6BSeW_7o/Terms-and-Conditions"
-            )
-
-        print("\nPlease provide your information for the NSD Data Access Agreement:\n")
-        name = self._prompt_required("Your name: ", "Name")
-        email = self._prompt_required("Email: ", "Email")
-        department = self._prompt_required("Department: ", "Department")
-        institution = self._prompt_required("Institution: ", "Institution")
-
-        num_options = len(self.NSD_ROLES) + 1
-        print("\nRole:")
-        for i, r in enumerate(self.NSD_ROLES, 1):
-            print(f"  {i}. {r}")
-        print(f"  {num_options}. Other")
-        role_choice = input(f"Select your role [1-{num_options}]: ").strip()
-        try:
-            role_idx = int(role_choice) - 1
-            if role_idx < 0 or role_idx > len(self.NSD_ROLES):
-                raise ValueError()
-        except ValueError:
-            raise ValueError(
-                f"Invalid role selection: {role_choice!r}. "
-                f"Please enter a number 1-{num_options}."
-            ) from None
-        if role_idx == len(self.NSD_ROLES):
-            role = self._prompt_required("Please specify your role: ", "Role")
-        else:
-            role = self.NSD_ROLES[role_idx]
-
-        self._open_nsd_form(name, email, department, institution, role)
-
-        submitted = input(
-            "Once you have submitted the form, type 'y' to continue.\n"
-            "Did you submit the form? [y/N]: "
-        )
-        if submitted.lower() not in ("y", "yes"):
-            raise PermissionError(
-                "Please submit the NSD Data Access Agreement form before downloading. "
-                "Re-run download() to restart the consent flow."
-            )
-
-        marker.parent.mkdir(parents=True, exist_ok=True)
-        marker.write_text("NSD Data Access Agreement accepted.\n")
-        marker.chmod(0o600)
-        logger.info("NSD Data Access Agreement submitted and recorded.")
-
-    def _open_nsd_form(
-        self,
-        name: str,
-        email: str,
-        department: str,
-        institution: str,
-        role: str,
-    ) -> None:
-        """Open the NSD Data Access Agreement Google Form pre-filled with user info."""
-        params: dict[str, str | tuple[str, ...]] = {
-            "emailAddress": email,
-            "entry.1259301776": (
-                "I agree to the Terms and Conditions as described at "
-                "https://cvnlab.slite.com/api/s/note/9dgh5HCqgZYhMoAESZBS86/Terms-and-Conditions"
-            ),
-            "entry.1976545571": name,
-            "entry.2017192646": department,
-            "entry.1707004834": institution,
-            "entry.2030550593": self.NSD_DATA_COMPONENTS,
-            "entry.343810193": self.NSD_DATA_FORMAT,
-        }
-        if role in self.NSD_ROLES:
-            params["entry.443953373"] = role
-        else:
-            params["entry.443953373"] = "__other_option__"
-            params["entry.443953373.other_option_response"] = role
-
-        prefill_url = self.NSD_FORM_VIEW_URL + "?" + urlencode(params, doseq=True)
-        print(
-            "\nAll fields have been pre-filled — please review and click Submit.\n"
-            f"Form URL:\n  {prefill_url}\n"
-        )
-        opened = False
-        try:
-            opened = webbrowser.open(prefill_url)
-        except Exception:
-            pass
-        if not opened:
-            logger.warning(
-                "Could not open the browser automatically; use the printed URL manually."
+                "The NSD dataset requires accepting its Terms and Conditions "
+                "(https://cvnlab.slite.page/p/IB6BSeW_7o/Terms-and-Conditions) and "
+                f"submitting the Data Access Agreement form ({self.NSD_FORM_VIEW_URL}). "
+                "Once done, set NSD_ACCEPT_LICENCE=1 and re-run download()."
             )
 
     # ---- download ----
@@ -457,7 +257,7 @@ IIS-1822929."
     def _run_aws(self, command: str) -> None:
         result = subprocess.run(command, shell=True, capture_output=True, text=True)
         if result.returncode != 0:
-            error_msg = result.stderr if result.stderr else result.stdout
+            error_msg = result.stderr or result.stdout
             raise RuntimeError(
                 f"AWS command failed with return code {result.returncode}:\n"
                 f"Command: {command}\n"
@@ -552,8 +352,7 @@ IIS-1822929."
     # ---- timelines ----
 
     def iter_timelines(self) -> tp.Iterator[dict[str, tp.Any]]:
-        for tl in self._iter_subject_session_run():
-            yield tl
+        yield from self._iter_subject_session_run()
 
     @classmethod
     def _iter_subject_session_run(cls) -> tp.Iterator[dict[str, tp.Any]]:
@@ -610,7 +409,7 @@ IIS-1822929."
         stimuli_dir = self.path / "nsd_stimuli"
 
         image_events = []
-        with open(design_path) as f:
+        with design_path.open(encoding="utf8") as f:
             for timestep, line in enumerate(f):
                 image_id = int(line.strip())  # 1-based, 0=no stimulus
                 if image_id == 0:
@@ -638,11 +437,19 @@ class Allen2022MassiveRaw(Allen2022Massive):
     from BIDS derivative directories. See Allen2022Massive for the version that uses
     NSD's own preprocessed timeseries (no external preprocessing needed).
 
+    Fmri events come from the derivative trees under ``derivatives/`` (``_fmri_run``):
+    one per space of each tree, with its ``derivatives_folder``.
+
     Experimental Design:
         - 7T fMRI recordings (TR = 1.6 s)
         - 8 participants
         - 30-40 sessions, 12 runs per session
         - Paradigm: passive viewing of 73,000 natural images from COCO dataset
+
+    Image events also carry ``nsd_id`` (0-based image index), and, for the trials
+    whose image has one of 24 COCO categories, ``coco_category`` and
+    ``coco_category_split`` (train, validation, test, testid or shared1000; null
+    elsewhere).
     """
 
     description: tp.ClassVar[str] = (
@@ -665,16 +472,37 @@ class Allen2022MassiveRaw(Allen2022Massive):
     SESSION_SUFFIX: tp.ClassVar[str] = "nsd"
     TR_FMRI_S: tp.ClassVar[float] = 1.6
     DEEPPREP_FSAVERAGE_OUTPUT_DIR: tp.ClassVar[str] = "derivatives/deepprep/bids"
+    # COCO category of the NSD images (24 categories, one per image) and its split, by
+    # trial (MIT license, pinned commit); saved in the study folder
+    CATEGORY_URL: tp.ClassVar[str] = (
+        "https://raw.githubusercontent.com/MedARC-AI/Brainmarks/"
+        "02c2fbdfbd699afa90a48c3335b0e2a90f0d098d/datasets/NSD/metadata/"
+    )
+    CATEGORY_TRIALS: tp.ClassVar[str] = "nsd_cococlip_metadata.csv"
+    CATEGORY_NAMES: tp.ClassVar[str] = "nsd_cococlip_categories.json"
 
     _info: tp.ClassVar[study.StudyInfo] = study.StudyInfo(
         num_timelines=3408,
         num_subjects=8,
-        num_events_in_query=67,
+        num_events_in_query=77,
         event_types_in_query={"Fmri", "Image"},
-        data_shape=(79, 103, 83, 188),
+        data_shape=(84, 105, 88, 188),
         frequency=0.625,
-        fmri_spaces={"MNI152NLin2009cAsym", "T1w", "fsaverage", "fsnative"},
+        fmri_spaces={
+            "MNI152NLin2009aAsym",
+            "MNI152NLin2009aSym",
+            "MNI152NLin2009cAsym",
+            "MNI152NLin6Asym",
+            "T1w",
+            "fsLR",
+            "fsaverage",
+            "fsnative",
+        },
     )
+
+    def model_post_init(self, log__: tp.Any) -> None:
+        super().model_post_init(log__)
+        self.version = "v4"  # Fmri events from the derivative trees (_fmri_run)
 
     def _download(self, overwrite: bool = False) -> None:
         self._check_nsd_data_access_agreement()
@@ -768,7 +596,7 @@ class Allen2022MassiveRaw(Allen2022Massive):
         for aws_cmd in aws_cmds:
             result = subprocess.run(aws_cmd, shell=True, capture_output=True, text=True)
             if result.returncode != 0:
-                error_msg = result.stderr if result.stderr else result.stdout
+                error_msg = result.stderr or result.stdout
                 raise RuntimeError(
                     f"AWS command failed with return code {result.returncode}:\n"
                     f"Command: {aws_cmd}\n"
@@ -782,6 +610,7 @@ class Allen2022MassiveRaw(Allen2022Massive):
         )
         response = requests.get(url)
         (nsd_common_path / "COCO_73k_annots_curated.npy").write_bytes(response.content)
+        self._download_category_files(self.path)
 
     def _prepare_dataset(self, path: Path) -> None:  # type: ignore[override]
         self._extract_stimuli(path)
@@ -801,26 +630,32 @@ class Allen2022MassiveRaw(Allen2022Massive):
 
     def iter_timelines(self) -> tp.Iterator[dict[str, tp.Any]]:
         self._validate_downloaded_and_fmriprepped_dataset()
-        for tl in self._iter_subject_session_run():
-            yield tl
+        yield from self._iter_subject_session_run()
 
-    def _load_timeline_events(self, timeline: dict[str, tp.Any]) -> pd.DataFrame:
-        fp = get_bids_filepath(
+    def _fmri_run(self, timeline: dict[str, tp.Any]) -> dict[str, tp.Any]:
+        """The run's BIDS entities, so the trees under ``derivatives/`` attach."""
+        bold = get_bids_filepath(
             root_path=self.path / self.DERIVATIVES_FOLDER,
             filetype="bold",
             data_type="Fmri",
-            space="T1w",
+            space=self.BOLD_SPACE,
             ses_suffix=self.SESSION_SUFFIX,
             **timeline,
         )
-        fp = fp.parent / (fp.name.split("space", maxsplit=1)[0] + "*")
+        entities = {
+            "subject": f"{timeline['subject']:02d}",
+            "session": f"{self.SESSION_SUFFIX}{timeline['session']:02d}",
+            "task": self.TASK,
+            "run": f"{timeline['run']:02d}",
+        }
+        return {
+            "entities": entities,
+            "start": 0.0,
+            "frequency": self._get_fmri_frequency(),
+            "duration": nibabel.load(bold).shape[-1] * self.TR_FMRI_S,  # type: ignore[attr-defined]
+        }
 
-        fmri_events = event_utils.expand_bids_fmri(
-            str(fp),
-            preproc="deepprep",
-            start=0.0,
-            frequency=self._get_fmri_frequency(),
-        )
+    def _load_timeline_events(self, timeline: dict[str, tp.Any]) -> pd.DataFrame:
         bids_events_df_fp = get_bids_filepath(
             root_path=self.path / self.BIDS_FOLDER,
             filetype="events",
@@ -830,10 +665,7 @@ class Allen2022MassiveRaw(Allen2022Massive):
         )
         bids_events_df = read_bids_events(bids_events_df_fp)
         path_to_stimuli = get_allen2022massive_common_path(self.path) / "nsd_stimuli"
-        ns_events_df = self._get_ns_img_events_df(
-            bids_events_df, path_to_stimuli, timeline
-        )
-        return pd.concat([pd.DataFrame(fmri_events), ns_events_df], axis=0)
+        return self._get_ns_img_events_df(bids_events_df, path_to_stimuli, timeline)
 
     def _get_test_image_ids(self) -> list[int]:
         return np.load(
@@ -868,13 +700,58 @@ class Allen2022MassiveRaw(Allen2022Massive):
                 filepath=str(Path(stimuli_path) / f"{image_id - 1}.png"),
                 split="test" if image_id in self._get_test_image_ids() else "train",
                 caption=self._get_captions(image_id - 1),
+                nsd_id=image_id - 1,
             )
             ns_events.append(ns_event)
-        return pd.DataFrame(ns_events)
+        events = pd.DataFrame(ns_events)
+        trials = self._get_category_trials(timeline, events["start"])
+        events["coco_category"] = trials["coco_category"].to_numpy()
+        events["coco_category_split"] = trials["split"].to_numpy()
+        return events
+
+    def _get_category_trials(
+        self, timeline: dict[str, tp.Any], onsets: pd.Series
+    ) -> pd.DataFrame:
+        """Labeled trials at these onsets of a timeline (null rows where none)."""
+        subject, session, run = timeline["subject"], timeline["session"], timeline["run"]
+        lo, hi = self.SESSIONS_WITH_14_RUNS[subject]
+        if lo <= session <= hi:
+            run += (
+                1  # the label table also counts the resting-state run opening the session
+            )
+        trials = self._read_category_trials(self.path)
+        return trials.reindex(
+            pd.MultiIndex.from_product([[subject], [session], [run], onsets])
+        )
+
+    @classmethod
+    def _download_category_files(cls, path: Path) -> None:
+        for filename in (cls.CATEGORY_TRIALS, cls.CATEGORY_NAMES):
+            if (path / filename).exists():
+                continue
+            response = requests.get(cls.CATEGORY_URL + filename, timeout=60)
+            response.raise_for_status()
+            tmp = (
+                path / f"{filename}.{os.getpid()}.tmp"
+            )  # atomic: timelines load in parallel
+            tmp.write_bytes(response.content)
+            tmp.replace(path / filename)
+
+    @classmethod
+    @functools.cache
+    def _read_category_trials(cls, path: Path) -> pd.DataFrame:
+        """Labeled trials indexed by (subject, session, table run, onset)."""
+        cls._download_category_files(path)
+        trials = pd.read_csv(path / cls.CATEGORY_TRIALS)
+        with (path / cls.CATEGORY_NAMES).open(encoding="utf8") as f:
+            categories = {index: name for name, index in json.load(f).items()}
+        trials["subject"] = trials["sub"].str.removeprefix("subj").astype(int)
+        trials["coco_category"] = trials["category_id"].map(categories)
+        return trials.set_index(["subject", "ses", "run", "onset"]).sort_index()
 
     @classmethod
     def _iter_subject_session_run(cls) -> tp.Iterator[dict[str, tp.Any]]:
-        for subject in cls.SESSIONS_PER_SUBJECT.keys():
+        for subject in cls.SESSIONS_PER_SUBJECT:
             for session in range(1, cls.SESSIONS_PER_SUBJECT[subject] + 1):
                 for run in range(1, cls.RUNS_PER_SESSION + 1):
                     yield dict(subject=subject, session=session, task=cls.TASK, run=run)

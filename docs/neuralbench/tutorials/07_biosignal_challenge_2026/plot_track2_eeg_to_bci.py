@@ -1,6 +1,6 @@
 """
-Track 2 -- BCI decoding (cross-session)
-=========================================
+Track 2 -- BCI decoding (cross-session, cross-participant)
+===========================================================
 
 .. image:: https://neural-interfaces26.github.io/exports/bci-decoding.gif
    :alt: Three cued mental commands decoded on an unseen later session
@@ -9,20 +9,23 @@ Track 2 -- BCI decoding (cross-session)
 
 Given short EEG windows recorded while a user performs one of three
 cued mental commands (kinesthetic motor imagery, mental calculation, or
-word association), decode the active command. The competition tests
-**cross-session** generalisation: models train on a user's earlier
-sessions and are scored on their later ones, with no per-session
-recalibration allowed.
+word association), decode the active command. The competition tested
+**cross-session** and **cross-participant** generalization: models trained
+on the early sessions of the public participants and were scored on later
+sessions of those participants and on entirely new participants, without
+access to the hidden labels.
 
-- **Shift**: earlier sessions -> later sessions (Graz + BrainHero
-  contexts), within the same user.
-- **Headline metric**: balanced accuracy computed for each session of each
-  subject, then averaged over sessions (higher is better).
-- **Data**: 20 subjects, 6 sessions each, 47 channels (43 EEG, 2 EMG,
-  2 EOG) at 500 Hz, ~80 hours in total. Sessions 1-3 of the 10
-  evaluation subjects are released as labelled calibration; sessions
-  4-6 are the hidden test set. The 10 training subjects have all 6
-  sessions released.
+- **Shift**: early sessions -> later sessions of the same users, and seen
+  users -> new users (Graz and BrainHero interfaces).
+- **Headline metric**: balanced accuracy averaged across participant,
+  session and recording-context (Graz or BrainHero) cells (higher is
+  better).
+- **Data**: the PROTEUS acquisition program (Inria Bordeaux). The public
+  release has 112 runs from 14 sessions of 10 participants (two with their
+  first three sessions, eight with their first session), 41 EEG channels at
+  500 Hz. The sealed evaluation set combines later sessions of those
+  participants with new participants; its composition is undisclosed, and
+  its windows were not served in acquisition order.
 
 .. note::
    The training release of the official Track 2 corpus is available as
@@ -48,34 +51,38 @@ recalibration allowed.
 #   </neuralbench/auto_examples/quickstart/01_run_first_task>` -- get a task
 #   running on a 1.5 GB dataset before you download anything large.
 # - `Official Track 2 guide <https://neural-interfaces26.github.io/tracks.html>`__
-#   -- registration, rules, data access, prizes, leaderboard. Authoritative
-#   on every competition matter; this page only covers the code.
-# - :doc:`How to Submit a Model <plot_submission_guide>`.
+#   -- rules, data access, prizes, leaderboard. Authoritative on every
+#   competition matter; this page only covers the code.
+# - :doc:`How to submit a model <plot_submission_guide>`.
 
 # %%
 # Where to find this task in NeuralBench
 # --------------------------------------
 #
-# NeuralBench has two versions of this task. **Use ``_motor_imagery_stream``
-# for the competition.**
+# NeuralBench has two versions of this task. **``_motor_imagery_stream`` is
+# the one closer to the competition**: same corpus, same three classes,
+# windows scored one at a time.
 #
 # - ``_motor_imagery_stream`` scores each session one window at a time,
 #   forward in time: test windows come one per batch, its runs in recording
 #   order, and a model's optional ``reset_state()`` is called on a fresh copy
-#   of the model at the start of each session (``data.stream_by: [subject,
-#   session]``, see :doc:`Modifying the training loop
-#   </neuralbench/auto_examples/advanced/modify_training_loop>`). A stateful
+#   of the model at the start of each session (``stream_by: stream_id``, a
+#   ``data.group_ids`` field over ``[subject, session]``, see :doc:`Modifying the training loop
+#   </neuralbench/auto_examples/guides/04_modify_training_loop>`). A stateful
 #   model can therefore adapt to a session as it goes, across its runs, but
-#   carries nothing over to the next one. Validation stays batched; set
+#   carries nothing over to the next one. The sealed phase did not serve
+#   windows in acquisition order, so a model that relies on time order
+#   within a session gains nothing there. Validation stays batched; set
 #   ``data.val_batch_size: 1`` to select checkpoints on streams too, at
 #   several times the training cost. The leading underscore only keeps the
 #   task out of ``neuralbench eeg all``.
 # - :doc:`/neuralbench/tasks/eeg/motor_imagery` is the NeuralBench benchmark
 #   version, which scores windows independently, in batches. The baseline
 #   numbers in the :doc:`challenge overview <plot_overview>` come from it, on
-#   its own default dataset, ``Stieger2021Continuous`` (62 subjects of
+#   ``Stieger2021Continuous`` (``--dataset stieger2021``, 62 subjects of
 #   4-class MI). With ``--dataset dreyer2026proteus`` it tests on the same
-#   windows as ``_motor_imagery_stream``, but with its own preprocessing.
+#   trials as ``_motor_imagery_stream``, but with its own preprocessing and
+#   a 0.5-2.5 s window that ends before the feedback (from ~2.6 s).
 #
 # Both versions share the split, target and loss. ``_motor_imagery_stream``
 # also feeds the signal in microvolts, without the default per-recording
@@ -91,15 +98,17 @@ recalibration allowed.
 #   EEG, the three cued commands -- motor imagery, mental subtraction, word
 #   generation -- with the Graz and BrainHero interfaces. Each window covers
 #   1-5 s after a cue. Every run mixes the three commands in random order.
-# - **Shift**: held-out subjects, *not* the cross-session shift of the
-#   competition. Use it to validate the training pipeline and architecture
-#   choice.
+# - **Shift**: held-out subjects, the cross-participant half of the
+#   competition's shift but not its cross-session half. Use it to validate
+#   the training pipeline and architecture choice.
 # - **Headline metric key**: ``test/bal_acc_stream_mean`` (balanced accuracy
-#   per subject and session, averaged over sessions).
+#   per subject and session, averaged over sessions). The competition also
+#   split each session by recording context, which this key does not.
 #
 # ``--dataset dreyer2023`` selects ``Dreyer2023Large`` (87 subjects,
 # 27-channel EEG, 2-class motor imagery -- left hand / right hand, ~19 GB),
-# the corpus Codabench scores Track 2 against during the warm-up phase.
+# the corpus Codabench scored Track 2 against during the early warm-up
+# phase (the competition site lists it as the legacy warm-up).
 #
 # **What the config is.** A NeuralBench task is one ``config.yaml``, and
 # nothing else: a YAML overlay on the ``neuralbench/defaults/`` configs naming
@@ -111,11 +120,13 @@ recalibration allowed.
 #
 #    .. literalinclude:: ../../../../neuralbench-repo/neuralbench/tasks/eeg/_motor_imagery_stream/config.yaml
 #       :language: yaml
+#       :lines: 7-
 #
 # .. dropdown:: Show ``tasks/eeg/_motor_imagery_stream/datasets/dreyer2023.yaml``
 #
 #    .. literalinclude:: ../../../../neuralbench-repo/neuralbench/tasks/eeg/_motor_imagery_stream/datasets/dreyer2023.yaml
 #       :language: yaml
+#       :lines: 7-
 #
 # **How to change it**, in increasing order of effort:
 #
@@ -129,8 +140,8 @@ recalibration allowed.
 #   (``overrides={"data.duration": 3.0}``). From a source checkout
 #   (``pip install -e``), edit ``config.yaml`` directly, or add your own
 #   ``datasets/*.yaml`` variant beside the existing ones and select it with
-#   ``--dataset``. Both routes are described in :doc:`Adding a New Task
-#   </neuralbench/auto_examples/adding_task/create_new_task>`. The split is
+#   ``--dataset``. Both routes are described in :doc:`Adding a new task
+#   </neuralbench/auto_examples/guides/02_add_task>`. The split is
 #   the field to reach for here: see `Adapting to the competition setup`_.
 
 # %%
@@ -153,18 +164,18 @@ recalibration allowed.
 # leak a person across folds. Every subject therefore appears in exactly one
 # fold, and the partition is identical on every machine.
 #
-# That part-B test partition is the current Codabench warm-up evaluation
-# set, so a ``test/bal_acc_stream_mean`` from this configuration and a
-# warm-up leaderboard score are computed on the same windows.
+# That part-B test partition was the early Codabench warm-up evaluation
+# set, so a ``test/bal_acc_stream_mean`` from this configuration and a score
+# from that warm-up are computed on the same windows.
 #
-# Either way the starter-kit shift is *cross-subject*, while the sealed
-# phase's is *cross-session within subject*. See `Adapting to the
-# competition setup`_ for what changes.
+# Either way the starter-kit shift is *cross-subject* only, while the sealed
+# phase combined *cross-session* and *cross-participant* shifts. See
+# `Adapting to the competition setup`_ for what changes.
 #
 # **Model selection.** The checkpoint with the highest
 # **``val/bal_acc_stream_mean``** is kept -- the headline metric, just on the
 # validation fold. Training runs for at most 40 epochs and stops early after
-# 5 epochs without improvement; only that single best checkpoint is scored on
+# 10 epochs without improvement; only that single best checkpoint is scored on
 # test.
 #
 # Averaging over sessions makes every session count equally regardless of
@@ -202,7 +213,8 @@ recalibration allowed.
 #    #    three seeds (concurrent on SLURM).
 #    neuralbench eeg _motor_imagery_stream -m eegnet
 #
-#    # 6. Full baseline -- foundation model (REVE), fine-tuned end to end.
+#    # 6. Full baseline -- foundation model (REVE): an attentive probe, then
+#    #    fine-tuned end to end (the default lpft_no-agg_attentive preset).
 #    #    ~69M parameters against EEGNet's ~1.5k, all of them trainable here,
 #    #    so this one wants a datacentre GPU rather than a laptop; it also
 #    #    applies its own preprocessing (200 Hz, scaled) instead of the
@@ -220,7 +232,8 @@ recalibration allowed.
 # so install it first: ``pip install 'moabb>=1.7.1'``.
 #
 # The baseline numbers in the :doc:`challenge overview <plot_overview>` come
-# from ``neuralbench eeg motor_imagery``, on ``Stieger2021Continuous``: 62
+# from ``neuralbench eeg motor_imagery --dataset stieger2021``, on
+# ``Stieger2021Continuous``: 62
 # subjects split **36 train / 13 validation / 13 test** by the same
 # ``SklearnSplit``. Budget ~940 GB on disk (~640 GB, plus ~300 GB for the
 # copy MOABB converts on first read), ~96 GB of cache and ~65 min of
@@ -233,9 +246,11 @@ recalibration allowed.
 #
 # Steps 5 and 6 cache the test-metric dictionary under ``SAVE_DIR``, and
 # re-running the same command with ``--plot-cached`` turns those cached
-# metrics into comparison plots and CSV tables without retraining. On SLURM
-# they return as soon as the grid is queued, so the numbers appear in the job
-# logs rather than your terminal; see :ref:`reading-results`.
+# metrics into comparison plots and CSV tables without retraining. Those
+# plots and tables rank on ``test/bal_acc``, pooled over windows; read
+# ``test/bal_acc_stream_mean`` from each run's dictionary. On SLURM they
+# return as soon as the grid is queued, so the numbers appear in the job logs
+# rather than your terminal; see :ref:`reading-results`.
 
 # %%
 # Evaluating a model of your own
@@ -259,11 +274,11 @@ recalibration allowed.
 
 # %%
 # Starter-kit analogs
-# -------------------
+# ---------------------
 #
 # The training release of the official corpus (first row) has the three
 # mental commands and both interfaces. The four public corpora the competition
-# points to are split across four NeuralBench tasks; each covers a different
+# pointed to are split across four NeuralBench tasks; each covers a different
 # axis of Track 2, and all are worth training on:
 #
 # .. list-table::
@@ -281,9 +296,9 @@ recalibration allowed.
 #    * - ``neuralbench eeg _motor_imagery_stream --dataset dreyer2023``
 #      - ``Dreyer2023Large`` (warm-up corpus)
 #      - 87 subjects of 2-class MI, split on held-out subjects, and the
-#        corpus Codabench scores against during warm-up.
-#    * - ``neuralbench eeg motor_imagery``
-#      - ``Stieger2021Continuous`` (benchmark default)
+#        corpus Codabench scored against during the early warm-up.
+#    * - ``neuralbench eeg motor_imagery --dataset stieger2021``
+#      - ``Stieger2021Continuous``
 #      - The most data by far (62 subjects, 615 h) for the motor-imagery
 #        class, cross-subject, and the source of the published baseline
 #        numbers.
@@ -297,22 +312,24 @@ recalibration allowed.
 #      - Mental calculation against a rest baseline, 36 subjects.
 #
 # Every other MI corpus registered in
-# :doc:`/neuralbench/tasks/eeg/motor_imagery` (Cho2017, Lee2019, ...) can be
-# selected with ``neuralbench eeg motor_imagery --dataset <name>``.
+# :doc:`/neuralbench/tasks/eeg/motor_imagery` (Barachant2012, Zhou2016, ...)
+# can be selected with ``neuralbench eeg motor_imagery --dataset <name>``.
 
 # %%
 # Adapting to the competition setup
 # ----------------------------------
 #
-# The task already runs on the official corpus, with its three classes. To
-# match the official Track 2 evaluation regime, the **split** has to change:
-# replace the default ``SklearnSplit`` with a predefined per-subject split
-# where sessions 1-3 are train and sessions 4-6 are test. The
+# The task already runs on the public release of the official corpus, with
+# its three classes, and its subject-disjoint split already covers the
+# cross-participant half of the sealed regime. The cross-session half cannot
+# be rebuilt locally: the later sessions are private, and only two public
+# participants have more than one session. The closest proxy holds out the
+# last released session of those two participants as test, with the
 # ``neuralbench.transforms.PredefinedSplit`` already used by
-# ``mental_imagery``, ``reaction_time`` and ``psychopathology`` is the right
-# primitive -- the ``test_split_query`` becomes
-# ``"subject in evaluation_subjects and session in [4, 5, 6]"``.
+# ``mental_imagery``, ``reaction_time`` and ``psychopathology`` and a
+# ``test_split_query`` on subject and session.
 #
-# Submissions may dispatch internally to per-subject sub-models using
-# the per-example metadata dictionary ``m`` (subject, session, run,
-# paradigm). Re-training on the hidden later sessions is forbidden.
+# Submissions could dispatch internally to per-subject sub-models using the
+# per-example metadata dictionary ``m`` (subject, session, run, paradigm),
+# but only for participants seen in training. Re-training on the hidden
+# later sessions was forbidden.

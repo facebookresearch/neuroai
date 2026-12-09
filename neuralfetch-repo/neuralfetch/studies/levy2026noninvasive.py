@@ -5,22 +5,12 @@
 # LICENSE file in the root directory of this source tree.
 """Levy2026Noninvasive: MEG and EEG responses to a keyboard typing task.
 
-This dataset contains MEG and EEG recordings collected during a keyboard typing
-task. Participants viewed phrases on screen, which then disappeared, and typed
-them from memory with masked visual feedback. The dataset is available in two
-modalities via separate classes: Levy2026NoninvasiveMeg and Levy2026NoninvasiveEeg.
-
-Experimental Design:
-    - MEG recordings (306-channel, 2048 Hz): 24 participants, 84 timelines
-    - EEG recordings (61-channel, 1000 Hz): 20 participants, 62 timelines
-    - Paradigm: keyboard typing from memory
-        * Phrases presented on screen then hidden
-        * Participants type from memory with masked visual feedback
-        * Stimulus language: Spanish
+The dataset comes as two classes, Levy2026NoninvasiveMeg and
+Levy2026NoninvasiveEeg, whose docstrings describe each recording.
 
 Download Requirements:
     - Public release: Hugging Face dataset ``bcbl190626/SpanishBCBL`` (DECOMEG),
-      licensed CC-BY-NC-4.0 (licence acceptance prompted at download time).
+      licensed CC-BY-NC-4.0 (license acceptance prompted at download time).
     - polyglot, pyicu, pycld2, morfessor, huggingface_hub
 """
 
@@ -124,20 +114,6 @@ class _Levy2026Noninvasive(study.Study):
         "morfessor>=2.0.6",
         "huggingface_hub",
     )
-    description: tp.ClassVar[
-        str
-    ] = """MEG/EEG recordings collected during a keyboard typing task.
-    Experiment description:
-    - Word typing on a computer keyboard
-    - Phrases are shown on a screen then disappear
-    - Then participants must type them
-    - The only visual feedback is to show something is being typed, but not what (or what has been
-      typed so far)
-    Usage:
-    - Levy2026NoninvasiveMeg for MEG data, Levy2026NoninvasiveEeg for EEG data
-    - In MEG data, recordings from certain different subject numbers belong to the same person. Refer
-      to the data spreadsheet to correct the event dataframe when doing per subject analysis.
-    """
 
     def _download(self, overwrite: bool = False) -> None:
         """Download the public SpanishBCBL (DECOMEG) release from Hugging Face."""
@@ -338,7 +314,7 @@ class _Levy2026Noninvasive(study.Study):
         df.loc[idx, "Time"] = df.loc[idx, "t"]
 
         # Clean key event info and compute duration
-        if "Keycode" in df.keys():
+        if "Keycode" in df:
             keys = df[df.event_type == "key"].copy()
             keys["trigger"] = keys["Keycode"]  # type: ignore
             keys["key"] = keys["Keycode"].apply(_ascii_to_letter)  # type: ignore
@@ -448,7 +424,7 @@ class _Levy2026Noninvasive(study.Study):
             log.loc[keys.index[j], "text"] = words[idx[i]]
             log.loc[keys.index[j], "word_id"] = idx[i]
 
-            dropped_inds = sorted(list(set(range(len(typed))) - set(j)))
+            dropped_inds = sorted(set(range(len(typed))) - set(j))
             dropped_chars = [typed[i] for i in dropped_inds]
             # drop this sequence if sequence is almost randomly typed
             eps = 1e-8
@@ -636,6 +612,7 @@ class _Levy2026Noninvasive(study.Study):
                 [
                     "Word",
                     "Sentence",
+                    "Keystroke",
                 ]
             ),
             "language",
@@ -671,12 +648,36 @@ class _Levy2026Noninvasive(study.Study):
 
 ###Meg
 class Levy2026NoninvasiveMeg(_Levy2026Noninvasive):
+    """DECOMEG (SpanishBCBL), MEG part: MEG responses to typing memorized
+    sentences on a keyboard.
+
+    Healthy adult skilled typists, native Spanish speakers, read a sentence word
+    by word, then typed it from memory without seeing what they typed.
+    :class:`Levy2026NoninvasiveEeg` holds the EEG part of the dataset.
+
+    Experimental Design:
+        - MEG recordings (Elekta Neuromag, 306-channel, 2048 Hz or 1000 Hz
+          depending on the session)
+        - 24 participant IDs, 84 timelines
+        - Paradigm: keyboard typing from memory
+            * 5-8-word declarative sentences, shown one word at a time
+            * Stimulus language: Spanish
+
+    Notes:
+        - Some participant IDs belong to the same person (see the dataset
+          card).
+    """
+
+    description: tp.ClassVar[str] = (
+        "MEG recordings from 24 participant IDs typing memorized Spanish sentences on a "
+        "keyboard, without seeing what they typed."
+    )
     # TODO: consolidate device type
     _neuro_type: tp.ClassVar[str] = "Meg"
     _info: tp.ClassVar[study.StudyInfo] = study.StudyInfo(
         num_timelines=84,
         num_subjects=24,
-        num_events_in_query=1849,
+        num_events_in_query=1850,
         event_types_in_query={"Keystroke", "Meg", "Sentence", "Word"},
         data_shape=(306, 1513500),
         frequency=2048.0,
@@ -703,7 +704,7 @@ class Levy2026NoninvasiveMeg(_Levy2026Noninvasive):
             # '10_3660/231020/block2-1.fif',
             # '10_3660/231023/block1.fif',
             # '10_3660/231023/block1-1.fif',
-            # added due to log file missing (robintibor@meta.com)
+            # added due to log file missing
             "03_11123/230327/03_11123_block1.fif",
             "04_3660/230405/Emptyroom.fif",
             "05_3660/230405/block2.fif",
@@ -769,7 +770,7 @@ class Levy2026NoninvasiveMeg(_Levy2026Noninvasive):
             elif task == "block3" and subject == "S1":
                 task = "block2"
             elif (
-                task == "block2" or task == "block2_1"
+                task in {"block2", "block2_1"}
             ) and subject == "S21":  # sub21 use block2_2
                 continue
 
@@ -786,7 +787,7 @@ class Levy2026NoninvasiveMeg(_Levy2026Noninvasive):
                 task = task.split("_")[-1]
 
             # handle subj18 and 20 and 21 for names like block1_1
-            if subject == "S18" or subject == "S20" or subject == "S21":
+            if subject in {"S18", "S20", "S21"}:
                 if len(task.split("_")) > 1:
                     task = task.split("_")[0]
 
@@ -815,7 +816,7 @@ class Levy2026NoninvasiveMeg(_Levy2026Noninvasive):
         log_path = path / "MEG" / "logs"
 
         # handle subj1 and 2 reverse labeled log file for session 2 and bad naming
-        if sid == "S1" or sid == "S2":
+        if sid in {"S1", "S2"}:
             if "block1" in task.lower():
                 task = "-1"
             elif "block2" in task.lower():
@@ -889,12 +890,30 @@ class Levy2026NoninvasiveMeg(_Levy2026Noninvasive):
 
 ###EEG
 class Levy2026NoninvasiveEeg(_Levy2026Noninvasive):
+    """DECOMEG (SpanishBCBL), EEG part: EEG responses to typing memorized
+    sentences on a keyboard.
+
+    The task of :class:`Levy2026NoninvasiveMeg`, recorded with EEG; five
+    participants took part in both.
+
+    Experimental Design:
+        - EEG recordings (64-channel BrainVision actiCAP slim, 1000 Hz); the 3
+          EOG channels are dropped, leaving 61
+        - 20 participant IDs, 62 timelines
+        - Paradigm: keyboard typing from memory
+            * Stimulus language: Spanish
+    """
+
+    description: tp.ClassVar[str] = (
+        "EEG recordings from 20 participants typing memorized Spanish sentences on a "
+        "keyboard, without seeing what they typed."
+    )
     # TODO: consolidate device type
     _neuro_type: tp.ClassVar[str] = "Eeg"
     _info: tp.ClassVar[study.StudyInfo] = study.StudyInfo(
         num_timelines=62,
         num_subjects=20,
-        num_events_in_query=2904,
+        num_events_in_query=2903,
         event_types_in_query={"Eeg", "Keystroke", "Sentence", "Word"},
         data_shape=(61, 995960),
         frequency=1000.0,

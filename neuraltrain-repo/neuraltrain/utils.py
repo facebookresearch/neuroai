@@ -81,11 +81,11 @@ def convert_to_pydantic(
         exclude_from_build = []
 
     def build_method(instance: BaseModel):
-        params = dict(
-            (field, getattr(instance, field))
+        params = {
+            field: getattr(instance, field)
             for field in type(instance).model_fields
             if (field != "name" and field not in exclude_from_build)
-        )
+        }
         return instance._cls(**params)  # type: ignore
 
     # Bind the build method to Builder instances using MethodType
@@ -115,7 +115,7 @@ class BaseExperiment(BaseModel):
 
 
 def run_grid(
-    exp_cls: tp.Type[BaseExperiment],
+    exp_cls: type[BaseExperiment],
     exp_name: str,
     base_config: dict[str, tp.Any],
     grid: dict[str, list],
@@ -159,10 +159,11 @@ def run_grid(
         for quick sanity checking of the experiment configuration.
     infra_mode :
         Whether to rerun existing or failed experiments.
+
         - cached: cache is returned if available (error or not),
-                otherwise computed (and cached)
+          otherwise computed (and cached)
         - retry: cache is returned if available except if it's an error,
-                otherwise (re)computed (and cached)
+          otherwise (re)computed (and cached)
         - force: cache is ignored, and result is (re)computed (and cached)
     random_state :
         Random state for random sampling of the grid.
@@ -208,9 +209,7 @@ def run_grid(
 
     else:
         if combinatorial:
-            grid_product = list(
-                dict(zip(grid.keys(), v)) for v in product(*grid.values())
-            )
+            grid_product = [dict(zip(grid.keys(), v)) for v in product(*grid.values())]
         else:
             grid_product = [
                 {param: value} for param, values in grid.items() for value in values
@@ -365,7 +364,7 @@ class WandbInfra(exca.TaskInfra):
                     artifact = wandb.Artifact(self._wandb_uid(), type="pkl")
                     wandb_folder = self.uid_folder() / "wandb"
                     wandb_folder.mkdir(exist_ok=True, parents=True)
-                    with open(wandb_folder / "output.pkl", "wb") as f:
+                    with (wandb_folder / "output.pkl").open("wb") as f:
                         pickle.dump(out, f)
                     self.config(uid=False, exclude_defaults=False).to_yaml(
                         wandb_folder / "config.yaml"
@@ -462,9 +461,11 @@ class StandardScaler(BaseModel):
         previous_var = (
             torch.zeros(X.shape[1], device=X.device) if self._var is None else self._var
         )
+        # one example has no spread around its own mean, where var() is NaN
+        batch_var = X.var(dim=0) if n > 1 else torch.zeros_like(batch_mean)
         self._var = (
             (m / (m + n)) * previous_var
-            + (n / (m + n)) * X.var(dim=0)
+            + (n / (m + n)) * batch_var
             + (m * n / (m + n) ** 2) * (previous_mean - batch_mean) ** 2
         )
         scale = self._var.sqrt()  # type: ignore

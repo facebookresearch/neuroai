@@ -1,0 +1,14 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
+# MNI volume projected onto fsaverage4; the dataset picks the volume with its
+# `filter_fmri_space` study step (task config.yaml or datasets/<Study>.yaml)
+data:
+  neuro:
+    from_space: null
+    projection:
+      name: SurfaceProjector
+      mesh: fsaverage4

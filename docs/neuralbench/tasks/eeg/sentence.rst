@@ -1,37 +1,21 @@
 Sentence decoding
 =================
 
-| **Name**: sentence
-| **Category**: cognitive decoding
-| **Dataset**: :py:class:`~neuralset.studies.Hollenstein2018` (ZuCo)
-| **Objective**: :bdg-dark:`Retrieval`
-| **Split**: Leave-subjects-out
-
-Usage
-~~~~~
-
-.. code-block:: bash
-
-   neuralbench eeg sentence
-
-.. dropdown:: Show ``config.yaml``
-
-   .. literalinclude:: ../../../../neuralbench-repo/neuralbench/tasks/eeg/sentence/config.yaml
-      :language: yaml
-
+.. neuralbench-task:: eeg sentence
 
 Description
 ~~~~~~~~~~~
 
-The sentence decoding task involves decoding sentence stimuli from EEG segments. In this task, we use the ZuCo dataset [Hollenstein2018]_, which contains EEG data recorded while subjects read sentences presented one at a time on a screen.
+Participants read sentences presented one at a time on a screen [#Hollenstein2018]_. The task retrieves the sentence read among the test sentences.
 
-Dataset Notes
-~~~~~~~~~~~~~
+Controls
+~~~~~~~~
 
-* To avoid sentence leakage, the SR task recordings are used for testing, while the NR and TSR task recordings are concatenated and used for training and validation.
-* To ensure a large enough number of examples for training, sliding window segments are extracted within each sentence presentation, and are mapped to the same sentence representation.
+* A split by sentence text interleaves sentences within recordings: a brain-free predictor that knows the recording scores 0.81. Split by recording, such predictors score 0.50.
+* Reading time alone predicts the targets, since mean-token embeddings encode sentence length: a ridge on sentence duration scores 0.70 on the headline.
+* The headline averages a sentence's window predictions and ranks them once, so a constant prediction scores 0.500 (it scored 0.414 per window in NeuralBench-EEG v1).
 
 References
 ~~~~~~~~~~
 
-.. [Hollenstein2018] Hollenstein, Nora, et al. "ZuCo, a simultaneous EEG and eye-tracking resource for natural sentence reading." Scientific data 5.1 (2018): 1-13.
+.. [#Hollenstein2018] Hollenstein, Nora, et al. "ZuCo, a simultaneous EEG and eye-tracking resource for natural sentence reading." Scientific data 5.1 (2018): 1-13.

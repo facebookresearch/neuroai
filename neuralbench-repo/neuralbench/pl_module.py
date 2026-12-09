@@ -12,22 +12,25 @@ import lightning.pytorch as pl
 import torch
 from torch import nn
 from torchmetrics import Metric
-from torchmetrics.classification import MultilabelConfusionMatrix
 
 from neuralset.dataloader import Batch
-from neuraltrain.metrics.metrics import GroupedMetric
+from neuraltrain.metrics import metrics as nt_metrics
 from neuraltrain.optimizers import LightningOptimizer
 from neuraltrain.utils import StandardScaler
 
+from . import data
 from .callbacks import UnfreezeAtEpoch
 from .modules import DownstreamWrapperModel
 
 LOGGER = logging.getLogger(__name__)
+_SET_METRICS = (nt_metrics.PooledMetric, nt_metrics.RetrievalSetMetric)
+_GROUPED_METRICS = (nt_metrics.PerGroupMetric, *_SET_METRICS)
+_SPLITS = ("train", "val", "test")
 
 
 class BrainModule(pl.LightningModule):
     """
-    Pytorch-lightning module for M/EEG model training.
+    PyTorch Lightning module that trains and evaluates a brain model.
 
     Parameters
     ----------
@@ -36,15 +39,13 @@ class BrainModule(pl.LightningModule):
     loss : nn.Module
         The loss function.
     metrics : dict[str, Metric]
-        A dictionary of metrics to compute during validation and testing.
-    test_full_metrics : dict[str, Metric] | None, optional
-        A dictionary of metrics to compute on the full test set.
-    test_full_retrieval_metrics : dict[str, Metric] | None, optional
-        A dictionary of retrieval metrics to compute on the full test set.
+        Metrics by ``<split>/<name>`` (split: ``train``, ``val`` or ``test``),
+        updated at every step of their split and logged at the end of each
+        epoch. Grouped metrics read their ``group_by`` batch field; a metric
+        returning a dict of values (e.g. ``RetrievalSetMetric``) logs each as
+        ``<split>/<name>/<key>``.
     target_scaler : nn.Module | None, optional
         A scaler to apply to the target values.
-    augmentation : nn.Module | None, optional
-        Augmentation applied to the neuro input during training only.
     ch_names : list[str] | None, optional
         Names of the channels the model receives, passed to every forward call
         of a model that names ``ch_names`` -- models keyed by electrode name
@@ -57,38 +58,34 @@ class BrainModule(pl.LightningModule):
         loss: nn.Module,
         metrics: dict[str, Metric],
         lightning_optimizer_config: LightningOptimizer,
-        test_full_metrics: dict[str, Metric] | None = None,
-        test_full_retrieval_metrics: dict[str, Metric] | None = None,
         target_scaler: StandardScaler | None = None,
-        augmentation: nn.Module | None = None,
         ch_names: list[str] | None = None,
     ):
         super().__init__()
         self._infer_forward_params(model)
         self.model = model
-        self.augmentation = augmentation
         self._ch_names = ch_names
 
         self.loss = loss
         self.target_scaler = target_scaler
         self.lightning_optimizer_config = lightning_optimizer_config
 
-        self.metrics = self._update_metrics(
-            metrics,
-            split_names=["val", "test"],
-        )
-        self.test_full_metrics: nn.ModuleDict | None = None
-        if test_full_metrics is not None:
-            self.test_full_metrics = self._update_metrics(
-                test_full_metrics,
-                split_names=["test/full"],
+        unsplit = [
+            name
+            for name in metrics
+            if (parts := name.partition("/"))[0] not in _SPLITS or not parts[2]
+        ]
+        if unsplit:
+            raise ValueError(
+                f"Metric names must start with their split, one of {_SPLITS}, "
+                f"then a name (e.g. 'val/acc'), got {unsplit}"
             )
-        self.test_full_retrieval_metrics: nn.ModuleDict | None = None
-        if test_full_retrieval_metrics is not None:
-            self.test_full_retrieval_metrics = self._update_metrics(
-                test_full_retrieval_metrics,
-                split_names=["test/full_retrieval"],
-            )
+        self.metrics = nn.ModuleDict(metrics)
+        self._group_fields = {"subject_id"} | {
+            metric.group_by
+            for metric in metrics.values()
+            if isinstance(metric, _GROUPED_METRICS)
+        }
 
     def _infer_forward_params(self, model: nn.Module) -> None:
         """Check which additional inputs the model's forward method requires."""
@@ -108,44 +105,38 @@ class BrainModule(pl.LightningModule):
         self._requires_subject = (
             "subject_ids" in forward_sig.parameters or adapter_needs_positions
         )
+        positions = forward_sig.parameters.get("channel_positions")
         self._requires_channel_positions = (
-            "channel_positions" in forward_sig.parameters
+            (positions is not None and positions.default is inspect.Parameter.empty)
             or has_preprocessor
             or adapter_needs_positions
         )
         self._requires_ch_names = "ch_names" in forward_sig.parameters
-
-    @staticmethod
-    def _update_metrics(
-        metrics: dict[str, Metric], split_names: list[str]
-    ) -> nn.ModuleDict:
-        return nn.ModuleDict(
-            {
-                split + "/" + k: v.clone()
-                for k, v in metrics.items()
-                for split in split_names
-            }
-        )
+        self._optional_inputs = [
+            name
+            for name in (*data.CHANNEL_FEATURES, "sample_times", "channel_positions")
+            if name in forward_sig.parameters
+        ]
+        self._takes_neuro_variants = "neuro_variants" in forward_sig.parameters
 
     def _forward_inputs(self, batch: Batch) -> dict[str, tp.Any]:
-        neuro = batch.data["neuro"]
-        if self.augmentation is not None and self.training:
-            neuro = self.augmentation(neuro)
-        inputs: dict[str, tp.Any] = {self._input_name: neuro}
+        inputs: dict[str, tp.Any] = {self._input_name: batch.data["neuro"]}
         if self._requires_subject:
             inputs["subject_ids"] = batch.data["subject_id"]
         if self._requires_channel_positions:
             inputs["channel_positions"] = batch.data["channel_positions"]
         if self._requires_ch_names and self._ch_names is not None:
             inputs["ch_names"] = self._ch_names
+        for name in self._optional_inputs:
+            if name in batch.data:
+                inputs[name] = batch.data[name]
+        variants = data.batch_neuro_variants(batch.data)
+        if self._takes_neuro_variants and variants:
+            inputs["neuro_variants"] = variants
         return inputs
 
     def model_forward(self, batch: Batch) -> torch.Tensor:
         return self.model(**self._forward_inputs(batch))
-
-    def model_forward_embedding(self, batch: Batch) -> torch.Tensor:
-        """Forward pass returning the penultimate embedding (before the probe)."""
-        return self.model(**self._forward_inputs(batch), return_embedding=True)
 
     def _run_step(
         self, batch: Batch, step_name: str, batch_idx: int
@@ -177,7 +168,7 @@ class BrainModule(pl.LightningModule):
 
         metric_pred, metric_true = y_pred, y_true
         loss_pred, loss_true = y_pred, y_true
-        metric_groups = batch.data.get("stream_id", batch.data["subject_id"])
+        metric_groups = {field: batch.data[field] for field in self._group_fields}
         if y_pred.ndim == 3 and y_true.ndim == 3:
             # A dense prediction is time-major (B, T, C) -- braindecode's
             # convention -- while an extracted target is channel-major (B, C, T).
@@ -201,17 +192,16 @@ class BrainModule(pl.LightningModule):
             metric_pred = loss_pred = y_pred[valid]
             metric_true = loss_true = y_true[valid]
             # Metric rows are frames, not windows: (B, 1) -> (B, T).
-            metric_groups = metric_groups.reshape(-1, 1).expand_as(valid)[valid]
+            metric_groups = {
+                key: groups.reshape(-1, 1).expand_as(valid)[valid]
+                for key, groups in metric_groups.items()
+            }
             y_pred = y_pred.masked_fill(~valid.unsqueeze(-1), torch.nan)
             y_pred = y_pred.reshape(y_pred.shape[0], -1)
             y_true = y_true.reshape(y_true.shape[0], -1)
 
         if isinstance(self.loss, nn.CTCLoss):
-            # ``nn.CTCLoss`` needs four arguments and a transposed time axis.
-            # ``y_pred`` is ``(B, T_out, C)`` log-probs from a CTC head;
-            # ``y_true`` is ``(B, max_length)`` integer labels padded with
-            # the blank index (see ``SequenceLabelEncoder`` with
-            # ``aggregation='cat'`` + ``max_length``).
+            # time-major (B, T, C) log-probs, blank-padded labels and their lengths
             blank = self.loss.blank
             y_true = y_true.long()
             target_lengths = (y_true != blank).sum(dim=-1)
@@ -230,32 +220,26 @@ class BrainModule(pl.LightningModule):
         else:
             loss = self.loss(loss_pred, loss_true)
 
-        # A loss may return a dict of named components with a ``"total"``
-        # key (e.g. multi-term objectives); CTC and plain losses return a
-        # single tensor and fall through to the ``else`` branch.
-        if isinstance(loss, dict):
-            loss_total = loss["total"]
+        if isinstance(loss, dict):  # named terms and their "total" (e.g. MultiLoss)
             for k, v in loss.items():
-                if k == "total":
-                    self.log(f"{step_name}/loss", v, **log_kwargs)
-                else:
-                    self.log(f"{step_name}/loss_{k}", v, **log_kwargs)
-            loss = loss_total
+                suffix = "" if k == "total" else f"_{k}"
+                self.log(f"{step_name}/loss{suffix}", v, **log_kwargs)
+            loss = loss["total"]
         else:
             self.log(f"{step_name}/loss", loss, **log_kwargs)
 
-        # Just update metrics; they are logged once per epoch, as Lightning
-        # re-moves a logged Metric's whole state to the device on every log call.
+        if isinstance(self.loss, nn.BCEWithLogitsLoss):
+            metric_true = metric_true.int()  # ConfusionMatrix rejects floats
+        # Updated here, logged per epoch (a log call moves a Metric's whole state);
+        # detached, or list states (AUROC's) keep every step's autograd graph.
+        metric_pred = metric_pred.detach()
         for metric_name, metric in self.metrics.items():
             assert isinstance(metric, Metric)
-            if metric_name.startswith(step_name) and metric_true.numel():
-                if isinstance(metric, GroupedMetric):
+            if metric_name.startswith(f"{step_name}/") and metric_true.numel():
+                if isinstance(metric, _GROUPED_METRICS):
                     metric.update(metric_pred, metric_true, metric_groups)
                 else:
-                    if isinstance(metric, MultilabelConfusionMatrix):
-                        metric.update(metric_pred, metric_true.int())
-                    else:
-                        metric.update(metric_pred, metric_true)
+                    metric.update(metric_pred, metric_true)
 
         return loss, y_pred, y_true
 
@@ -263,11 +247,21 @@ class BrainModule(pl.LightningModule):
         for metric_name, metric in self.metrics.items():
             assert isinstance(metric, Metric)
             if (
-                metric_name.startswith(step_name)
-                and metric.update_called
-                and "confusion_matrix" not in metric_name
+                not metric_name.startswith(f"{step_name}/")
+                or not metric.update_called
+                or "confusion_matrix" in metric_name
             ):
+                continue
+            if isinstance(metric, _SET_METRICS):
+                values = {f"{metric_name}/{k}": v for k, v in metric.compute().items()}
+                sync_dist = self.trainer.world_size > 1
+                self.log_dict(values, prog_bar=True, sync_dist=sync_dist)
+                metric.reset()
+            else:
                 self.log(metric_name, metric, prog_bar=True)
+
+    def on_train_epoch_end(self) -> None:
+        self._log_metrics("train")
 
     def on_validation_epoch_end(self) -> None:
         self._log_metrics("val")
@@ -293,9 +287,6 @@ class BrainModule(pl.LightningModule):
         _, y_pred, y_true = self._run_step(batch, step_name="test", batch_idx=batch_idx)
         return y_pred, y_true
 
-    # Schedulers that need the total training step count at build time.
-    _SCHEDULER_STEP_KWARG: tp.ClassVar[dict[type, str]] = {}
-
     def configure_callbacks(self) -> list[pl.Callback]:
         if (
             isinstance(self.model, DownstreamWrapperModel)
@@ -316,6 +307,25 @@ class BrainModule(pl.LightningModule):
             elif name == "CosineAnnealingLR":
                 scheduler_build_kwargs = {
                     "T_max": self.trainer.estimated_stepping_batches
+                }
+            elif name == "TwoPhaseCosine":
+                if not (
+                    isinstance(self.model, DownstreamWrapperModel)
+                    and self.model.unfreeze_at_epoch is not None
+                ):
+                    raise ValueError(
+                        "TwoPhaseCosine schedules the backbone around its unfreeze: "
+                        "set downstream_model_wrapper.unfreeze_at_epoch."
+                    )
+                total_steps = int(self.trainer.estimated_stepping_batches)
+                n_epochs = self.trainer.max_epochs
+                assert n_epochs is not None and n_epochs > 0, (
+                    "TwoPhaseCosine needs max_epochs"
+                )
+                unfreeze_step = total_steps * self.model.unfreeze_at_epoch // n_epochs
+                scheduler_build_kwargs = {
+                    "total_steps": total_steps,
+                    "unfreeze_step": unfreeze_step,
                 }
             else:
                 raise NotImplementedError(f"Scheduler {name} not implemented")

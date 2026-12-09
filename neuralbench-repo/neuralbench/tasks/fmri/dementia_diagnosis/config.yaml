@@ -1,0 +1,88 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
+# Dementia stage from resting-state fMRI, as NB-EEG's dementia_diagnosis (3 classes): cognitively
+# normal (CN), mild cognitive impairment (ADNI's MCI, EMCI and LMCI) and Alzheimer's disease (AD),
+# from ADNI's group labels; subjective memory complaint (SMC) is left out. Split by participant,
+# 20% test and 20% validation: a participant's visits stay together. TRs differ across ADNI
+# protocols (3 s for 81% of runs, multiband 0.6-0.8 s, 6 s).
+data:
+  study:
+    source:
+      name: Jack2008Alzheimers
+    filter_diagnosed:
+      name: QueryEvents
+      query: 'diagnosis in ["CN", "MCI", "EMCI", "LMCI", "AD"]'
+    filter_fmri_space:
+      name: QueryEvents
+      query: 'type != "Fmri" or space == "MNI152NLin2009cAsym"'
+    # keep the runs every model can read: at least one 21-s window (one ADNI run is 18 s, which
+    # stops the windowing) and 34 volumes (the shortest input of Brain-Semantoks' band-pass
+    # filter; one run has 33)
+    filter_short_runs:
+      name: QueryEvents
+      query: 'type != "Fmri" or (duration >= 21.0 and duration * frequency >= 34)'
+    dementia_status:
+      name: CreateColumn
+      column: dementia_status
+      query_row: 'diagnosis in ["CN", "AD"]'
+      query_column_name: diagnosis
+      default_value: MCI
+    # sites differ in their share of each diagnosis (site alone predicts it at 46.5 %, chance
+    # 33.3, with participants split at random): whole ADNI centers (the subject ID's 3-digit code)
+    # go to test and validation, chosen from size and class balance only (10 test centers, 11
+    # validation centers, 20 % of the participants each).
+    heldout_test:
+      name: CreateColumn
+      column: heldout
+      query_row: 'subject.str.contains("ADNI(005|010|022|031|036|041|116|127|136|168)S", regex=True)'
+      default_value: train
+      query_value: test
+    heldout_val:
+      name: CreateColumn
+      column: heldout
+      on_column_exists: ignore
+      query_row: 'subject.str.contains("ADNI(012|027|037|051|052|057|068|070|082|094|130)S", regex=True)'
+      query_value: val
+    split:
+      name: PredefinedSplit
+      test_split_query: 'heldout == "test"'
+      valid_split_query: 'heldout == "val"'
+  neuro:
+    infra:
+      keep_in_ram: false
+  target:
+    =replace=: true
+    name: LabelEncoder
+    event_types: Fmri
+    event_field: dementia_status
+    return_one_hot: true
+    aggregation: single
+    predefined_mapping: {CN: 0, MCI: 1, AD: 2}
+  trigger_event_type: Fmri
+  start: 0.0
+  duration: 21.0
+  stride: 21.0
+  summary_columns: [dementia_status]
+default_space: fsaverage5
+available_spaces:
+  [fsaverage4, fsaverage5, fsaverage6, mni2fsaverage4, mni2fsaverage5, mni2fsaverage6,
+   mni2schaefer100, mni2difumo64, schaefer400_tians3, schaefer400x7_tians3, schaefer400x17,
+   mni6_96, cifti2flat, fslr32k, mni2brainnetome246]
+compute_class_weights: true
+brain_model_output_size: &brain_model_output_size 3
+trainer_config.monitor: val/bal_acc
+trainer_config.mode: max
+loss:
+  name: CrossEntropyLoss
+  kwargs:
+    label_smoothing: 0.1
+metrics: !!python/object/apply:operator.add
+  - !!python/object/apply:neuralbench.metric_configs.get_classification_metric_configs
+    - *brain_model_output_size
+  # one vote per recording (participants have one to several visits)
+  - !!python/object/apply:neuralbench.metric_configs.get_timeline_metric_configs
+    - *brain_model_output_size

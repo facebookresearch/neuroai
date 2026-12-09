@@ -19,8 +19,6 @@ from neuralset.events.utils import extract_events
 
 
 class Test2023Fmri(study.Study):
-    # study/class level
-
     _info: tp.ClassVar[study.StudyInfo] = study.StudyInfo(
         num_timelines=3,
         num_subjects=3,
@@ -45,13 +43,12 @@ class Test2023Fmri(study.Study):
         if not nii.exists():
             n_voxels = 20
             n_times = 10
-            # lets vary number of voxels across subjects
-            n_voxels += int(subject)
+            n_voxels += int(subject)  # varies across subjects
             data_array = np.random.rand(n_voxels, n_voxels, n_voxels, n_times)
             nifti_image = nibabel.Nifti1Image(data_array, np.eye(4))
             tr_in_seconds = 2.0
             nifti_image.header["pixdim"][4] = tr_in_seconds
-            nii.parent.mkdir(exist_ok=True)
+            nii.parent.mkdir(parents=True, exist_ok=True)
             nibabel.save(nifti_image, nii)
         return nibabel.load(nii)
 
@@ -95,11 +92,10 @@ class Test2023Fmri(study.Study):
 
 
 class Fake2025Fmri(study.Study):
-    """Fake FMRI study with different areas lighting up for different events
-    For Word and Image events, the area lights up differently for different instances.
+    """Fake fMRI study (AAL atlas, MNI space) where Word, Image and Audio events
+    activate areas of their type, with a pattern specific to each word or file.
     """
 
-    # study/class level
     _info: tp.ClassVar[study.StudyInfo] = study.StudyInfo(
         num_timelines=3,
         num_subjects=2,
@@ -118,14 +114,11 @@ class Fake2025Fmri(study.Study):
             yield {"subject": "subj0", "run": i}
         yield {"subject": "subj1", "run": 0}
 
-    # "timeline" is not used here but the uri serves for cache naming so must be unique
     # pylint: disable=unused-argument
     def _load_raw(
         self, timeline: dict[str, tp.Any]
     ) -> nibabel.filebasedimages.FileBasedImage:
-        # NOTE: this method is not necessary if we can directly load a filepath
-        # but we keep the URI pattern for testing purposes
-        # and generate data on the fly to avoid dumping a useless big file
+        # SpecialLoader on purpose: tests it, and generates data instead of a big file
         df = self._load_timeline_events(timeline)
         df.loc[:, "timeline"] = "x"
         df.loc[:, "subject"] = timeline["subject"]
@@ -173,7 +166,7 @@ class Fake2025Fmri(study.Study):
                 audio[start_i : start_i + len(tone), 0] += tone
                 start_i += int(fps * min(5, max(0.5, start_i / fps * 0.25)))
                 audio /= np.max(np.abs(audio))
-            # atomic write: concurrent MapInfra workers race on shared path
+            # atomic write: concurrent timeline workers race on shared path
             with exca.utils.temporary_save_path(fp) as tmp:
                 scipy.io.wavfile.write(tmp, fps, audio)
         sound = etypes.Audio(filepath=fp, start=1 + run, timeline="x")
@@ -213,7 +206,7 @@ class Fake2025Fmri(study.Study):
 
 
 def generate_images(num: int, folder: Path) -> list[Path]:
-    """generate images of concentric sinusoids"""
+    """Generate images of concentric sinusoids."""
     rng0 = np.random.RandomState(seed=12)
     paths = []
     for k in range(num):
@@ -242,7 +235,7 @@ def generate_fmri(events) -> tp.Any:
         raise RuntimeError("Only 1 FMRI generation is supported")
     duration = fmris[0].duration
     freq = Frequency(fmris[0].frequency)
-    delay = 4.7  # some delay between stimuli and responses
+    delay = 4.7  # s, from stimulus to response
 
     # AAL (MNI space)
     atlas = datasets.fetch_atlas_aal()
@@ -296,16 +289,16 @@ def generate_fmri(events) -> tp.Any:
             sound = abs(sound).sum(axis=1)
             ratio = event.frequency / freq
             if ratio != int(ratio):
-                msg = "For simplicity's sake, sound frequencu should be a multiple of fMRI's"
+                msg = f"Sound frequency {event.frequency} should be a multiple of the "
+                msg += f"fMRI one ({freq}), for simplicity's sake"
                 raise RuntimeError(msg)
             sound = scipy.ndimage.gaussian_filter1d(sound, sigma=2 * ratio)[:: int(ratio)]
-            # normalize, but not fully just to have different dynamics
+            # half-normalized, for different dynamics
             sound /= max(sound) * 2
             data[mask, start : start + len(sound)] = record[key][:, None] * sound[None, :]
         else:
             dt = max(1, freq.to_ind(event.duration))
             data[mask, start : start + dt] += record[key][:, None]
-    # return as nifiti
     nifti_image = nibabel.Nifti2Image(data, affine=atlas_img.affine)
     nifti_image.header["pixdim"][4] = 1 / freq
     return nifti_image

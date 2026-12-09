@@ -13,6 +13,7 @@ import numpy as np
 import pandas as pd
 
 from neuralfetch import download
+from neuralfetch.utils.montage import set_bipolar_montage
 from neuralset.events import study
 from neuralset.events.etypes import CategoricalEvent
 
@@ -110,7 +111,9 @@ class Ghassemi2018You(study.Study):
         - WFDB (.mat/.hea) format
         - Event types: Eeg, SleepStage, SleepArousal
         - Channels include EEG, EOG, EMG, ECG, and respiratory signals
-        - EEG referenced at M1 and M2 (left and right mastoid processes)
+        - EEG referenced at M1 and M2 (left and right mastoid processes); each
+          derivation is positioned at its first electrode in MNE's
+          ``standard_1005`` montage (F3-M2 at F3)
         - Participant metadata: age, sex
         - Sleep arousal-related events following nomenclature used in [1]_. Parameters ---------- state : Hypopnea/apnea state, or arousal type. References ---------- .. [1] Ghassemi, Mohammad M., et al. "You snooze, you win: the physionet/computing in cardiology challenge 2018." 2018 Computing in Cardiology Conference (CinC). Vol. 45. IEEE, 2018.
     """
@@ -267,6 +270,7 @@ class Ghassemi2018You(study.Study):
         )
 
         raw = mne.io.RawArray(data, info)
+        set_bipolar_montage(raw)
         return raw
 
     def _load_sleep_events(self, timeline: dict[str, tp.Any]) -> pd.DataFrame:

@@ -1,0 +1,35 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
+data:
+  study:
+    =replace=: true
+    source:
+      name: Chang2019Bold5000
+    # fs_LR from fMRIPrep's tree only (DeepPrep's also has CSI1's runs): one event per run
+    select_derivatives:
+      name: QueryEvents
+      query: 'type != "Fmri" or space != "fsLR" or derivatives_folder == "derivatives/fmriprep"'
+    # the study labels its MNI152NLin2009aSym volume space="custom"
+    filter_fmri_space:
+      name: QueryEvents
+      query: 'type != "Fmri" or space == "custom"'
+    # the study's split: test is the 113 images repeated across sessions
+    split:
+      name: PredefinedSplit
+      test_split_query: null
+      col_name: split
+      valid_split_by: timeline
+      valid_split_ratio: 0.2
+      valid_random_state: 33
+# fsaverage4/5/6: fMRIPrep's native fsaverage tree (derivatives/fmriprep-fsaverage, all 510 runs);
+# mni6_96 and the fs_LR spaces: fMRIPrep's MNI152NLin6Asym 2 mm volume and fsLR 91k CIFTI
+# (derivatives/fmriprep, all 510 runs)
+available_spaces:
+  [fsaverage4, fsaverage5, fsaverage6, mni, mni2fsaverage4, mni2fsaverage5, mni2fsaverage6,
+   mni2schaefer100, mni2difumo64, mni6_96, mni2brainnetome246, fslr32k, cifti2flat,
+   schaefer400x17, schaefer400_tians3, schaefer400x7_tians3]
+default_space: fsaverage5

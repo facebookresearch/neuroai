@@ -12,13 +12,21 @@ data:
       mesh: fsaverage5
     from_space: auto
     offset: 0
-    frequency: native
+    # one rate for every study and model
+    frequency: 1.0
+    # fMRI loading and surface projection run on CPU
     infra:
       mode: cached
+      slurm_partition: !!python/name:neuralbench.config_manager.SLURM_CPU_PARTITION
+      slurm_qos: !!python/name:neuralbench.config_manager.SLURM_CPU_QOS
       cpus_per_task: !!python/name:neuralbench.config_manager.N_CPUS
-      min_samples_per_job: 64
+      gpus_per_node: 0
+      min_samples_per_job: 4
+      max_jobs: 256
 brain_model_config:
   name: FmriMlp
   hidden: 128
   n_blocks: 2
+  # samples per window: set from data.duration at a fixed data.neuro.frequency; a
+  # task's own value is its count at its native TR
   n_repetition_times: 4

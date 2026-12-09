@@ -1,0 +1,61 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
+# MTL population firing recorded simultaneously with the iEEG window
+# (Boran2020Dataset)
+
+data:
+  study:
+    source:
+      name: Boran2020Dataset
+    # held-out trials per session: each session pools a different set of units
+    split:
+      name: ChronologicalSplit
+      event_type: Spikes
+      group_by: timeline
+      valid_split_ratio: 0.1
+      test_split_ratio: 0.1
+  # 8 s trial recordings are shorter than the 0.1 Hz high-pass's 33 s
+  neuro:
+    on_filter_too_long: drop
+  target:
+    =replace=: true
+    name: TimeAggregatedExtractor
+    time_aggregation: sum
+    # per-unit spike counts in 250 ms bins = 4 outputs
+    n_groups_concat: 4
+    extractor:
+      name: PopulationSpikes
+      # 1-139 units per session: a sum would scale with the session's unit count
+      reduction: mean
+      frequency: native
+      infra:
+        cluster: !!python/name:neuralbench.config_manager.CLUSTER
+        folder: !!python/name:neuralbench.config_manager.CACHE_DIR
+        keep_in_ram: true
+        slurm_partition: !!python/name:neuralbench.config_manager.SLURM_CPU_PARTITION
+        slurm_account: !!python/name:neuralbench.config_manager.SLURM_ACCOUNT
+        slurm_qos: !!python/name:neuralbench.config_manager.SLURM_CPU_QOS
+        timeout_min: 180
+        cpus_per_task: 10
+        min_samples_per_job: 8
+  # one Spikes event per 8 s trial -> eight 1 s windows; unit-less sessions drop out
+  trigger_event_type: Spikes
+  start: 0.0
+  duration: 1.0
+  stride: 1.0
+  stride_drop_incomplete: true
+  # sub-08 ses-05 has no Ieeg event (its deposited iEEG is all zero)
+  drop_incomplete: true
+brain_model_output_size: 4
+target_scaler:
+  dim: 1
+trainer_config.monitor: val/pearsonr
+trainer_config.mode: max
+loss:
+  name: MSELoss
+# pooled r: a recording's train mean alone scores 0.58-0.87
+metrics: !!python/name:neuralbench.metric_configs.frame_regression_metrics_per_recording

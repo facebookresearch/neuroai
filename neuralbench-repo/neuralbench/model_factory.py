@@ -4,22 +4,20 @@
 # This source code is licensed under the license found in the
 # LICENSE file in the root directory of this source tree.
 
-"""Functions for building and initialising brain models.
-
-Extracted from :class:`neuralbench.main.Experiment` to keep the experiment
-lifecycle class focused on orchestration.
-"""
+"""Building and initializing the brain model of an experiment."""
 
 import inspect
 import logging
 import math
 import typing as tp
+from copy import copy
 
 import torch
 from lightning.pytorch.loggers import WandbLogger
 from torch.utils.data import DataLoader
 from torchinfo import summary
 
+import neuralset as ns
 from neuraltrain.losses import BaseLoss
 from neuraltrain.losses.base import BaseTorchLoss
 from neuraltrain.models.base import (
@@ -28,9 +26,16 @@ from neuraltrain.models.base import (
     BrainModelBuildContext,
 )
 from neuraltrain.models.common import ChannelMerger
+from neuraltrain.utils import StandardScaler
 
-from .baselines import BaseFitOnceModelConfig, FitOnceBuildContext
+from . import data
+from .baselines import (
+    BaseFitOnceModelConfig,
+    ChannelReduction,
+    FitOnceBuildContext,
+)
 from .modules import DownstreamWrapper
+from .transforms import ChannelSubsetDataset
 from .utils import (
     get_neuro_and_targets_from_dataset,
     get_targets_from_dataset,
@@ -76,10 +81,45 @@ def build_dummy_batch(
     }
     if "subject_ids" in forward_sig.parameters:
         dummy_batch["subject_ids"] = batch.data["subject_id"][:1].to("cpu")
-    if "channel_positions" in forward_sig.parameters:
+    if (
+        "channel_positions" in forward_sig.parameters
+        and "channel_positions" in batch.data
+    ):
         dummy_batch["channel_positions"] = batch.data["channel_positions"][:1].to("cpu")
     if ch_names is not None and "ch_names" in forward_sig.parameters:
         dummy_batch["ch_names"] = ch_names
+    for name in data.CHANNEL_FEATURES:
+        param = forward_sig.parameters.get(name)
+        if param is None:
+            continue
+        if name not in batch.data:
+            if param.default is inspect.Parameter.empty:
+                raise ValueError(
+                    f"forward() of {type(brain_model).__name__} requires {name}, "
+                    f"but the task extracts none; set data.{name}"
+                )
+            continue
+        n_adapted = (
+            downstream_model_wrapper.n_adapter_target_channels
+            if downstream_model_wrapper is not None
+            else None
+        )
+        if n_adapted is not None:
+            raise ValueError(
+                f"forward() of {type(brain_model).__name__} reads {name}, one entry "
+                f"per dataset channel, but the channel adapter mixes the channels "
+                f"into {n_adapted} virtual ones; unset data.{name} or the adapter"
+            )
+        dummy_batch[name] = batch.data[name][:1].to("cpu")
+    param = forward_sig.parameters.get("sample_times")
+    if param is not None:
+        if "sample_times" in batch.data:
+            dummy_batch["sample_times"] = batch.data["sample_times"][:1].to("cpu")
+        elif param.default is inspect.Parameter.empty:
+            raise ValueError(
+                f"forward() of {type(brain_model).__name__} requires sample_times, "
+                "but the task extracts none; set data.sample_times"
+            )
 
     # ChannelMerger-based adapters need channel_positions and subject_ids
     # even if the inner model doesn't require them.
@@ -108,6 +148,12 @@ def build_dummy_batch(
         dummy_batch[input_name] = x
         if ch_pos is not None and "channel_positions" in dummy_batch:
             dummy_batch["channel_positions"] = ch_pos
+        times = dummy_batch.get("sample_times")
+        if times is not None and times.shape[1] != x.shape[-1]:
+            raise ValueError(
+                "the on-the-fly preprocessor resamples the windows, which "
+                "sample_times no longer match; unset data.sample_times"
+            )
 
     return dummy_batch, input_name
 
@@ -118,7 +164,7 @@ def init_lazy_layers(
     input_name: str,
     downstream_model_wrapper: DownstreamWrapper | None,
 ) -> None:
-    """Run a forward pass to materialise lazy layers.
+    """Run a forward pass to materialize lazy layers.
 
     When a channel adapter is configured the input tensor is replaced
     with one that has the adapter's target channel count.
@@ -148,6 +194,39 @@ def init_lazy_layers(
         brain_model.train()
 
 
+def _model_summary(model: torch.nn.Module, dummy_batch: dict[str, tp.Any]) -> tp.Any:
+    """Summarize *model* on *dummy_batch* with dense transformer intermediates.
+
+    A direct ``torchinfo.summary()`` call can fail when an eval-mode
+    ``nn.TransformerEncoder`` uses ``src_key_padding_mask``: the encoder
+    may pass nested tensors to its layers, but torchinfo's hooks cannot
+    read their ``size()``. This wrapper disables nested-tensor conversion
+    for the summary and restores each encoder's original setting afterwards.
+    """
+    encoder_settings = [
+        (module, module.use_nested_tensor)
+        for module in model.modules()
+        if isinstance(module, torch.nn.TransformerEncoder)
+    ]
+    try:
+        for encoder, _ in encoder_settings:
+            encoder.use_nested_tensor = False
+        return summary(
+            model,
+            # non-tensor kwargs bypass torchinfo's input-memory accounting
+            input_data={
+                k: v for k, v in dummy_batch.items() if isinstance(v, torch.Tensor)
+            },
+            **{k: v for k, v in dummy_batch.items() if not isinstance(v, torch.Tensor)},
+            col_names=("output_size", "num_params", "trainable"),
+            row_settings=("hide_recursive_layers",),
+            verbose=0,
+        )
+    finally:
+        for encoder, use_nested_tensor in encoder_settings:
+            encoder.use_nested_tensor = use_nested_tensor
+
+
 def build_brain_model(
     *,
     brain_model_config: BaseModelConfig,
@@ -157,19 +236,15 @@ def build_brain_model(
     val_loader: DataLoader | None = None,
     wandb_logger: WandbLogger | None = None,
     loss: BaseLoss | None = None,
+    target_scaler: StandardScaler | None = None,
 ) -> tuple[torch.nn.Module, int, int, list[str] | None]:
-    """Build, initialise and optionally wrap a brain model.
+    """Build, initialize (lazy layers, pretrained weights), optionally wrap, and
+    summarize a brain model.
 
-    This is the main entry point that orchestrates braindecode/generic model
-    construction, lazy-layer initialisation, pretrained-weight loading,
-    downstream wrapping, and model summary logging.
-
-    ``val_loader`` is only consumed by the fit-once baselines
-    (:class:`~neuralbench.baselines.SklearnBaseline` and
-    :class:`~neuralbench.baselines.DummyPredictor`) which have no
-    early-stopping-style use for it.  When provided, they are fit on the
-    concatenation of the train and val splits so they see the same pool of
-    labelled data as the DL models (which get val via early stopping).
+    ``val_loader`` is only read by the fit-once baselines, fit on train and val
+    together so that they see the labeled data the trained models see (val
+    through early stopping). ``target_scaler``, fitted on train only, scales
+    their targets as the evaluation loop does.
 
     Returns ``(model, n_total_params, n_trainable_params, ch_names)``, the last
     being the names of the channels the model receives (``None`` when the
@@ -183,13 +258,8 @@ def build_brain_model(
     LOGGER.info(f"Target shape: {batch.data['target'].shape}")
 
     feat = batch.data["target"]
-    # Some target extractors expose an explicit head width via
-    # ``n_classes`` because their target shape doesn't reveal it -- e.g.
-    # ``SequenceLabelEncoder`` for CTC, whose ``(max_length,)`` target is
-    # padded class indices, not a one-hot row.  Unwrap meta-extractors
-    # (e.g. ``CroppedExtractor``, which nests its inner extractor under
-    # ``.extractor``) to reach the leaf that may carry it; fall back to
-    # ``feat.shape[-1]`` for one-hot / scalar targets.
+    # a target whose shape hides the head width gives it as n_classes (CTC labels
+    # of SequenceLabelEncoder), possibly under a meta-extractor's .extractor
     leaf = getattr(train_loader.dataset, "extractors", {}).get("target")
     while (
         leaf is not None and not hasattr(leaf, "n_classes") and hasattr(leaf, "extractor")
@@ -198,16 +268,12 @@ def build_brain_model(
     if leaf is not None and hasattr(leaf, "n_classes"):
         n_outputs = leaf.n_classes
     elif feat.ndim == 3 and feat.shape[1] > 1:
-        # A dense target keeps the extractor's channel-major ``(B, C, T)``
-        # layout, so the head is as wide as its channel axis; ``_run_step``
-        # transposes it to meet a time-major prediction.
+        # dense (B, C, T) target: one output per channel (_run_step transposes it)
         n_outputs = feat.shape[1]
     else:
         n_outputs = feat.shape[-1]
 
-    # Derive sampling rate / channel names from the neuro extractor so models
-    # that need them (frequency: Green/FreqBandNet/CoSpectra; ch_names:
-    # LaBraM/REVE) get data-correct values instead of hardcoded config ones.
+    # the data's rate and channel names, for the models reading them (CoSpectra, LaBraM)
     frequency: float | None = None
     ch_names: list[str] | None = None
     mesh: str | None = None
@@ -216,7 +282,13 @@ def build_brain_model(
         freq = getattr(neuro_extractor, "frequency", None)
         if isinstance(freq, (int, float)) and not isinstance(freq, bool):
             frequency = float(freq)
-        if hasattr(neuro_extractor, "_channels"):
+        if isinstance(train_loader.dataset, ChannelSubsetDataset):
+            # its batches are as wide as the kept channels, per_recording included
+            ch_names = train_loader.dataset.ch_names
+        # per_recording: batch width varies and slots carry no channel name
+        elif getattr(neuro_extractor, "channel_order", None) == "per_recording":
+            n_spatial_locations = neuro_extractor._max_channel_slots()
+        elif hasattr(neuro_extractor, "_channels"):
             ch_names = list(neuro_extractor._channels.keys())
             # Some extractors may fold a second axis into the spatial one (e.g.
             # channel x frequency flattening for spectrogram extractors
@@ -234,23 +306,15 @@ def build_brain_model(
         if mesh_attr is not None:
             mesh = mesh_attr.name if hasattr(mesh_attr, "name") else str(mesh_attr)
 
-    # The dataset channel names always describe the adapter's *input*, so the
-    # downstream wrapper needs them for name-matched adapter init (identity /
-    # bipolar) regardless of any adapter reshaping below.
-    dataset_ch_names = ch_names
-
-    # A channel adapter changes the spatial size the model sees: use the
-    # adapter's output width and clear ch_names (its outputs no longer map to
-    # dataset channel names).
+    dataset_ch_names = ch_names  # the adapter's input, for its name-matched init
+    # an adapter sets the width the model sees, of channels without names
     if downstream_model_wrapper is not None:
         adapter_target = downstream_model_wrapper.n_adapter_target_channels
         if adapter_target is not None:
             n_spatial_locations = adapter_target
             ch_names = None
 
-    # CTC sequence tasks (e.g. emg/typing) carry a blank-token index on the
-    # loss; derive the scalar here so the context stays free of the loss
-    # config object (only DummyPredictor's CTC baseline consumes it).
+    # the CTC blank index (e.g. emg/typing), for DummyPredictor's sequence baseline
     ctc_blank_idx: int | None = None
     if isinstance(loss, BaseTorchLoss) and type(loss).__name__ == "CTCLoss":
         ctc_blank_idx = int(loss.kwargs.get("blank", 0))
@@ -262,40 +326,64 @@ def build_brain_model(
             "BIOT requires a downstream_model_wrapper"
         )
 
-    # Lazy fit-data materializers for the fit-once baselines, closing over the
-    # (train, val) loaders so neuraltrain needn't depend on neuralbench's
-    # dataset utils; only the baselines that need the full pool invoke them.
+    # Fit data of the fit-once baselines, loaded only by those needing it.
+    fit_loaders = [loader for loader in (train_loader, val_loader) if loader is not None]
+    fit_label = "train" if val_loader is None else "train + val"
+
+    def _scaled_targets(targets: torch.Tensor) -> torch.Tensor:
+        return target_scaler.transform(targets) if target_scaler is not None else targets
+
+    def _cat(parts: list[torch.Tensor]) -> torch.Tensor:
+        return parts[0] if len(parts) == 1 else torch.cat(parts, dim=0)
+
     def _load_targets() -> torch.Tensor:
-        y_train = get_targets_from_dataset(train_loader.dataset)  # type: ignore[arg-type]
-        n_train = int(y_train.shape[0])
-        if val_loader is not None:
-            y_val = get_targets_from_dataset(val_loader.dataset)  # type: ignore[arg-type]
-            y_fit = torch.cat([y_train, y_val], dim=0)
-            LOGGER.info(
-                "DummyPredictor: fitting on N_train + N_val = %d + %d = %d targets.",
-                n_train,
-                int(y_val.shape[0]),
-                int(y_fit.shape[0]),
-            )
-            return y_fit
-        LOGGER.info("DummyPredictor: fitting on N_train = %d targets.", n_train)
-        return y_train
+        ys = [get_targets_from_dataset(loader.dataset) for loader in fit_loaders]  # type: ignore[arg-type]
+        sizes = " + ".join(str(len(y)) for y in ys)
+        LOGGER.info("DummyPredictor: fitting on %s = %s targets.", fit_label, sizes)
+        return _scaled_targets(_cat(ys))
 
     def _load_neuro_targets() -> tuple[torch.Tensor, torch.Tensor]:
-        X_train, y_train = get_neuro_and_targets_from_dataset(train_loader.dataset)  # type: ignore[arg-type]
-        if val_loader is not None:
-            X_val, y_val = get_neuro_and_targets_from_dataset(val_loader.dataset)  # type: ignore[arg-type]
-            LOGGER.info(
-                "SklearnBaseline: fitting on N_train + N_val = %d + %d = %d trials.",
-                int(X_train.shape[0]),
-                int(X_val.shape[0]),
-                int(X_train.shape[0] + X_val.shape[0]),
+        pairs = [
+            get_neuro_and_targets_from_dataset(loader.dataset)  # type: ignore[arg-type]
+            for loader in fit_loaders
+        ]
+        sizes = " + ".join(str(len(X)) for X, _ in pairs)
+        LOGGER.info("SklearnBaseline: fitting on %s = %s trials.", fit_label, sizes)
+        return _cat([X for X, _ in pairs]), _scaled_targets(_cat([y for _, y in pairs]))
+
+    def _load_reduced_neuro_targets(
+        reduce_fn: ChannelReduction,
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        """Stream the fit pool, every train and val trial once and unaugmented,
+        reducing each batch's channel axis as it lands.
+
+        Materializing ``(N, C, T)`` first is not an option on the iEEG contact
+        union (~220 GiB), so the reduction runs per batch and only its output
+        is kept.  Positions ride along so the reduction can tell a recorded
+        contact from a union slot the recording never filled.
+        """
+        features, targets = [], []
+        for loader in fit_loaders:
+            assert isinstance(loader.dataset, ns.SegmentDataset)
+            dataset = copy(loader.dataset)
+            dataset.extractors = {
+                name: data._without_augmentations(dataset.extractors[name])
+                for name in ("neuro", "target", "channel_positions")
+            }
+            sequential = dataset.build_dataloader(
+                batch_size=loader.batch_size, num_workers=loader.num_workers
             )
-            return torch.cat([X_train, X_val], dim=0), torch.cat([y_train, y_val], dim=0)
+            for batch in sequential:
+                positions = batch.data["channel_positions"]
+                features.append(reduce_fn(batch.data["neuro"], positions).detach().cpu())
+                targets.append(batch.data["target"].detach().cpu())
+        X, y = torch.cat(features, dim=0), _scaled_targets(torch.cat(targets, dim=0))
         LOGGER.info(
-            "SklearnBaseline: fitting on N_train = %d trials.", int(X_train.shape[0])
+            "SklearnBaseline: streamed %d trials into reduced features %s.",
+            int(X.shape[0]),
+            tuple(X.shape[1:]),
         )
-        return X_train, y_train
+        return X, y
 
     # 1) Build the brain model. Fit-once baselines get the richer
     # FitOnceBuildContext (lazy fit-data materializers + CTC blank index);
@@ -304,7 +392,13 @@ def build_brain_model(
         f"{type(brain_model_config).__name__} is not a BaseBrainModelConfig; "
         "only brain-model configs can be built by the neuralbench factory."
     )
-    resolved_n_outputs = None if downstream_model_wrapper is not None else n_outputs
+    # a probe-less wrapper only reshapes the channel axis: the model keeps its head
+    resolved_n_outputs = (
+        None
+        if downstream_model_wrapper is not None
+        and downstream_model_wrapper.probe_config is not None
+        else n_outputs
+    )
     ctx: BrainModelBuildContext
     if isinstance(brain_model_config, BaseFitOnceModelConfig):
         ctx = FitOnceBuildContext(
@@ -317,6 +411,7 @@ def build_brain_model(
             ctc_blank_idx=ctc_blank_idx,
             load_targets=_load_targets,
             load_neuro_targets=_load_neuro_targets,
+            load_reduced_neuro_targets=_load_reduced_neuro_targets,
         )
     else:
         ctx = BrainModelBuildContext(
@@ -336,7 +431,7 @@ def build_brain_model(
     init_lazy_layers(brain_model, dummy_batch, input_name, downstream_model_wrapper)
 
     # 3) Load pretrained weights
-    if brain_model_config is not None and pretrained_weights_fname is not None:
+    if pretrained_weights_fname is not None:
         brain_model = load_checkpoint(brain_model, pretrained_weights_fname, LOGGER)
 
     # 4) Wrap for downstream task
@@ -349,17 +444,8 @@ def build_brain_model(
             input_channel_names=dataset_ch_names,
         )
 
-    # 5) Log model summary. torchinfo adds up the memory of everything in
-    # ``input_data``, so anything that is not a tensor (``ch_names``) has to
-    # reach the forward as a keyword argument instead.
-    model_summary = summary(
-        brain_model,
-        input_data={k: v for k, v in dummy_batch.items() if isinstance(v, torch.Tensor)},
-        **{k: v for k, v in dummy_batch.items() if not isinstance(v, torch.Tensor)},
-        col_names=("output_size", "num_params", "trainable"),
-        row_settings=("hide_recursive_layers",),
-        verbose=0,
-    )
+    # 5) Log model summary.
+    model_summary = _model_summary(brain_model, dummy_batch)
     LOGGER.info("Model summary:\n%s", model_summary)
     n_total_params: int = model_summary.total_params
     n_trainable_params: int = model_summary.trainable_params

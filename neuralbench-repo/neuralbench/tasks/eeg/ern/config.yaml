@@ -18,7 +18,6 @@ data:
       test_split_ratio: 0.2
       valid_random_state: 33
       test_random_state: 33
-  neuro.baseline: [0.0, 0.2]
   target:
     =replace=: true
     name: LabelEncoder
@@ -27,10 +26,9 @@ data:
     return_one_hot: true
     aggregation: trigger
   trigger_event_type: Stimulus
-  start: 0.6
+  start: 0.0
   duration: 1.0
   summary_columns: [description]
-compute_class_weights: true
 brain_model_output_size: &brain_model_output_size 2
 trainer_config.monitor: val/bal_acc
 trainer_config.mode: max

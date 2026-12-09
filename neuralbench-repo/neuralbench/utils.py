@@ -27,22 +27,14 @@ from neuralset.events import etypes
 from neuralset.extractors import LabelEncoder
 from neuralset.utils import warn_once
 
-from .metrics import _assign_bins
-
 LOGGER = logging.getLogger(__name__)
 
 
 def seed_worker(worker_id: int) -> None:
-    """Seed the per-worker ``numpy`` and ``random`` RNGs from torch's per-worker seed.
-
-    PyTorch already seeds the per-worker ``torch`` RNG from the parent
-    ``DataLoader``'s ``generator`` (when set) at worker spawn time, but
-    ``numpy.random`` and Python's ``random`` modules are left untouched.  This
-    helper mirrors :func:`lightning.pytorch.utilities.seed.pl_worker_init_function`
-    but without relying on the ``PL_SEED_WORKERS`` environment variable, so that
-    :class:`~neuralbench.data.Data` can make worker-side determinism a function
-    of its own ``seed`` field rather than a Lightning side-effect.
-    """
+    """Seed the worker's ``numpy`` and ``random`` RNGs from its torch seed, which
+    PyTorch derives from the DataLoader's ``generator``: Lightning's
+    ``pl_worker_init_function`` without the ``PL_SEED_WORKERS`` variable, so
+    that worker determinism follows ``Data.seed``."""
     del worker_id  # Pulled from worker_info to match PyTorch's per-worker seed
     worker_info = torch.utils.data.get_worker_info()
     assert worker_info is not None, (
@@ -60,16 +52,35 @@ def model_hash(model: nn.Module) -> str:
     return hasher.hexdigest()
 
 
+def register_probe_hook(
+    submodule: nn.Module,
+    capture: tp.Callable[[tp.Any], None],
+    capture_input: bool = False,
+) -> torch.utils.hooks.RemovableHandle:
+    """Call ``capture`` with ``submodule``'s output on every forward, or with its
+    input (first positional argument, else first keyword argument) when
+    ``capture_input``."""
+    if not capture_input:
+        return submodule.register_forward_hook(lambda _m, _i, out: capture(out))
+
+    def _pre_hook(_m, args, kwargs):
+        capture(args[0] if args else next(iter(kwargs.values()), None))
+
+    return submodule.register_forward_pre_hook(_pre_hook, with_kwargs=True)
+
+
 def run_probe_hook(
     model: nn.Module,
     submodule: nn.Module,
     model_batch: dict[str, torch.Tensor | None],
     probe_layer: str,
+    capture_input: bool = False,
 ) -> torch.Tensor:
     """Run one dummy forward and return the tensor captured at ``submodule``.
 
-    A temporary forward hook on ``submodule`` records its last output during a
-    single ``model(**model_batch)`` pass; the hook is always removed afterwards.
+    A temporary hook (:func:`register_probe_hook`) on ``submodule`` records its
+    last output, or input with ``capture_input``, during a single
+    ``model(**model_batch)`` pass; the hook is always removed afterwards.
     ``probe_layer`` is used only to make error messages actionable.
 
     Raises
@@ -84,10 +95,10 @@ def run_probe_hook(
     # many times (e.g. recurrent) costs O(1) memory rather than O(n_fires).
     probed_activation: list[torch.Tensor] = []
 
-    def _hook(_m, _i, out):
-        probed_activation[:] = [out]
+    def _store(value):
+        probed_activation[:] = [value]
 
-    handle = submodule.register_forward_hook(_hook)
+    handle = register_probe_hook(submodule, _store, capture_input)
     try:
         model(**model_batch)
     finally:
@@ -113,8 +124,10 @@ def detect_batch_dim(
     submodule: nn.Module,
     model_batch: dict[str, torch.Tensor | None],
     probe_layer: str,
+    capture_input: bool = False,
 ) -> int:
-    """Find the batch axis of ``submodule``'s output via a doubled-batch forward.
+    """Find the batch axis of the activation captured at ``submodule`` via a
+    doubled-batch forward.
 
     Captures the activation at the input batch size and again at a doubled batch
     size: the batch axis is the only one whose size scales with the input batch,
@@ -124,20 +137,19 @@ def detect_batch_dim(
     Raises
     ------
     ValueError
-        When the layout is genuinely ambiguous (zero or multiple candidate
-        axes), suggesting the caller pass an explicit batch dim.
+        When the layout is ambiguous (zero or several candidate axes).
     """
     batch_size = next(
         v.shape[0] for v in model_batch.values() if isinstance(v, torch.Tensor)
     )
-    capture = run_probe_hook(model, submodule, model_batch, probe_layer)
+    capture = run_probe_hook(model, submodule, model_batch, probe_layer, capture_input)
     doubled = {
         k: torch.cat([v, v], dim=0)
         if isinstance(v, torch.Tensor) and v.ndim and v.shape[0] == batch_size
         else v
         for k, v in model_batch.items()
     }
-    capture2 = run_probe_hook(model, submodule, doubled, probe_layer)
+    capture2 = run_probe_hook(model, submodule, doubled, probe_layer, capture_input)
     candidates = [
         i
         for i in range(capture.ndim)
@@ -150,7 +162,7 @@ def detect_batch_dim(
             f"probe_layer={probe_layer!r} batch axis is ambiguous: "
             f"capture shape {tuple(capture.shape)} scaled to "
             f"{tuple(capture2.shape)} when the batch size doubled, giving "
-            f"candidate axes {candidates}. Set probe_batch_dim explicitly."
+            f"candidate axes {candidates}."
         )
     return candidates[0]
 
@@ -211,42 +223,30 @@ def load_checkpoint(
 
     model_dict = brain_model.state_dict()
 
-    # When the model is a wrapper (e.g. _LunaEncoderWrapper stores the inner
-    # model as self.model), state dict keys are prefixed with "model." while
-    # checkpoint keys are not.  Try to auto-prefix to match.
+    # a wrapper (e.g. _LunaEncoderWrapper) keeps the checkpointed model as self.model
     if not (set(stripped_state_dict) & set(model_dict)):
-        for prefix in ["model."]:
-            prefixed = {f"{prefix}{k}": v for k, v in stripped_state_dict.items()}
-            if set(prefixed) & set(model_dict):
-                logger.info(
-                    "Auto-prefixed checkpoint keys with %r to match model state dict.",
-                    prefix,
-                )
-                stripped_state_dict = prefixed
-                break
+        prefixed = {f"model.{k}": v for k, v in stripped_state_dict.items()}
+        if set(prefixed) & set(model_dict):
+            logger.info("Auto-prefixed checkpoint keys with 'model.' to match the model.")
+            stripped_state_dict = prefixed
 
     missing = set(model_dict) - set(stripped_state_dict)
     additional = set(stripped_state_dict) - set(model_dict)
     logger.info(f"Missing keys in checkpoint: {sorted(missing)}")
     logger.info(f"Additional keys in checkpoint: {sorted(additional)}")
 
-    stripped_state_dict = {
-        k: v for k, v in stripped_state_dict.items() if k in model_dict
-    }
-    keys_to_remove = []
     for k, v in stripped_state_dict.items():
+        if k not in model_dict:
+            continue
         if model_dict[k].size() != v.size():
             logger.warning(
                 f"Size mismatch for {k}: checkpoint has shape {v.size()}, model has "
-                f"{model_dict[k].size()}. Keeping the randomly initialised weights; "
+                f"{model_dict[k].size()}. Keeping the randomly initialized weights; "
                 f"check that the model config matches the one the checkpoint was "
                 f"trained with."
             )
-            keys_to_remove.append(k)
-    for k in keys_to_remove:
-        stripped_state_dict.pop(k, None)
-
-    model_dict.update(stripped_state_dict)
+            continue
+        model_dict[k] = v
     brain_model.load_state_dict(model_dict)
     logger.info(f"Loaded model hash: {model_hash(brain_model)}")
 
@@ -264,7 +264,6 @@ def finite_target_fraction(
     probe = SegmentDataset(
         extractors={"target": target},
         segments=dataset.segments,
-        pad_duration=dataset.pad_duration,
     )
     loader = DataLoader(
         probe,
@@ -296,12 +295,12 @@ def get_targets_from_dataset(dataset: SegmentDataset) -> torch.Tensor:
 def get_neuro_and_targets_from_dataset(
     dataset: SegmentDataset,
 ) -> tuple[torch.Tensor, torch.Tensor]:
-    """Materialise ``(neuro, target)`` tensors for the whole dataset.
+    """Materialize ``(neuro, target)`` tensors for the whole dataset.
 
     Used by fit-once baselines (e.g. :class:`SklearnBaseline`) that need
     the full training set as a single NumPy array rather than mini-batches.
     Other extractors (e.g. ``channel_positions``, ``subject_id``) are
-    dropped to minimise memory and load time.
+    dropped to minimize memory and load time.
     """
     feat_dataset = copy(dataset)
     feat_dataset.extractors = {
@@ -315,22 +314,16 @@ def get_neuro_and_targets_from_dataset(
 def compute_class_weights_from_dataset(
     train_dataset: SegmentDataset,
     logger: logging.Logger,
-    task: tp.Literal["multiclass", "multilabel", "auto"] = "auto",
+    task: tp.Literal["multiclass", "multilabel"],
 ) -> tuple[dict[str, torch.Tensor], torch.Tensor]:
-    """Compute class weights from training dataset for handling class imbalance."""
+    """Class weights of the training targets against class imbalance: ``weight``
+    (multiclass) or ``pos_weight`` (multilabel) loss kwargs, and the targets."""
     targets = get_targets_from_dataset(train_dataset)
     if isinstance(train_dataset.extractors["target"], ns.extractors.LabelEncoder):
         class_mapping = list(train_dataset.extractors["target"]._label_to_ind.keys())
     else:
         class_mapping = [str(i) for i in range(int(targets.shape[-1]))]
     logger.info("Computing class weights...")
-
-    if task == "auto":
-        task = "multiclass"
-        if targets.ndim == 2:
-            n_classes_per_example = targets.sum(dim=1)
-            if (n_classes_per_example > 1).any() or (n_classes_per_example == 0).any():
-                task = "multilabel"
 
     loss_kwargs = {}
     if task == "multilabel":
@@ -349,7 +342,7 @@ def compute_class_weights_from_dataset(
         logger.info(f"Positive class weights: {pos_weight_dict}")
         loss_kwargs["pos_weight"] = pos_weight  # For BCEWithLogitsLoss
 
-    elif task == "multiclass":
+    else:
         if targets.ndim == 2:
             n_classes = targets.shape[1]
             if n_classes == 1:
@@ -380,150 +373,14 @@ def compute_class_weights_from_dataset(
     return loss_kwargs, y_true
 
 
-def make_weighted_sampler(
-    dataset: SegmentDataset,
-    logger: logging.Logger,
-    generator: torch.Generator | None = None,
-) -> torch.utils.data.WeightedRandomSampler:
-    """Create a weighted random sampler for the given dataset to handle class imbalance.
-
-    Parameters
-    ----------
-    dataset
-        Training dataset whose targets drive the class-weight computation.
-    logger
-        Logger forwarded to :func:`compute_class_weights_from_dataset`.
-    generator
-        Optional ``torch.Generator`` used by the returned sampler.  When set,
-        successive iterations of the sampler draw from this generator instead
-        of the global ``torch`` RNG, so the sampling sequence is determined
-        solely by the generator's seed.
-    """
-    loss_kwargs, y_true = compute_class_weights_from_dataset(
-        dataset,
-        logger=logger,
-        task="multiclass",
-    )
-    # TODO: Adapt to work with multilabel case as well
-    weights = loss_kwargs["weight"][y_true]
-    sampler = torch.utils.data.WeightedRandomSampler(
-        weights=weights.tolist(),
-        num_samples=len(weights),
-        replacement=True,
-        generator=generator,
-    )
-    return sampler
-
-
-def _compute_regression_bin_weights(
-    targets: torch.Tensor,
-    bin_edges: tp.Sequence[float],
-) -> torch.Tensor:
-    """Compute per-sample inverse-frequency weights from a regression target tensor.
-
-    Targets are binned by :func:`~neuralbench.metrics._assign_bins`, so
-    stratification matches :class:`~neuralbench.metrics.BinnedMAE`.
-
-    Targets falling outside ``[bin_edges[0], bin_edges[-1]]`` receive a weight
-    of ``0`` (they are effectively excluded from sampling) and do not
-    contribute to any bin's count.  The upper edge itself is in range, which
-    closes the top bin so that targets exactly at ``bin_edges[-1]`` (e.g. the
-    cap value in ``AddSleepOnsetTargets``) are counted there.
-
-    Each sample's weight is ``1 / count_in_its_bin`` so that, in expectation,
-    every populated bin contributes the same total mass to a weighted sampler.
-
-    Parameters
-    ----------
-    targets : torch.Tensor
-        1-D float tensor of shape ``(n_samples,)``.  Trailing singleton dims are
-        not handled here; squeeze upstream.
-    bin_edges : Sequence[float]
-        Strictly increasing sequence of length ``>= 2``.
-
-    Returns
-    -------
-    torch.Tensor
-        1-D float tensor of shape ``(n_samples,)`` with per-sample sampling
-        weights.  Empty bins and out-of-range samples contribute zero weight.
-    """
-    if targets.ndim != 1:
-        raise ValueError(f"Expected 1-D targets, got shape {tuple(targets.shape)}.")
-    if len(bin_edges) < 2:
-        raise ValueError(
-            f"bin_edges must have length >= 2, got {len(bin_edges)}: {list(bin_edges)}"
-        )
-
-    n_bins = len(bin_edges) - 1
-    bin_idx = _assign_bins(targets, bin_edges)
-
-    in_range = (targets >= bin_edges[0]) & (targets <= bin_edges[-1])
-    counts = torch.bincount(bin_idx[in_range], minlength=n_bins).to(dtype=torch.float32)
-    inv_counts = torch.where(counts > 0, 1.0 / counts, torch.zeros_like(counts))
-
-    weights = torch.zeros(targets.shape[0], dtype=torch.float32, device=targets.device)
-    weights[in_range] = inv_counts[bin_idx[in_range]]
-    return weights
-
-
-def make_regression_bin_sampler(
-    dataset: SegmentDataset,
-    bin_edges: tp.Sequence[float],
-    logger: logging.Logger,
-    generator: torch.Generator | None = None,
-) -> torch.utils.data.WeightedRandomSampler:
-    """Create a regression-bin stratified weighted sampler.
-
-    Materialises the dataset's targets, bins them by ``bin_edges`` and assigns
-    inverse-frequency sampling weights so that, in expectation, every populated
-    bin contributes equally to each training epoch.  This is the regression
-    counterpart of :func:`make_weighted_sampler`.
-
-    Parameters
-    ----------
-    dataset : SegmentDataset
-        Training segment dataset; its ``target`` extractor must yield a scalar
-        regression target per sample.
-    bin_edges : Sequence[float]
-        Strictly increasing bin edges.  Targets outside
-        ``[bin_edges[0], bin_edges[-1]]`` receive zero sampling weight (matches
-        the bin semantics of :class:`~neuralbench.metrics.BinnedMAE`).
-    logger : logging.Logger
-        Logger used to report per-bin counts and the number of out-of-range
-        targets.
-    """
-    targets = get_targets_from_dataset(dataset)
-    if targets.ndim == 2 and targets.shape[-1] == 1:
-        targets = targets.squeeze(-1)
-    weights = _compute_regression_bin_weights(targets, bin_edges)
-
-    n_bins = len(bin_edges) - 1
-    bin_idx = _assign_bins(targets, bin_edges)
-    in_range = (targets >= bin_edges[0]) & (targets <= bin_edges[-1])
-    counts = torch.bincount(bin_idx[in_range], minlength=n_bins).tolist()
-    bin_labels = [
-        f"[{bin_edges[i]:g}, {bin_edges[i + 1]:g}" + ("]" if i == n_bins - 1 else ")")
-        for i in range(n_bins)
-    ]
-    logger.info(
-        "Regression-bin sampler counts: %s (out-of-range: %d)",
-        dict(zip(bin_labels, counts)),
-        int((~in_range).sum().item()),
-    )
-
-    sampler = torch.utils.data.WeightedRandomSampler(
-        weights=weights.tolist(),
-        num_samples=len(weights),
-        replacement=True,
-        generator=generator,
-    )
-    return sampler
-
-
 class TrainerConfig(ns.BaseModel):
     """Joint configuration for Trainer and some callbacks."""
 
     n_epochs: int = 100
+    # Wall-clock training budget in Lightning's "DD:HH:MM:SS" format. Training
+    # stops when it runs out and the best checkpoint is tested, so a run that
+    # would outlast the Slurm time limit still yields a (budget-limited) result.
+    max_time: str | None = None
     enable_progress_bar: bool = True
     log_every_n_steps: int = 20
     fast_dev_run: bool = False
@@ -536,6 +393,7 @@ class TrainerConfig(ns.BaseModel):
     # Hardware
     strategy: str = "auto"
     precision: str = "32-true"
+    float32_matmul_precision: tp.Literal["highest", "high", "medium"] | None = None
     accelerator: str = "auto"
     devices: int = 1
     num_nodes: int = 1
@@ -552,9 +410,20 @@ class TrainerConfig(ns.BaseModel):
         accelerator: str | None = None,
         devices: int | None = None,
         num_nodes: int | None = None,
+        single_process: bool = False,
     ) -> pl.Trainer:
+        """``single_process``: one device in this process alone, e.g. rank 0's test
+        after a DDP fit launched by srun, whose ``--ntasks-per-node`` Lightning's
+        SLURM environment would otherwise check against ``devices``."""
+        if self.float32_matmul_precision is not None:
+            torch.set_float32_matmul_precision(self.float32_matmul_precision)
+        extra: dict = {}
+        if single_process:
+            from lightning.fabric.plugins.environments import LightningEnvironment
+
+            extra["plugins"] = [LightningEnvironment()]
         return pl.Trainer(
-            strategy=self.strategy,
+            strategy="auto" if single_process else self.strategy,
             precision=self.precision,  # type: ignore[arg-type]
             accelerator=self.accelerator if accelerator is None else accelerator,
             devices=self.devices if devices is None else devices,
@@ -563,6 +432,7 @@ class TrainerConfig(ns.BaseModel):
             limit_train_batches=self.limit_train_batches,
             limit_val_batches=self.limit_val_batches,
             max_epochs=self.n_epochs,
+            max_time=self.max_time,
             enable_progress_bar=self.enable_progress_bar,
             log_every_n_steps=self.log_every_n_steps,
             num_sanity_val_steps=self.num_sanity_val_steps,
@@ -571,24 +441,16 @@ class TrainerConfig(ns.BaseModel):
             logger=logger,
             callbacks=callbacks,
             enable_model_summary=False,
+            **extra,
         )
 
 
 class SequenceLabelEncoder(LabelEncoder):
     """Fixed-length integer-label sequence extractor for CTC training.
 
-    Reads a pre-computed integer ``event_field`` from events,
-    concatenates the per-segment values, and pads or truncates the
-    result to ``max_length`` with ``pad_value`` (the canonical CTC
-    blank index).  Labels are assumed already in ``[0, pad_value)`` --
-    no string→int mapping happens at encode time; upstream code (e.g.
-    the study's events-dataframe construction) is responsible for
-    dropping OOV rows and assigning the canonical paper labels.
-
-    Inheriting from :class:`neuralset.extractors.LabelEncoder` keeps
-    the shared Pydantic surface (``event_types``, ``event_field``,
-    ``aggregation``, ``allow_missing``) while replacing the
-    string-encoding machinery with a direct integer read.
+    Concatenates the integer ``event_field`` of a segment's events, already in
+    ``[0, pad_value)`` (the study assigns them), and pads or truncates it to
+    ``max_length`` with ``pad_value``, the CTC blank index.
     """
 
     max_length: int
@@ -601,14 +463,8 @@ class SequenceLabelEncoder(LabelEncoder):
         return self.pad_value + 1
 
     def model_post_init(self, log__: tp.Any) -> None:
-        # Skip ``LabelEncoder.model_post_init``: its "missing events ->
-        # all-zero default" warning is a false positive here (missing
-        # segments are encoded as an empty sequence padded with
-        # ``pad_value`` -- see ``__call__`` -- not zeros), and its
-        # ``predefined_mapping`` validation doesn't apply (labels are read
-        # as integers, no string->int mapping).  Run the grandparent
-        # (``EventField``) init only -- mirrors how ``prepare`` deliberately
-        # bypasses ``LabelEncoder.prepare``.
+        # not LabelEncoder's: its missing-event warning and mapping checks do not
+        # apply to integer labels padded with pad_value
         super(LabelEncoder, self).model_post_init(log__)
         if self.max_length <= 0:
             raise ValueError(f"max_length must be > 0, got {self.max_length}.")
@@ -616,46 +472,37 @@ class SequenceLabelEncoder(LabelEncoder):
             raise ValueError(f"pad_value must be >= 0, got {self.pad_value}.")
 
     def prepare(self, obj: tp.Any) -> None:
-        # Skip ``LabelEncoder.prepare`` which would try to learn a
-        # string→int mapping from the integer ``label`` field — it
-        # builds a *sorted-enumerate* mapping, so missing values in
-        # ``obj`` would corrupt the canonical ``[0, pad_value)``
-        # layout.  ``EventField.prepare`` (one level up the MRO) still
-        # validates the field's dtype, and the one-shot ``self(...)``
-        # call populates the output shape used when
-        # ``allow_missing=True``.
+        # not LabelEncoder's, whose sorted-enumerate mapping would renumber the
+        # canonical [0, pad_value) labels; one extraction sets the output shape
         super(LabelEncoder, self).prepare(obj)
         events = self._event_types_helper.extract(obj)
         if events:
-            self(events[0], events[0].start, duration=0.001, trigger=events[0])
+            self.extract(events[0], events[0].start, duration=0.001, trigger=events[0])
 
     def get_static(self, event: etypes.Event) -> torch.Tensor:  # type: ignore[override]
-        return torch.tensor(
-            [int(event._get_field_or_extra(self.event_field))],
-            dtype=torch.long,
-        )
+        return torch.tensor([int(self._field_value(event))], dtype=torch.long)
 
-    def __call__(  # type: ignore[override]
+    def extract(
         self,
         events: tp.Any,
         start: float,
         duration: float,
         trigger: tp.Any = None,
-    ) -> torch.Tensor:
-        # CTC accepts length-0 targets; short-circuit empty segments
-        # instead of letting ``BaseExtractor`` synthesize a 1-label
-        # ``_missing_default`` fallback (which would land in the
-        # middle of the vocabulary).
+    ) -> dict[str, torch.Tensor]:
+        # an empty segment is an all-blank (length-0) target, not the one-label
+        # _missing_default, which would land in the middle of the vocabulary
         if self.allow_missing and not any(
             start <= e.start < start + duration
             for e in self._event_types_helper.extract(events)
         ):
-            return torch.full((self.max_length,), self.pad_value, dtype=torch.long)
-        seq = super().__call__(events, start, duration, trigger=trigger)
+            return {"": torch.full((self.max_length,), self.pad_value, dtype=torch.long)}
+        seq = super().extract(events, start, duration, trigger=trigger)[""]
         n = int(seq.numel())
         if n > self.max_length:
             warn_once(f"{self.name}: truncating labels to max_length={self.max_length}")
             seq, n = seq[: self.max_length], self.max_length
-        return torch.nn.functional.pad(
-            seq, (0, self.max_length - n), value=self.pad_value
-        )
+        return {
+            "": torch.nn.functional.pad(
+                seq, (0, self.max_length - n), value=self.pad_value
+            )
+        }

@@ -45,20 +45,20 @@ print(f"MEG shape: {sample.shape}  (channels x time)")
 # words in a 2-second window — the extractor needs a rule for combining
 # them.  That rule is set by ``aggregation``:
 #
-# - ``"single"`` (default) — expects exactly one event; raises otherwise.
-#   The most common mode for MEG, fMRI, etc. when each segment targets
-#   one stimulus.
-# - ``"first"`` / ``"last"`` — picks one event by position.
+# - ``"single"`` (default) — at most one event per output sample; raises
+#   if events collide.  The usual mode for neural recordings.
+# - ``"first"`` / ``"middle"`` / ``"last"`` — picks one event by position.
 # - ``"mean"`` / ``"sum"`` — element-wise average or sum across events.
 #   Useful when multiple words fall within the same fMRI TR, or for
 #   averaging aligned neural recordings across subjects.
+# - ``"cat"`` / ``"stack"`` — concatenate along the first dimension, or
+#   stack along a new one.
 # - ``"trigger"`` — extract only the event that *anchors* the segment
 #   (its trigger), ignoring other events in the window.  Useful for
 #   static extractors (``frequency=0``) on Word or Image events: you
 #   want the feature of the trigger word, not of every word in the
-#   window.  Not meaningful for ``frequency > 0`` extractors.
-#   The :doc:`segmenter tutorial <05_segmenter>` explains how triggers
-#   define segments.
+#   window.  The :doc:`segmenter tutorial <05_segmenter>` explains how
+#   triggers define segments.
 
 import pandas as pd
 
@@ -85,12 +85,11 @@ print(f"First pulse only: {pulse_first(two_events, start=9.5, duration=2.0)}")
 # embeddings for every event).  The
 # :meth:`~neuralset.extractors.BaseExtractor.prepare` method
 # precomputes these results for all events up front so that subsequent
-# calls are fast.  In practice you rarely call it yourself — the
-# :class:`~neuralset.dataloader.Segmenter` calls it automatically.
+# calls are fast.  On a dataset, ``dataset.prepare()`` calls it for every
+# extractor (see :doc:`05_segmenter`).
 #
-# **Disk caching** — without ``infra``, results live in memory only and
-# are lost between runs.  Pass an ``infra`` with a cache folder to
-# persist them to disk:
+# **Disk caching** — without an ``infra`` folder, results live in memory
+# only and are lost between runs.  Set one to persist them to disk:
 #
 # .. code-block:: python
 #
@@ -109,15 +108,15 @@ print(f"First pulse only: {pulse_first(two_events, start=9.5, duration=2.0)}")
 # .. code-block:: python
 #
 #    # Requires: `pip install transformers` (or `pip install "neuralset[all]"`)
-#    extractor = HuggingFaceText(
+#    extractor = HuggingFaceWord(
 #        model_name="gpt2",
-#        infra={"backend": "Slurm", "folder": "/cache",
-#               "gpus_per_node": 1, "partition": "gpu"},
+#        infra={"cluster": "slurm", "folder": "/cache",
+#               "gpus_per_node": 1, "slurm_partition": "gpu"},
 #    )
 #    extractor.prepare(events)  # submits jobs, waits for results
 #
-# ``"SubmititDebug"`` runs the same code path inline, which is useful
-# for local debugging.
+# ``"cluster": "debug"`` runs the same submitit path inline, for local
+# debugging.
 #
 # See :doc:`/neuralset/caching_and_cluster` for the full guide on
 # backends, cache modes, and cluster configuration.
@@ -143,8 +142,8 @@ print(f"First pulse only: {pulse_first(two_events, start=9.5, duration=2.0)}")
 # tensor whose shape doesn't depend on segment duration (most commonly
 # a 1-d vector, but the shape is arbitrary):
 
-# Requires: `pip install spacy` (or `pip install "neuralset[all]"`) and
-# `python -m spacy download en_core_web_lg`  — ~400 MB, auto-downloaded on first run.
+# Requires: `pip install spacy` (or `pip install "neuralset[all]"`)
+# spacy model en_core_web_lg (~400 MB) auto-downloads on first run
 emb = ns.extractors.SpacyEmbedding(language="english", aggregation="mean")
 emb.prepare(two_events)
 static_result = emb(two_events, start=9.5, duration=2.0)
@@ -185,8 +184,8 @@ print(f"MegExtractor(frequency=100): shape {sample.shape}  (channels x time)")
 #    eeg = EegExtractor(
 #        frequency=100,             # resample to 100 Hz
 #        filter=(0.5, 30),          # bandpass filter
-#        scaler="robust",           # per-channel scaling
-#        baseline=0.3,              # 300 ms baseline correction
+#        scaler="RobustScaler",     # per-channel scaling
+#        baseline=(0.0, 0.3),       # first 300 ms of the segment
 #    )
 #    # For a 2-second segment with 64 EEG channels:
 #    # result.shape -> (64, 200)
@@ -202,40 +201,43 @@ print(f"MegExtractor(frequency=100): shape {sample.shape}  (channels x time)")
 # ~~~~~
 #
 # :class:`~neuralset.extractors.IeegExtractor` handles intracranial
-# EEG (sEEG, ECoG). It supports bipolar referencing, where each channel
-# is referenced to the next electrode on the same shank. If a reference
-# electrode is missing, it silently falls back to the next available one.
-# See :class:`~neuralset.extractors.IeegExtractor` for channel
+# EEG (sEEG, ECoG, DBS).  Its ``reference`` field sets the referencing:
+# :class:`~neuralset.extractors.BipolarReference` (each sEEG contact
+# referenced to the next available one on the same probe) or
+# :class:`~neuralset.extractors.CommonAverageReference`.
+# See :class:`~neuralset.extractors.BipolarReference` for channel
 # naming conventions.
 
 # %%
 # fNIRS
 # ~~~~~~
 #
-# :class:`~neuralset.extractors.FnirsExtractor` implements a
-# multi-step preprocessing pipeline controlled by boolean flags:
+# :class:`~neuralset.extractors.FnirsExtractor` preprocessing is
+# controlled by boolean flags, applied in this order:
 #
-# 1. Convert to optical density
-# 2. Apply Beer-Lambert law (requires step 1)
-# 3. Apply TDDR artifact correction (requires step 2)
+# 1. ``compute_optical_density`` — convert raw intensity to optical density
+# 2. ``apply_tddr`` — TDDR motion-artifact correction
+# 3. ``compute_heamo_response`` — Beer-Lambert law (requires step 1)
 #
-# These flags form a dependency chain — enabling step 3 without step 1
-# will raise an error. Requires ``mne-nirs``.
+# Inconsistent flags raise at construction.  Requires ``mne-nirs``.
 
 # %%
 # fMRI
 # ~~~~~
 #
-# :class:`~neuralset.extractors.FmriExtractor` supports two
-# mutually exclusive projection modes:
+# :class:`~neuralset.extractors.FmriExtractor` reads volumetric or
+# surface data, optionally projected through ``projection``:
 #
-# - **mesh** — surface-based extraction
-# - **atlas** — parcellation-based extraction
+# - :class:`~neuralset.extractors.SurfaceProjector` — onto a surface mesh
+# - :class:`~neuralset.extractors.MaskProjector` — voxels of a mask
+# - :class:`~neuralset.extractors.AtlasProjector` — atlas parcels
+# - :class:`~neuralset.extractors.GlasserProjector` /
+#   :class:`~neuralset.extractors.CiftiProjector` — subsets of regions
 #
-# Additional parameters: ``from_space`` to select the input space
-# (e.g. ``"MNI152NLin2009cAsym"``), ``cleaning`` for signal cleaning
-# (detrending, standardization, optional confound regression), and
-# ``offset`` to account for hemodynamic delay.
+# Additional parameters: ``query`` to select the fMRI variant
+# (e.g. ``"space == 'MNI152NLin2009cAsym'"``), ``cleaning`` for signal
+# cleaning (detrending, standardization, filtering, head-motion
+# regression), and ``offset`` to account for hemodynamic delay.
 
 fmri_study = ns.Study(
     name="Test2023Fmri",  # synthetic study: random volumes (.5Hz, 20s)
@@ -252,22 +254,22 @@ print(f"fMRI shape: {fmri_sample.shape}  (x, y, z, time)")
 # Text
 # ~~~~~
 #
-# :class:`~neuralset.extractors.HuggingFaceText` extracts
-# contextualized embeddings from transformer models. It uses the
-# ``context`` field on Word events (populated by text transforms)
-# to provide surrounding context for each word.
-#
-# Layer and token aggregation are configurable via
-# :class:`~neuralset.extractors.base.HuggingFaceMixin`:
+# - :class:`~neuralset.extractors.HuggingFaceWord`: one vector per Word, read alone
+# - :class:`~neuralset.extractors.HuggingFaceSentence`: one vector per Sentence, read alone
+# - :class:`~neuralset.extractors.HuggingFaceText`: each word read in its context,
+#   after :class:`~neuralset.events.transforms.AddAlignedTexts` groups the Words
+#   of each Text into one ``AlignedText`` event
 #
 # .. code-block:: python
 #
+#    from neuralset.events.transforms import AddAlignedTexts
 #    from neuralset.extractors import HuggingFaceText
 #
+#    events = AddAlignedTexts()(events)
 #    text_ext = HuggingFaceText(
 #        model_name="gpt2",
-#        layers=(8, 9, 10, 11),     # which transformer layers to use
-#        token_aggregation="mean",  # mean over subword tokens
+#        frequency=10.0,      # output samples per second
+#        layers=[0.5, 0.75],  # relative depths of the layers to use
 #    )
 #
 # :class:`~neuralset.extractors.SpacyEmbedding` provides lighter
@@ -292,17 +294,17 @@ print(f"fMRI shape: {fmri_sample.shape}  (x, y, z, time)")
 # Audio
 # ~~~~~~
 #
-# For audio, **dedicated subclasses must be used** for specific models:
+# :class:`~neuralset.extractors.HuggingFaceAudio` covers most HuggingFace
+# audio models, but these require their **dedicated subclasses** for
+# model-specific preprocessing:
 #
 # - :class:`~neuralset.extractors.Whisper` for OpenAI Whisper
 # - :class:`~neuralset.extractors.SeamlessM4T` for Meta SeamlessM4T
 # - :class:`~neuralset.extractors.Wav2VecBert` for Wav2Vec-BERT
 #
-# Do **not** use the base ``HuggingFaceAudio`` class for these models —
-# they require model-specific preprocessing.
-#
-# ``frequency="native"`` uses the audio file's native sample rate, which
-# is an approximation — set an explicit frequency when possible.
+# ``frequency="native"`` (default) keeps the model's output rate (output
+# frames over event duration); set an explicit frequency to share a time
+# grid with other extractors.
 
 # %%
 # Create Your Own
@@ -311,6 +313,9 @@ print(f"fMRI shape: {fmri_sample.shape}  (x, y, z, time)")
 # Subclass :class:`~neuralset.extractors.BaseStatic` and implement
 # ``get_static(event) -> Tensor``.  Set ``event_types`` to control
 # which events the extractor responds to.
+# Features with a temporal dimension are more involved: subclass
+# :class:`~neuralset.extractors.BaseExtractor` and implement ``_get_data``
+# (cached heavy computation) and ``_get_timed_arrays``.
 #
 # Here we compute the character count of each Word event:
 
@@ -318,13 +323,11 @@ import typing as tp
 
 import torch
 
-from neuralset import extractors as ext_mod
 
-
-class CharCount(ext_mod.BaseStatic):
+class CharCount(ns.extractors.BaseStatic):
     event_types: tp.Literal["Word"] = "Word"
 
-    def get_static(self, event: "ns.events.etypes.Event") -> torch.Tensor:
+    def get_static(self, event: ns.events.Event) -> torch.Tensor:
         return torch.tensor([len(event.text)], dtype=torch.float32)
 
 
@@ -352,7 +355,7 @@ print(f"CharCount result: {custom_result}  shape: {custom_result.shape}")
 # Only matching events are processed by the extractor.
 
 # %%
-# With ``frequency > 0`` the result becomes a matrix (time x features):
+# With ``frequency > 0`` the result becomes a matrix (features x time):
 #
 # .. code-block:: python
 #

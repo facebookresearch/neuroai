@@ -4,15 +4,9 @@
 # This source code is licensed under the license found in the
 # LICENSE file in the root directory of this source tree.
 
-"""``nn.Module`` classes and pydantic config wrappers used by neuralbench.
-
-This module groups the small custom ``nn.Module`` building blocks
-(``IndexSelect``, ``Mean``, ``ConcatGroupedMean``, ``AttentivePool``) together
-with the
-pydantic configs that build trainable adapters / probes on top of a
-pretrained model (``ChannelProjection``, ``DownstreamWrapper``) and the
-runtime wrapper they produce (``DownstreamWrapperModel``).
-"""
+"""Pooling modules, and the configs adapting a (pretrained) model to a task
+(``ChannelProjection``, ``DownstreamWrapper``) with the module they build
+(``DownstreamWrapperModel``)."""
 
 import inspect
 import logging
@@ -26,7 +20,7 @@ from torch import nn
 from neuraltrain.models.common import ChannelMerger, Mlp
 from neuraltrain.models.preprocessor import OnTheFlyPreprocessor
 
-from .utils import detect_batch_dim, run_probe_hook
+from . import utils
 
 if tp.TYPE_CHECKING:
     import peft
@@ -60,38 +54,6 @@ class LoraConfig(pydantic.BaseModel):
         )
 
 
-# TODO: delete through route_bypassed_qkv_lora once the braindecode floor is > 1.8.1 (braindecode#1194)
-class _AddDelta(nn.Module):
-    def __init__(self, delta: torch.Tensor) -> None:
-        super().__init__()
-        self.delta = delta
-
-    def forward(self, weight: torch.Tensor) -> torch.Tensor:
-        return weight + self.delta
-
-
-def _merge_qkv_lora(attn: nn.Module, args: tp.Any) -> None:
-    qkv: tp.Any = attn.qkv  # a peft LoraLayer
-    if qkv.disable_adapters or qkv.merged:
-        return
-    delta = sum(
-        qkv.get_delta_weight(name) for name in qkv.active_adapters if name in qkv.lora_A
-    )
-    if isinstance(delta, torch.Tensor):
-        nn.utils.parametrize.register_parametrization(
-            qkv.base_layer, "weight", _AddDelta(delta)
-        )
-
-
-def _unmerge_qkv_lora(attn: nn.Module, args: tp.Any, output: tp.Any) -> None:
-    qkv: tp.Any = attn.qkv
-    base = qkv.base_layer
-    if nn.utils.parametrize.is_parametrized(base, "weight"):
-        nn.utils.parametrize.remove_parametrizations(
-            base, "weight", leave_parametrized=False
-        )
-
-
 _MHA_FASTPATH_STATES: list[bool] = []
 
 
@@ -104,28 +66,78 @@ def _restore_mha_fastpath(module: nn.Module, args: tp.Any, output: tp.Any) -> No
     torch.backends.mha.set_fastpath_enabled(_MHA_FASTPATH_STATES.pop())
 
 
-def route_bypassed_qkv_lora(model: nn.Module) -> int:
-    """Make LoRA on ``qkv`` reach BEiT-style attention; return the modules patched.
+def _keep_merged_weights() -> None:
+    """Stands in for peft's ``_restore_weights`` while :class:`_MhaLoraMerge` merges."""
 
-    BEiT-style attention (LaBraM, EEG-DINO) reads ``qkv.weight`` through
-    ``F.linear`` and never calls ``qkv``; each forward sees ``W + delta`` instead.
-    No-op on braindecode > 1.8.1, whose LaBraM calls ``self.qkv(x)`` so peft
-    already applies the delta (patching would apply it twice).
+
+class _MhaLoraMerge:
+    """Merge peft's ``MultiheadAttention`` LoRA into the base weights around a forward.
+
+    peft merges on each call of the wrapped ``nn.MultiheadAttention``, which
+    misses code reading ``in_proj_weight`` / ``out_proj`` without calling the
+    module (braindecode master's SignalJEPA in training, CodeBrain on CPU), and
+    adds the ``out_proj`` delta twice (peft 0.21 merges ``out_proj`` once by
+    hand, then again through ``out_proj.merge``).  Merged once around the whole
+    backbone forward, with the layers flagged as merged so that peft's own
+    forward runs the base layer, every path sees ``W + delta`` exactly once.
+    peft's ``named_modules`` re-registers the merged weights detached
+    (``_restore_weights``), so it is silenced while merged: a ``parameters()``
+    call inside the forward (braindecode's ``__call__`` on the pretrained
+    CBraMod) would otherwise leave the adapters without gradients.
     """
-    import braindecode
-    from packaging.version import Version
-    from peft.tuners.lora import Linear as LoraLinear
 
-    if Version(braindecode.__version__) > Version("1.8.1"):
-        return 0
+    def __init__(self, layers: list[tp.Any]) -> None:
+        self.layers = layers  # peft lora.MultiheadAttention
+        self._originals: list[tuple[nn.Module, str, nn.Parameter]] = []
+        self._flagged: list[tp.Any] = []
+        self._silenced: list[tp.Any] = []
 
-    patched = 0
-    for attn in model.modules():
-        if isinstance(getattr(attn, "qkv", None), LoraLinear) and hasattr(attn, "q_bias"):
-            attn.register_forward_pre_hook(_merge_qkv_lora)
-            attn.register_forward_hook(_unmerge_qkv_lora, always_call=True)
-            patched += 1
-    return patched
+    def merge(self, module: nn.Module, args: tp.Any) -> None:
+        for layer in self.layers:
+            names = [a for a in layer.active_adapters if a in layer.lora_A]
+            if layer.disable_adapters or layer.merged or not names:
+                continue
+            out_proj = layer.base_layer.out_proj  # a peft lora.Linear
+            for lora, owner, attr in (
+                (layer, layer.base_layer, "in_proj_weight"),
+                (out_proj, out_proj.base_layer, "weight"),
+            ):
+                original = owner._parameters.pop(attr)
+                self._originals.append((owner, attr, original))
+                setattr(
+                    owner, attr, original + sum(lora.get_delta_weight(a) for a in names)
+                )
+                lora.merged_adapters = list(names)
+                self._flagged.append(lora)
+            layer._restore_weights = _keep_merged_weights  # shadows peft's method
+            self._silenced.append(layer)
+
+    def unmerge(self, module: nn.Module, args: tp.Any, output: tp.Any) -> None:
+        while self._silenced:
+            del self._silenced.pop()._restore_weights
+        while self._originals:
+            owner, attr, original = self._originals.pop()
+            # peft's _restore_weights may have re-registered the merged tensor
+            owner._parameters.pop(attr, None)
+            owner.__dict__.pop(attr, None)
+            owner.register_parameter(attr, original)
+        while self._flagged:
+            self._flagged.pop().merged_adapters = []
+
+
+def merge_mha_lora_per_forward(model: nn.Module) -> int:
+    """Merge every peft ``MultiheadAttention`` LoRA layer around each forward of *model*.
+
+    Returns the number of layers (see :class:`_MhaLoraMerge`).
+    """
+    from peft.tuners.lora.layer import MultiheadAttention as LoraMultiheadAttention
+
+    layers = [m for m in model.modules() if isinstance(m, LoraMultiheadAttention)]
+    if layers:
+        merger = _MhaLoraMerge(layers)
+        model.register_forward_pre_hook(merger.merge)
+        model.register_forward_hook(merger.unmerge, always_call=True)
+    return len(layers)
 
 
 class IndexSelect(nn.Module):
@@ -143,19 +155,36 @@ class IndexSelect(nn.Module):
         return out
 
 
+def _real_tokens(x: torch.Tensor) -> torch.Tensor:
+    """``(B, *token_dims)`` mask of the tokens of *x* that are not all zero.
+
+    A brain model zeroes the tokens of its padding (e.g. the channels
+    ``channel_order: per_recording`` pads a batch with), which the pooling skips.
+    """
+    return x.abs().amax(dim=-1) > 0
+
+
+def _token_mean(x: torch.Tensor, dim: int | tuple[int, ...]) -> torch.Tensor:
+    real = _real_tokens(x).unsqueeze(-1).to(x.dtype)
+    # a sample without a real token pools to zero, as a plain mean of its zeros
+    return (x * real).sum(dim=dim) / real.sum(dim=dim).clamp(min=1)
+
+
 class Mean(nn.Module):
-    """Reduce a tensor by averaging over one or more dimensions."""
+    """Reduce a tensor by averaging over one or more token dimensions, skipping
+    all-zero (padding) tokens."""
 
     def __init__(self, dim: int | tuple[int, ...]) -> None:
         super().__init__()
         self.dim = dim
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        return x.mean(dim=self.dim)
+        return _token_mean(x, self.dim)
 
 
 class ConcatGroupedMean(nn.Module):
-    """Split a tensor into ``n_splits`` groups along ``dim``, average each group, then concatenate."""
+    """Split a tensor into ``n_splits`` groups along ``dim``, average each group's
+    non-zero tokens, then concatenate."""
 
     def __init__(self, dim: int, n_splits: int) -> None:
         super().__init__()
@@ -165,10 +194,24 @@ class ConcatGroupedMean(nn.Module):
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         return torch.concat(
             [
-                xi.mean(dim=self.dim)
+                _token_mean(xi, self.dim)
                 for xi in torch.tensor_split(x, self.n_splits, dim=self.dim)
             ],
             dim=self.dim,
+        )
+
+
+def _require_rank(
+    aggregation: str | int,
+    output_size: torch.Size,
+    allowed: tuple[int, ...],
+) -> None:
+    """Raise if *aggregation* cannot act on a per-sample output of this rank."""
+    if len(output_size) not in allowed:
+        expected = " or ".join(f"{rank}-D" for rank in allowed)
+        raise ValueError(
+            f"aggregation={aggregation!r} needs a {expected} per-sample brain "
+            f"model output, got {tuple(output_size)}."
         )
 
 
@@ -183,7 +226,8 @@ def _flatten_tokens(x: torch.Tensor) -> torch.Tensor:
 
 
 class AttentivePool(nn.Module):
-    """Pool tokens with a single learnable query via multi-head cross-attention.
+    """Pool tokens with a single learnable query via multi-head cross-attention,
+    all-zero (padding) tokens masked out.
 
     The attentive-probe read-out for frozen SSL features (cf. the MAE / V-JEPA
     attentive pooler), without the surrounding transformer MLP/LayerNorm/residual.
@@ -209,7 +253,12 @@ class AttentivePool(nn.Module):
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         x = _flatten_tokens(x)  # (B, n_tokens, emb)
         query = self.query.expand(x.shape[0], -1, -1)
-        pooled, _ = self.attn(query, x, x, need_weights=False)  # (B, 1, emb)
+        padding = ~_real_tokens(x)
+        # a sample without a real token attends to all of them, as unmasked
+        padding = padding & ~padding.all(dim=1, keepdim=True)
+        pooled, _ = self.attn(
+            query, x, x, key_padding_mask=padding, need_weights=False
+        )  # (B, 1, emb)
         return pooled.squeeze(1)
 
 
@@ -230,18 +279,16 @@ class ChannelProjection(pydantic.BaseModel):
         (following braindecode's ``Conv1dWithConstraint``). Default is 1.0.
         Set to None to disable the constraint.
     init : {"random", "identity", "bipolar"}
-        Initialisation scheme for the Conv1d kernel.
+        Initialization scheme for the Conv1d kernel.
 
         * ``"random"`` (default): PyTorch's default Kaiming-uniform
-          initialisation.
+          initialization.
         * ``"identity"``: rows of the kernel that correspond to target channel
           names present (possibly under a rename) in the input channel list
           are set to a one-hot vector selecting that input; all other rows are
-          zero.  On step 0 this makes the adapter a pass-through for the
-          matching channels and a zero pad for missing ones, mirroring the
-          behaviour of the zero-fill channel remapping that the adapter
-          replaces.  Requires :attr:`target_channel_names` and, at build time,
-          ``input_channel_names``.
+          zero: at step 0 the adapter passes the matching channels through and
+          zero-pads the missing ones.  Requires :attr:`target_channel_names`
+          and, at build time, ``input_channel_names``.
         * ``"bipolar"``: rows correspond to bipolar derivations specified as
           ``"A-B"`` strings in ``target_channel_names`` (unipolar entries
           ``"A"`` are also accepted and treated as ``"A-None"``, i.e. +1 only
@@ -304,46 +351,42 @@ class ChannelProjection(pydantic.BaseModel):
         else:
             conv = nn.Conv1d(n_in_channels, self.n_target_channels, kernel_size=1)
 
-        if self.init == "identity":
-            self._apply_identity_init(conv, input_channel_names)
-        elif self.init == "bipolar":
-            self._apply_bipolar_init(conv, input_channel_names)
-
-        return conv
-
-    def _apply_identity_init(
-        self,
-        conv: nn.Conv1d,
-        input_channel_names: list[str] | None,
-    ) -> None:
-        """Overwrite ``conv`` weights with a name-matched identity pattern.
-
-        For each target channel name, finds the (possibly renamed) input
-        channel whose name matches and sets ``weight[target, input, 0] = 1``.
-        All other weights and the bias are zero.
-        """
+        if self.init == "random":
+            return conv
         if input_channel_names is None:
             raise ValueError(
-                "init='identity' requires input_channel_names at build time; "
+                f"init={self.init!r} requires input_channel_names at build time; "
                 "the calling DownstreamWrapper must forward them."
             )
-        assert self.target_channel_names is not None  # enforced in post-init
-        n_in = conv.weight.shape[1]
-        if len(input_channel_names) != n_in:
+        if len(input_channel_names) != n_in_channels:
             raise ValueError(
                 f"input_channel_names has length {len(input_channel_names)} "
-                f"but conv expects {n_in} input channels."
+                f"but conv expects {n_in_channels} input channels."
             )
-
         rename = self.rename_mapping or {}
-        canon_inputs = [rename.get(name, name).upper() for name in input_channel_names]
+        inputs = [rename.get(name, name).upper() for name in input_channel_names]
+        with torch.no_grad():
+            weight = _raw_conv_weight(conv)
+            if self.init == "identity":
+                weight.copy_(self._identity_pattern(weight, inputs, input_channel_names))
+            else:  # added to the Kaiming-uniform init: see the class docstring
+                weight.add_(self._bipolar_pattern(weight, inputs))
+            if conv.bias is not None:
+                conv.bias.zero_()
+        return conv
+
+    def _identity_pattern(
+        self, weight: torch.Tensor, inputs: list[str], input_channel_names: list[str]
+    ) -> torch.Tensor:
+        """One-hot rows selecting, for each target channel, the input of its name."""
+        assert self.target_channel_names is not None  # enforced in post-init
         target_upper_to_idx: dict[str, int] = {}
         for i, tname in enumerate(self.target_channel_names):
             target_upper_to_idx.setdefault(tname.upper(), i)
 
-        weight = torch.zeros_like(conv.weight)
+        pattern = torch.zeros_like(weight)
         covered: set[int] = set()
-        for j, canon in enumerate(canon_inputs):
+        for j, canon in enumerate(inputs):
             target_idx = target_upper_to_idx.get(canon)
             if target_idx is None:
                 continue
@@ -356,7 +399,7 @@ class ChannelProjection(pydantic.BaseModel):
                     input_channel_names[j],
                     canon,
                 )
-            weight[target_idx, j, 0] = 1.0
+            pattern[target_idx, j, 0] = 1.0
             covered.add(target_idx)
 
         missing = [
@@ -369,58 +412,21 @@ class ChannelProjection(pydantic.BaseModel):
             "(missing: %s); %d/%d input channels contribute.",
             len(covered),
             self.n_target_channels,
-            missing if missing else "none",
-            sum(1 for canon in canon_inputs if canon in target_upper_to_idx),
-            n_in,
+            missing or "none",
+            sum(1 for canon in inputs if canon in target_upper_to_idx),
+            len(inputs),
         )
+        return pattern
 
-        with torch.no_grad():
-            _raw_conv_weight(conv).copy_(weight)
-            if conv.bias is not None:
-                conv.bias.zero_()
-
-    def _apply_bipolar_init(
-        self,
-        conv: nn.Conv1d,
-        input_channel_names: list[str] | None,
-    ) -> None:
-        """Add a name-matched bipolar pattern on top of the Kaiming baseline.
-
-        For each target entry parsed as ``"A-B"`` (or unipolar ``"A"``), finds
-        the (possibly renamed) input channels for A and B and **adds** +1 /
-        -1 to ``weight[target, idx(A), 0]`` / ``weight[target, idx(B), 0]`` on
-        top of the default Kaiming-uniform init produced by
-        ``nn.Conv1d.__init__``.  Rows whose pair is partially or fully
-        missing keep the Kaiming baseline.
-
-        This additive choice is critical for models whose first op is a
-        magnitude spectrogram (e.g. BIOT's ``|torch.stft(x)|``): an
-        identically-zero row would produce a zero output, and the ``abs``
-        singularity at zero would freeze the row's gradient, so the adapter
-        could never recover.  The small Kaiming noise lets every row learn
-        while the +1/-1 pattern preserves the pretrained channel-token
-        semantics on covered pairs at step 0.
-        """
-        if input_channel_names is None:
-            raise ValueError(
-                "init='bipolar' requires input_channel_names at build time; "
-                "the calling DownstreamWrapper must forward them."
-            )
+    def _bipolar_pattern(self, weight: torch.Tensor, inputs: list[str]) -> torch.Tensor:
+        """+1 / -1 on the inputs of each ``"A-B"`` target, +1 for a unipolar ``"A"``,
+        nothing for a partially or fully missing pair."""
         assert self.target_channel_names is not None  # enforced in post-init
-        n_in = conv.weight.shape[1]
-        if len(input_channel_names) != n_in:
-            raise ValueError(
-                f"input_channel_names has length {len(input_channel_names)} "
-                f"but conv expects {n_in} input channels."
-            )
-
-        rename = self.rename_mapping or {}
-        canon_inputs = [rename.get(name, name).upper() for name in input_channel_names]
         canon_to_idx: dict[str, int] = {}
-        for j, canon in enumerate(canon_inputs):
+        for j, canon in enumerate(inputs):
             canon_to_idx.setdefault(canon, j)
 
-        pattern = torch.zeros_like(conv.weight)
+        pattern = torch.zeros_like(weight)
         fully_covered: list[str] = []
         partial: list[str] = []
         missing: list[str] = []
@@ -457,29 +463,16 @@ class ChannelProjection(pydantic.BaseModel):
             self.n_target_channels,
             len(partial),
             len(missing),
-            fully_covered if fully_covered else "none",
-            partial if partial else "none",
-            missing if missing else "none",
+            fully_covered or "none",
+            partial or "none",
+            missing or "none",
         )
-
-        with torch.no_grad():
-            # Additive on top of the Kaiming-uniform init that
-            # ``nn.Conv1d.__init__`` already applied.
-            _raw_conv_weight(conv).add_(pattern)
-            if conv.bias is not None:
-                conv.bias.zero_()
+        return pattern
 
 
 def _raw_conv_weight(conv: nn.Conv1d) -> torch.Tensor:
-    """Return the underlying trainable weight tensor for ``conv``.
-
-    ``Conv1dWithConstraint`` (and any other ``torch.nn.utils.parametrize``
-    user) registers parametrizations on ``weight`` -- reading ``conv.weight``
-    yields the parametrised *view* and writing to it is rejected unless the
-    parametrization defines a ``right_inverse``.  This helper returns the
-    raw, trainable tensor so callers can mutate it in-place during custom
-    initialisation.
-    """
+    """The trainable weight of *conv*, under the parametrization of a
+    ``Conv1dWithConstraint``, whose ``weight`` is a read-only view."""
     parametrizations = getattr(conv, "parametrizations", None)
     if parametrizations is not None and "weight" in parametrizations:
         return parametrizations["weight"].original  # type: ignore[no-any-return]
@@ -512,26 +505,26 @@ class DownstreamWrapper(pydantic.BaseModel):
         Key or index to extract from model output dictionary. If None, assumes the model returns a
         tensor directly. Default is None.
     layers_to_freeze : list[str] | None, optional
-        List of layer name patterns to freeze (set requires_grad=False). Cannot be used
-        together with layers_to_unfreeze. Default is None.
-    layers_to_unfreeze : list[str] | tp.Literal["last"] | None, optional
-        List of layer name patterns to unfreeze (set requires_grad=True), while freezing all
-        others. Cannot be used together with layers_to_freeze. If "last", unfreezes the last
-        layer (nn.Module) of the model. Default is None.
-    strict_matching : bool, optional
-        If True, when freezing/unfreezing layers, only the first part of the layer name
-        (before the first dot) must match exactly. If False, any part of the layer name
-        can match the patterns. Default is True.
+        Top-level submodules (the part of a parameter name before the first dot)
+        to freeze. Cannot be used together with layers_to_unfreeze. Default is None.
+    layers_to_unfreeze : list[str] | None, optional
+        Top-level submodules to keep trainable, freezing all others (``[""]``
+        freezes the whole model). Cannot be used together with layers_to_freeze.
+        Default is None.
     aggregation : {"flatten", "mean", "first"} or int, optional
         Parameter-free reduction of the model output before the probe.
         ``"flatten"`` flattens all dimensions except batch;
-        ``"mean"`` averages over the temporal/sequence dimension (dim=1);
+        ``"mean"`` averages over the token axes, supporting 2-D
+        ``(n_patches, emb)`` and 3-D ``(n_chans, n_patches, emb)`` outputs;
         ``"first"`` selects only the first timestep/token;
         an ``int`` splits into n groups, averages each group, then concatenates;
         ``None`` performs no aggregation (required by ``probe_config="attention"``).
-        When ``probe_layer`` is set, the captured activation is canonicalised to
-        batch-first before aggregation (see ``probe_batch_dim``), so these
-        semantics are identical for intermediate and final outputs.
+        ``"mean"``, the int splits and ``probe_config="attention"`` leave out
+        all-zero tokens, the padding a brain model zeroes.
+        When ``probe_layer`` is set, the captured activation is moved to
+        batch-first before aggregation, its batch axis found by running the dummy
+        forward at two batch sizes, so these semantics are identical for
+        intermediate and final outputs.
     probe_config : Mlp | "linear" | "attention" | None, optional
         Configuration for the probe head added on top.
         ``None`` uses identity (no additional layer), e.g. if the model already
@@ -541,16 +534,15 @@ class DownstreamWrapper(pydantic.BaseModel):
         it pools the raw tokens itself, so requires ``aggregation=None``.
         An ``Mlp`` instance adds a multi-layer perceptron with specified configuration.
     probe_layer : str | None, optional
-        Dotted submodule name (from ``model.named_modules()``) where a forward
-        hook taps activations for probing.  ``None`` (default) probes the final
-        model output.  Requires ``model_output_key=None`` (intermediate captures
-        are tensors, not dicts).
-    probe_batch_dim : int | "auto", optional
-        Axis of the probed activation that indexes the batch.  ``"auto"``
-        (default) detects it by running the dummy forward at two batch sizes and
-        finding the axis that scales with the batch.  Set explicitly (e.g. ``1``
-        for sequence-first ``(T, B, D)`` transformer outputs) to skip detection
-        or resolve an ambiguous layout.  Only used when ``probe_layer`` is set.
+        Dotted submodule name (from ``model.named_modules()``) whose output (input
+        with ``probe_layer_input``) a hook taps for probing.  ``None`` (default)
+        probes the final model output.  Requires ``model_output_key=None``
+        (intermediate captures are tensors, not dicts).
+    probe_layer_input : bool, optional
+        Tap the input of ``probe_layer`` instead of its output, e.g. a residual
+        stream no submodule outputs (REVE: ``model.transformer.layers.<k>.0`` is
+        the stream after ``k`` blocks).  Requires ``probe_layer``.  Default is
+        False.
     lora_config : LoraConfig | None, optional
         If set, PEFT LoRA adapters are injected into the wrapped model, leaving
         only the adapters and the probe head trainable.  Requires the ``peft``
@@ -564,7 +556,9 @@ class DownstreamWrapper(pydantic.BaseModel):
         If set, the parameters frozen by ``layers_to_freeze`` /
         ``layers_to_unfreeze`` become trainable at the start of this epoch, i.e.
         the head is first fitted on frozen features, then the whole model is
-        fine-tuned from it (LP-FT, Kumar et al. 2022).  Multi-GPU runs need
+        fine-tuned from it (LP-FT, Kumar et al. 2022).  With
+        :attr:`lora_config`, only the adapters are released and the base
+        weights stay frozen (probe-then-LoRA).  Multi-GPU runs need
         ``trainer_config.strategy="ddp_find_unused_parameters_true"``.
         Default is None.
     """
@@ -575,12 +569,11 @@ class DownstreamWrapper(pydantic.BaseModel):
     preprocess_after_adapter: bool = False
     model_output_key: str | int | None = None
     layers_to_freeze: list[str] | None = None
-    layers_to_unfreeze: list[str] | tp.Literal["last"] | None = None
-    strict_matching: bool = True
+    layers_to_unfreeze: list[str] | None = None
     aggregation: tp.Literal["flatten", "mean", "first"] | int | None = "flatten"
     probe_config: Mlp | tp.Literal["linear", "attention"] | None = "linear"
     probe_layer: str | None = None
-    probe_batch_dim: int | tp.Literal["auto"] = "auto"
+    probe_layer_input: bool = False
     lora_config: LoraConfig | None = None
     lora_target_modules: list[str] | None = None
     unfreeze_at_epoch: pydantic.PositiveInt | None = None
@@ -618,11 +611,8 @@ class DownstreamWrapper(pydantic.BaseModel):
                 f"got {self.model_output_key!r}."
             )
 
-        if self.probe_batch_dim != "auto" and self.probe_layer is None:
-            raise ValueError(
-                "probe_batch_dim only applies when probe_layer is set; "
-                f"got probe_batch_dim={self.probe_batch_dim} with probe_layer=None."
-            )
+        if self.probe_layer_input and self.probe_layer is None:
+            raise ValueError("probe_layer_input requires probe_layer.")
 
         if self.unfreeze_at_epoch is not None and (
             self.layers_to_freeze is None and self.layers_to_unfreeze is None
@@ -630,11 +620,6 @@ class DownstreamWrapper(pydantic.BaseModel):
             raise ValueError(
                 "unfreeze_at_epoch requires layers_to_freeze or layers_to_unfreeze, "
                 "otherwise nothing is frozen to begin with."
-            )
-        if self.unfreeze_at_epoch is not None and self.lora_config is not None:
-            raise ValueError(
-                "unfreeze_at_epoch and lora_config cannot be combined: unfreezing "
-                "would fully fine-tune the backbone under the adapters."
             )
 
         if self.probe_config == "attention" and self.aggregation is not None:
@@ -654,6 +639,8 @@ class DownstreamWrapper(pydantic.BaseModel):
         if self.on_the_fly_preprocessor is not None:
             preprocessor = self.on_the_fly_preprocessor.build()
 
+        input_key = next(iter(dummy_batch))
+        x = dummy_batch[input_key]
         channel_adapter: nn.Module | None = None
         adapter_needs_positions = False
         if self.channel_adapter_config is not None:
@@ -661,9 +648,6 @@ class DownstreamWrapper(pydantic.BaseModel):
                 channel_adapter = self.channel_adapter_config.build()
                 adapter_needs_positions = True
             else:
-                input_key = next(iter(dummy_batch))
-                x = dummy_batch[input_key]
-                assert x is not None
                 channel_adapter = self.channel_adapter_config.build(
                     x.shape[1], input_channel_names=input_channel_names
                 )
@@ -671,9 +655,6 @@ class DownstreamWrapper(pydantic.BaseModel):
         with torch.no_grad():
             model.eval()
             if channel_adapter is not None:
-                input_key = next(iter(dummy_batch))
-                x = dummy_batch[input_key]
-                assert x is not None
                 if adapter_needs_positions:
                     subject_ids = dummy_batch.get(
                         "subject_ids",
@@ -708,10 +689,10 @@ class DownstreamWrapper(pydantic.BaseModel):
             wrapper_n_outputs=n_outputs,
             layers_to_freeze=self.layers_to_freeze,
             layers_to_unfreeze=self.layers_to_unfreeze,
-            strict_matching=self.strict_matching,
             aggregation=self.aggregation,
             probe_config=self.probe_config,
             probe_layer=self.probe_layer,
+            probe_layer_input=self.probe_layer_input,
             probe_batch_dim=probe_batch_dim,
             unfreeze_at_epoch=self.unfreeze_at_epoch,
         )
@@ -739,10 +720,11 @@ class DownstreamWrapper(pydantic.BaseModel):
             wrapper_model.wrapped_model.register_forward_hook(
                 _restore_mha_fastpath, always_call=True
             )
-            if route_bypassed_qkv_lora(wrapper_model.wrapped_model) and (
-                self.lora_config.lora_dropout
-            ):
-                LOGGER.warning("lora_dropout is not applied to BEiT-style qkv adapters.")
+            merge_mha_lora_per_forward(wrapper_model.wrapped_model)
+            if self.unfreeze_at_epoch is not None:
+                wrapper_model._pattern_frozen = [
+                    p for p in wrapper_model.wrapped_model.parameters() if p.requires_grad
+                ]
 
         # Sanity check (wrapper handles preprocessing internally)
         wrapper_output = wrapper_model(**dummy_batch)
@@ -753,13 +735,9 @@ class DownstreamWrapper(pydantic.BaseModel):
     def _capture_probe_output(
         self, model: nn.Module, model_batch: dict[str, torch.Tensor | None]
     ) -> tuple[torch.Tensor, int]:
-        """Capture the activation tapped at ``probe_layer``, canonicalised to batch-first.
-
-        Runs a dummy forward with a temporary hook on the probed submodule,
-        finds the batch axis (via ``probe_batch_dim`` or auto-detection), and
-        returns ``(activation_moved_to_batch_first, detected_batch_dim)``.
-        Raises if the submodule is unreachable or returns a non-tensor.
-        """
+        """``(activation, batch_dim)`` of ``probe_layer`` on the dummy batch, the
+        activation moved to batch-first; raises if the submodule is unreachable
+        or returns a non-tensor."""
         assert self.probe_layer is not None  # guaranteed by the caller
         # model_output_key=None is enforced in model_post_init.
         try:
@@ -772,17 +750,20 @@ class DownstreamWrapper(pydantic.BaseModel):
                 f"e.g. {valid[:3]})"
             ) from exc
 
-        capture = run_probe_hook(model, submodule, model_batch, self.probe_layer)
-        if self.probe_batch_dim == "auto":
-            batch_dim = detect_batch_dim(model, submodule, model_batch, self.probe_layer)
-        else:
-            batch_dim = self.probe_batch_dim
-            if not 0 <= batch_dim < capture.ndim:
-                raise ValueError(
-                    f"probe_batch_dim={batch_dim} is out of range for "
-                    f"probe_layer={self.probe_layer!r} capture of shape "
-                    f"{tuple(capture.shape)}."
-                )
+        capture = utils.run_probe_hook(
+            model,
+            submodule,
+            model_batch,
+            self.probe_layer,
+            capture_input=self.probe_layer_input,
+        )
+        batch_dim = utils.detect_batch_dim(
+            model,
+            submodule,
+            model_batch,
+            self.probe_layer,
+            capture_input=self.probe_layer_input,
+        )
         return capture.movedim(batch_dim, 0), batch_dim
 
 
@@ -810,11 +791,11 @@ class DownstreamWrapperModel(nn.Module):
         adapter_needs_positions: bool = False,
         preprocess_after_adapter: bool = False,
         layers_to_freeze: list[str] | None = None,
-        layers_to_unfreeze: list[str] | tp.Literal["last"] | None = None,
-        strict_matching: bool = True,
+        layers_to_unfreeze: list[str] | None = None,
         aggregation: tp.Literal["flatten", "mean", "first"] | int | None = "flatten",
         probe_config: Mlp | tp.Literal["linear", "attention"] | None = None,
         probe_layer: str | None = None,
+        probe_layer_input: bool = False,
         probe_batch_dim: int = 0,
         unfreeze_at_epoch: int | None = None,
     ):
@@ -834,77 +815,44 @@ class DownstreamWrapperModel(nn.Module):
             p.kind == inspect.Parameter.VAR_KEYWORD for p in inner_sig.parameters.values()
         )
 
-        self._apply_freeze(layers_to_freeze, layers_to_unfreeze, strict_matching)
+        self._apply_freeze(layers_to_freeze, layers_to_unfreeze)
         n_inputs = self._build_aggregation(aggregation, brain_model_output_size)
         self._build_probe(
             probe_config, n_inputs, wrapper_n_outputs, brain_model_output_size
         )
 
-        # The hook lives on ``self.wrapped_model`` (a submodule of ``self``), so
-        # a strong closure over ``self`` would form a self -> wrapped_model ->
-        # submodule -> hook -> self reference cycle that keeps this wrapper (and
-        # its captured GPU activations) alive past its useful life. A weakref
-        # lets the hook no-op once the wrapper is collected, and
-        # ``weakref.finalize`` deterministically detaches the hook on GC so a
-        # shared backbone doesn't accumulate stale hooks across CV folds.
-        # Single-slot buffer (overwrite, not append): keeps only the last fire
-        # so a submodule that runs many times costs O(1) memory.
+        # The hook holds a weakref (a closure over self would be a reference cycle
+        # keeping the wrapper and its GPU activations alive) and is detached on GC,
+        # so a shared backbone keeps no stale hooks; it stores the last fire only.
         self._probed_activation: list[torch.Tensor] = []
         self._probe_handle: torch.utils.hooks.RemovableHandle | None = None
-        # Captured activations are moved to batch-first before aggregation, so
-        # the aggregation semantics match the non-probe path.
-        self._probe_batch_dim = probe_batch_dim
+        self._probe_batch_dim = probe_batch_dim  # moved to batch-first, as unprobed
         if probe_layer is not None:
             self_ref = weakref.ref(self)
 
-            def _capture(_m, _i, out, _ref=self_ref):
+            def _capture(value, _ref=self_ref):
                 s = _ref()
                 if s is not None:
-                    s._probed_activation[:] = [out]
+                    s._probed_activation[:] = [value]
 
-            self._probe_handle = self.wrapped_model.get_submodule(
-                probe_layer
-            ).register_forward_hook(_capture)
+            self._probe_handle = utils.register_probe_hook(
+                self.wrapped_model.get_submodule(probe_layer),
+                _capture,
+                capture_input=probe_layer_input,
+            )
             weakref.finalize(self, self._probe_handle.remove)
 
     def _apply_freeze(
-        self,
-        layers_to_freeze: list[str] | None,
-        layers_to_unfreeze: list[str] | tp.Literal["last"] | None,
-        strict_matching: bool,
+        self, layers_to_freeze: list[str] | None, layers_to_unfreeze: list[str] | None
     ) -> None:
-        """Freeze or unfreeze model parameters based on layer name patterns."""
+        """Freeze the parameters of the top-level submodules the patterns name."""
         trainable_before = [p for p in self.wrapped_model.parameters() if p.requires_grad]
-        if layers_to_freeze is not None:
-            for name, param in self.wrapped_model.named_parameters():
-                if strict_matching:
-                    requires_grad = name.split(".")[0] not in layers_to_freeze
-                else:
-                    requires_grad = not any(
-                        pattern in name for pattern in layers_to_freeze
-                    )
-                param.requires_grad = requires_grad
-
-        elif layers_to_unfreeze == "last":
-            param_names = list(self.wrapped_model.named_parameters())
-            last_layer_name = param_names[-1][0].rsplit(".", 1)[0]
-            unfrozen_layers = []
-            for name, param in self.wrapped_model.named_parameters():
-                if name.startswith(last_layer_name):
-                    unfrozen_layers.append(name)
-                    param.requires_grad = True
-                else:
-                    param.requires_grad = False
-            LOGGER.warning(f"Unfreezing {unfrozen_layers}")
-
-        elif layers_to_unfreeze is not None:
-            for name, param in self.wrapped_model.named_parameters():
-                if strict_matching:
-                    requires_grad = name.split(".")[0] in layers_to_unfreeze
-                else:
-                    requires_grad = any(pattern in name for pattern in layers_to_unfreeze)
-                param.requires_grad = requires_grad
-
+        for name, param in self.wrapped_model.named_parameters():
+            top = name.split(".")[0]
+            if layers_to_freeze is not None:
+                param.requires_grad = top not in layers_to_freeze
+            elif layers_to_unfreeze is not None:
+                param.requires_grad = top in layers_to_unfreeze
         self._pattern_frozen = [p for p in trainable_before if not p.requires_grad]
 
     def set_pattern_frozen(self, frozen: bool) -> None:
@@ -922,35 +870,42 @@ class DownstreamWrapperModel(nn.Module):
         if aggregation is None:
             self.aggregation = nn.Identity()
             return brain_model_output_size.numel()
-        elif aggregation == "flatten":
+        if aggregation == "flatten":
             self.aggregation = nn.Flatten(start_dim=1)
             return brain_model_output_size.numel()
-        elif aggregation == "first":
-            assert len(brain_model_output_size) == 2
-            self.aggregation = IndexSelect(dim=1, index=torch.LongTensor([0]))
-            return brain_model_output_size[1]
-        elif aggregation == "mean":
-            if len(brain_model_output_size) == 1:  # already pooled, e.g. BIOT
+
+        # rank-1 output is an already-pooled embedding (e.g. BIOT): "mean" is a no-op
+        if len(brain_model_output_size) == 1:
+            if aggregation == "mean":
                 self.aggregation = nn.Identity()
                 return brain_model_output_size.numel()
-            dim: int | tuple[int, ...] = 1
-            if len(brain_model_output_size) == 2:  # (n_patches, emb_dim)
-                dim = 1
-            elif len(brain_model_output_size) == 3:  # (n_chans, n_patches, emb_dim)
-                dim = (1, 2)
-            else:
-                raise ValueError(
-                    f"aggregation='mean' requires model output of 2D, 3D or 4D "
-                    f"(got brain_model_output_size={brain_model_output_size})"
-                )
+            raise ValueError(
+                f"aggregation={aggregation!r} needs a token axis to reduce, but "
+                f"the brain model output is already pooled (per-sample shape "
+                f"{tuple(brain_model_output_size)}). Use 'mean', 'flatten' or "
+                f"null for pooled-embedding models."
+            )
+
+        if aggregation == "first":
+            _require_rank(aggregation, brain_model_output_size, (2,))
+            self.aggregation = IndexSelect(dim=1, index=torch.LongTensor([0]))
+            return brain_model_output_size[1]
+        if aggregation == "mean":
+            _require_rank(aggregation, brain_model_output_size, (2, 3))
+            # (n_patches, emb_dim) or (n_chans, n_patches, emb_dim)
+            dim: int | tuple[int, ...] = (
+                1 if len(brain_model_output_size) == 2 else (1, 2)
+            )
             self.aggregation = Mean(dim=dim)
             return brain_model_output_size[-1]
-        elif isinstance(aggregation, int):
-            assert len(brain_model_output_size) == 2
+        if isinstance(aggregation, int):
+            _require_rank(aggregation, brain_model_output_size, (2,))
             self.aggregation = ConcatGroupedMean(dim=1, n_splits=aggregation)
             return aggregation * brain_model_output_size[1]
-        else:
-            raise NotImplementedError()
+        raise ValueError(
+            f"unsupported aggregation={aggregation!r}; expected 'flatten', "
+            f"'mean', 'first', an int number of splits, or null."
+        )
 
     def _build_probe(
         self,
@@ -1008,7 +963,7 @@ class DownstreamWrapperModel(nn.Module):
             x = self.channel_adapter(x)
         return {**kwargs, input_key: x}
 
-    def forward(self, *args, return_embedding: bool = False, **kwargs) -> torch.Tensor:
+    def forward(self, *args, **kwargs) -> torch.Tensor:
         if self.preprocessor is not None and not self._preprocess_after_adapter:
             args, kwargs = self._preprocess(args, kwargs)
         if self.channel_adapter is not None:
@@ -1036,8 +991,4 @@ class DownstreamWrapperModel(nn.Module):
                 out = out.movedim(self._probe_batch_dim, 0)
         if self.model_output_key is not None:
             out = out[self.model_output_key]
-        out = self.aggregation(out)
-        if return_embedding:
-            return out
-        out = self.probe(out)
-        return out
+        return self.probe(self.aggregation(out))

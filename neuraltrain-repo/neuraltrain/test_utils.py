@@ -134,7 +134,7 @@ def test_run_grid_debug(tmp_path: Path):
         grid,
         debug=True,
     )
-    assert len(out) == 1  # Only the first exp in the grid should have run
+    assert len(out) == 1, "debug runs only the first experiment of the grid"
 
 
 def test_run_grid_random_state(tmp_path: Path):
@@ -274,6 +274,17 @@ def test_standard_scaler_partial_fit():
     assert torch.allclose(scaled_X.std(dim=(0, 2)), torch.tensor(1.0), atol=1e-4)
 
 
+def test_standard_scaler_partial_fit_one_example_batch():
+    X = torch.rand(9, 4)
+    scaler = StandardScaler(dim=1)
+    scaler.partial_fit(X[:8])
+    scaler.partial_fit(X[8:])  # e.g. the last batch of 8 * n + 1 training examples
+    scaled_X = scaler.transform(X)
+
+    assert torch.isfinite(scaled_X).all()
+    assert torch.allclose(scaled_X.mean(dim=0), torch.tensor(0.0), atol=1e-6)
+
+
 def test_standard_scaler_near_constant():
     batch_size, n_latent_dims = 8, 4
     X = torch.rand(batch_size, n_latent_dims)
@@ -303,7 +314,7 @@ def test_timed_iterator():
     g = utils.TimedIterator(_gen())
     for _ in g:
         time.sleep(0.001)
-    assert 0.04 < g.estimated_ratio() < 0.25  # should be 0.1
+    assert 0.04 < g.estimated_ratio() < 0.25, "should be 0.1"
     for _ in g:
         pass
     # storage is reinitialized + generator cannot rerun
@@ -338,7 +349,7 @@ def test_csv_logger(tmp_path: Path) -> None:
     ).build(save_dir=tmp_path)
     logger.log_metrics({"pearsonr": 1.0}, step=0)
 
-    with (Path(logger.log_dir) / "metrics.csv").open() as f:
+    with (Path(logger.log_dir) / "metrics.csv").open(encoding="utf8") as f:
         lines = f.readlines()
     assert lines[0].strip() == "step,test-pearsonr"
     assert lines[1].strip() == "0,1.0"

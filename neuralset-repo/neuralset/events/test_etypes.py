@@ -4,7 +4,7 @@
 # This source code is licensed under the license found in the
 # LICENSE file in the root directory of this source tree.
 
-import tempfile
+import logging
 import typing as tp
 from pathlib import Path
 
@@ -22,15 +22,11 @@ from neuralset.events import etypes
 
 
 def test_lru(tmp_path: Path) -> None:
-    fp = tmp_path / ".testdata/test.png"
-    if not fp.exists():
-        fp.parent.mkdir(parents=True, exist_ok=True)
-        img = PIL.Image.fromarray(255 * np.ones((100, 100, 3), dtype=np.uint8))
-        img.save(str(fp))
+    fp = tmp_path / "test.png"
+    PIL.Image.fromarray(255 * np.ones((100, 100, 3), dtype=np.uint8)).save(str(fp))
     event = etypes.Image(filepath=fp, start=0, duration=1, timeline="foo")
     event.read()
-    # repeat for lru cache
-    event.read()
+    event.read()  # from the lru cache
 
 
 def test_event_from_dict_with_nan() -> None:
@@ -72,13 +68,67 @@ def test_sound(tmp_path: Path) -> None:
     )
     assert event.duration == 2.0
     # short path
-    assert event.study_relative_path() == fp
+    assert event.study_relative_path() == str(fp)
     event.extra["study"] = "SUB2"
-    assert str(event.study_relative_path()) == "Sub2/Sub3/noise.wav"
-    # SpecialLoader JSON filepath should pass through unchanged
+    assert event.study_relative_path() == "Sub2/Sub3/noise.wav"
+    event.filepath = "C:/data/Sub2/noise.wav"
+    assert event.study_relative_path() == "Sub2/noise.wav", "drive paths too"
     json_fp = '{"cls": "Fake", "method": "_load", "timeline": {"subject": "s1"}}'
     event.filepath = json_fp
-    assert str(event.study_relative_path()) == json_fp
+    assert event.study_relative_path() == json_fp, "SpecialLoader JSON is kept"
+
+
+@pytest.mark.parametrize(
+    "freq,offset,duration,suffix",
+    [
+        (2048, 0.0, 5.0, ""),
+        (2048, 1 / 2048, 5.0, "_+1+0"),  # 0.000488 s rounds to 0.000
+        (2048, 2 / 2048, 5.0, ""),  # 0.000977 s rounds to 0.001 = sample 2
+        (2048, 0.0, 5 + 1 / 2048, "_+0+1"),
+        (500, 0.0012, 5.0, "_+1+0"),  # sample 1, but 0.001 s is sample 0
+        (500, 0.0009, 5.0, ""),
+    ],
+)
+def test_splittable_event_uid(
+    tmp_path: Path, freq: float, offset: float, duration: float, suffix: str
+) -> None:
+    fp = tmp_path / "noise.wav"
+    fp.touch()
+    event = etypes.Audio(
+        start=0,
+        timeline="t",
+        filepath=fp,
+        frequency=freq,
+        offset=offset,
+        duration=duration,
+    )
+    expected = f"{fp}_{offset:.3f}_{duration:.3f}{suffix}"
+    msg = "distinct crops need distinct UIDs, without changing exact ones"
+    assert event._splittable_event_uid() == expected, msg
+
+
+def test_sound_keeps_provided_duration(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    fp = tmp_path / "noise.wav"
+    Fs = 120
+    scipy.io.wavfile.write(fp, Fs, np.random.randn(10 * Fs))  # 10 s
+    base = dict(type="Audio", start=100, timeline="t", filepath=fp)
+    # duration and offset given, frequency missing (e.g. durations from triggers)
+    event = etypes.Audio.from_dict(dict(base, duration=2.0, offset=3.0))
+    assert (event.frequency, event.duration, event.offset) == (Fs, 2.0, 3.0), (
+        "the frequency auto-fill overrode the given duration or offset"
+    )
+    assert event.read().shape[0] == 2 * Fs
+    # missing duration: the rest of the file after offset
+    event = etypes.Audio.from_dict(dict(base, offset=3.0))
+    assert event.duration == 7.0
+    assert event.read().shape[0] == 7 * Fs
+    # duration past the end of the file: capped, with a warning
+    with caplog.at_level(logging.WARNING):
+        event = etypes.Audio.from_dict(dict(base, duration=9.0, offset=3.0))
+    assert event.duration == 7.0
+    assert "capping it to the end of the file" in caplog.text
 
 
 def test_meg(tmp_path: Path) -> None:
@@ -106,22 +156,21 @@ def test_meg(tmp_path: Path) -> None:
     assert isinstance(raw2, mne.io.Raw)
 
 
-def test_fmri_duration() -> None:
+def test_fmri_duration(tmp_path: Path) -> None:
     dummy_fmri_timeseries = np.zeros((1, 1, 1, 10), dtype=np.float32)
-    nii = nibabel.Nifti1Image(dummy_fmri_timeseries, affine=np.eye(4))
-    with tempfile.NamedTemporaryFile(suffix=".nii.gz", delete=False) as tmpfile:
-        nibabel.save(nii, tmpfile.name)
+    fp = tmp_path / "bold.nii.gz"
+    nibabel.save(nibabel.Nifti1Image(dummy_fmri_timeseries, affine=np.eye(4)), fp)
     fmri_event = dict(
         start=0,
         timeline="whatever",
-        filepath=tmpfile.name,
+        filepath=str(fp),
         type="Fmri",
         space="custom",
         subject="janedoe",
         frequency=0.5,
     )
-    # 10 timepoints / 0.5 Hz
-    assert ns.events.Event.from_dict(fmri_event).duration == 20.0
+    duration = ns.events.Event.from_dict(fmri_event).duration
+    assert duration == 20.0, "10 timepoints at 0.5 Hz"
 
 
 def test_categorical_event() -> None:
@@ -139,126 +188,32 @@ def test_categorical_event() -> None:
         assert issubclass(cls, etypes.CategoricalEvent), f"{cls} is not a subclass"
 
 
-def test_action() -> None:
-    event = ns.events.Event.from_dict(
-        dict(
-            type="Action",
-            start=1,
-            duration=2,
-            timeline="whatever",
-            code=1,
-            description="motor_left_fist",
-        )
-    )
-    assert isinstance(event, etypes.Action)
-    assert isinstance(event, etypes.CategoricalEvent)
-    assert event.code == 1
-    assert event.description == "motor_left_fist"
-
-
-def test_stimulus() -> None:
-    event = ns.events.Event.from_dict(
-        dict(
-            type="Stimulus",
-            start=1,
-            duration=2,
-            timeline="whatever",
-            code=1,
-            description="right_nostril_smell",
-        )
-    )
-    assert isinstance(event, etypes.Stimulus)
-
-
-@pytest.mark.parametrize("state", ("open", "closed"))
-def test_eye_state(state: str) -> None:
-    event = ns.events.Event.from_dict(
-        dict(
-            type="EyeState",
-            start=1,
-            duration=2,
-            timeline="whatever",
-            state=state,
-        )
-    )
-    assert isinstance(event, etypes.EyeState)
-    assert event.state == state
-
-
 @pytest.mark.parametrize(
-    "state",
-    (
-        "bckg",
-        "seiz",
-        "gnsz",
-        "fnsz",
-        "spsz",
-        "cpsz",
-        "absz",
-        "tnsz",
-        "cnsz",
-        "tcsz",
-        "atsz",
-        "mysz",
-    ),
+    "etype,field,values",
+    [
+        ("Action", "description", ("motor_left_fist",)),
+        ("Stimulus", "description", ("right_nostril_smell",)),
+        ("EyeState", "state", ("open", "closed")),
+        (
+            "Seizure",
+            "state",
+            tuple("bckg seiz gnsz fnsz spsz cpsz absz tnsz cnsz tcsz atsz mysz".split()),
+        ),
+        ("Artifact", "state", ("eyem", "musc", "chew", "shiv", "elpp", "artf")),
+        ("Keystroke", "text", ("a", "<space>")),
+        ("SleepStage", "stage", ("W", "N1", "N2", "N3", "R")),
+    ],
 )
-def test_seizure(state: str) -> None:
-    event = ns.events.Event.from_dict(
-        dict(
-            type="Seizure",
-            start=0,
-            duration=10,
-            timeline="whatever",
-            state=state,
-        )
-    )
-    assert isinstance(event, etypes.Seizure)
-    assert event.state == state
-
-
-@pytest.mark.parametrize("state", ("eyem", "musc", "chew", "shiv", "elpp", "artf"))
-def test_artifact(state: str) -> None:
-    event = ns.events.Event.from_dict(
-        dict(
-            type="Artifact",
-            start=1,
-            duration=2,
-            timeline="whatever",
-            state=state,
-        )
-    )
-    assert isinstance(event, etypes.Artifact)
-    assert event.state == state
-
-
-@pytest.mark.parametrize("key", ("a", "<space>"))
-def test_keystroke(key: str) -> None:
-    event = ns.events.Event.from_dict(
-        dict(
-            type="Keystroke",
-            start=1,
-            duration=2,
-            timeline="whatever",
-            text=key,
-        )
-    )
-    assert isinstance(event, etypes.Keystroke)
-    assert event.text == key
-
-
-@pytest.mark.parametrize("stage", ("W", "N1", "N2", "N3", "R"))
-def test_sleepstage(stage: str) -> None:
-    event = ns.events.Event.from_dict(
-        dict(
-            type="SleepStage",
-            start=0,
-            duration=1,
-            timeline="whatever",
-            stage=stage,
-        )
-    )
-    assert isinstance(event, etypes.SleepStage)
-    assert event.stage == stage
+def test_event_fields(etype: str, field: str, values: tuple[str, ...]) -> None:
+    for value in values:
+        row = dict(type=etype, start=1, duration=2, timeline="whatever")
+        if etype in ("Action", "Stimulus"):
+            row["code"] = 1
+        event = ns.events.Event.from_dict({**row, field: value})
+        assert type(event).__name__ == etype
+        assert getattr(event, field) == value
+        if isinstance(event, (etypes.Action, etypes.Stimulus)):
+            assert event.code == 1
 
 
 def test_event_type_list() -> None:
@@ -283,17 +238,22 @@ def test_event_type_list() -> None:
         "Image",
         "_VideoImage",
         "Video",
+        # other recordings
+        "Kinematics",
         # audio
         "Audio",
         # text
         "BaseText",
         "Text",
+        "AlignedText",
         "Sentence",
         "Word",
         "Phoneme",
+        "Syllable",
         # actions
         "Keystroke",
         "Action",
+        "Behavior",
         "EyeState",
         # annotations
         "CategoricalEvent",
@@ -304,6 +264,8 @@ def test_event_type_list() -> None:
         "Seizure",
         "EpileptiformActivity",
         "Stimulus",
+        "ChannelAnnotation",
+        "Hfo",
     ]
     # only check event classes owned by neuroai packages
     registered = {
@@ -312,9 +274,8 @@ def test_event_type_list() -> None:
         if cls.__module__.startswith(("neuralset", "neuralfetch", "neuraltrain"))
     }
     msg = (
-        f"Missing or additional event class detected, please update the list in {__file__} "
-        "if this is an intended change, so as to reference existing event classes "
-        "(but check beforehand if there is not already an existing equivalent class :) )"
+        f"event classes changed: {sorted(set(existing) ^ registered)}; if intended, "
+        f"update the list in {__file__} (after checking no equivalent class exists)"
     )
     assert set(existing) == registered, msg
 
@@ -329,14 +290,14 @@ def test_split_event(tmp_path: Path) -> None:
     )
 
     res = event._split(timepoints=[1.49, 2 * 1.49])
-    # ``_split`` snaps timepoints to sample boundaries (see etypes), so 1.49
-    # at 120 Hz lands on ~179/120 = 1.4916..., off by <1 sample.
     offsets = sorted(ev.offset for ev in res)
-    assert offsets == pytest.approx([0, 1.49, 2 * 1.49], abs=1 / Fs)
+    msg = (
+        "split points snap to the nearest sample: 1.49 s at 120 Hz -> 179/120 = 1.4917 s"
+    )
+    assert offsets == pytest.approx([0, 1.49, 2 * 1.49], abs=1 / Fs), msg
 
 
 def test_validate_events_bids_nan_recovery() -> None:
-    """NaN/None in BIDS entity columns (e.g. after CSV round-trip) are recovered."""
     event: tp.Any = {
         "type": "Motor",
         "start": 0.0,
@@ -347,7 +308,8 @@ def test_validate_events_bids_nan_recovery() -> None:
     }
     recovered = ns.events.standardize_events(pd.DataFrame([event]))
     for entity in events.utils.BIDS_ENTITIES:
-        assert recovered[entity].iloc[0] == events.utils.BIDS_ENTITY_DEFAULT
+        msg = f"NaN / None {entity} (e.g. after a CSV round trip) not recovered"
+        assert recovered[entity].iloc[0] == events.utils.BIDS_ENTITY_DEFAULT, msg
         assert pd.api.types.is_string_dtype(recovered[entity].dtype)
 
 
@@ -380,7 +342,6 @@ def test_per_timeline_invariant_propagation() -> None:
 
 
 def test_normalize_rejects_nan_duration() -> None:
-    """Events with missing or NaN duration are rejected early (lightweight path)."""
     missing: tp.Any = {"type": "Motor", "start": 0.0, "timeline": "tl1"}
     with pytest.raises(ValueError, match="duration"):
         ns.events.standardize_events(pd.DataFrame([missing]), auto_fill=False)
@@ -394,7 +355,7 @@ def test_normalize_rejects_nan_duration() -> None:
         ns.events.standardize_events(pd.DataFrame([nan_dur]), auto_fill=False)
 
 
-# --- Fmri helpers (shared with extractors/test_neuro.py) ---
+# Fmri helpers, imported by other test modules
 
 FMRI_SHAPE_4D = (2, 3, 4, 10)
 
@@ -497,16 +458,13 @@ def test_fmri_cifti_read(tmp_path: Path) -> None:
 
 
 def test_fmri_volume_chunked_read(tmp_path: Path) -> None:
-    """Chunked Fmri reads (no SpecialLoader) partition the volume exactly.
-
-    Feeds ``_split`` off-grid timepoints to exercise sample-grid snapping:
-    at TR=2s, 5.7s and 14.3s must snap to 6.0s and 14.0s (nearest sample).
-    SpecialLoader-backed path is covered by ``test_transforms.test_chunk_neuro``.
-    """
     event = make_fmri_event(tmp_path, space="T1w", frequency=0.5)
     full = event.read().get_fdata()
     chunks = event._split([5.7, 14.3])
-    assert [c.start for c in chunks] == [0.0, 6.0, 14.0]
+    msg = "off-grid split points must snap to the nearest TR"
+    assert [c.start for c in chunks] == [0.0, 6.0, 14.0], msg
     assert [c.duration for c in chunks] == [6.0, 8.0, 6.0]
     concat = np.concatenate([ch.read().get_fdata() for ch in chunks], axis=-1)
-    np.testing.assert_array_equal(concat, full)
+    np.testing.assert_array_equal(
+        concat, full, err_msg="chunks must partition the volume"
+    )

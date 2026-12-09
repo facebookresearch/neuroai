@@ -1,0 +1,41 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
+# WAND and NIMH rest pooled: pretraining's 107 held-out participants as the test set
+data:
+  study:
+    =replace=: true
+    source:
+      name: ConcatStudies
+      steps:
+        McNabb2025Wand: {name: McNabb2025Wand}
+        Nugent2022NimhRest: {name: Nugent2022NimhRest}
+    # pipeline step, not ``source.query``: debug mode overwrites the latter
+    filter_resting_state_with_age:
+      name: QueryEvents
+      query: "(task in ['resting', 'rest']) & age.notnull()"
+    # same crop as eeg/age (start_offset_s moves the timeline, not the file read)
+    crop_timelines:
+      name: CropTimelines
+      event_type: Meg
+      start_offset_s: 60.0
+      max_duration_s: 120.0
+    # the split of every WAND / NIMH task, whose test + val pretraining holds out
+    heldout:
+      name: DeterministicSplit
+      split_by: subject
+      remove_regex: "^[^/]+/"
+      valid_split_ratio: 0.2
+      test_split_ratio: 0.2
+      valid_random_state: 33
+      test_random_state: 33
+    # test: pretraining's held-out participants (107)
+    split:
+      name: PredefinedSplit
+      test_split_query: "split != 'train'"
+      valid_split_by: subject
+      valid_split_ratio: 0.2
+      valid_random_state: 33

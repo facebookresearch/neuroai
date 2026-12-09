@@ -6,6 +6,7 @@
 
 """Pydantic configurations for optimizers."""
 
+import math
 import typing as tp
 
 import exca
@@ -87,6 +88,89 @@ for scheduler_name, scheduler_class in TORCH_LR_SCHEDULER_NAMES.items():
     )
     scheduler_config_cls._SCHEDULER_CLASS = scheduler_class  # type: ignore[attr-defined]
     globals()[scheduler_name] = scheduler_config_cls
+
+
+class TwoPhaseCosine(BaseLRScheduler):
+    """Warmup + cosine schedule that restarts at ``unfreeze_step``.
+
+    For linear-probe-then-fine-tune runs, where some parameters are frozen
+    until ``unfreeze_step``: before it, warmup + cosine peaks at ``probe_lr``
+    and only the head trains; from it, warmup + cosine restarts and peaks at
+    the optimizer's lr.
+
+    Parameters
+    ----------
+    probe_lr : float
+        Peak learning rate while the other parameters are frozen.
+    pct_start : float
+        Fraction of each phase spent warming up.
+    """
+
+    probe_lr: pydantic.PositiveFloat
+    pct_start: float = pydantic.Field(0.1, gt=0, lt=1)
+
+    def _shape(self, step: int, start: int, end: int) -> float:
+        n_steps = end - start
+        n_warmup = max(1, round(self.pct_start * n_steps))
+        t = min(step - start, n_steps)
+        if t < n_warmup:
+            return (t + 1) / n_warmup
+        return 0.5 * (1 + math.cos(math.pi * (t - n_warmup) / max(1, n_steps - n_warmup)))
+
+    def build(  # type: ignore[override]
+        self, optimizer: Optimizer, total_steps: int, unfreeze_step: int
+    ) -> torch.optim.lr_scheduler.LambdaLR:
+        if not 0 < unfreeze_step < total_steps:
+            raise ValueError(
+                f"unfreeze_step={unfreeze_step} must fall inside the run "
+                f"(total_steps={total_steps}): unfreezing past the last epoch?"
+            )
+        probe_scale = self.probe_lr / optimizer.defaults["lr"]
+
+        def scale(step: int) -> float:
+            if step < unfreeze_step:
+                return probe_scale * self._shape(step, 0, unfreeze_step)
+            return self._shape(step, unfreeze_step, total_steps)
+
+        return torch.optim.lr_scheduler.LambdaLR(optimizer, scale)
+
+
+class WarmupStableDecay(BaseLRScheduler):
+    """Warmup-stable-decay schedule (Hägele et al. 2024): a linear warmup from the
+    optimizer's lr / ``div_factor`` to its lr over ``warmup_steps``, then constant;
+    from step ``decay_start`` (``None``: never), a 1 - sqrt decay to ``min_ratio`` x
+    lr at the run's last step.
+
+    A run resumed with another ``decay_start`` or length follows the new schedule (the
+    scheduler's state dict holds its step, not the schedule).
+    """
+
+    warmup_steps: pydantic.NonNegativeInt
+    decay_start: pydantic.NonNegativeInt | None = None
+    div_factor: float = pydantic.Field(25.0, ge=1)
+    min_ratio: float = pydantic.Field(0.0, ge=0, le=1)
+
+    def build(  # type: ignore[override]
+        self, optimizer: Optimizer, total_steps: int
+    ) -> torch.optim.lr_scheduler.LambdaLR:
+        decay_start = self.decay_start
+        if decay_start is not None and not self.warmup_steps <= decay_start < total_steps:
+            raise ValueError(
+                f"decay_start={decay_start} must fall between the warmup's end "
+                f"(warmup_steps={self.warmup_steps}) and the run's end "
+                f"(total_steps={total_steps}): too few epochs for the decay?"
+            )
+        start = 1 / self.div_factor
+
+        def scale(step: int) -> float:
+            if step < self.warmup_steps:
+                return start + (1 - start) * step / self.warmup_steps
+            if decay_start is None or step < decay_start:
+                return 1.0
+            progress = min(1.0, (step - decay_start) / (total_steps - decay_start))
+            return self.min_ratio + (1 - self.min_ratio) * (1 - math.sqrt(progress))
+
+        return torch.optim.lr_scheduler.LambdaLR(optimizer, scale)
 
 
 class LightningOptimizer(BaseOptimizer):

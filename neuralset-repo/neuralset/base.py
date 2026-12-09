@@ -8,8 +8,11 @@ import ast
 import collections
 import importlib.util
 import inspect
+import io
 import logging
 import pprint
+import shlex
+import tokenize
 import typing as tp
 from pathlib import Path
 from urllib.parse import urlparse
@@ -44,10 +47,8 @@ def _int_cast(v: tp.Any) -> tp.Any:
     return v
 
 
-# type hint for casting integers to string
-# this is useful for subject field which can be automatically converted from
-# str to int by pandas
 StrCast = tp.Annotated[str, pydantic.BeforeValidator(_int_cast)]
+"""String field that also accepts an int, e.g. a ``subject`` that pandas read as int."""
 
 
 def _coerce_spec(v: tp.Any) -> str:
@@ -91,15 +92,19 @@ def validate_query(query: str) -> str:
         query is defined far from its execution site).
     """
     try:
-        ast.parse(query, mode="eval")
-    except SyntaxError as exc:
-        raise ValueError(f"Query '{query}' is not valid: {exc}") from exc
-    if "@" in query:
+        tokens = list(tokenize.generate_tokens(io.StringIO(query).readline))
+    except (SyntaxError, tokenize.TokenError):  # reported by ast.parse below
+        tokens = []
+    if any(tok.exact_type == tokenize.AT for tok in tokens):
         raise ValueError(
             f"Query '{query}' uses '@' to reference local variables. "
             "This is not supported because the query may be evaluated in a "
             "different scope from where it was defined."
         )
+    try:
+        ast.parse(query, mode="eval")
+    except SyntaxError as exc:
+        raise ValueError(f"Query '{query}' is not valid: {exc}") from exc
     return query
 
 
@@ -150,14 +155,14 @@ class _Module(BaseModel):
             "opencv-python": "cv2",
             "datalad-installer": "datalad_installer",
             "openneuro-py": "openneuro",
+            "pybids": "bids",
             "nemar-py": "nemar",
             "sonar-space": "sonar",
         }
         missing = []
         for req in cls.requirements:
             if "://" in req:
-                # VCS URLs are not valid PEP 508 requirements, so parse by hand:
-                # prefer the #egg= fragment, else fall back to the last path segment.
+                # VCS URL, not PEP 508: #egg= fragment, else last path segment
                 parsed = urlparse(req.split("+", 1)[-1])
                 name = parsed.path.rsplit("/", 1)[-1].split("@")[0].removesuffix(".git")
                 for part in parsed.fragment.split("&"):
@@ -176,21 +181,21 @@ class _Module(BaseModel):
         if missing:
             raise ModuleNotFoundError(
                 f"{cls.__name__} requires packages that are not installed.\n"
-                f"  pip install {' '.join(missing)}"
+                f"  pip install {' '.join(shlex.quote(m) for m in missing)}"
             )
 
     @classmethod
     def _exclude_from_cls_uid(cls) -> list[str]:
         return []
 
-    @tp.final  # make sure nobody gets it wrong and override it
+    @tp.final
     def __post_init__(self) -> None:
-        """This should not exist in subclasses, as we use pydantic's model_post_init"""
+        """Not for subclasses: use pydantic's ``model_post_init``."""
 
     @classmethod
     def __init_subclass__(cls) -> None:
         super().__init_subclass__()
-        # get requirements from superclasses as well
+        # prepend superclass requirements
         reqs = tuple(x.strip() for x in cls.requirements)
         for base in cls.__bases__:
             breqs = getattr(base, "requirements", ())
@@ -201,12 +206,11 @@ class _Module(BaseModel):
     @classmethod
     def __pydantic_init_subclass__(cls, **kwargs: tp.Any) -> None:
         super().__pydantic_init_subclass__(**kwargs)
-        # check for _exclude_from_cls_uid override as attribute as it gets ignored
         exc_tag = "_exclude_from_cls_uid"
         if exc_tag in getattr(cls, "__private_attributes__", {}):
             msg = f"Class {cls.__name__!r} cannot have a private attr {exc_tag!r} "
-            msg += f"use a method `def {exc_tag}(cls) -> list[str]` instead."
-            msg += f"(defined in module: {cls.__module__})"
+            msg += f"(ignored as such): use a method `def {exc_tag}(cls) -> list[str]` "
+            msg += f"instead (defined in module: {cls.__module__})"
             raise TypeError(msg)
 
     @classmethod
@@ -215,10 +219,7 @@ class _Module(BaseModel):
 
 
 class Frequency(float):
-    """Sampling rate in Hz, with helpers for second/sample conversion.
-
-    A ``float`` subclass that provides ``to_ind`` (seconds → sample index)
-    and ``to_sec`` (sample index → seconds).
+    """Sampling rate in Hz (a ``float``), with helpers for second/sample conversion.
 
     Examples
     --------
@@ -244,11 +245,7 @@ class Frequency(float):
         ...
 
     def to_ind(self, seconds: tp.Any) -> tp.Any:  # noqa
-        """Convert time in seconds to a sample index.
-
-        Uses ``round(seconds * frequency)`` to produce a deterministic
-        sample count for any given duration.
-        """
+        """Convert time in seconds to the nearest sample index."""
         if isinstance(seconds, np.ndarray):
             return np.round(seconds * self).astype(int)
         return int(round(seconds * self))
@@ -261,7 +258,7 @@ class Frequency(float):
         ...
 
     def to_sec(self, index: tp.Any) -> tp.Any:  # noqa
-        """Converts a sample index to a time in seconds"""
+        """Convert a sample index to a time in seconds."""
         return index / self
 
     @staticmethod
@@ -304,30 +301,32 @@ class TimedArray:
         start: float,
         data: np.ndarray | None = None,
         duration: float | None = None,
-        aggregation: tp.Literal["sum", "mean", "single"] = "sum",
+        aggregation: tp.Literal["sum", "mean", "single"] | None = None,
         header: dict[str, tp.Any] | None = None,
     ) -> None:
         """
         Parameters
         ----------
-        frequency: float
+        frequency : float
             Sampling frequency of the data. If >0, the last dimension
             of the data is time; if 0 the data has no time dimension.
-        start: float
+        start : float
             Start time of the data in seconds.
-        data: optional array
+        data : optional array
             If provided, the data with time as last dimension (when
             frequency > 0).
-        duration: optional float
+        duration : optional float
             Duration of the data. If ``data`` is also provided and
             ``frequency > 0``, the last dimension is checked for
             consistency. If ``data`` is not provided, shape is inferred
             from the first data added.
-        aggregation: "sum", "mean" or "single"
+        aggregation : "sum", "mean", "single" or None
             Aggregation mode on the time domain when adding to the timed
             array. ``"single"`` raises if any output sample receives a
-            second contribution.
-        header: optional dict
+            second contribution. None leaves it to the context: ``"sum"``
+            when adding to this array, the extractor's ``aggregation``
+            when an extractor combines the arrays it yields.
+        header : optional dict
             Domain-specific attributes (channel names, electrode
             positions, space info, etc.) persisted alongside the data.
         """
@@ -342,14 +341,16 @@ class TimedArray:
         if data is None:
             if duration is None:
                 raise ValueError("Missing data or duration")
-            # post-poned initialization of data through __iadd__
-            # initialize with data.size == 0
+            # empty data (size 0), shaped by the first __iadd__
             if not frequency:
                 data = np.zeros((0,))
             else:
                 exp_size = max(1, self.frequency.to_ind(duration))
                 data = np.zeros((0, exp_size))
         self.data = data
+        if frequency and data.ndim < 2:
+            msg = f"Data with {frequency=} needs feature and time dimensions, "
+            raise ValueError(msg + f"got shape {data.shape}")
         if frequency and duration is not None:
             exp_size = 0 if not duration else max(1, self.frequency.to_ind(duration))
             if duration and not self.data.shape[-1]:
@@ -371,12 +372,11 @@ class TimedArray:
         if aggregation in ("mean", "single"):
             num = self.data.shape[-1] if self.frequency else 1
             self._overlapping_data_count = bool(self.data.size) * np.ones(num, dtype=int)
-        elif aggregation != "sum":
+        elif aggregation not in ("sum", None):
             raise ValueError(f"Unknown {aggregation=}")
 
     def __repr__(self) -> str:
-        # Show shape/dtype only — stringifying data triggers numpy arrayprint,
-        # which reads the underlying memmap and is catastrophic on network storage.
+        # shape/dtype only: printing data reads the memmap (very slow on network storage)
         cls = self.__class__.__name__
         fields = "frequency,start,duration,aggregation".split(",")
         string = ",".join(f"{f}={getattr(self, f)}" for f in fields)
@@ -402,7 +402,6 @@ class TimedArray:
             ]
             if slices[0] is None or slices[1] is None:
                 return self  # no overlap
-            # slices
             self_slice = slices[0][-1]
             other_slice = slices[1][-1]
         else:
@@ -445,7 +444,7 @@ class TimedArray:
     def _overlap_slice(
         self, start: float, duration: float
     ) -> tuple[float, float, slice | None] | None:
-        if self.start == _UNSET_START or start == _UNSET_START:
+        if _UNSET_START in (self.start, start):
             raise RuntimeError(
                 "Cannot compute overlap on a TimedArray with unset start time. "
                 "Call copy(start=...) first."
@@ -457,7 +456,7 @@ class TimedArray:
         if overlap_stop < overlap_start:
             return None  # no overlap
         if overlap_stop == overlap_start and self.duration and duration:
-            return None  # 2 timed arrays with durations with one starting when the other ends
+            return None  # nonzero durations, one starting when the other ends
         if not self.frequency:
             return overlap_start, overlap_stop - overlap_start, None
         if not self.duration:
@@ -467,7 +466,7 @@ class TimedArray:
         # # # right edge border case # # #
         if duration_ind <= 0:  # faster than max
             duration_ind = 1
-        # then make sure we move the start according to the number of selected samples
+        # shift start back to fit duration_ind samples
         tps = self.data.shape[-1]
         if start_ind > tps - duration_ind:
             start_ind = tps - duration_ind
@@ -497,10 +496,10 @@ class TimedArray:
         return cls(**kw)
 
     def overlap(self: _TA, start: float, duration: float) -> _TA:
-        """Returns the sub TimedArray overlapping with the provided start
-        and duration
-        In case of lack of overlap, a timed array with 0 duration and empty
-        data on the time dimension will be returned.
+        """Return the sub TimedArray overlapping ``[start, start + duration)``.
+
+        Without overlap, return a TimedArray of 0 duration with an empty time
+        dimension.
         """
         if not self.frequency:
             msg = "Cannot call overlap with no time dimension (TimedArray.frequency = 0)"
@@ -516,6 +515,7 @@ class TimedArray:
             start=ostart,
             duration=oduration,
             data=self.data[..., sl],
+            aggregation=self.aggregation,
             header=self.header,
         )
 
@@ -530,6 +530,8 @@ class TimedArray:
             "start": self.start,
             "duration": self.duration,
         }
+        if self.aggregation is not None:
+            info["aggregation"] = self.aggregation
         if self.header:
             info["header"] = ctx.dump(self.header)
         return info
@@ -569,20 +571,8 @@ class Step(exca.steps.Step, _Module, discriminator_key="name"):
         ``{"backend": "Cached", "folder": "~/.cache/neuralset"}``.
     """
 
-    # Cache format; read by exca (>=0.5.23) or written to infra below.
+    # Cache format; read by exca.
     CACHE_TYPE: tp.ClassVar[str | None] = None
-
-    def model_post_init(self, __context: tp.Any) -> None:
-        super().model_post_init(__context)
-        # exca >=0.5.23 cascades CACHE_TYPE itself; older needs manual propagation.
-        if hasattr(exca.steps.Step, "CACHE_TYPE"):
-            return
-        if (
-            self.CACHE_TYPE is not None
-            and self.infra is not None
-            and self.infra.cache_type is None  # type: ignore[attr-defined]
-        ):
-            self.infra.cache_type = self.CACHE_TYPE  # type: ignore[attr-defined]
 
     @pydantic.model_validator(mode="wrap")
     @classmethod
@@ -633,19 +623,3 @@ class Chain(exca.steps.Chain, Step):
     """
 
     steps: list[Step] | collections.OrderedDict[str, Step]  # type: ignore
-
-    def model_post_init(self, __context: tp.Any) -> None:
-        super().model_post_init(__context)
-        if hasattr(exca.steps.Step, "CACHE_TYPE"):
-            return  # cache propagation handled by exca itself (>=0.5.23)
-        # Chain output matches last step: use its cache format (instance > class default).
-        if self.infra is not None and self.infra.cache_type is None:  # type: ignore[attr-defined]
-            seq = (
-                list(self.steps.values()) if isinstance(self.steps, dict) else self.steps
-            )
-            if seq:
-                last = seq[-1]
-                if last.infra is not None and last.infra.cache_type is not None:  # type: ignore[attr-defined]
-                    self.infra.cache_type = last.infra.cache_type  # type: ignore[attr-defined]
-                else:
-                    self.infra.cache_type = last.CACHE_TYPE  # type: ignore[attr-defined]

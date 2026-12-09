@@ -6,6 +6,7 @@
 
 """SimpleConv, taken and slightly modified from brainmagick."""
 
+import itertools
 import logging
 import typing as tp
 from functools import partial
@@ -13,16 +14,9 @@ from functools import partial
 import torch
 from torch import nn
 
+from . import common
 from .base import BaseBrainModelConfig
-from .common import (
-    BahdanauAttention,
-    ChannelMerger,
-    FourierEmb,
-    LayerScale,
-    Mlp,
-    SubjectLayers,
-)
-from .transformer import TransformerEncoder
+from .transformer import TitanTransformer
 
 logger = logging.getLogger(__name__)
 
@@ -61,8 +55,8 @@ class ConvSequence(nn.Module):
             activation = partial(nn.LeakyReLU, leakiness)
         Conv = nn.Conv1d if not decode else nn.ConvTranspose1d
         # build layers
-        for k, (chin, chout) in enumerate(zip(channels[:-1], channels[1:])):
-            layers: tp.List[nn.Module] = []
+        for k, (chin, chout) in enumerate(itertools.pairwise(channels)):
+            layers: list[nn.Module] = []
             is_last = k == len(channels) - 2
 
             # Set dropout for the input of the conv sequence if defined
@@ -102,7 +96,7 @@ class ConvSequence(nn.Module):
                     # layers += [nn.Conv1d(chout, 2 * chout, 1), nn.GLU(dim=1)]
             if chin == chout and skip:
                 if scale is not None:
-                    layers.append(LayerScale(chout, scale))
+                    layers.append(common.LayerScale(chout, scale))
                 if post_skip:
                     layers.append(Conv(chout, chout, 1, groups=chout, bias=False))
 
@@ -184,7 +178,7 @@ class SimpleConv(BaseBrainModelConfig):
         Apply batch normalization after each convolution.
     relu_leakiness : float
         Negative slope for ``LeakyReLU`` (0 gives standard ReLU).
-    transformer_config : TransformerEncoder or None
+    transformer_config : TitanTransformer or None
         If set, append a Transformer encoder after the convolutional stack.
     subject_layers_config : SubjectLayers or None
         If set, prepend a per-subject linear projection.
@@ -230,21 +224,20 @@ class SimpleConv(BaseBrainModelConfig):
     batch_norm: bool = False
     relu_leakiness: float = 0.0
     # Optional transformer
-    transformer_config: TransformerEncoder | None = None
+    transformer_config: TitanTransformer | None = None
     # Subject-specific settings
-    subject_layers_config: SubjectLayers | None = None
+    subject_layers_config: common.SubjectLayers | None = None
     subject_layers_dim: tp.Literal["input", "hidden"] = "hidden"
     # Channel attention for multi-montage support
-    merger_config: ChannelMerger | None = ChannelMerger(
+    merger_config: common.ChannelMerger | None = common.ChannelMerger(
         n_virtual_channels=270,
-        fourier_emb_config=FourierEmb(
+        fourier_emb_config=common.FourierEmb(
             n_freqs=None,
             total_dim=2048,
             n_dims=2,
         ),
         dropout=0.2,
         usage_penalty=0.0,
-        per_subject=False,
         embed_ref=False,
     )
     # Architectural details
@@ -395,7 +388,7 @@ class SimpleConvModel(nn.Module):
         subject_ids : Tensor or None
             Per-example subject indices, shape ``(B,)``.
         channel_positions : Tensor or None
-            Normalised electrode coordinates, shape ``(B, C, D)``.
+            Normalized electrode coordinates, shape ``(B, C, D)``.
         """
         length = x.shape[-1]
 
@@ -444,7 +437,7 @@ class SimpleConvTimeAgg(SimpleConv):
     n_time_groups: int | None = None
 
     # Output head(s)
-    output_head_config: Mlp | dict[str, Mlp] | None = None
+    output_head_config: common.Mlp | dict[str, common.Mlp] | None = None
 
     def build(
         self, n_spatial_locations: int, n_outputs: int | None
@@ -475,7 +468,7 @@ class SimpleConvTimeAggModel(SimpleConvModel):
         elif config.time_agg_out == "linear":
             self.time_agg_out = nn.LazyLinear(1)
         elif config.time_agg_out == "att":
-            self.time_agg_out = BahdanauAttention(input_size=None, hidden_size=256)
+            self.time_agg_out = common.BahdanauAttention(input_size=None, hidden_size=256)
         else:
             self.time_agg_out = None
 
@@ -486,7 +479,7 @@ class SimpleConvTimeAggModel(SimpleConvModel):
         else:
             if self.time_agg_out is None:
                 raise NotImplementedError("Output heads require temporal aggregation.")
-            if isinstance(config.output_head_config, Mlp):
+            if isinstance(config.output_head_config, common.Mlp):
                 head_cfg, output_size = self._resolve_head_sentinel(
                     config.output_head_config
                 )
@@ -503,7 +496,7 @@ class SimpleConvTimeAggModel(SimpleConvModel):
                         output_size=output_size,
                     )
 
-    def _resolve_head_sentinel(self, cfg: Mlp) -> tuple[Mlp, int | None]:
+    def _resolve_head_sentinel(self, cfg: common.Mlp) -> tuple[common.Mlp, int | None]:
         """Strip the ``-1`` output-size sentinel from an ``Mlp`` config.
 
         Returns a (possibly updated) config and the resolved ``output_size``.

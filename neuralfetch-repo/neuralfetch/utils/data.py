@@ -12,12 +12,53 @@ import tempfile
 import typing as tp
 from pathlib import Path
 
+import mne
+import numpy as np
 import pandas as pd
 from tqdm import tqdm
 
 from neuralfetch.download import download_file, extract_zip
 
 logger = logging.getLogger(__name__)
+
+
+def first_event_in_windows(
+    starts: np.ndarray,
+    stops: np.ndarray,
+    event_times: np.ndarray,
+    *,
+    closed: tp.Literal["left", "right"] = "left",
+) -> np.ndarray:
+    """Indices of the first sorted ``event_times`` in each window, or -1 if absent.
+
+    ``closed="left"`` selects [start, stop); ``closed="right"`` selects (start, stop].
+    Inputs share a time axis; ``event_times`` must be sorted ascending.
+    """
+    indices = np.searchsorted(
+        event_times, starts, side="left" if closed == "left" else "right"
+    )
+    paired = indices < len(event_times)
+    times = event_times[indices[paired]]
+    paired[paired] &= (
+        times < stops[paired] if closed == "left" else times <= stops[paired]
+    )
+    return np.where(paired, indices, -1)
+
+
+def first_valid_response_per_group(
+    responses: pd.DataFrame, group_column: str
+) -> pd.DataFrame:
+    """First nonpremature response per group, retaining its reaction time and metadata."""
+    return (
+        responses[responses["reaction_time"] >= 0]
+        .sort_values("start", kind="mergesort")
+        .drop_duplicates(group_column, keep="first")
+    )
+
+
+def latest_existing_file(paths: tp.Iterable[Path]) -> Path | None:
+    """Last file in lexical path order, ignoring directories and broken links."""
+    return max((p for p in paths if p.is_file()), default=None)
 
 
 def add_sentences(
@@ -207,12 +248,12 @@ def download_things_images(
 
     logger.warning(f"THINGS-images not found at expected location: {things_images_path}")
 
-    # Licence gate: only required once we actually need to download (an
+    # License gate: only required once we actually need to download (an
     # already-present dataset above short-circuits before this).
     password = os.environ.get(THINGS_PASSWORD_ENV)
     if not password:
         raise RuntimeError(
-            "THINGS-images requires accepting a licence agreement.\n"
+            "THINGS-images requires accepting a license agreement.\n"
             f"Please export {THINGS_PASSWORD_ENV}=<pwd> where the password can be found "
             "in password_images.txt at https://osf.io/jum2f/files/52wrx"
         )
@@ -247,5 +288,68 @@ def download_things_images(
         if tmp_path.exists():
             tmp_path.unlink()
         if fail_on_error:
-            raise RuntimeError(f"Failed to download THINGS-images: {e}")
+            raise RuntimeError(f"Failed to download THINGS-images: {e}") from e
         return things_images_path
+
+
+def load_brainmarks_split(
+    dataset: str,
+    subject_col: str = "sub",
+) -> dict[str, str]:
+    """Return a subject-ID → split mapping from a Brainmarks HuggingFace dataset.
+
+    Reads ``train`` / ``validation`` / ``test`` Arrow shards from::
+
+        $NEURALSET_BRAINMARKS_FOLDER/<dataset>.arrow/
+
+    ``NEURALSET_BRAINMARKS_FOLDER`` is the folder holding the Brainmarks evaluation
+    datasets (https://github.com/MedARC-AI/brainmarks).
+
+    Args:
+        dataset: Dataset name **without** the ``.arrow`` suffix, e.g.
+            ``"abide.flat"``, ``"adhd200.flat"``, ``"adni.schaefer400"``.
+        subject_col: Column holding the subject ID (default ``"sub"``).
+
+    Returns:
+        ``{subject_id: split_name}`` where *split_name* is one of
+        ``"train"``, ``"validation"``, ``"test"``.
+        Returns an empty dict (with a warning) if the env var is unset
+        or the dataset directory does not exist.
+    """
+    import pyarrow as pa
+
+    brainmarks_folder = os.environ.get("NEURALSET_BRAINMARKS_FOLDER")
+    if not brainmarks_folder:
+        logger.warning(
+            "NEURALSET_BRAINMARKS_FOLDER is not set; cannot load Brainmarks split for %r",
+            dataset,
+        )
+        return {}
+
+    dataset_dir = Path(brainmarks_folder) / f"{dataset}.arrow"
+    if not dataset_dir.exists():
+        logger.warning("Brainmarks dataset not found: %s", dataset_dir)
+        return {}
+
+    result: dict[str, str] = {}
+    for split in ("train", "test", "validation"):
+        split_dir = dataset_dir / split
+        if not split_dir.exists():
+            continue
+        for f in sorted(split_dir.glob("data-*.arrow")):
+            with pa.memory_map(str(f), "r") as src:
+                for batch in pa.ipc.open_stream(src):
+                    for sub in batch.column(subject_col).to_pylist():
+                        result[str(sub)] = split
+    return result
+
+
+def brainvision_segments(vhdr: Path) -> tuple[np.ndarray, float]:
+    """Start times (s) of a BrainVision recording's segments then its end, and its
+    sampling rate."""
+    raw = mne.io.read_raw_brainvision(vhdr, verbose="ERROR")
+    is_new = [d.startswith("New Segment") for d in raw.annotations.description]
+    # MNE drops the first segment's marker, at sample 0
+    starts = np.union1d([0.0], raw.annotations.onset[is_new])
+    sfreq = raw.info["sfreq"]
+    return np.append(starts, raw.n_times / sfreq), sfreq

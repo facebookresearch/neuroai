@@ -15,9 +15,10 @@ from __future__ import annotations
 
 import collections
 import dataclasses
+import functools
 import itertools
 import logging
-import math
+import operator
 import typing as tp
 import uuid
 import weakref
@@ -43,6 +44,7 @@ class _EventBucket:
     stops: np.ndarray  # start + duration (parallel to starts)
     events: list[Event]  # parallel to starts/stops
     max_dur: float  # max(duration) in this bucket
+    type: str  # "": the merged small types
 
     @classmethod
     def from_events(
@@ -70,7 +72,7 @@ class _EventBucket:
             groups[""] = merged
 
         buckets: list[_EventBucket] = []
-        for typed in groups.values():
+        for typ, typed in groups.items():
             typed.sort(key=lambda e: e.start)
             starts = np.array([e.start for e in typed])
             durations = np.array([e.duration for e in typed])
@@ -80,6 +82,7 @@ class _EventBucket:
                     stops=starts + durations,
                     events=typed,
                     max_dur=float(durations.max()) if len(durations) else 0.0,
+                    type=typ,
                 )
             )
         return buckets
@@ -91,26 +94,48 @@ class _EventBucket:
         if len(self.starts) <= 150:
             mask = (self.starts < stop) & (self.stops > start)
             return list(itertools.compress(events, mask))
-        # O(log N + k) searchsorted — widen lo by max_dur so we don't
-        # miss long events that start early but extend into the window
+        # O(log N + k) searchsorted; lo widened by max_dur: long events may start earlier
         lo = int(np.searchsorted(self.starts, start - self.max_dur))
         hi = int(np.searchsorted(self.starts, stop))
         if lo >= hi:
             return []
-        # Filter candidates whose actual end time overlaps the query start
         mask = self.stops[lo:hi] > start
         return list(itertools.compress(events[lo:hi], mask))
+
+    def intervals(self, types: tp.Container[str]) -> tuple[np.ndarray, np.ndarray]:
+        """Starts and stops of the events of ``types``, sorted by start."""
+        if self.type in types:
+            return self.starts, self.stops
+        if self.type:  # another type
+            return self.starts[:0], self.stops[:0]
+        keep = np.array([e.type in types for e in self.events], dtype=bool)
+        return self.starts[keep], self.stops[keep]
+
+
+def _overlaps(
+    starts: np.ndarray,
+    stops: np.ndarray,
+    sorted_starts: np.ndarray,
+    sorted_stops: np.ndarray,
+) -> np.ndarray:
+    """Whether each ``[start, stop)`` overlaps one of the ``[sorted_start, sorted_stop)``
+    (sorted by start), as :meth:`_EventBucket.overlapping` compares them."""
+    reach = np.maximum.accumulate(sorted_stops)  # latest stop of those starting earlier
+    before = np.searchsorted(sorted_starts, stops)  # how many start before each stop
+    hit = before > 0
+    hit[hit] = reach[before[hit] - 1] > starts[hit]
+    return hit
 
 
 class _EventStore:
     """Shared, read-only container for events and a fast overlap index.
 
-    Built once from a DataFrame via :meth:`from_dataframe`. Segments hold
-    a reference (strong in-process, UUID across pickle) and resolve
-    overlapping events through :meth:`overlapping`.
+    Built once from a DataFrame via :meth:`from_dataframe`; :meth:`windows` cuts
+    a :class:`SegmentList` from it. Windows refer to it strongly in-process and by
+    UUID across pickle.
     """
 
-    # process-local registry; segments look up stores by UUID after unpickling
+    # process-local registry; windows look up stores by UUID after unpickling
     _REGISTRY: tp.ClassVar[weakref.WeakValueDictionary[uuid.UUID, _EventStore]] = (
         weakref.WeakValueDictionary()
     )
@@ -123,6 +148,10 @@ class _EventStore:
         self._id = uuid.uuid4()
         self._events = events  # flat list for trigger lookup (positional)
         self._timeline_index = timeline_index
+        self.timelines = list(timeline_index)
+        codes = {name: k for k, name in enumerate(self.timelines)}
+        self._timeline_codes = np.array([codes[e.timeline] for e in events], np.int32)
+        self._index = pd.Index([e._index for e in events])  # DataFrame index
         _EventStore._REGISTRY[self._id] = self
 
     def __setstate__(self, state: dict[str, tp.Any]) -> None:
@@ -134,6 +163,8 @@ class _EventStore:
     @classmethod
     def from_dataframe(cls, df: pd.DataFrame) -> _EventStore:
         """Build a store from a validated events DataFrame."""
+        if not hasattr(df, "stop"):
+            raise ValueError("Run standardize_events on the DataFrame first")
         from neuralset.events import utils as ev_utils
 
         events = ev_utils.extract_events(df)
@@ -164,9 +195,46 @@ class _EventStore:
     def __getitem__(self, pos: int) -> Event:
         return self._events[pos]
 
-    @property
-    def timelines(self) -> list[str]:
-        return list(self._timeline_index)
+    def windows(
+        self,
+        triggers: pd.DataFrame,
+        *,
+        start: float = 0.0,
+        duration: float | None = None,
+        stride: float | None = None,
+        stride_drop_incomplete: bool = True,
+    ) -> SegmentList:
+        """Windows of the ``triggers`` events of the store (see :func:`list_segments`)."""
+        if not len(triggers):
+            raise ValueError("Empty trigger events")
+        keys = ["type", "timeline", "start"]
+        collisions = triggers[triggers.duplicated(subset=keys, keep=False)]
+        if len(collisions):
+            raise ValueError(
+                f"{len(collisions)} triggers of the same type start at the same time "
+                "on the same timeline (e.g. Fmri events differing only by metadata), "
+                "defining duplicate segments that can corrupt train/test splits:\n"
+                f"{collisions[keys]}\nNarrow the `triggers` mask."
+            )
+        positions = self._index.get_indexer(triggers.index)
+        if (positions < 0).any():
+            raise ValueError("triggers must be events of the store")
+        starts = triggers["start"].to_numpy(dtype=float) + start
+        durations = triggers["duration"].to_numpy(dtype=float)
+        if duration is not None:
+            durations = np.full(len(triggers), duration, dtype=float)
+        if stride is not None:
+            if duration is None:
+                raise RuntimeError("duration must be provided for strided windows")
+            stops = triggers["stop"].to_numpy(dtype=float)
+            counts = _window_counts(
+                starts, stops, stride, duration, stride_drop_incomplete
+            )
+            rank = np.arange(counts.sum()) - np.repeat(np.cumsum(counts) - counts, counts)
+            starts = np.repeat(starts, counts) + rank * stride
+            durations = np.repeat(durations, counts)
+            positions = np.repeat(positions, counts)
+        return SegmentList(self, starts, durations, positions)
 
 
 # ---------------------------------------------------------------------------
@@ -174,18 +242,17 @@ class _EventStore:
 # ---------------------------------------------------------------------------
 
 
-@dataclasses.dataclass
+@dataclasses.dataclass(frozen=True)
 class Segment:
-    """A time window on a single :term:`timeline`, backed by a shared event store.
+    """A time window on the :term:`timeline` of its trigger, backed by a shared
+    event store.
 
-    Created by :func:`list_segments` (or via
-    :class:`~neuralset.dataloader.Segmenter`) — not meant to be
-    instantiated directly.  Each segment references an internal event
-    store that holds all events; overlapping events are resolved on
+    Built by indexing a :class:`SegmentList` (from :func:`list_segments` or
+    :class:`~neuralset.dataloader.Segmenter`); overlapping events are resolved on
     access via :attr:`ns_events`.
 
-    Segments are **mutable**: changing :attr:`start` or :attr:`duration`
-    changes which events :attr:`ns_events` returns (useful for jittering).
+    Segments are **read-only**: :meth:`copy` derives a shifted or resized window
+    (e.g. for jittering).
 
     The underlying event data is snapshotted at creation time — later
     modifications to the source DataFrame have no effect.
@@ -193,91 +260,33 @@ class Segment:
 
     start: float
     duration: float
-    timeline: str
-    # position in the _EventStore flat event list (for trigger lookup)
-    _trigger_idx: int | None = None
-    # UUID for cross-process store lookup (pickled)
-    _store_id: uuid.UUID = dataclasses.field(repr=False, default_factory=uuid.uuid4)
-    # strong in-process ref, not pickled
-    _store_ref: _EventStore | None = dataclasses.field(default=None, repr=False)
-    # memoized ns_events: invalidated when (start, duration, timeline) changes
-    _cache_key: tuple[float, float, str] | None = dataclasses.field(
-        default=None,
-        repr=False,
-        compare=False,
-    )
-    _cached_events: list[Event] = dataclasses.field(
-        default_factory=list,
-        repr=False,
-        compare=False,
-    )
-
-    # Segments don't own the store — SegmentDataset holds the strong
-    # references that keep stores alive across pickle (see _event_stores).
-    @property
-    def _store(self) -> _EventStore:
-        if self._store_ref is not None:
-            return self._store_ref
-        try:
-            store = _EventStore._REGISTRY[self._store_id]
-        except KeyError:
-            raise RuntimeError(
-                "_EventStore not found in this process. This segment was "
-                "likely unpickled outside of a SegmentDataset/DataLoader."
-            ) from None
-        self._store_ref = store  # keep strong ref from now on
-        return store
+    _trigger_position: int = dataclasses.field(repr=False)
+    _store: _EventStore = dataclasses.field(repr=False)
 
     @property
     def stop(self) -> float:
-        """End time of the segment.
-
-        Returns
-        -------
-        float
-            The stop time, calculated as ``start + duration``.
-        """
+        """End time of the segment, ``start + duration``."""
         return self.start + self.duration
 
     @property
-    def trigger(self) -> Event | None:
-        """The event that triggered this segment, or ``None``."""
-        if self._trigger_idx is None:
-            return None
-        return self._store[self._trigger_idx]
+    def trigger(self) -> Event:
+        """The event that triggered this segment."""
+        return self._store[self._trigger_position]
 
     @property
-    def ns_events(self) -> list[Event]:
-        """Events overlapping this segment's ``[start, start + duration)`` window.
+    def timeline(self) -> str:
+        return self.trigger.timeline
 
-        The result is cached and automatically invalidated when
-        :attr:`start`, :attr:`duration`, or :attr:`timeline` changes.
-        """
-        key = (self.start, self.duration, self.timeline)
-        if self._cache_key != key:
-            self._cached_events = self._store.overlapping(
-                self.start, self.duration, self.timeline
-            )
-            self._cache_key = key
-        return self._cached_events
+    @functools.cached_property
+    def ns_events(self) -> list[Event]:
+        """Events overlapping this segment's ``[start, start + duration)`` window."""
+        return self._store.overlapping(self.start, self.duration, self.timeline)
 
     @property
     def events(self) -> pd.DataFrame:
-        """Events occurring within the segment.
-
-        Returns
-        -------
-        pd.DataFrame
-            DataFrame containing all events in this segment, with the
-            original indices preserved.
-        """
-        ns_events = self.ns_events
-        evts = [e.to_dict() for e in ns_events]
-        for ev in evts:
-            ev.pop("Index", None)
-        indices = [e._index for e in ns_events]
-        df = pd.DataFrame(data=evts, index=indices)
-        return df.sort_index()
+        """Events overlapping the segment (:attr:`ns_events`) as a DataFrame,
+        indexed by their original indices."""
+        return _events_frame(self.ns_events)
 
     def _to_extractor(self) -> dict[str, tp.Any]:
         """Dict that can be passed as ``**kwargs`` to extractors.
@@ -295,28 +304,149 @@ class Segment:
         }
 
     def copy(self, offset: float = 0.0, duration: float | None = None) -> Segment:
-        """Create a copy of the current segment with optional offset and duration."""
-        return Segment(
-            start=self.start + offset,
-            duration=duration if duration is not None else self.duration,
-            timeline=self.timeline,
-            _trigger_idx=self._trigger_idx,
-            _store_id=self._store_id,
-            _store_ref=self._store_ref,
+        """Return a copy shifted by ``offset``, with ``duration`` if given."""
+        duration = self.duration if duration is None else duration
+        return dataclasses.replace(self, start=self.start + offset, duration=duration)
+
+    def __reduce__(self) -> tuple[tp.Any, ...]:  # as a SegmentList: store by UUID
+        windows = SegmentList(
+            self._store, [self.start], [self.duration], [self._trigger_position]
+        )
+        return operator.getitem, (windows, 0)
+
+
+class SegmentList(tp.Sequence[Segment]):
+    """Windows on the events of one store, kept as arrays.
+
+    Indexing with an int returns a :class:`Segment`; with a slice, an int array or a
+    boolean mask, a ``SegmentList``. Pickles the store by UUID: unpickle it where
+    the store lives (e.g. a :class:`~neuralset.dataloader.SegmentDataset`).
+    """
+
+    def __init__(
+        self,
+        store: _EventStore,
+        starts: tp.Any,
+        durations: tp.Any,
+        trigger_positions: tp.Any,
+    ) -> None:
+        self.store = store
+        self.starts = np.asarray(starts, dtype=np.float64)
+        self.durations = np.asarray(durations, dtype=np.float64)
+        self.trigger_positions = np.asarray(trigger_positions, dtype=np.int32)
+        lengths = {len(self.starts), len(self.durations), len(self.trigger_positions)}
+        if len(lengths) > 1:
+            raise ValueError(f"SegmentList arrays of different lengths {lengths}")
+
+    @classmethod
+    def concatenate(cls, parts: tp.Sequence[SegmentList]) -> SegmentList:
+        """The windows of ``parts``, in order."""
+        stores = {part.store._id for part in parts}
+        if len(stores) != 1:
+            msg = f"cannot concatenate windows of {len(stores)} event stores, "
+            msg += "cut them from one (_EventStore.windows)"
+            raise ValueError(msg)
+        names = ("starts", "durations", "trigger_positions")
+        arrays = (np.concatenate([getattr(p, n) for p in parts]) for n in names)
+        return cls(parts[0].store, *arrays)
+
+    def __len__(self) -> int:
+        return len(self.starts)
+
+    @tp.overload
+    def __getitem__(self, idx: int) -> Segment: ...
+
+    @tp.overload
+    def __getitem__(self, idx: tp.Any) -> SegmentList: ...
+
+    def __getitem__(self, idx: tp.Any) -> Segment | SegmentList:
+        if isinstance(idx, (int, np.integer)):
+            k = range(len(self))[idx]
+            start, duration = float(self.starts[k]), float(self.durations[k])
+            return Segment(start, duration, int(self.trigger_positions[k]), self.store)
+        return SegmentList(
+            self.store,
+            self.starts[idx],
+            self.durations[idx],
+            self.trigger_positions[idx],
         )
 
+    def copy(self, offset: float = 0.0, duration: float | None = None) -> SegmentList:
+        """Return a copy shifted by ``offset``, with ``duration`` if given."""
+        durations = self.durations
+        if duration is not None:
+            durations = np.full(len(self), float(duration))
+        return SegmentList(
+            self.store, self.starts + offset, durations, self.trigger_positions
+        )
+
+    def has_events(self, event_type: type[Event]) -> np.ndarray:
+        """Whether each window overlaps an event of ``event_type`` (or a subclass),
+        as its :attr:`Segment.ns_events` would."""
+        names = {n for n, cls in Event._CLASSES.items() if issubclass(cls, event_type)}
+        hit = np.zeros(len(self), dtype=bool)
+        for buckets, starts, stops, idx in self._by_timeline():
+            for bucket in buckets:
+                hit[idx] |= _overlaps(starts, stops, *bucket.intervals(names))
+        return hit
+
+    @property
+    def ns_events(self) -> list[Event]:
+        """Union of the windows' :attr:`Segment.ns_events`."""
+        events: list[Event] = []
+        for buckets, starts, stops, _ in self._by_timeline():
+            order = np.argsort(starts, kind="stable")  # linear if already sorted
+            starts, stops = starts[order], stops[order]
+            for bucket in buckets:
+                hit = _overlaps(bucket.starts, bucket.stops, starts, stops)
+                events.extend(itertools.compress(bucket.events, hit))
+        return events
+
+    def unique_triggers(self) -> tuple[list[Event], np.ndarray]:
+        """The distinct triggers, and the index of each window's trigger among them."""
+        present = np.zeros(len(self.store._events), dtype=bool)
+        present[self.trigger_positions] = True
+        rank = np.cumsum(present, dtype=np.int32) - 1
+        triggers = [self.store[p] for p in np.flatnonzero(present).tolist()]
+        return triggers, rank[self.trigger_positions]
+
+    def _by_timeline(
+        self,
+    ) -> tp.Iterator[
+        tuple[list[_EventBucket], np.ndarray, np.ndarray, slice | np.ndarray]
+    ]:
+        """Buckets of each timeline, with the starts, stops and indices of its
+        windows."""
+        if not len(self):
+            return
+        codes = self.store._timeline_codes[self.trigger_positions]
+        order = None
+        bounds = np.flatnonzero(codes[1:] != codes[:-1]) + 1
+        if len(bounds) + 1 > np.count_nonzero(np.bincount(codes)):  # split timelines
+            order = np.argsort(codes, kind="stable")
+            codes = codes[order]
+            bounds = np.flatnonzero(codes[1:] != codes[:-1]) + 1
+        for lo, hi in itertools.pairwise([0, *bounds.tolist(), len(codes)]):
+            idx = slice(lo, hi) if order is None else order[lo:hi]
+            starts = self.starts[idx]
+            buckets = self.store._timeline_index[self.store.timelines[codes[lo]]]
+            yield buckets, starts, starts + self.durations[idx], idx
+
     def __getstate__(self) -> dict[str, tp.Any]:
-        state = self.__dict__.copy()
-        # _store_ref is large (all events); segments pickle only the
-        # UUID and look up the store via _EventStore._REGISTRY.
-        state["_store_ref"] = None
-        return state
+        return {**self.__dict__, "store": self.store._id}
 
     def __setstate__(self, state: dict[str, tp.Any]) -> None:
         self.__dict__.update(state)
-        # Re-establish strong ref if the store is already in this process.
-        if self._store_ref is None:
-            self._store_ref = _EventStore._REGISTRY.get(self._store_id)
+        try:
+            self.store = _EventStore._REGISTRY[state["store"]]
+        except KeyError:
+            raise RuntimeError(
+                "_EventStore not found in this process: unpickle a SegmentList "
+                "where its SegmentDataset (or another of its windows) lives"
+            ) from None
+
+    def __repr__(self) -> str:
+        return f"SegmentList({len(self)} segments)"
 
 
 # ---------------------------------------------------------------------------
@@ -332,8 +462,8 @@ def list_segments(
     duration: float | None = None,
     stride: float | None = None,
     stride_drop_incomplete: bool = True,
-) -> list[Segment]:
-    """Create a list of segments based on events, sliding windows, or both.
+) -> SegmentList:
+    """Create segments based on events, sliding windows, or both.
 
     Parameters
     ----------
@@ -350,111 +480,45 @@ def list_segments(
     stride : float, optional
         Step size (in seconds) for sliding window segmentation. Default is None.
     stride_drop_incomplete : bool, optional
-        If True and stride is not None, drop segments not fully contained within
-        the valid time range. Default is True.
+        If True and stride is not None, keep only the strided windows ending before
+        the trigger event's stop (else those starting before it). Default is True.
 
     Returns
     -------
-    list of Segment
-        List of segments with populated :attr:`ns_events` field and :attr:`trigger` containing the event
-        that triggered the segment.
+    SegmentList
+        Segments, whose :attr:`Segment.ns_events` and :attr:`Segment.trigger` are
+        resolved on access.
 
     Notes
     -----
     Two segmentation modes are supported:
 
-    1. Single window: each event specified by `triggers` yields a single segment.
-    2. Sliding window: for each event specified by `triggers`, create strided
-       windows of duration `duration` and step size `stride`.
+    1. Single window: each event specified by ``triggers`` yields a single segment.
+    2. Sliding window: for each event specified by ``triggers``, create strided
+       windows of duration ``duration`` and step size ``stride``.
 
     Examples
     --------
     Single window segmentation:
+
     >>> seg = list_segments(events, triggers=events.type == "Image", start=-0.5, duration=2.0)
 
     Sliding window segmentation:
+
     >>> seg = list_segments(events, triggers=events.type == "Meg", stride=1, duration=3)
     """
-    start = float(start)
-    if duration is not None:
-        if isinstance(duration, np.ndarray):
-            duration = duration.item()
-        duration = float(duration)
-    if stride is not None:
-        stride = float(stride)
-    if stride is not None and duration is None:
-        raise RuntimeError("duration must be provided for strided windows")
-
-    if not hasattr(events, "stop"):
-        raise ValueError("Run standardize_events on the DataFrame first")
     if not isinstance(triggers, pd.Series):
         raise TypeError(
             f"triggers must be a boolean pd.Series, got {type(triggers).__name__}"
         )
-
     store = _EventStore.from_dataframe(events)
-
-    trigger_df = events.loc[triggers]
-    if not len(trigger_df):
-        raise ValueError("Empty trigger events")
-
-    # Two triggers of the same type starting at the same time on the same
-    # timeline (e.g. two Fmri events differing only by metadata) define
-    # ambiguous/duplicate segments and can corrupt train/test splits.
-    keys = ["type", "timeline", "start"]
-    collisions = trigger_df[trigger_df.duplicated(subset=keys, keep=False)]
-    if len(collisions):
-        raise ValueError(
-            f"{len(collisions)} triggers of the same type start at the same time "
-            f"on the same timeline:\n{collisions[keys]}\nNarrow the `triggers` mask."
-        )
-
-    df_to_pos = events.index.get_indexer(trigger_df.index)
-
-    seg_starts: list[tp.Any] = []
-    seg_durations: list[tp.Any] = []
-    trigger_positions: list[tp.Any] = []
-    trigger_timelines: list[tp.Any] = []
-
-    if stride is None:
-        seg_starts = (trigger_df["start"] + start).tolist()
-        seg_durations = (
-            trigger_df["duration"].tolist()
-            if duration is None
-            else [duration] * len(trigger_df)
-        )
-        trigger_positions = df_to_pos.tolist()
-        trigger_timelines = trigger_df["timeline"].tolist()
-    else:
-        assert duration is not None
-        for i, trig in enumerate(trigger_df.itertuples()):
-            s, d = _prepare_strided_windows(
-                float(trig.start) + start,  # type: ignore
-                float(trig.stop),  # type: ignore
-                stride,
-                duration,
-                drop_incomplete=stride_drop_incomplete,
-            )
-            seg_starts.extend(s)
-            seg_durations.extend(d)
-            trigger_positions.extend([df_to_pos[i]] * len(s))
-            trigger_timelines.extend([str(trig.timeline)] * len(s))
-
-    segments: list[Segment] = []
-    for s, d, trig_idx, tl in zip(
-        seg_starts, seg_durations, trigger_positions, trigger_timelines
-    ):
-        segments.append(
-            Segment(
-                start=s,
-                duration=d,
-                timeline=tl,
-                _trigger_idx=trig_idx,
-                _store_id=store._id,
-                _store_ref=store,
-            )
-        )
-    return segments
+    return store.windows(
+        events.loc[triggers],
+        start=start,
+        duration=duration,
+        stride=stride,
+        stride_drop_incomplete=stride_drop_incomplete,
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -462,57 +526,34 @@ def list_segments(
 # ---------------------------------------------------------------------------
 
 
-def _prepare_strided_windows(
-    start: float,
-    stop: float,
+def _events_frame(events: list[Event]) -> pd.DataFrame:
+    """``events`` as a DataFrame indexed by their original indices."""
+    records = [e.to_dict() for e in events]
+    for record in records:
+        record.pop("Index", None)
+    indices = [e._index for e in events]
+    return pd.DataFrame(data=records, index=indices).sort_index()
+
+
+def _window_counts(
+    starts: np.ndarray,
+    stops: np.ndarray,
     stride: float,
     duration: float,
-    drop_incomplete: bool = True,
-) -> tuple[np.ndarray, np.ndarray]:
-    """Prepare parameters for strided sliding windows.
-
-    Parameters
-    ----------
-    start : float
-        Start time of the overall window.
-    stop : float
-        Stop time of the overall window.
-    stride : float
-        Step size between consecutive windows.
-    duration : float
-        Duration of each window.
-    drop_incomplete : bool, optional
-        If True, drop windows that are not fully contained within (start, stop).
-        This matches the behavior of :code:`mne.events_from_annotations` with
-        :code:`chunk_duration`. Default is True.
-
-    Returns
-    -------
-    starts : np.ndarray
-        Array of start times for each window.
-    durations : np.ndarray
-        Array of durations for each window (all equal to the input duration).
-
-    Notes
-    -----
-    When :code:`drop_incomplete=True`, the effective stop time is adjusted to
-    :code:`stop - duration` to ensure the last window fits completely.
-    """
-    effective_stop = (stop - duration) if drop_incomplete else stop
-    span = effective_stop - start
-    if span < -1e-10:
-        msg = f"Dropping all windows as asking window duration {duration} on "
-        msg += f"shorter overall window duration {stop - start} and {drop_incomplete=}"
+    drop_incomplete: bool,
+) -> np.ndarray:
+    """Number of strided windows from each start: those ending before its stop with
+    ``drop_incomplete`` (as :code:`mne.events_from_annotations` with
+    :code:`chunk_duration`), else those starting before it."""
+    span = (stops - duration if drop_incomplete else stops) - starts
+    if (span < -1e-10).any():
+        span_min = np.min(stops - starts)
+        msg = f"No strided window fits: {duration=} with {drop_incomplete=}, while the "
+        msg += f"shortest span from window start to trigger stop is {span_min}"
         raise RuntimeError(msg)
     ratio = span / stride
-    if drop_incomplete:
-        n = math.floor(ratio + 1e-9) + 1
-    else:
-        n = math.ceil(ratio - 1e-9)
-    n = max(0, n)
-    starts = start + np.arange(n) * stride
-    durations = np.full_like(starts, fill_value=duration)
-    return starts, durations
+    counts = np.floor(ratio + 1e-9) + 1 if drop_incomplete else np.ceil(ratio - 1e-9)
+    return np.maximum(counts, 0).astype(int)
 
 
 def find_enclosed(
@@ -555,93 +596,17 @@ def find_enclosed(
     return pd.Series(df.index[is_enclosed])
 
 
-def find_overlap(
-    events: pd.DataFrame,
-    triggers: pd.Series | None = None,
-    *,
-    start: float = 0.0,
-    duration: float | None = None,
-) -> pd.Series:
-    """Find events that overlap with a reference time window or events.
-
-    Parameters
-    ----------
-    events : pd.DataFrame
-        DataFrame containing events.
-    triggers : pd.Series, optional
-        If provided, reference events to check overlap against. If None, uses
-        the absolute time window defined by start and duration. Default is None.
-    start : float, optional
-        If triggers is None, absolute start time of the reference window. If triggers is
-        provided, offset relative to reference events. Default is 0.0.
-    duration : float, optional
-        Duration of the reference window. Required if triggers is None, otherwise
-        can be None to use reference event durations. Default is None.
-
-    Returns
-    -------
-    pd.Series
-        Series containing indices of events that overlap with the reference.
-
-    Raises
-    ------
-    AssertionError
-        If triggers is None but duration is not provided, or if events contains multiple
-        timelines when triggers is None.
-
-    Notes
-    -----
-    Overlap is detected if any of these conditions are met:
-
-    - Event starts within the reference window
-    - Event ends within the reference window
-    - Event fully encloses the reference window
-
-    Examples
-    --------
-    Find overlap with absolute time window:
-
-    >>> overlapping = find_overlap(events, start=5.0, duration=10.0)
-
-    Find overlap with reference events:
-
-    >>> ref_events = events.type == "Stimulus"
-    >>> overlapping = find_overlap(events, triggers=ref_events, start=-1.0, duration=3.0)
-    """
-    if triggers is None:
-        assert duration is not None
-        assert events.timeline.nunique() == 1
-        has_overlap = (events.start >= start) & (events.start < start + duration)
-        has_overlap |= (events.start + events.duration > start) & (
-            events.start + events.duration <= start + duration
-        )
-        has_overlap |= (events.start <= start) & (
-            events.start + events.duration >= start + duration
-        )
-        return pd.Series(events.index[has_overlap])
-    else:
-        sel: list[int] = []
-        for segment in list_segments(
-            events,
-            triggers=triggers,
-            start=start,
-            duration=duration,
-        ):
-            sel.extend(e._index for e in segment.ns_events)  # type: ignore[misc]
-        return pd.Series(sel)
-
-
 def find_incomplete_segments(
-    segments: tp.Sequence[Segment], event_types: tp.Sequence[tp.Type[Event]]
+    segments: SegmentList, event_types: tp.Sequence[type[Event]]
 ) -> list[int]:
     """Find segments missing required event types.
 
     Returns indices of segments that do not contain at least one event of each
-    specified event type (or their subclasses).
+    specified event type (or of a subclass).
 
     Parameters
     ----------
-    segments : sequence of Segment
+    segments : SegmentList
         Segments to check for completeness.
     event_types : sequence of Event classes
         Event types that must be present in each segment.
@@ -661,24 +626,12 @@ def find_incomplete_segments(
     >>> from neuralset.events.etypes import Image, Audio
     >>> incomplete = find_incomplete_segments(segments, [Image, Audio])
     >>> complete_segments = [s for i, s in enumerate(segments) if i not in incomplete]
-
-    Notes
-    -----
-    An event type's subclasses also count as valid. For example, if checking for
-    :class:`~neuralset.events.Image`, segments containing :class:`~neuralset.events.NaturalImage`
-    would also be considered complete.
     """
-    all_invalid_indices = set()
+    missing = np.zeros(len(segments), dtype=bool)
     for event_type in event_types:
-        invalid_indices = set()
-        subclasses = [
-            name for name, cls in Event._CLASSES.items() if issubclass(cls, event_type)
-        ]
-        for i, segment in enumerate(segments):
-            if not any(e.type in subclasses for e in segment.ns_events):
-                invalid_indices.add(i)
-        if invalid_indices:
-            msg = f"{len(invalid_indices)} segments out of {len(segments)} did not contain valid events for event type {event_type}"
+        absent = ~segments.has_events(event_type)
+        if absent.any():
+            msg = f"{absent.sum()} segments out of {len(segments)} did not contain valid events for event type {event_type}"
             logger.warning(msg)
-        all_invalid_indices.update(invalid_indices)
-    return sorted(list(all_invalid_indices))
+        missing |= absent
+    return np.flatnonzero(missing).tolist()

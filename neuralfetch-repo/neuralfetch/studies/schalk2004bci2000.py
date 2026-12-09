@@ -21,7 +21,6 @@ logger.propagate = False
 
 
 class Schalk2004Bci2000(study.Study):
-    url: tp.ClassVar[str] = "https://www.physionet.org/content/eegmmidb/1.0.0/"
     """EEG Motor Movement/Imagery Dataset (EEGMMIDB): EEG responses to motor execution and imagery tasks.
 
     This dataset contains 1,526 EEG recordings from 109 participants performing
@@ -44,6 +43,8 @@ class Schalk2004Bci2000(study.Study):
           dataset via MOABB's PhysionetMI but only exposes the motor imagery
           subset with parsed trial labels.
     """
+
+    url: tp.ClassVar[str] = "https://www.physionet.org/content/eegmmidb/1.0.0/"
 
     aliases: tp.ClassVar[tuple[str, ...]] = (
         "EEG Motor Movement/Imagery Dataset",
@@ -166,7 +167,7 @@ class Schalk2004Bci2000(study.Study):
         ch_types, ch_names_mapping = {}, {}
         for ch in raw.ch_names:
             fixed_ch = ch
-            for key in replacements.keys():
+            for key in replacements:
                 fixed_ch = fixed_ch.replace(key, replacements[key])
             ch_names_mapping[ch] = fixed_ch
             ch_types[fixed_ch] = "eeg"

@@ -9,21 +9,14 @@
 import typing as tp
 from types import SimpleNamespace
 
-from exca import ConfDict
+import pytest
 
-from .aggregator import BenchmarkAggregator, _infer_eval_mode
+from . import aggregator, registry
 from .modules import DownstreamWrapper
-from .registry import (
-    ALL_DATASETS,
-    ALL_DOWNSTREAM_WRAPPERS,
-    DEFAULTS_DIR,
-    _resolve_task_dir,
-    load_yaml_config,
-)
 
 
 def _eval_mode(wrapper: DownstreamWrapper | None) -> str:
-    return _infer_eval_mode(
+    return aggregator._infer_eval_mode(
         tp.cast(tp.Any, SimpleNamespace(downstream_model_wrapper=wrapper))
     )
 
@@ -31,42 +24,54 @@ def _eval_mode(wrapper: DownstreamWrapper | None) -> str:
 def test_infer_eval_mode_tags_each_shipped_preset_distinctly():
     modes = {
         name: _eval_mode(DownstreamWrapper(**preset["downstream_model_wrapper"]))
-        for name, preset in ALL_DOWNSTREAM_WRAPPERS.items()
+        for name, preset in registry.ALL_DOWNSTREAM_WRAPPERS.items()
     }
     # presets sharing a tag would merge everywhere downstream: plots, tables, folders
-    assert modes == {name: name for name in ALL_DOWNSTREAM_WRAPPERS}
+    assert modes == {name: name for name in registry.ALL_DOWNSTREAM_WRAPPERS}
+    assert _eval_mode(None) == "ft"
 
 
-def test_infer_eval_mode_without_wrapper_is_finetune():
-    assert _eval_mode(None) == "finetune"
+def test_job_arrays_split_by_resources() -> None:
+    # an array takes its first job's resources: the 400 GB sklearn baselines get their own
+    def experiment(name: str, mem_gb: float, uid: str = "") -> SimpleNamespace:
+        infra = SimpleNamespace(
+            mem_gb=mem_gb, cpus_per_task=10, gpus_per_node=1, uid=lambda: uid or name
+        )
+        return SimpleNamespace(name=name, infra=infra)
+
+    experiments = [
+        experiment("eegnet", 64),
+        experiment("cov_ts_lr", 400),
+        experiment("ctnet", 64),
+        experiment("cov_ts_ridge", 400),
+        # a sensitivity level with its default point's config: submitted once
+        experiment("ctnet shared EEG", 64, uid="ctnet"),
+    ]
+    groups = [
+        [e.name for e in g] for g in aggregator._by_submission(experiments).values()
+    ]
+    assert groups == [["eegnet", "ctnet"], ["cov_ts_lr", "cov_ts_ridge"]]
 
 
-def test_eval_mode_overrides_the_inferred_tag(monkeypatch):
-    inferred = [{"eval_mode": "finetune"}, {"eval_mode": "finetune_mean"}]
-    monkeypatch.setattr(
-        BenchmarkAggregator, "_collect_results_parallel", lambda self: inferred
-    )
-    agg = BenchmarkAggregator(experiments=[], eval_mode="default")
-    results = agg._collect_results(cached_only=True)
-    assert {r["eval_mode"] for r in results} == {"default"}
+def test_job_arrays_share_the_worker_limit() -> None:
+    # splitting one array into several must not multiply the concurrency limit
+    assert aggregator._worker_budgets([300, 100], 256) == [192, 64]
+    assert sum(aggregator._worker_budgets([1000, 84, 6], 256)) == 256
+    assert aggregator._worker_budgets([4, 1, 1], 3) == [1, 1, 1]
+    with pytest.raises(ValueError, match="raise max_workers"):
+        aggregator._worker_budgets([1, 1], 1)
 
 
-def test_every_shipped_task_loss_has_a_headline_metric():
-    mapping = BenchmarkAggregator.model_fields["loss_to_metric_mapping"].default
-    defaults = load_yaml_config(DEFAULTS_DIR / "config.yaml")
-    assert defaults is not None
-    base = ConfDict(defaults)
-    for device, tasks in ALL_DATASETS.items():
-        for task_name in tasks:
-            task_cfg = load_yaml_config(
-                _resolve_task_dir(device, task_name) / "config.yaml"
-            )
-            if task_cfg is None:
-                continue
-            merged = base.copy()
-            merged.update(task_cfg)
-            loss_name = merged.flat().get("loss.name")
-            assert loss_name in mapping, (
-                f"{device}/{task_name}: loss {loss_name!r} has no headline metric, "
-                "so --plot-cached raises instead of aggregating the task"
-            )
+@pytest.mark.parametrize(
+    "mode,status,submits",
+    [
+        ("cached", "not submitted", True),
+        ("cached", "failed", False),  # kept until retried
+        ("cached", "completed", False),
+        ("retry", "failed", True),
+        ("retry", "running", False),
+        ("force", "completed", True),
+    ],
+)
+def test_budgets_count_what_exca_submits(mode: str, status: str, submits: bool) -> None:
+    assert aggregator._resubmits(mode, status) is submits

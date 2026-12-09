@@ -1,0 +1,55 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
+# Retrieve perceived sentences from their MEG responses. Default: Armeni2022Ten.
+data:
+  study:
+    source:
+      name: Armeni2022Ten
+    # whole sessions (chapters, heard by every subject): sentences interleaved
+    # across splits put windows straddling train and test sentences, and test
+    # words or sentences specific to an audio file its train windows reveal
+    split:
+      name: SklearnSplit
+      split_by: session
+      valid_split_ratio: 0.1
+      test_split_ratio: 0.2
+      valid_random_state: 33
+      test_random_state: 33
+  # Qwen3-0.6B at mid-depth, each sentence read alone
+  target:
+    name: HuggingFaceSentence
+    model_name: Qwen/Qwen3-0.6B
+    layers: 0.5
+    token_aggregation: mean
+    aggregation: trigger
+  trigger_event_type: Sentence
+  group_ids:
+    stimulus_id:
+      name: LabelEncoder
+      event_types: Sentence
+      event_field: text
+      aggregation: trigger
+  start: 0.0
+  duration: 3.0
+  stride: 3.0
+  stride_drop_incomplete: false
+  drop_incomplete: true
+  val_shuffle: true
+  summary_columns: [text, sentence]
+brain_model_output_size: &brain_model_output_size 1024
+target_scaler:
+  dim: 1
+trainer_config.monitor: val/batch_inv_norm_rank_mean
+trainer_config.mode: max
+loss:
+  name: ClipLoss
+  norm_kind: y
+  temperature: false
+  symmetric: false
+metrics: !!python/object/apply:operator.add
+  - !!python/name:neuralbench.metric_configs.retrieval_metrics
+  - !!python/name:neuralbench.metric_configs.full_retrieval_metrics_per_item

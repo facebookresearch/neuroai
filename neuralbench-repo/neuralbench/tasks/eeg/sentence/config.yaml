@@ -8,30 +8,44 @@ data:
   study:
     source:
       name: Hollenstein2018Zuco
+    # no SR: task shortcut (0.67 brain-free) with the Wikipedia tasks
+    filter_task:
+      name: QueryEvents
+      query: "task in ['task2-NR', 'task3-TSR']"
+    # texts in several recordings would straddle the run split
+    drop_repeated:
+      name: QueryEvents
+      query: "type != 'Sentence' or run.groupby(text).transform('nunique') == 1"
+    # run = task x block; split_by text: recording shortcut (0.81 brain-free)
     split:
       name: SklearnSplit
-      split_by: text
+      split_by: run
       valid_split_ratio: 0.1
       test_split_ratio: 0.2
       valid_random_state: 33
       test_random_state: 33
   channel_positions:
     layout_or_montage_name: GSN-HydroCel-128
+  # Qwen3-0.6B at mid-depth, each sentence read alone
   target:
-    name: HuggingFaceText
-    event_types: Sentence
-    contextualized: false
-    model_name: "openai-community/gpt2"
-    layers: 0.6667
+    name: HuggingFaceSentence
+    model_name: Qwen/Qwen3-0.6B
+    layers: 0.5
     token_aggregation: mean
     aggregation: trigger
   trigger_event_type: Sentence
+  group_ids:
+    stimulus_id:
+      name: LabelEncoder
+      event_types: Sentence
+      event_field: text
+      aggregation: trigger
   start: 0.0
   duration: 3.0
   stride: 3.0
   stride_drop_incomplete: false
   summary_columns: [task, text, sentence]
-brain_model_output_size: &brain_model_output_size 768
+brain_model_output_size: &brain_model_output_size 1024
 target_scaler:
   dim: 1
 trainer_config.monitor: val/batch_inv_norm_rank_mean
@@ -41,5 +55,6 @@ loss:
   norm_kind: y
   temperature: false
   symmetric: false
-metrics: !!python/name:neuralbench.metric_configs.retrieval_metrics
-test_full_retrieval_metrics: !!python/name:neuralbench.metric_configs.test_full_retrieval_metrics
+metrics: !!python/object/apply:operator.add
+  - !!python/name:neuralbench.metric_configs.retrieval_metrics
+  - !!python/name:neuralbench.metric_configs.full_retrieval_metrics_per_item

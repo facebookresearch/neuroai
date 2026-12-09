@@ -19,6 +19,8 @@ data:
       query: "duration >= 5.895"
     # The paper scores its three test sets separately (Table 4), so a pooled
     # ``test/mae`` matches none of them; ``val`` keeps both of its scenarios.
+    # test: the held-out user+stage set only; val keeps both of its scenarios,
+    # as emg2pose selects models on them
     keep_held_out_user_stage_test:
       name: QueryEvents
       query: "split != 'test' or generalization == 'user_stage'"
@@ -32,6 +34,17 @@ data:
     # mne returns SI volts (BDF stores uV); emg2pose trains on the raw HDF5 values in uV.
     # At volt scale VEMG2Pose's first LayerNorm (eps=1e-5) erases the signal.
     scale_factor: 1.0e+6
+    # emg2pose's RotationAugmentation, over its single 16-electrode band, on the
+    # train split only. Upstream redraws the offset per window; braindecode's
+    # BandRotation draws one per batch.
+    batch_transform:
+      name: BraindecodeAugmentation
+      augmentation: BandRotation
+      kwargs:
+        probability: 1.0
+        num_bands: 1
+        electrodes_per_band: 16
+        band_offsets: [-1, 0, 1]
     infra:
       # exca's RAM cache never evicts, so retaining any of these 25232
       # recordings grows past 250 GB and the host OOM-kills the run.
@@ -56,6 +69,8 @@ data:
       folder: !!python/name:neuralbench.config_manager.CACHE_DIR
       keep_in_ram: false
       slurm_partition: !!python/name:neuralbench.config_manager.SLURM_PARTITION
+      slurm_account: !!python/name:neuralbench.config_manager.SLURM_ACCOUNT
+      slurm_qos: !!python/name:neuralbench.config_manager.SLURM_EXTRACTOR_QOS
       timeout_min: 180
       gpus_per_node: 1
       cpus_per_task: 10
@@ -97,13 +112,6 @@ lightning_optimizer_config:
     name: Adam
     lr: 1.0e-3
   scheduler: null
-# emg2pose's RotationAugmentation, over its single 16-electrode band. Upstream
-# redraws the offset per window; braindecode's BandRotation draws one per batch.
-augmentation:
-  probability: 1.0
-  num_bands: 1
-  electrodes_per_band: 16
-  band_offsets: [-1, 0, 1]
 loss:
   name: L1Loss
 # Not get_regression_metric_configs(20): num_outputs returns one value per
@@ -112,11 +120,11 @@ metrics:
   - log_name: mae
     name: MeanAbsoluteError
   - log_name: mae_subject_mean
-    name: GroupedMetric
+    name: PerGroupMetric
     metric_name: MeanAbsoluteError
     reduction: mean
   - log_name: mae_subject_std
-    name: GroupedMetric
+    name: PerGroupMetric
     metric_name: MeanAbsoluteError
     reduction: std
   - log_name: rmse

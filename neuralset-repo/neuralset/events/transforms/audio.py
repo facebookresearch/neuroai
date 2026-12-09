@@ -15,12 +15,13 @@ from ..study import EventsTransform
 
 
 class ExtractAudioFromVideo(EventsTransform):
-    """
-    Extract audio tracks from Video events and add them as separate Audio events.
+    """Add an Audio event for each Video event, extracting the video's audio track
+    to a sibling ``.wav`` file if missing. Videos without audio get no Audio event.
 
-    This transform iterates over events of type "Video", extracts the audio
-    track, saves it as a `.wav` file (if it does not already exist), and adds
-    a corresponding event of type "Audio" to the DataFrame.
+    Parameters
+    ----------
+    overwrite : bool, default=False
+        Delete and re-extract existing ``.wav`` files.
     """
 
     overwrite: bool = False
@@ -61,7 +62,7 @@ class ExtractAudioFromVideo(EventsTransform):
             filepath = str(video_event.filepath)
             if filepath not in frequencies:
                 continue
-            # Audio overwrites duration with length of wav file if frequency is missing
+            # wav frequency, so Audio does not reopen it per event; offset/duration kept
             audio_event = video_event._replace(
                 type="Audio",
                 filepath=str(Path(filepath).with_suffix(".wav")),

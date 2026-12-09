@@ -6,27 +6,16 @@
 
 import typing as tp
 from math import sqrt
+from pathlib import Path
 
 import pytest
 import torch
 from torch import nn
 from torchvision.ops import MLP
 
-from .common import (
-    INVALID_POS_VALUE,
-    ChannelMerger,
-    ChannelMergerModel,
-    FourierEmb,
-    FourierEmbModel,
-    Mean,
-    Mlp,
-    NormDenormScaler,
-    SubjectLayersModel,
-    TemporalDownsampling,
-    UnitNorm,
-    apply_temporal_adjustment,
-    compute_temporal_adjustment,
-)
+from neuralset.extractors import ChannelPositions, ChannelType, MegChannelPositions
+
+from . import common
 
 
 @pytest.fixture
@@ -39,9 +28,7 @@ def fake_meg() -> torch.Tensor:
 
 
 def test_invalid_pos_value_matches_neuralset() -> None:
-    from neuralset.extractors.neuro import ChannelPositions
-
-    assert INVALID_POS_VALUE == ChannelPositions.INVALID_VALUE
+    assert common.INVALID_POS_VALUE == ChannelPositions.INVALID_VALUE
 
 
 @pytest.mark.parametrize("init_id", [False, True])
@@ -59,7 +46,7 @@ def test_subject_layers(
 
     if init_id and in_channels != out_channels:
         with pytest.raises(ValueError):
-            layer = SubjectLayersModel(
+            layer = common.SubjectLayersModel(
                 in_channels,
                 out_channels,
                 init_id=init_id,
@@ -67,7 +54,7 @@ def test_subject_layers(
                 n_subjects=n_subjects,
             )
     else:
-        layer = SubjectLayersModel(
+        layer = common.SubjectLayersModel(
             in_channels, out_channels, init_id=init_id, mode=mode, n_subjects=n_subjects
         )
         out = layer(fake_meg, subjects)
@@ -76,10 +63,26 @@ def test_subject_layers(
         assert out.shape == (batch_size, out_channels)
 
 
+@pytest.mark.parametrize("mode", ["gather", "for_loop"])
+def test_subject_layers_narrow_input_matches_zero_padded(
+    fake_meg: torch.Tensor, mode: tp.Literal["gather", "for_loop"]
+) -> None:
+    batch_size, in_channels, _ = fake_meg.shape
+    layer = common.SubjectLayersModel(in_channels, 3, n_subjects=batch_size, mode=mode)
+    subjects = torch.arange(batch_size)
+    narrow = fake_meg[:, :5]
+    padded = nn.functional.pad(narrow, (0, 0, 0, in_channels - 5))
+    torch.testing.assert_close(layer(narrow, subjects), layer(padded, subjects))
+    with pytest.raises(ValueError, match="at most 8"):
+        layer(torch.randn(batch_size, in_channels + 1, 10), subjects)
+
+
 def test_subject_layers_invalid_subject(fake_meg: torch.Tensor) -> None:
     batch_size, in_channels, _ = fake_meg.shape
     n_subjects = 1
-    layer = SubjectLayersModel(in_channels, 2, n_subjects=n_subjects, init_id=False)
+    layer = common.SubjectLayersModel(
+        in_channels, 2, n_subjects=n_subjects, init_id=False
+    )
 
     subjects = torch.ones(batch_size)
     with pytest.raises(ValueError):
@@ -90,7 +93,7 @@ def test_subject_layers_invalid_subject(fake_meg: torch.Tensor) -> None:
 def test_subject_layers_average_and_bias(fake_meg: torch.Tensor, bias: bool) -> None:
     batch_size, in_channels, n_times = fake_meg.shape
     n_subjects = 4
-    layer = SubjectLayersModel(
+    layer = common.SubjectLayersModel(
         in_channels,
         2,
         n_subjects=n_subjects,
@@ -112,7 +115,7 @@ def test_subject_layers_dropout(
 ) -> None:
     batch_size, in_channels, n_times = fake_meg.shape
     n_subjects = 4
-    layer = SubjectLayersModel(
+    layer = common.SubjectLayersModel(
         in_channels,
         2,
         n_subjects=n_subjects,
@@ -128,14 +131,52 @@ def test_subject_layers_dropout(
     assert layer.weights.shape[0] == n_subjects + 1
 
 
+@pytest.mark.parametrize("shared_rank", [None, 3])
+@pytest.mark.parametrize("mode", ["gather", "for_loop"])
+@pytest.mark.parametrize("average_subjects", [False, True])
+def test_low_rank_subject_layers_match_dense(
+    fake_meg: torch.Tensor,
+    shared_rank: int | None,
+    mode: tp.Literal["gather", "for_loop"],
+    average_subjects: bool,
+) -> None:
+    batch_size, in_channels, _ = fake_meg.shape
+    kwargs: dict[str, tp.Any] = dict(
+        n_subjects=4, subject_dropout=0.5, average_subjects=average_subjects, mode=mode
+    )
+    config = common.LowRankSubjectLayers(
+        shared_rank=shared_rank, subject_rank=2, **kwargs
+    )
+    layer = config.build(in_channels, 5).eval()
+    assert isinstance(layer, common.LowRankSubjectLayersModel)
+    dense = common.SubjectLayersModel(in_channels, 5, **kwargs).eval()
+    assert layer.subject_layers.bias is not None and dense.bias is not None
+    nn.init.normal_(layer.subject_layers.weights)
+    nn.init.normal_(layer.subject_layers.bias)
+    shared = (
+        layer.shared_in
+        if layer.shared_out is None
+        else layer.shared_in @ layer.shared_out
+    )
+    dense.weights.data = (
+        shared + layer.subject_in @ layer.subject_layers.weights
+    ).detach()
+    dense.bias.data = layer.subject_layers.bias.data
+    subjects = torch.arange(batch_size) % 4
+    for x in [fake_meg, fake_meg[:, :5], fake_meg.mean(dim=2)]:
+        torch.testing.assert_close(layer(x, subjects), dense(x, subjects))
+    with pytest.raises(ValueError, match="init_id"):
+        common.LowRankSubjectLayers(init_id=True)
+
+
 def test_fourier_emb() -> None:
     D = 288
-    emb = FourierEmb(
+    emb = common.FourierEmb(
         n_freqs=None,
         total_dim=D,
         margin=0.1,
     ).build()
-    assert isinstance(emb, FourierEmbModel)
+    assert isinstance(emb, common.FourierEmbModel)
 
     B, C = 8, 16
     positions = torch.zeros((B, C, 2))
@@ -150,13 +191,13 @@ def test_fourier_emb() -> None:
 @pytest.mark.parametrize("n_dims", [1, 2, 3, 4])
 def test_fourier_emb_n_dims(n_dims: int) -> None:
     n_freqs = 12
-    emb = FourierEmb(
+    emb = common.FourierEmb(
         n_freqs=n_freqs,
         total_dim=None,
         n_dims=n_dims,
         margin=0.2,
     ).build()
-    assert isinstance(emb, FourierEmbModel)
+    assert isinstance(emb, common.FourierEmbModel)
 
     B, C = 8, 16
     positions = torch.rand((B, C, n_dims))
@@ -176,19 +217,20 @@ def test_channel_merger_shape(fake_meg, dropout, usage_penalty, per_subject, n_p
     positions = torch.rand(batch_size, n_in_channels, n_pos_dims)
     subject_ids = torch.arange(batch_size)
 
-    merger = ChannelMerger(
+    merger = common.ChannelMerger(
         n_virtual_channels=n_virtual_channels,
-        fourier_emb_config=FourierEmb(
+        fourier_emb_config=common.FourierEmb(
             n_freqs=None,
             total_dim=pos_dim,
             n_dims=n_pos_dims,
         ),
         dropout=dropout,
         usage_penalty=usage_penalty,
-        n_subjects=10,
-        per_subject=per_subject,
+        subject_layer=common.SubjectLayers(n_subjects=10, bias=False)
+        if per_subject
+        else None,
     ).build()
-    assert isinstance(merger, ChannelMergerModel)
+    assert isinstance(merger, common.ChannelMergerModel)
 
     out = merger(fake_meg, subject_ids, positions)
     assert out.shape == (batch_size, n_virtual_channels, n_times)
@@ -203,20 +245,18 @@ def test_channel_merger_bipolar(fake_meg, n_pos_dims):
     positions = torch.rand(batch_size, n_in_channels, n_pos_dims * 2)
     subject_ids = torch.arange(batch_size)
 
-    merger = ChannelMerger(
+    merger = common.ChannelMerger(
         n_virtual_channels=n_virtual_channels,
-        fourier_emb_config=FourierEmb(
+        fourier_emb_config=common.FourierEmb(
             n_freqs=None,
             total_dim=pos_dim,
             n_dims=n_pos_dims,
         ),
         dropout=0.0,
         usage_penalty=0.0,
-        n_subjects=10,
-        per_subject=False,
         embed_ref=True,
     ).build()
-    assert isinstance(merger, ChannelMergerModel)
+    assert isinstance(merger, common.ChannelMergerModel)
 
     out = merger(fake_meg, subject_ids, positions)
     assert out.shape == (batch_size, n_virtual_channels, n_times)
@@ -240,9 +280,9 @@ def test_channel_merger_dropout(
     )
     subject_ids = torch.arange(batch_size)
 
-    merger = ChannelMerger(
+    merger = common.ChannelMerger(
         n_virtual_channels=n_virtual_channels,
-        fourier_emb_config=FourierEmb(
+        fourier_emb_config=common.FourierEmb(
             n_freqs=None,
             total_dim=pos_dim,
             n_dims=n_pos_dims,
@@ -257,6 +297,34 @@ def test_channel_merger_dropout(
     assert (weights == 0.0).all()
 
 
+@pytest.mark.parametrize("unmerge", [False, True])
+def test_channel_merger_select_first_if_positions_equal(unmerge: bool) -> None:
+    n_virtual_channels, n_channels = 4, 6
+    positions = torch.rand(3, n_channels, 2)
+    positions[1] = 0.0
+    positions[2] = 0.5
+    positions[2, [0, 2]] = common.INVALID_POS_VALUE
+    merger = common.ChannelMerger(
+        n_virtual_channels=n_virtual_channels,
+        unmerge=unmerge,
+        select_first_if_positions_equal=True,
+    ).build()
+    weights = merger._get_weights(torch.arange(3), positions, positions.device)
+    if unmerge:
+        weights = weights.transpose(1, 2)
+    select_first = torch.eye(n_virtual_channels, n_channels)
+    assert not torch.equal(weights[0], select_first)
+    assert torch.equal(weights[1], select_first)
+    expected = torch.zeros(n_virtual_channels, n_channels)
+    expected[[0, 1, 2, 3], [1, 3, 4, 5]] = 1.0  # channels 0 and 2 are invalid
+    assert torch.equal(weights[2], expected)
+
+    if not unmerge:  # dropout is not implemented for unmerge
+        merger.dropout, merger.dropout_around_channel = 0.1, True
+        weights = merger._get_weights(torch.arange(1), positions[1:2], positions.device)
+        assert (weights == 0.0).all(), "dropout around the channel bans all channels"
+
+
 def test_channel_unmerger_shape(fake_meg):
     chout = 12
     pos_dim = 288
@@ -265,18 +333,58 @@ def test_channel_unmerger_shape(fake_meg):
     positions = torch.randn(batch_size, chout, 2)
     subject_ids = torch.arange(batch_size)
 
-    merger = ChannelMerger(
+    merger = common.ChannelMerger(
         n_virtual_channels=n_virtual_channels,
-        fourier_emb_config=FourierEmb(
+        fourier_emb_config=common.FourierEmb(
             n_freqs=None,
             total_dim=pos_dim,
         ),
         unmerge=True,
     ).build()
-    assert isinstance(merger, ChannelMergerModel)
+    assert isinstance(merger, common.ChannelMergerModel)
 
     out = merger(fake_meg, subject_ids, positions)
     assert out.shape == (batch_size, chout, n_times)
+
+
+@pytest.mark.parametrize("unmerge", [False, True])
+def test_channel_merger_subject_layer(fake_meg: torch.Tensor, unmerge: bool) -> None:
+    batch_size, n_virtual_channels, _ = fake_meg.shape
+    positions = torch.rand(batch_size, n_virtual_channels, 2)
+    positions[:, -2:] = common.INVALID_POS_VALUE
+    subject_ids = torch.zeros(batch_size, dtype=torch.long)
+    merger = common.ChannelMerger(
+        n_virtual_channels=n_virtual_channels,
+        unmerge=unmerge,
+        subject_layer=common.SubjectLayers(n_subjects=3, bias=False, subject_dropout=1.0),
+    ).build()
+    layer = merger.subject_layer
+    assert isinstance(layer, common.SubjectLayersModel)
+    training = merger(fake_meg, subject_ids, positions)
+    merger.eval()
+    shared = merger(fake_meg, subject_ids + 3, positions)
+    torch.testing.assert_close(training, shared)
+    assert not torch.allclose(merger(fake_meg, subject_ids, positions), shared)
+    layer.average_subjects = True
+    torch.testing.assert_close(merger(fake_meg, subject_ids, positions), shared)
+    if unmerge:
+        assert not training[:, -2:].any(), "padded channels must output 0"
+    training.sum().backward()
+    assert layer.weights.grad is not None and layer.weights.grad.isfinite().all()
+
+
+def test_channel_unmerger_invalid_channels_have_finite_grads(fake_meg) -> None:
+    batch_size, n_virtual_channels, _ = fake_meg.shape
+    positions = torch.rand(batch_size, 12, 2)
+    positions[:, -3:] = common.INVALID_POS_VALUE
+    merger = common.ChannelMerger(
+        n_virtual_channels=n_virtual_channels, unmerge=True
+    ).build()
+    out = merger(fake_meg, torch.arange(batch_size), positions)
+    out.sum().backward()
+    assert not out[:, -3:].any(), "padded channels must output 0"
+    assert merger.heads is not None
+    assert merger.heads.grad is not None and merger.heads.grad.isfinite().all()
 
 
 @pytest.mark.parametrize("affine", [True, False])
@@ -284,7 +392,7 @@ def test_norm_denorm_scaler(affine: bool) -> None:
     n_feats = 10
     x1 = torch.rand(100, n_feats)
     x2 = torch.rand(20, n_feats)
-    scaler = NormDenormScaler(x1, affine=affine)
+    scaler = common.NormDenormScaler(x1, affine=affine)
 
     out = scaler(x2)
 
@@ -305,7 +413,7 @@ def test_bahdanau_attention():
 
 def test_unit_norm() -> None:
     x = torch.rand(10, 16)
-    norm = UnitNorm()
+    norm = common.UnitNorm()
     y = norm(x)
     assert torch.allclose(y.norm(dim=-1), torch.tensor(1.0))
 
@@ -321,7 +429,7 @@ def test_mlp(n_layers, hidden_size, norm_kind, nonlin_kind, dropout) -> None:
     output_size = 16
     x = torch.rand(batch_size, input_size)
 
-    mlp = Mlp(
+    mlp = common.Mlp(
         hidden_sizes=[hidden_size] * n_layers,
         norm_layer=norm_kind,
         activation_layer=nonlin_kind,
@@ -346,7 +454,7 @@ def test_mlp_input_output_sizes(output_size) -> None:
     hidden_size = 16
     x = torch.rand(batch_size, input_size)
 
-    mlp = Mlp(
+    mlp = common.Mlp(
         input_size=input_size,
         hidden_sizes=[hidden_size] * 3,
     ).build(
@@ -361,7 +469,7 @@ def test_mlp_input_output_sizes(output_size) -> None:
 @pytest.mark.parametrize("keepdim", [True, False])
 def test_mean(dim: int, keepdim: bool) -> None:
     x = torch.rand((10, 9, 8))
-    mean_layer = Mean(dim=dim, keepdim=keepdim)
+    mean_layer = common.Mean(dim=dim, keepdim=keepdim)
     out = mean_layer(x)
     assert torch.allclose(out, x.mean(dim=dim, keepdim=keepdim))
 
@@ -381,7 +489,7 @@ def test_temporal_downsampling(use_default_config: bool) -> None:
             gelu=False,
         )
 
-    model = TemporalDownsampling(**config_kwargs).build(dim=dim)  # type: ignore
+    model = common.TemporalDownsampling(**config_kwargs).build(dim=dim)  # type: ignore
     out = model(x)
     out_n_times = 1 if use_default_config else n_times // 16
     assert out.shape == (batch_size, 1, out_n_times, dim)
@@ -403,12 +511,12 @@ def test_temporal_downsampling(use_default_config: bool) -> None:
 def test_compute_temporal_adjustment(
     n_times: int, patch_size: int, expected: tuple[int, int]
 ) -> None:
-    assert compute_temporal_adjustment(n_times, patch_size) == expected
+    assert common.compute_temporal_adjustment(n_times, patch_size) == expected
 
 
 def test_apply_temporal_adjustment_pad() -> None:
     x = torch.ones(2, 3, 10)
-    out = apply_temporal_adjustment(x, pad_right=5)
+    out = common.apply_temporal_adjustment(x, pad_right=5)
     assert out.shape == (2, 3, 15)
     assert (out[:, :, :10] == 1).all()
     assert (out[:, :, 10:] == 0).all()
@@ -416,18 +524,17 @@ def test_apply_temporal_adjustment_pad() -> None:
 
 def test_apply_temporal_adjustment_truncate() -> None:
     x = torch.ones(2, 3, 10)
-    out = apply_temporal_adjustment(x, truncate_right=3)
+    out = common.apply_temporal_adjustment(x, truncate_right=3)
     assert out.shape == (2, 3, 7)
 
 
 def test_apply_temporal_adjustment_noop() -> None:
     x = torch.ones(2, 3, 10)
-    out = apply_temporal_adjustment(x)
+    out = common.apply_temporal_adjustment(x)
     assert out is x
 
 
 def test_channel_merger_embed_ref_auto_pad(fake_meg: torch.Tensor) -> None:
-    """ChannelMergerModel auto-pads positions from n_dims to 2*n_dims when embed_ref=True."""
     n_virtual_channels = 8
     n_pos_dims = 2
     pos_dim = (12**n_pos_dims) * 2
@@ -437,20 +544,41 @@ def test_channel_merger_embed_ref_auto_pad(fake_meg: torch.Tensor) -> None:
     positions = torch.rand(batch_size, n_in_channels, n_pos_dims)
     subject_ids = torch.arange(batch_size)
 
-    merger = ChannelMerger(
+    merger = common.ChannelMerger(
         n_virtual_channels=n_virtual_channels,
-        fourier_emb_config=FourierEmb(
+        fourier_emb_config=common.FourierEmb(
             n_freqs=None,
             total_dim=pos_dim,
             n_dims=n_pos_dims,
         ),
         dropout=0.0,
         usage_penalty=0.0,
-        n_subjects=10,
         embed_ref=True,
     ).build()
-    assert isinstance(merger, ChannelMergerModel)
+    assert isinstance(merger, common.ChannelMergerModel)
     assert merger.embed_ref is True
 
     out = merger(fake_meg, subject_ids, positions)
     assert out.shape == (batch_size, n_virtual_channels, n_times)
+
+
+def test_meg_sensor_layout_matches_neuralset() -> None:
+    assert common.MEG_COIL_CLASSES == MegChannelPositions.COIL_CLASSES
+    assert common.MEG_POSITION_FEATURES == MegChannelPositions.N_FEATURES
+    assert common.CHANNEL_TYPES == ChannelType.CH_TYPES
+    assert common.INVALID_CHANNEL_TYPE == ChannelType.INVALID_VALUE
+
+
+def test_require_names_the_extra() -> None:
+    common.require("torch")
+    with pytest.raises(ImportError, match=r"pip install 'neuraltrain\[brainjepa\]'"):
+        common.require("not_a_package_xyz", extra="brainjepa")
+
+
+def test_weights_cache_keeps_an_earlier_download(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    assert common.weights_cache("swift") == tmp_path / ".cache" / "neuraltrain" / "swift"
+    (tmp_path / ".cache" / "brainai" / "swift").mkdir(parents=True)
+    assert common.weights_cache("swift") == tmp_path / ".cache" / "brainai" / "swift"

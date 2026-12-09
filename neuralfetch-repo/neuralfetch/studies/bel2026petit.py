@@ -376,6 +376,10 @@ class Bel2026PetitRead(_Bel2026PetitBase):
 
     Notes:
         - Words that cannot be aligned to triggers are kept as MissedWord events.
+        - sub-01 has no head digitization (no head-shape points), and sub-44's
+          head is ~6 cm off the helmet center in run 05: Maxwell filtering needs
+          a manual origin for the former and fails in head coordinates for the
+          latter.
     """
 
     aliases: tp.ClassVar[tuple[str, ...]] = ("LPP-Read", "LPP MEG Read")

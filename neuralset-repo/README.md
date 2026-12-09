@@ -15,13 +15,12 @@ to AI-ready batched tensors.
 
 ```bash
 pip install neuralset
+pip install neuralfetch  # optional: studies of public datasets
 ```
 
 ## Quick example
 
 ```python
-# First install study dependencies:
-# pip install neuralfetch
 import neuralset as ns
 
 # Load a study and download its data (MNE sample, ~1.6GB on first run).
@@ -64,4 +63,4 @@ restrictions that govern your use of that content.
 
 ## License
 
-This project is licensed under the MIT License. See [LICENSE](LICENSE) for details.
+This project is licensed under the MIT License. See [LICENSE](https://github.com/facebookresearch/neuroai/blob/main/neuralset-repo/LICENSE) for details.
