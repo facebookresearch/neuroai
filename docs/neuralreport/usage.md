@@ -5,59 +5,6 @@ myst:
 
 # Using NeuralReport
 
-## RidgeCV backend
-
-RidgeCV regression defaults to the **blockwise** backend. It accumulates
-feature covariance and feature–target cross-products in replayable row blocks,
-then fits one global ridge model. Alpha selection uses exact training-internal
-leave-one-out MSE, with joint or per-target regularization.
-Validation uses held-out folds independently of the training-internal alpha selection.
-
-The same backend is used by epoch-locked `stepwise_ridge` (SlidingWindow),
-continuous `stepwise_mapper`, Mapper, TimeGen and TRF. TRF also generates delayed
-rows blockwise instead of materializing the full samples × features × lags
-matrix. The solver inherits the estimator's resolved device; NumPy/default runs
-use CPU, and an explicitly requested CUDA solver never falls back to CPU.
-
-Configure a regression head in a validation TOML:
-
-```toml
-[model.estimator]
-name = "RidgeCV"
-backend = "blockwise"
-block_size = 4096
-```
-
-`backend` can be omitted to use the blockwise default. To use sklearn instead:
-
-```toml
-[model.estimator]
-name = "RidgeCV"
-backend = "sklearn"
-```
-
-The backend accepts dense float32/float64 inputs. The explicit sklearn backend
-is required for two-fold alpha selection (`cv_alpha = true`) or an explicit
-`solver`. Unsupported blockwise options and
-nonfinite/ill-conditioned fit statistics raise rather than silently changing
-backend or alpha-selection semantics. RidgeClassifierCV and DummyClassifier
-remain sklearn models.
-
-Solver memory scales as `O(p² + p × targets + alphas × targets +
-block_size × (p + targets))`, plus eigensolver workspace, where `p` is the input
-feature count (features × lags for TRF). Wide feature covariance can still be
-large. Caller-owned recordings, epoch tensors, scaler copies, targets and
-predictions are not made streaming by this backend; lower solver memory is not
-a guarantee that a particular study fits its worker allocation.
-
-Blockwise and sklearn have distinct scoring-cache identities, including when
-blockwise is selected implicitly. Preprocessing caches are unaffected. Cache
-identities and metadata use the API's `model.estimator` field; no alternative
-input spelling or cache-read fallback is provided.
-
-Numerical parity is not bitwise identity, particularly for near alpha ties or
-ill-conditioned designs.
-
 ## Setup: environment variables
 
 neuralreport has no site-specific defaults: where studies are read from, where
@@ -77,7 +24,7 @@ Set these once (e.g. in your shell rc) before running a validation:
 | `NEURALREPORT_DEFAULT_SLURM_ACCOUNT` | Account every job is charged to | Your SLURM default account |
 | `NEURALREPORT_TIMELINES_CLUSTER` | Where timelines load: `auto` (SLURM once enough are missing, else the local pool), `local`, `slurm` | `auto` |
 | `NEURALREPORT_TIMELINES_SLURM_MIN` | Missing timelines at which `auto` loads them on SLURM | `256` |
-| `NEURALREPORT_WORKER_MEM_GB` | Memory budgeted per local pool worker, against the cgroup limit (or available memory with `pip install neuralreport[resources]`) | `3` |
+| `NEURALREPORT_WORKER_MEM_GB` | Memory budgeted per local pool worker, against the cgroup limit (or available memory with the `resources` extra, `psutil`) | `3` |
 
 ```bash
 export NEURALSET_STUDY_FOLDER=/path/to/studies
@@ -166,14 +113,7 @@ neuralreport serve
 neuralreport serve --output-dir /path/to/other/neuralreports --port 8000
 ```
 
-The `neuralreport` console script is installed with the package (see the
-`[project.scripts]` entry in `pyproject.toml`). The explicit `neuralreport
-validate ...` and `python -m neuralreport validate ...` forms continue to work.
-
-When more than one study is run, a progress bar tracks
-the batch and each study runs sequentially in the foreground. A study that fails
-is logged and skipped so the rest still run; a summary of successes/failures is
-printed at the end and the command exits non-zero if any failed.
+`neuralreport validate ...` and `python -m neuralreport validate ...` work too.
 
 > Routed configs default to `light` (a subset of subjects). Use `--tier full`
 > for all subjects. Routed tiers use `cluster = "auto"`: Slurm when `sbatch`
@@ -200,24 +140,37 @@ takes:
 | `--cache-dir` | Cache dir. Defaults to `NEURALREPORT_CACHE_DIR`, else `<output-dir>/.cache`. |
 | `--study-folder` | Root folder for study data (default: auto-detect via `NEURALSET_STUDY_FOLDER`). |
 | `--task` | Run only the named `[tasks.<name>]` task (single-study runs only). When omitted, all tasks run sequentially. |
-| `--tier` | Apply a `[tier.<name>]` overlay (e.g. `light`, `full`) from the config. Changes only scope (query) + compute (infra, decoding `time_decimation`), never the science. Routed configs always declare `light`/`full`; omit to run the base config in-process (see the note below). |
+| `--tier` | Apply a `[tier.<name>]` overlay (e.g. `light`, `full`) from the config. Changes only scope (query) + compute (infra, decoding `time_decimation`), never the science. Omit to use the config's `default_tier` (routed configs: `light`), else the base config. |
 | `--query` | Pandas query to pre-filter timelines, e.g. `'subject_index < 1'`. |
-| `--cluster` | exca execution backend (`slurm`, `local`, or omit for local in-process). Propagates to the neuro/feature extractors and `SlidingWindow`. |
+| `--cluster` | exca execution backend (`auto`, `slurm`, `local`). Defaults to `NEURALREPORT_DEFAULT_CLUSTER`, else local in-process. Propagates to the neuro/feature extractors and `SlidingWindow`. |
 | `--slurm-partition` | SLURM partition (only used with `--cluster slurm`). |
+| `--slurm-qos`, `--slurm-account`, `--slurm-gpu-partition`, `--slurm-gpu-qos` | SLURM placement overrides; see [Setup: environment variables](#setup-environment-variables). |
 | `--slurm-time-min` | SLURM wall-time in minutes (maps to exca `timeout_min`; only with `--cluster slurm`). |
 | `--slurm-gpus-per-node` | GPUs to request per SLURM worker (maps to exca `gpus_per_node`; only with `--cluster slurm`). |
 | `--slurm-constraint` | SLURM node feature constraint (e.g. `volta32gb`; only with `--cluster slurm`). |
 | `--mode` | Cache mode passed through to exca (`cached` default, `retry`, `force`, `read-only`). `cached` reuses the cache and computes only misses; `retry` recomputes only entries that previously errored (useful after fixing a bug); `force` ignores the cache and recomputes everything; `read-only` never computes and raises on a cache miss. Use `--mode force` after changing study source code. |
 | `-j`, `--jobs` | Number of studies to validate concurrently (default `1`, in-process/sequential). With `>1`, each study runs as its own `neuralreport validate` subprocess with a per-study log under `--log-dir` and an ok/empty/failed roll-up; cannot combine with `--config`. |
-| `--dry-run` | Print the studies (or, with `--jobs > 1`, the exact subprocess commands) that would run, then exit without running anything. |
+| `--dry-run` | Print the plan (per study: effective tier and query, resolved compute, output paths; with `--jobs > 1`, also the subprocess commands), then exit without running anything. |
 | `--log-dir` | Parallel mode (`--jobs > 1`) only: directory for per-study logs (default: `<output-dir>/logs`). |
 | `--build-index` / `--no-build-index` | Rebuild `index.html` once at the end of the batch (on by default). The per-report records are always written, so the index can be regenerated later with `neuralreport index`. |
 | `--log-file` | Path for the run log. Defaults to `<output-dir>/logs/validate-<timestamp>.log`. |
 | `--no-log-file` | Disable the run log file (console logging still applies). |
+| `--all-event-types`, `--projection`, `--mesh`, `--embedding`, `--speech-encoding` | Auto-routing options; see [Auto-routing](auto-routing.md#5-selecting-options-and-overriding-the-router). Not used with `--config`. |
+| `--network-atlas` | fMRI encoding network breakdown: `cabnp` (the bare flag) or `yeo17`. Schaefer routes use CAB-NP by default; other routes have none unless selected. |
 
 `validate` also writes one machine-readable `<stem>.summary.json` record next to
 every report (verdict, landing-page fields, timings, cache dependency graph);
 see [Machine-readable verdict](#machine-readable-verdict-and-the-neural-report-api).
+
+`neuralreport serve --output-dir <dir> [--host HOST] [--port PORT]
+[--no-build-index] [--refresh-interval SECONDS]` launches a simple threaded HTTP
+server over an existing output dir (rebuilding `index.html` first by default) —
+the quickest way to satisfy the "serve over HTTP, not `file://`" requirement
+below. While it runs, a background thread watches the per-report
+`<stem>.summary.json` records and rebuilds `index.html` / `index.manifest.json` whenever they change
+(every `--refresh-interval` seconds, default 5; `0` disables), so an open index
+tab picks up newly finished reports without a manual reload (see
+[Index page](#index-page)).
 
 ### Runtime measurements
 
@@ -283,25 +236,11 @@ by_study = grouped_timings(report_root, by="study")
 by_device = grouped_timings(report_root, by="device")
 ```
 
-For instrumentation, use `PhaseTimings.phase(name)` around sequential coarse
-work and `PhaseTimings.snapshot()` for one consistent elapsed/accounted/overhead
+For instrumentation, use `neuralreport.compute.PhaseTimings`: `phase(name)` around sequential coarse
+work and `snapshot()` for one consistent elapsed/accounted/overhead
 view. Mark durations measured before the clock started with
 `record(name, seconds, external=True)`. Step details refine a phase rather than
 increase its total.
-
-`neuralreport serve --output-dir <dir> [--host HOST] [--port PORT]
-[--no-build-index] [--refresh-interval SECONDS]` launches a simple threaded HTTP
-server over an existing output dir (rebuilding `index.html` first by default) —
-the quickest way to satisfy the "serve over HTTP, not `file://`" requirement
-below. While it runs, a background thread watches the per-report
-`<stem>.summary.json` records and rebuilds `index.html` / `index.manifest.json` whenever they change
-(every `--refresh-interval` seconds, default 5; `0` disables), so an open index
-tab picks up newly finished reports without a manual reload (see
-[Index page](#index-page)).
-
-CLI flags override the per-study `[infra]` defaults in the TOML (see below), so a
-study whose TOML sets `cluster = "slurm"` submits to SLURM automatically without
-any flag.
 
 ### Run logging
 
@@ -319,7 +258,8 @@ verdict. Logs and summaries are best-effort.
 ## What's in a report
 
 A report is an HTML file written into the study's folder as
-`<slug>/<slug>[_<task>][_<tier>]_<stamp>_validation.html`, where `<stamp>` is
+`<slug>/<slug>[_<task>][_<tier>][_<projection>]_<stamp>_validation.html` (the
+projection only for fMRI), where `<stamp>` is
 the run's UTC instant (`20261027T130600Z`). Every run is therefore a
 **snapshot** that leaves the previous one in place; the index page, `export`
 and the tree-shaker's referenced set use only the newest snapshot of each
@@ -336,16 +276,21 @@ sidebar and a light/dark theme toggle.
 Sections render only when their inputs exist (a metadata-only TOML still produces
 a valid report). In order:
 
+- **Validation Verdict** — the verdict and the signal checks behind it (see
+  [Machine-readable verdict](#machine-readable-verdict-and-the-neural-report-api)).
 - **Overview / References** — lead description, key-facts table (modality,
   device/TR, subjects), and BibTeX citations when provided.
 - **Data Volume / Study Overview** — examples-per-subject (respecting `--query`)
   and a subject x timeline treemap.
+- **Sensor Locations (3D)** — sensor or electrode positions.
 - **Events** — an interactive browser: participant/timeline dropdowns driving a
   sortable events table linked to an event-time plot, with type filters and a
   time-range slider. Stimulus `description` and `code` columns appear (as
   filterable categorical chips) when present, so multiclass paradigms (e.g. SSVEP
   frequency labels) are self-describing. Events are read on demand from the
   parquet cache (hyparquet).
+- **Evoked** — the group grand-average ERP/ERF beside a selectable participant
+  (not for fMRI).
 - **Decoding** — an interactive group grand-average plot with per-subject toggles
   (and an optional `reference_metric` overlay), preceded by a Class Balance note
   and followed by a peak-score-per-subject summary. The chance line is drawn at
@@ -357,9 +302,10 @@ a valid report). In order:
   panel sharing one color scale) when an `encoding`/`trf` config produced scores:
   topomaps for EEG/MEG, inflated-surface stat maps (lateral + medial views per
   hemisphere) for fMRI. Every map shows each channel's or vertex's score averaged
-  over the analysis window, the same for all modalities. fMRI studies also get a
-  **Yeo-17 network breakdown** of the grand-average vertex scores (per-network
-  mean bar chart beside a matching-colour hemisphere map).
+  over the analysis window, the same for all modalities. fMRI reports can add a
+  **network breakdown** of the grand-average scores (per-network mean bar chart
+  beside a matching-color hemisphere map; `--network-atlas`, CAB-NP by default
+  for Schaefer routes).
 - **Connectivity** — per-subject connectivity matrices for EEG/MEG and an
   optional prediction. Cohort connectivity requires matching channel names and
   types across participants; differences in channel order are aligned, but
@@ -371,6 +317,7 @@ a valid report). In order:
 - **Validation Configuration** — the environment versions and the full *effective*
   TOML (defaults merged with task overrides, every step resolved), syntax-
   highlighted with a copy button so it can be lifted verbatim.
+- **Runtime** — see [Runtime measurements](#runtime-measurements).
 
 Lazy loading uses `fetch`/dynamic `import`. The report's own interactivity ships
 as hand-authored ES modules served from the colocated `_static/` directory; they
@@ -380,9 +327,6 @@ Plotly/DataTables/hyparquet). ES modules and the CDN libs both require HTTP — 
 view the report over HTTP (e.g. `neuralreport serve --output-dir <output-dir>`), not
 as a bare `file://` URL, and with network access to the CDNs. See
 [Serving with Node](#serving-with-node) for serving without Python.
-
-> Per-subject ERP/ERF evoked figures and per-subject score plots are temporarily
-> not embedded; they will be re-added in a follow-up.
 
 ## Static-site exports
 
@@ -854,12 +798,58 @@ The key fields are:
 - **tasks** — multi-task studies define one `[tasks.<name>]` table per task; each
   is merged over the top-level config to form the effective config for that task.
 
-> [!IMPORTANT]
-> Routed configs default to the `light` tier (`StudyValidation.default_tier`,
-> set by the router). The routed `[tier.light]` and `[tier.full]` overlays use
-> `cluster = "auto"`: Slurm when `sbatch` is available, otherwise a bounded
-> local process pool. Slurm partition, QOS, and account come from the site
-> variables above unless explicitly configured.
+### RidgeCV backend
+
+RidgeCV regression defaults to the **blockwise** backend. It accumulates
+feature covariance and feature–target cross-products in replayable row blocks,
+then fits one global ridge model. Alpha selection uses exact training-internal
+leave-one-out MSE, with joint or per-target regularization.
+Validation uses held-out folds independently of the training-internal alpha selection.
+
+The same backend is used by epoch-locked `stepwise_ridge` (SlidingWindow),
+continuous `stepwise_mapper`, Mapper, TimeGen and TRF. TRF also generates delayed
+rows blockwise instead of materializing the full samples × features × lags
+matrix. The solver inherits the estimator's resolved device; NumPy/default runs
+use CPU, and an explicitly requested CUDA solver never falls back to CPU.
+
+Configure a regression head in a validation TOML:
+
+```toml
+[model.estimator]
+name = "RidgeCV"
+backend = "blockwise"
+block_size = 4096
+```
+
+`backend` can be omitted to use the blockwise default. To use sklearn instead:
+
+```toml
+[model.estimator]
+name = "RidgeCV"
+backend = "sklearn"
+```
+
+The backend accepts dense float32/float64 inputs. The explicit sklearn backend
+is required for two-fold alpha selection (`cv_alpha = true`) or an explicit
+`solver`. Unsupported blockwise options and
+nonfinite/ill-conditioned fit statistics raise rather than silently changing
+backend or alpha-selection semantics. RidgeClassifierCV and DummyClassifier
+remain sklearn models.
+
+Solver memory scales as `O(p² + p × targets + alphas × targets +
+block_size × (p + targets))`, plus eigensolver workspace, where `p` is the input
+feature count (features × lags for TRF). Wide feature covariance can still be
+large. Caller-owned recordings, epoch tensors, scaler copies, targets and
+predictions are not made streaming by this backend; lower solver memory is not
+a guarantee that a particular study fits its worker allocation.
+
+Blockwise and sklearn have distinct scoring-cache identities, including when
+blockwise is selected implicitly. Preprocessing caches are unaffected. Cache
+identities and metadata use the API's `model.estimator` field; no alternative
+input spelling or cache-read fallback is provided.
+
+Numerical parity is not bitwise identity, particularly for near alpha ties or
+ill-conditioned designs.
 
 ## Auto-routing a config
 
