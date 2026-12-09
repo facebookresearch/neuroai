@@ -13,6 +13,7 @@ config assembly are delegated to :mod:`neuralbench.registry` and
 """
 
 import argparse
+import difflib
 import importlib.metadata
 import json
 import logging
@@ -21,11 +22,14 @@ import subprocess
 import sys
 import traceback
 import typing as tp
+import warnings
+from collections import Counter
 from contextlib import nullcontext
 from pathlib import Path
 
 from neuralbench import registry
-from neuralbench.experiment_config import UnreleasedDatasetError, build_experiment_configs
+
+# torch, lightning and the model zoo load when a command runs: --help answers at once
 
 logger = logging.getLogger(__name__)
 
@@ -35,9 +39,22 @@ def setup_logging() -> None:
     logging.basicConfig(level=logging.INFO)
     for name in ("numexpr", "fontTools", "fontTools.subset", "fontTools.ttLib"):
         logging.getLogger(name).setLevel(logging.WARNING)
+    for name in ("httpx", "httpx2"):  # a line per Hugging Face request
+        logging.getLogger(name).setLevel(logging.WARNING)
     logging.getLogger("matplotlib.font_manager").setLevel(logging.WARNING)
     for name in ("exca", "neuralset"):  # they have their own handlers
         logging.getLogger(name).propagate = False
+    # MNE's filter designs and joblib progress (read when mne is imported, after this)
+    os.environ.setdefault("MNE_LOGGING_LEVEL", "WARNING")
+    for name in ("lightning.pytorch", "lightning.fabric"):
+        logging.getLogger(f"{name}.utilities.rank_zero").addFilter(_drop_lightning_tips)
+    # srun hint of local runs in an allocation; CPU notes of Dummy and CPU-only machines
+    noise = "The `srun` command is available|GPU available but not used|'pin_memory'"
+    warnings.filterwarnings("ignore", message=f"({noise})")
+
+
+def _drop_lightning_tips(record: logging.LogRecord) -> bool:
+    return not str(record.msg).startswith("💡 Tip:")  # litlogger, litmodels ads
 
 
 def _package_version() -> str | None:
@@ -172,8 +189,9 @@ def run_benchmark(
         raise ValueError(
             "Cannot use force, retry, or prepare flags when plotting cached results."
         )
+    from neuralbench import experiment_config
 
-    configs = build_experiment_configs(
+    configs = experiment_config.build_experiment_configs(
         device,
         task,
         model=model,
@@ -213,6 +231,7 @@ def run_benchmark(
         )
         if not plot_cached:
             agg.prepare()
+            _log_next_steps(agg.experiments, debug=debug)
             return []
         logger.info("--- PREPARING GLOBAL PLOTS AND TABLES ---")
         results = agg.run(cached_only=True)
@@ -230,30 +249,58 @@ def run_benchmark(
         return results
 
 
-_TASK_CHOICES = [
-    *registry.TASK_ALIASES,
-    *registry.ALL_SUITES,
-    *registry.ALL_TASKS,
-    *registry.ALL_UNVALIDATED_TASKS,
-]
+def _log_next_steps(experiments: tp.Sequence[tp.Any], *, debug: bool) -> None:
+    """How the runs just launched stand, and what to run next."""
+    from neuralbench.config_manager import SAVE_DIR
+
+    counts = Counter(exp.infra.status() for exp in experiments)
+    states = ", ".join(f"{n} {state}" for state, n in sorted(counts.items()))
+    if debug:
+        nxt = "drop --debug for the full config"
+    else:
+        nxt = f"results in {SAVE_DIR}; once completed, add --plot-cached for figures"
+    if counts["failed"]:
+        nxt += "; add -r to rerun the failed ones"
+    logger.info("%d experiment(s): %s. Next: %s.", len(experiments), states, nxt)
 
 
 def _task_arg(token: str) -> str:
-    """A task name, aggregate or suite, optionally followed by ``:datasets``."""
-    name, sep, datasets = token.partition(":")
-    if name not in _TASK_CHOICES:
-        raise argparse.ArgumentTypeError(
-            f"invalid choice: {name!r} (choose from {', '.join(_TASK_CHOICES)})"
-        )
+    """A task, aggregate or suite name, optionally followed by ``:datasets``."""
+    _, sep, datasets = token.partition(":")
     if sep and not all(datasets.split(",")):
         raise argparse.ArgumentTypeError(f"empty dataset name in {token!r}")
     return token
 
 
+def _device_task_names(device: str) -> list[str]:
+    tasks = registry.TASKS.get(device, []) + registry.UNVALIDATED_TASKS.get(device, [])
+    return [*registry.TASK_ALIASES, *registry.SUITES.get(device, {}), *tasks]
+
+
+def _suggest(name: str, names: tp.Sequence[str]) -> str:
+    """`` Did you mean ...?`` for the names *name* is a prefix or near-miss of."""
+    close = [n for n in names if n.startswith(name)][:3]
+    close = close or difflib.get_close_matches(name, names, n=3)
+    return f" Did you mean {' or '.join(map(repr, close))}?" if close else ""
+
+
+def _check_names(device: str, tasks: list[str], models: list[str] | None) -> str | None:
+    """An error for the first task or model *device* does not have, else ``None``."""
+    names = _device_task_names(device)
+    if bad := [n for n in (t.partition(":")[0] for t in tasks) if n not in names]:
+        others = [d for d in registry.ALL_DEVICES if bad[0] in _device_task_names(d)]
+        where = f" (a task of {', '.join(others)})" if others else ""
+        return f"{device} has no task {bad[0]!r}{where}.{_suggest(bad[0], names)} See --help."
+    known = [*registry.MODEL_ALIASES, *registry.ALL_MODELS]
+    if bad := [m for m in models or [] if m not in known]:
+        return f"unknown model {bad[0]!r}.{_suggest(bad[0], known)} See --help."
+    return None
+
+
 def run_benchmark_cli() -> None:
     """CLI entry point for ``neuralbench``: parses the arguments of :func:`run_benchmark`."""
     parser = argparse.ArgumentParser(
-        description="Run neuralbench.",
+        description="Run NeuralBench, e.g. neuralbench eeg audiovisual_stimulus -m reve dummy.",
         epilog=registry._format_datasets_epilog(),
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
@@ -325,16 +372,15 @@ def run_benchmark_cli() -> None:
         action="store_true",
         help="Run single experiment to prepare cache.",
     )
-    model_choices = [*registry.MODEL_ALIASES, *registry.ALL_MODELS]
     parser.add_argument(
         "-m",
         "--model",
         nargs="*",
-        choices=model_choices,
         metavar="MODEL",
         help=(
-            "Override config to use one or more predefined models. Multiple models "
-            f"will be run in the grid. Choose from: {', '.join(model_choices)}."
+            "Model(s) to run instead of the device's default, each in the grid: a "
+            f"group ({', '.join(registry.MODEL_ALIASES)}) or a model name, as listed "
+            "on https://facebookresearch.github.io/neuroai/stable/neuralbench/models/models.html."
         ),
     )
     parser.add_argument(
@@ -404,9 +450,10 @@ def run_benchmark_cli() -> None:
             "Example: --space mni fsaverage5 or --space all"
         ),
     )
-    from neuralbench.sweep import AXIS_GROUPS, available_axes
+    from neuralbench.registry import SWEEP_AXIS_GROUPS as AXIS_GROUPS
+    from neuralbench.registry import available_sweep_axes
 
-    sweep_choices = [*available_axes(), *AXIS_GROUPS]
+    sweep_choices = [*available_sweep_axes(), *AXIS_GROUPS]
     parser.add_argument(
         "--sweep",
         nargs="+",
@@ -421,6 +468,13 @@ def run_benchmark_cli() -> None:
         ),
     )
     args = parser.parse_args()
+    error = _check_names(args.device, args.task, args.model)
+    if error:
+        parser.error(error)
+
+    from neuralbench.config_manager import ConfigNotFoundError
+    from neuralbench.experiment_config import UnreleasedDatasetError
+    from neuralset.base import MissingRequirementError
 
     try:
         run_benchmark(
@@ -441,8 +495,9 @@ def run_benchmark_cli() -> None:
             plot_cached=args.plot_cached,
             sweep=args.sweep,
         )
-    except UnreleasedDatasetError as error:  # nothing to run: a message, not a traceback
-        sys.exit(f"neuralbench: error: {error}")
+    # what the user fixes, not the code: a message, not a traceback
+    except (UnreleasedDatasetError, MissingRequirementError, ConfigNotFoundError) as err:
+        sys.exit(f"neuralbench: error: {err}")
     except Exception:
         if not args.pdb:
             raise

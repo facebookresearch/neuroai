@@ -52,6 +52,8 @@ from neuralbench.plots._constants import (
 )
 from neuralbench.plots.normalized_summary import apply_task_norm, compute_task_bounds
 from neuralbench.registry import DEFAULTS_DIR, load_yaml_config
+from neuralbench.registry import SWEEP_AXIS_GROUPS as AXIS_GROUPS
+from neuralbench.registry import available_sweep_axes as available_axes
 from neuralbench.samplers import MinSamplesSampler
 
 if tp.TYPE_CHECKING:
@@ -69,21 +71,9 @@ Kind = tp.Literal["degradation", "sensitivity"]
 ModelKind = tp.Literal["foundation", "task_specific", "baseline"]
 #: the level label of a sensitivity axis's default point
 DEFAULT_LEVEL = "default"
-#: names that stand for several sensitivity axes on the command line
-AXIS_GROUPS: dict[str, list[str]] = {
-    "optimization": ["lr", "weight_decay", "batch_size", "epochs"],
-    # task-specific models only: foundation models keep the preprocessing of their
-    # pretraining (shared_preprocessing is the opt-in check)
-    "preprocessing": ["sampling_rate", "band_pass", "scaling"],
-}
 #: the seeds of every degradation sweep, two more than the benchmark's: the
 #: capability scores compare models on a few points, and few-shot subsets differ by seed
 SEEDS = [33, 34, 35, 36, 37]
-
-
-def available_axes() -> list[str]:
-    """Names of the shipped sweep axes (``defaults/sweep/*.yaml`` stems)."""
-    return sorted(p.stem for p in SWEEP_DIR.glob("*.yaml"))
 
 
 def expand_axes(names: tp.Iterable[str]) -> list[str]:

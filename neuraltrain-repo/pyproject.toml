@@ -87,6 +87,7 @@ neurostorm = ["mamba-ssm>=2.2.2"]  # NeuroSTORM's CUDA scan; a group: --all-extr
 extend = "../pyproject.toml"
 
 [project.urls]
+  Documentation = "https://facebookresearch.github.io/neuroai/stable/neuraltrain/"
   Source = "https://github.com/facebookresearch/neuroai"
   Tracker = "https://github.com/facebookresearch/neuroai/issues"
 
