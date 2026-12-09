@@ -26,6 +26,7 @@ See the [full documentation](https://facebookresearch.github.io/neuroai/) for in
 ### <a href="https://facebookresearch.github.io/neuroai/neuralset/index.html#gh-light-mode-only"><img src="https://dl.fbaipublicfiles.com/neuroai/site-media/logos/neuralset-on-light.svg#gh-light-mode-only" alt="NeuralSet" height="40"></a><a href="https://facebookresearch.github.io/neuroai/neuralset/index.html#gh-dark-mode-only"><img src="https://dl.fbaipublicfiles.com/neuroai/site-media/logos/neuralset-on-dark.svg#gh-dark-mode-only" alt="NeuralSet" height="40"></a>
 
 Build your efficient Neuro AI data loader.
+Miaou
 
 ```bash
 pip install neuralset
