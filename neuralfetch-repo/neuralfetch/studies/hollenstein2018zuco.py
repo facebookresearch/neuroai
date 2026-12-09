@@ -181,7 +181,7 @@ class Hollenstein2018Zuco(study.Study):
         return fname
 
     def _load_timeline_events(self, timeline: dict[str, tp.Any]) -> pd.DataFrame:
-        # own loader name: neuro caches key on this JSON, not on the version
+        # renamed from _load_raw: neuro caches key on this JSON, not on the version
         info = study.SpecialLoader(method=self._load_eeg, timeline=timeline).to_json()
         eeg_events = pd.DataFrame(
             [

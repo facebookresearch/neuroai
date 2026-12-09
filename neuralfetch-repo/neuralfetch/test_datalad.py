@@ -4,8 +4,6 @@
 # This source code is licensed under the license found in the
 # LICENSE file in the root directory of this source tree.
 
-"""DataLad integration tests using only small local git-annex datasets."""
-
 import shutil
 import typing as tp
 from pathlib import Path
@@ -136,6 +134,6 @@ def test_datalad_local_old_marker_is_rechecked(
     source_dataset: Path, tmp_path: Path
 ) -> None:
     obj = _downloader(source_dataset, tmp_path / "target")
-    obj.get_success_file().write_text("success")
+    obj.get_success_file().write_text("success", encoding="utf8")
     obj.download()
     assert _fetched(obj) == set(_CONTENTS)

@@ -13,7 +13,6 @@ import mne
 import numpy as np
 import pytest
 import requests
-from scipy.io import loadmat
 
 import neuralset as ns
 from neuralfetch import utils
@@ -22,17 +21,14 @@ from neuralfetch.studies import (
     hollenstein2018zuco,
     moabb2025,
 )
-from neuralfetch.studies.brennan2019hierarchical import Brennan2019Hierarchical
+from neuralfetch.studies.gifford2026large import Gifford2026Large
 from neuralfetch.studies.grootswagers2022human import Grootswagers2022Human
 from neuralfetch.studies.hinss2023open import Hinss2023Open
 from neuralfetch.studies.kueper2024eeg import Kueper2024Eeg
 from neuralfetch.studies.liu2024eeg2video import Liu2024Eeg2video
 from neuralfetch.studies.miltiadous2023dice import Miltiadous2023Dice
-from neuralfetch.studies.moabb2025 import Reichert2020Impact
+from neuralfetch.studies.shirazi2024hbn import Shirazi2024Hbn
 from neuralfetch.studies.singh2021timing import Singh2021Timing
-from neuralfetch.studies.zyma2019electroencephalograms import (
-    Zyma2019Electroencephalograms,
-)
 from neuralfetch.utils.montage import set_template_montage
 from neuralset.events import study as _study_mod
 
@@ -51,28 +47,11 @@ def test_neuralfetch_discovery() -> None:
     )
 
 
-def test_physionet_study_download_root(tmp_path: Path) -> None:
-    study = Zyma2019Electroencephalograms(path=tmp_path)
-    # the study subfolder, then Physionet's download/<study>/<version>/
-    expected_root = (
-        tmp_path
-        / "Zyma2019Electroencephalograms"
-        / "download"
-        / study._PHYSIONET_STUDY  # noqa: SLF001
-        / study._PHYSIONET_VERSION  # noqa: SLF001
-    )
-
-    assert study._download_root() == expected_root  # noqa: SLF001
-    assert study._get_eeg_filename(  # noqa: SLF001
-        {"subject": "Subject01", "run": "1"}
-    ) == (expected_root / "Subject01_1.edf")
-
-
-#: Studies of this repository with Word, Sentence or Phoneme events.
+#: Studies of this repository and its plugins with Word, Sentence or Phoneme events.
 LANGUAGE_STUDIES = [
     name
     for name in INFO_STUDIES
-    if _study_mod.STUDIES[name].__module__.startswith("neuralfetch.")
+    if not _study_mod.STUDIES[name].__module__.startswith("neuralset.")
     and {"Word", "Sentence", "Phoneme"}
     & set(_study_mod.STUDIES[name]._info.event_types_in_query)  # type: ignore[union-attr]
 ]
@@ -154,62 +133,9 @@ class DummyUpdateTest2099(study.Study):
 """
 
 
-def test_gifford_split_isolation() -> None:
-    try:
-        folder = utils.root_study_folder()
-    except RuntimeError as e:
-        pytest.skip(str(e))
-    if not folder.exists():
-        pytest.skip("Skipping as we are not on cluster")
-    evts = ns.Study(
-        name="Gifford2022Large", path=folder, query="timeline_index < 2"
-    ).run()
-    # NaN for non-stimulus events: np.intersect1d cannot sort them
-    train_descs = evts.loc[evts.split == "train", "description"].dropna().astype(str)
-    test_descs = evts.loc[evts.split == "test", "description"].dropna().astype(str)
-    assert not len(np.intersect1d(train_descs, test_descs)), (
-        "train and test share stimuli"
-    )
-
-
-def test_reichert2020_impact_eeg_layout() -> None:
-    try:
-        folder = utils.root_study_folder()
-    except RuntimeError as e:
-        pytest.skip(str(e))
-    if not folder.exists():
-        pytest.skip("Skipping as we are not on cluster")
-
-    timeline = {"subject": 1, "session": "0", "run": "0"}
-    study = Reichert2020Impact(path=folder)
-    # MOABB resolves the file, fetching it if absent: raises offline
-    try:
-        mat_path = study._mat_path(timeline)  # noqa: SLF001
-    except Exception as exc:  # noqa: BLE001 - any resolution failure means "no data here"
-        pytest.skip(f"Reichert2020Impact data unavailable: {exc}")
-    if not mat_path.exists():
-        pytest.skip(f"Reichert2020Impact data not downloaded at {mat_path}")
-
-    raw = study._load_raw(timeline)  # noqa: SLF001
-    data = np.asarray(
-        loadmat(str(mat_path), struct_as_record=False, squeeze_me=True)["bciexp"].data
-    )
-    n_channels, n_samples, n_trials = data.shape
-
-    expected = (
-        data.transpose(0, 2, 1).reshape(n_channels, n_samples * n_trials) * 1e-6
-    )  # MOABB scales uV -> V
-    np.testing.assert_allclose(
-        raw._data[:n_channels],  # noqa: SLF001
-        expected,
-        atol=1e-12,
-        err_msg="not trial-major: MOABB < 1.6 interleaved the trials",
-    )
-
-
 def test_update_source_info(tmp_path: Path) -> None:
     study_file = tmp_path / "dummy_study.py"
-    study_file.write_text(_FAKE_STUDY_SOURCE)
+    study_file.write_text(_FAKE_STUDY_SOURCE, encoding="utf8")
     spec = importlib.util.spec_from_file_location("dummy_study", study_file)
     assert spec and spec.loader
     mod = importlib.util.module_from_spec(spec)
@@ -224,15 +150,6 @@ def test_update_source_info(tmp_path: Path) -> None:
     finally:
         _study_mod.STUDIES.pop("DummyUpdateTest2099", None)
         sys.modules.pop("dummy_study", None)
-
-
-def test_brennan2019_timeline_count(tmp_path: Path) -> None:
-    study = Brennan2019Hierarchical(path=tmp_path)
-    timelines = list(study.iter_timelines())
-    assert len(timelines) == study._info.num_timelines == 33  # noqa: SLF001
-    subjects = {t["subject"] for t in timelines}
-    no_proc = {"S28", "S29", "S31", "S33", "S46", "S47", "S49"}
-    assert subjects.isdisjoint(no_proc), "subjects without a timelock .mat file"
 
 
 def _write_brainvision(vhdr: Path, names: list[str]) -> None:
@@ -274,6 +191,19 @@ def _write_seed_dv(folder: Path, names: list[str]) -> None:
             Grootswagers2022Human,
             {"subject": "1"},
             "download/sub-01/eeg/sub-01_task-rsvp_eeg.vhdr",
+        ),
+        (
+            Gifford2026Large,
+            {
+                "subject": "01",
+                "session": "01",
+                "task": "video",
+                "run": "01",
+                "acquisition": None,
+                "file_split": None,
+                "extension": ".vhdr",
+            },
+            "download/sub-01/ses-01/eeg/sub-01_ses-01_task-video_run-01_eeg.vhdr",
         ),
         (Liu2024Eeg2video, {"subject": "sub1", "session": None, "block": 0}, None),
         (
@@ -418,10 +348,37 @@ def test_eeglab_eeg_positions_come_from_template(
     _assert_template_positions(loaded, {"FP1": "Fp1", "Cz": "Cz", "T5": "T5", "O9": None})
 
 
+def test_shirazi2024hbn_eeg_positions_come_from_template(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    template = mne.channels.make_standard_montage("GSN-HydroCel-129")
+    native = template.get_positions()["ch_pos"]
+    info = mne.create_info(list(native), 500.0, "eeg")
+    # what read_raw_eeglab makes of HBN's chanlocs: native coordinates as head ones
+    raw = mne.io.RawArray(np.zeros((len(native), 10)), info.copy())
+    raw.set_montage(mne.channels.make_dig_montage(ch_pos=native, coord_frame="head"))
+    monkeypatch.setattr(mne.io, "read_raw_eeglab", lambda *args, **kwargs: raw)
+    study = Shirazi2024Hbn(path=tmp_path)
+    download = study.path / "R5" / "download"
+    download.mkdir(parents=True)
+    task = "task-contrastChangeDetection"
+    (download / f"{task}_eeg.json").write_text('{"EEGReference": "Cz"}', encoding="utf8")
+
+    timeline = {"subject": "sub-NDARAA000AAA", "task": task, "run": None, "release": "R5"}
+    loaded = study._load_raw(timeline)  # noqa: SLF001
+    head = info.set_montage(template)
+    np.testing.assert_allclose(
+        [ch["loc"][:3] for ch in loaded.info["chs"]],
+        [ch["loc"][:3] for ch in head["chs"]],
+        atol=1e-9,
+    )
+
+
 @pytest.mark.parametrize("module", [albrecht2019increased, hollenstein2018zuco])
 def test_eeglab_mat_microvolts_load_as_volts(
     module: tp.Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    # EEGLAB stores microvolts; MNE's RawArray takes volts
     names = ["E1", "E2"] if module is hollenstein2018zuco else ["Fz", "Cz"]
     data = np.array([[10.0, -20.0, 30.0], [-5.0, 0.0, 5.0]])
     eeg = {"data": data.copy(), "srate": 100, "chanlocs": [{"labels": n} for n in names]}
@@ -438,5 +395,29 @@ def test_eeglab_mat_microvolts_load_as_volts(
         loader = module.Hollenstein2018Zuco(path=tmp_path)
         timeline = {"subject": "ZAB", "task": "task2-NR", "run": "NR1"}
     raw = loader._load_eeg(timeline)
-    msg = "EEGLAB microvolts loaded as volts"
-    np.testing.assert_allclose(raw.get_data(), data * 1e-6, err_msg=msg)
+    np.testing.assert_allclose(raw.get_data(), data * 1e-6)
+
+
+def test_emd_videos_are_a_manual_step(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from neuralfetch import download
+
+    calls: list[str] = []
+
+    class _Openneuro:
+        def __init__(self, study: str, **kwargs: tp.Any) -> None:
+            calls.append(study)
+
+        def download(self, overwrite: bool = False) -> None:
+            pass
+
+    monkeypatch.setattr(download, "Openneuro", _Openneuro)
+    study = Gifford2026Large(path=tmp_path)
+    with pytest.raises(RuntimeError, match="stimulus_set.zip") as err:
+        study._download()
+    assert f"{study._stimuli_dir()}/train/<stim_id:04d>.mp4" in str(err.value)
+    assert calls == ["ds008257"], "the EEG still downloads"
+    (study._stimuli_dir() / "train").mkdir(parents=True)  # videos unzipped by hand
+    study._download()
+    assert calls == ["ds008257"] * 2

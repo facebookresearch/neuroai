@@ -1,0 +1,42 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
+data:
+  neuro:
+    # as the paper, which states no notch or amplitude unit
+    frequency: 128.0
+    filter:
+      - 0.5
+      - 40.0
+    notch_filter: null
+    baseline: null
+    scaler: null
+    scale_factor: 1000000.0  # V -> uV
+    clamp: null
+brain_model_config:
+  =replace=: true
+  name: NtSignalJepa
+  from_pretrained_name: braindecode/signal-jepa_without-chans
+  from_pretrained_revision: 45c52eae35da2e574a93d421bccd0647dc4985d6
+  # the local encoder's tokens: the published 16 s checkpoint's contextual output
+  # barely depends on the input
+  readout: local
+  # its tokens are ~0.01 (60x below its position code): probes on them stay constant
+  normalize_tokens: true
+downstream_model_wrapper:
+  # the paper's pre-local head (its best): the local encoder sees each channel alone
+  channel_adapter_config:
+    n_target_channels: 4
+  aggregation: mean
+  # the local encoder's convolutions (the transformer does not run with readout: local);
+  # not the first (1 -> 8 channels, kernel 32): an r=8 adapter on it would be full rank
+  lora_target_modules:
+    - feature_encoder.2.0
+    - feature_encoder.3.0
+    - feature_encoder.4.0
+    - feature_encoder.5.0
+
+# Paper config (Guetschel et al. 2024): pre-local head, 10ep head warm-up, patience 50ep, no lr

@@ -90,8 +90,9 @@ extractors:
     frequency: 500.0
     filter: [0.1, 200.0]
   # high-gamma amplitude: 70-150 Hz band-pass and Hilbert envelope at the native
-  # rate (the low-pass is skipped below 300 Hz), then resampled. Robust-scaled
-  # values are centred, so baseline_mode "mean" or "zscore", not "(log)ratio"
+  # rate (the low-pass is skipped below 300 Hz, the high-pass too below 140 Hz),
+  # then resampled. Robust-scaled values are centered, so baseline_mode "mean" or
+  # "zscore", not "(log)ratio"
   ieeg_highgamma_50hz:
     <<: *ieeg_250hz
     frequency: 50.0
@@ -121,6 +122,10 @@ extractors:
     frequency: native
     store_dtype: float16
     infra: {<<: *neuro_infra, min_samples_per_job: 16}
+  # fmri_fs5 at 1 Hz: as many samples per window whatever the TR
+  fmri_fs5_1hz:
+    <<: *fmri_fs5
+    frequency: 1.0
   fmri_schaefer1000:
     <<: *fmri_fs5
     projection:
@@ -194,7 +199,7 @@ extractors:
   # TRIBE's text features, on the AlignedText events of AddAlignedTexts (one per
   # Text, the default text_type). Each word sees 512 to 1024 words of context
   # within its Text. frequency is excluded from the cache uid
-  text_qwen3:
+  text_qwen3: &text_qwen3
     name: HuggingFaceText
     model_name: Qwen/Qwen3-0.6B
     layers: 0.6666666666666666  # 2/3
@@ -204,6 +209,10 @@ extractors:
     batch_size: 4
     # one item per Text
     infra: {<<: *huggingface_infra, min_samples_per_job: 32}
+  # text_qwen3 with Llama-3.2-3B (gated: hf auth login)
+  text_llama32_3b:
+    <<: *text_qwen3
+    model_name: meta-llama/Llama-3.2-3B
 
 study:
   timelines:

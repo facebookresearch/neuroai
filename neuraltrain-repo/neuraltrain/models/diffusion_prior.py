@@ -428,7 +428,9 @@ except ImportError:
 
 
 class DiffusionPrior(BaseModelConfig):
-    """Diffusion prior module adapted from MindEye [1]_.
+    """Diffusion prior module.
+
+    Adapted from MindEye [1]_.
 
     Although the parameters *text_embed* and *image_embed* appear to refer
     specifically to text and image data, they can represent any embedding:

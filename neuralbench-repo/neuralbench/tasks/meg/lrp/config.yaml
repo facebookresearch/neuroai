@@ -1,0 +1,56 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
+# meg/lrp: which hand is about to press the button, from the MEG before the
+# press in WAND's Simon task (the lateralized readiness field).  Response-locked,
+# ending pre-movement.  MEG counterpart of eeg/lrp.
+
+data:
+  study:
+    source:
+      name: McNabb2025Wand
+    # only simon's markers record the responding hand
+    # pipeline step, not ``source.query``: debug mode overwrites the latter
+    filter_simon_task:
+      name: QueryEvents
+      query: "task == 'simon'"
+    # by participant, without the study prefix: the same test participants in
+    # every WAND task, so pretraining can hold them out of all of them
+    split:
+      name: DeterministicSplit
+      split_by: subject
+      remove_regex: "^[^/]+/"
+      valid_split_ratio: 0.2
+      test_split_ratio: 0.2
+      valid_random_state: 33
+      test_random_state: 33
+  target:
+    =replace=: true
+    name: LabelEncoder
+    event_types: Action
+    event_field: description
+    # ~197 left to ~199 right per recording, so the classes are balanced.
+    predefined_mapping:
+      left_response: 0
+      right_response: 1
+    return_one_hot: true
+    aggregation: trigger
+  trigger_event_type: Action
+  # ends 100 ms before the press, so the movement itself is excluded; responses
+  # are >2 s apart so windows never collide
+  start: -1.1
+  duration: 1.0
+  drop_incomplete: true
+  summary_columns: [description]
+brain_model_output_size: &brain_model_output_size 2
+trainer_config.monitor: val/bal_acc
+trainer_config.mode: max
+loss:
+  name: CrossEntropyLoss
+  kwargs:
+    label_smoothing: 0.1
+metrics: !!python/object/apply:neuralbench.metric_configs.get_classification_metric_configs
+  - *brain_model_output_size

@@ -16,7 +16,6 @@ from neuralset.events import study
 
 
 class Dan2023Bids(study.Study):
-    url: tp.ClassVar[str] = "https://zenodo.org/records/10259996"
     """CHB-MIT: EEG recordings during seizure monitoring in pediatric participants.
 
     This BIDS-formatted version of the CHB-MIT Scalp EEG Database contains long-term
@@ -43,6 +42,8 @@ class Dan2023Bids(study.Study):
         - Channels are bipolar (double banana montage); each is positioned at its
           first electrode in MNE's ``standard_1020`` montage (Fp1-F7 at Fp1).
     """
+
+    url: tp.ClassVar[str] = "https://zenodo.org/records/10259996"
 
     aliases: tp.ClassVar[tuple[str, ...]] = ("CHB-MIT Scalp EEG Database", "CHB-MIT")
 

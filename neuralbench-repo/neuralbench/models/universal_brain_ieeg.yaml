@@ -1,0 +1,43 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
+# the preprocessing of the pretraining
+data:
+  neuro:
+    picks: [seeg, ecog, dbs]
+    frequency: 500.0
+    filter: [0.1, 200.0]
+    notch_filter: [50.0, 60.0]
+    baseline: null
+    scaler: RobustScaler
+    clamp: 20.0
+    store_dtype: float16
+    fill_non_finite: 0.0
+    on_filter_too_long: drop
+    infra:
+      folder: !!python/name:neuralbench.config_manager.CACHE_DIR
+  channel_regions:
+    name: ChannelRegions
+    infra:
+      folder: !!python/name:neuralbench.config_manager.CACHE_DIR
+      cluster: null
+  channel_types:
+    name: ChannelType
+    infra:
+      folder: !!python/name:neuralbench.config_manager.CACHE_DIR
+      cluster: null
+brain_model_name: UniversalBrainIeeg
+brain_model_config:
+  =replace=: true
+  name: UniversalBrain
+  # Base, the largest released size (the paper's Large is coming soon)
+  checkpoint: hf://facebook/universal-brain-base
+  device: ieeg
+downstream_model_wrapper:
+  lora_target_modules: [wq, wk, wv, wo]
+  channel_adapter_config: null
+trainer_config:
+  precision: bf16-mixed

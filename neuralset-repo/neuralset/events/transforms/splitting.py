@@ -6,14 +6,17 @@
 
 import hashlib
 import logging
+import re
 import typing as tp
 from collections import Counter
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
 import pydantic
 import torch
 import torch.nn.functional as F
+from exca.cachedict import CacheDict
 from sklearn.model_selection import train_test_split
 
 from neuralset import base, extractors
@@ -282,6 +285,103 @@ class SklearnSplit(EventsTransform):
         return events
 
 
+class DeterministicSplit(EventsTransform):
+    """Assign each ``split_by`` group to train, val or test from a seeded hash of
+    its value.
+
+    A group is in the test split if its test score (:func:`~.utils.hash_score`,
+    seeded by ``test_random_state``) is below ``test_split_ratio``, else in the val
+    split if its val score (seeded by ``valid_random_state``) is below
+    ``valid_split_ratio / (1 - test_split_ratio)``. A group's split thus depends
+    on its own value only, not on the order of the events nor on the other
+    groups: tasks that keep different groups of one dataset (e.g. after their own
+    filters) put every group they share in the same split, and pretraining can
+    hold out the test groups of all of them.
+
+    Split sizes are approximate (each group falls in test with probability
+    ``test_split_ratio``), so prefer :class:`SklearnSplit` on a small dataset that
+    no other task or pretraining shares. A split left empty (one with a positive
+    ratio, or train if the ratios leave it room) takes one group of the largest
+    split, with a warning.
+
+    Parameters
+    ----------
+    split_by : str
+        Column whose values are the groups (e.g. ``subject``).
+    valid_split_ratio : float
+        Ratio of the groups to use for validation.
+    test_split_ratio : float
+        Ratio of the groups to use for testing.
+    valid_random_state : int
+        Seed of the validation scores.
+    test_random_state : int
+        Seed of the test scores.
+    remove_regex : str | None
+        Regular expression whose matches are removed from each value before it
+        is hashed. For example, ``"^[^/]+/"`` removes the ``<study>/`` prefix
+        that ``Study`` adds to subject IDs, so that a participant recorded in
+        several studies of one dataset (e.g. one study per task of a cohort)
+        falls in the same split in all of them.
+    """
+
+    split_by: str = "timeline"
+    valid_split_ratio: float = pydantic.Field(
+        0.2, strict=True, ge=0.0, le=1.0, allow_inf_nan=False
+    )
+    test_split_ratio: float = pydantic.Field(
+        0.2, strict=True, ge=0.0, le=1.0, allow_inf_nan=False
+    )
+    valid_random_state: int = 33
+    test_random_state: int = 33
+    remove_regex: str | None = None
+
+    def model_post_init(self, __context: tp.Any) -> None:
+        super().model_post_init(__context)
+        total = self.valid_split_ratio + self.test_split_ratio
+        if total > 1.0:
+            raise ValueError(
+                f"valid_split_ratio + test_split_ratio must be <= 1.0, got {total}"
+            )
+        if self.remove_regex is not None:
+            re.compile(self.remove_regex)  # fails early on an invalid pattern
+
+    def _keys(self, values: np.ndarray) -> list[str]:
+        """The strings that the groups are hashed by."""
+        keys = [str(value) for value in values]
+        if self.remove_regex is not None:
+            pattern = re.compile(self.remove_regex)
+            keys = [pattern.sub("", key) for key in keys]
+        return keys
+
+    def _run(self, events: pd.DataFrame) -> pd.DataFrame:
+        values = np.asarray(events[self.split_by].dropna().unique())
+        keys = self._keys(values)
+        scores = {
+            name: np.array([_utils.hash_score(key, seed, name) for key in keys])
+            for name, seed in (
+                ("test", self.test_random_state),
+                ("val", self.valid_random_state),
+            )
+        }
+        rest = 1.0 - self.test_split_ratio
+        valid_ratio = self.valid_split_ratio / rest if rest > 0 else 0.0
+        test = scores["test"] < self.test_split_ratio
+        splits = np.full(len(values), "train", dtype=object)
+        splits[test] = "test"
+        splits[~test & (scores["val"] < valid_ratio)] = "val"
+        ratios = {"test": self.test_split_ratio, "val": self.valid_split_ratio}
+        for name, pick in _utils.fill_empty_splits(splits, scores, ratios):
+            logger.warning(
+                "No %s group fell in the %s split (%d groups): it takes %r",
+                self.split_by,
+                name,
+                len(values),
+                values[pick],
+            )
+        events["split"] = events[self.split_by].map(dict(zip(values, splits)))
+        return events
+
+
 class SimilaritySplitter(base.BaseModel):
     """Split events so that identical and similar events share a split, to avoid
     data leakage, from an agglomerative clustering of their static embeddings.
@@ -299,13 +399,19 @@ class SimilaritySplitter(base.BaseModel):
     norm_feats : bool
         If True, the embeddings are layer-normalized before computing the cosine
         similarity matrix.
-
+    cache_folder : str | Path | None
+        If set, folder of a :class:`~exca.cachedict.CacheDict` of the cluster ids,
+        keyed by the embeddings and the clustering parameters: the first computation
+        is stored and later calls read it. The clustering depends on the CPU (its
+        BLAS kernel can order near-equal distances either way), so this gives every
+        node that shares the folder the same clusters.
     """
 
     extractor: extractors.BaseStatic
     ratios: dict[str, float] = {"train": 0.5, "val": 0.25, "test": 0.25}
     threshold: float = 0.2
     norm_feats: bool = True
+    cache_folder: str | Path | None = None
 
     def model_post_init(self, log__) -> None:
         super().model_post_init(log__)
@@ -339,6 +445,21 @@ class SimilaritySplitter(base.BaseModel):
         )
 
         return [label.item() for label in clustering.fit_predict(distance_matrix)]
+
+    def _cached_clustering(self, embeddings: np.ndarray) -> list[int]:
+        """Cluster ids of ``embeddings``, read from ``cache_folder`` once stored."""
+        if self.cache_folder is None:
+            return self._similarity_clustering(embeddings)
+        embeddings = np.ascontiguousarray(embeddings)
+        params = (
+            f"{embeddings.dtype}{embeddings.shape},{self.threshold},{self.norm_feats}"
+        )
+        key = hashlib.sha256(params.encode() + embeddings.tobytes()).hexdigest()
+        cache: CacheDict[list[int]] = CacheDict(folder=self.cache_folder)
+        if key not in cache:
+            with cache.write():
+                cache[key] = self._similarity_clustering(embeddings)
+        return list(cache[key])
 
     def _cluster_assignment(self, clusters: list[int]) -> list[str]:
         """Split of each event, given its cluster id: whole clusters fill the splits
@@ -410,7 +531,7 @@ class SimilaritySplitter(base.BaseModel):
             embedding_list.append(self.extractor.get_static(e).flatten())
 
         embeddings = torch.stack(embedding_list).numpy()
-        clusters = self._similarity_clustering(embeddings)
+        clusters = self._cached_clustering(embeddings)
 
         counts = pd.Series(clusters).value_counts().values
         if max(counts) / min(counts) >= 10.0:

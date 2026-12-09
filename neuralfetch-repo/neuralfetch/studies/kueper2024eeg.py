@@ -19,7 +19,6 @@ logger = logging.getLogger(__name__)
 
 
 class Kueper2024Eeg(study.Study):
-    url: tp.ClassVar[str] = "https://zenodo.org/records/8345429"
     """Kueper2024Eeg: EEG responses to orthosis-induced movement errors.
 
     This dataset contains EEG recordings of participants whose right arm was moved
@@ -40,6 +39,8 @@ class Kueper2024Eeg(study.Study):
             * Button press (ball squeeze) response to detected errors
 
     """
+
+    url: tp.ClassVar[str] = "https://zenodo.org/records/8345429"
 
     aliases: tp.ClassVar[tuple[str, ...]] = (
         "Intrinsic Error Evaluation during Human-Robot Interaction",

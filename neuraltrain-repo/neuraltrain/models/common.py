@@ -8,11 +8,16 @@
 
 # pylint: disable=unused-variable
 
+import contextlib
+import importlib.util
 import math
 import re
 import typing as tp
 from collections import deque
+from pathlib import Path
 
+import numpy as np
+import pydantic
 import torch
 from torch import nn
 from torchvision.ops import MLP
@@ -20,6 +25,24 @@ from torchvision.ops import MLP
 from . import base as model_base
 
 INVALID_POS_VALUE = -0.1  # See ns.extractors.ChannelPositions.INVALID_VALUE
+# ns.extractors.MegChannelPositions: position (3), direction (3), coil class one-hot
+MEG_COIL_CLASSES = ("mag", "grad")  # MegChannelPositions.COIL_CLASSES
+MEG_POSITION_FEATURES = 3 + 3 + len(MEG_COIL_CLASSES)  # MegChannelPositions.N_FEATURES
+# ns.extractors.ChannelType: index of each channel's MNE type in CHANNEL_TYPES, else -1
+CHANNEL_TYPES = ("eeg", "ecog", "seeg", "dbs", "mag", "grad", "eog", "ecg", "emg", "misc")
+INVALID_CHANNEL_TYPE = -1  # ChannelType.INVALID_VALUE
+
+
+# from https://github.com/facebookresearch/mae/blob/main/util/pos_embed.py
+def get_1d_sincos_pos_embed(embed_dim: int, pos: np.ndarray) -> np.ndarray:
+    """Fixed sin-cos embedding of shape ``(len(pos), embed_dim)``."""
+    assert embed_dim % 2 == 0
+    omega = np.arange(embed_dim // 2, dtype=np.float32)
+    omega /= embed_dim / 2.0
+    omega = 1.0 / 10000**omega  # (D/2,)
+    out = np.einsum("m,d->md", pos.reshape(-1), omega)  # (M, D/2)
+    return np.concatenate([np.sin(out), np.cos(out)], axis=1)  # (M, D)
+
 
 _T = tp.TypeVar("_T")
 
@@ -43,7 +66,7 @@ def resolve_with_anode_fallback(
 ) -> tuple[_T | None, bool]:
     """Resolve *name* through *lookup*, retrying with the anode if it fails.
 
-    Shared by the EEG foundation-model wrappers (LaBraM, REVE):
+    Shared by the EEG foundation-model wrappers (LaBraM, REVE, Signal-JEPA):
     bipolar names (CHB-MIT, SleepEDF) are absent from every model vocabulary,
     so the anode stands in for the pair.  *lookup* owns the vocabulary and the
     case policy and returns ``None`` for an unknown name.
@@ -68,7 +91,7 @@ def remap_chs_info(
     """Rename channels in *chs_info* via *channel_mapping*, returning a new list.
 
     Shared by the foundation-model wrappers that resolve channels by name
-    (REVE); channels absent from the mapping are left
+    (REVE, STEEGFormer, Signal-JEPA); channels absent from the mapping are left
     untouched. MEG sensor names are also tried in either spelling of the
     mapping: Neuromag / KIT whatever the separator (``MEG0113``, ``MEG-0113`` ->
     ``MEG 0113`` or ``MEG0113``) and CTF without the serial suffix
@@ -974,3 +997,207 @@ class TemporalDownsamplingModel(nn.Module):
         if self.gelu:
             x = self.gelu(x)
         return x
+
+
+class PatchLayers(model_base.BaseModelConfig):
+    """One linear projection per patch of the ``dim`` patch dimension, e.g. one
+    readout per cortical patch, and per subject if ``n_subjects`` is set.
+
+    A projection shared by every patch (``Mlp``) must produce each patch's own
+    output pattern from its token, i.e. learn patch × content interactions in the
+    transformer; one projection per patch makes the readout linear per patch, as a
+    per-vertex whole-brain readout is per vertex. Only for patch dimensions whose
+    positions mean the same everywhere, e.g. fixed fsaverage patches.
+
+    ``subject_dropout`` replaces a subject's index by a shared extra subject with
+    this probability during training, as in ``SubjectLayers``.
+
+    ``rank`` makes the projections low rank: two linear maps through ``rank``
+    dimensions, one shared by every patch and subject, the other one per patch (and
+    subject). ``shared_stage="first"`` shares the first, for outputs that differ per
+    patch, e.g. a readout of a patch's vertices from its token; ``"second"`` shares
+    the second, for inputs that differ per patch, e.g. a token read from the
+    grayordinates of a cortical area, whose order means something else in every area.
+    E.g. 160 fsaverage1 patches of 153 fsaverage5 vertices read from 192 dimensions:
+    4.7M parameters at full rank, 0.8M at rank 32.
+    """
+
+    dim: str = "space"
+    n_subjects: int | None = None
+    subject_dropout: float | None = None
+    bias: bool = True
+    rank: int | None = pydantic.Field(default=None, gt=0)
+    shared_stage: tp.Literal["first", "second"] = "first"
+
+    def model_post_init(self, __context: tp.Any) -> None:
+        super().model_post_init(__context)
+        if self.shared_stage != "first" and self.rank is None:
+            raise ValueError(f"shared_stage={self.shared_stage!r} needs a rank")
+
+    def build(
+        self, in_channels: int, out_channels: int, n_patches: int
+    ) -> "PatchLayersModel":
+        return PatchLayersModel(self, in_channels, out_channels, n_patches)
+
+
+class PatchLayersModel(nn.Module):
+    """Module of :class:`PatchLayers`, on ``(batch, channels, patches, *rest)``
+    tensors."""
+
+    def __init__(
+        self,
+        config: PatchLayers,
+        in_channels: int,
+        out_channels: int,
+        n_patches: int,
+    ) -> None:
+        super().__init__()
+        self.config = config
+        n_subjects = config.n_subjects
+        if n_subjects is not None and config.subject_dropout:
+            n_subjects += 1  # the shared dropout subject
+        lead = () if n_subjects is None else (n_subjects,)
+        self.down: nn.Linear | None = None
+        self.up: nn.Linear | None = None
+        if config.rank is not None and config.shared_stage == "first":
+            self.down = nn.Linear(in_channels, config.rank, bias=False)
+            in_channels = config.rank
+        elif config.rank is not None:
+            self.up = nn.Linear(config.rank, out_channels, bias=False)
+            out_channels = config.rank
+        self.weight = nn.Parameter(
+            torch.randn(*lead, n_patches, in_channels, out_channels) / in_channels**0.5
+        )
+        self.bias = (
+            nn.Parameter(torch.zeros(*lead, n_patches, out_channels))
+            if config.bias
+            else None
+        )
+
+    def forward(
+        self,
+        x: torch.Tensor,  # (batch, channels, patches, *rest)
+        subject_ids: torch.Tensor | None = None,
+        rows: torch.Tensor | None = None,
+    ) -> torch.Tensor:
+        """``rows``: ``(batch, patches)`` rows of sampled patches in the patch table
+        (:attr:`~neuraltrain.pretrain.named.NamedTensor.dim_indices`); None for the
+        whole table."""
+        if self.down is not None:
+            x = self.down(x.movedim(1, -1)).movedim(-1, 1)
+        if rows is None:
+            out = self._project(x, subject_ids)
+        else:
+            index = rows.to(x.device).reshape(
+                x.shape[0], 1, x.shape[2], *[1] * (x.ndim - 3)
+            )
+            table = x.new_zeros(*x.shape[:2], self.weight.shape[-3], *x.shape[3:])
+            out = self._project(table.scatter(2, index.expand_as(x), x), subject_ids)
+            out = out.gather(2, index.expand(-1, out.shape[1], -1, *x.shape[3:]))
+        if self.up is not None:
+            out = self.up(out.movedim(1, -1)).movedim(-1, 1)
+        return out
+
+    def _project(self, x: torch.Tensor, subject_ids: torch.Tensor | None) -> torch.Tensor:
+        rest = "".join("xyzw"[: x.ndim - 3])
+        weight, bias = self.weight, self.bias
+        if self.config.n_subjects is None:
+            out = torch.einsum(f"bcp{rest},pcd->bdp{rest}", x, weight)
+            if bias is not None:
+                out = out + bias.T.reshape(1, *bias.T.shape, *[1] * len(rest))
+            return out
+        if subject_ids is None:
+            raise ValueError("subject_ids is required by PatchLayers per subject")
+        subjects = subject_ids.reshape(-1).long().to(x.device)
+        if self.training and self.config.subject_dropout:
+            drop = (
+                torch.rand(subjects.shape, device=x.device) < self.config.subject_dropout
+            )
+            subjects = subjects.masked_fill(drop, self.config.n_subjects)
+        out = torch.einsum(f"bcp{rest},bpcd->bdp{rest}", x, weight[subjects])
+        if bias is not None:
+            out = out + bias[subjects].transpose(1, 2).reshape(
+                *out.shape[:3], *[1] * len(rest)
+            )
+        return out
+
+
+class FourierResample(nn.Module):
+    """Band-limited resampling of the time axis by *ratio*, by zero-padding or truncating
+    its spectrum."""
+
+    def __init__(self, ratio: float):
+        super().__init__()
+        self.ratio = ratio
+
+    @classmethod
+    def between(cls, frequency: float | None, target: float | None) -> tp.Self | None:
+        """Resampler from *frequency* to *target*, ``None`` if unset or equal."""
+        if target is None or frequency is None or frequency == target:
+            return None
+        return cls(target / frequency)
+
+    def n_out(self, n_in: int) -> int:
+        return round(n_in * self.ratio)
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        n_in = x.shape[-1]
+        n_out = self.n_out(n_in)
+        # fp32: cuFFT takes fp16 only at power-of-two lengths
+        spec = torch.fft.rfft(x.float().contiguous(), dim=-1)
+        n_kept = min(n_in, n_out)
+        spec = spec[..., : n_kept // 2 + 1]
+        if n_kept % 2 == 0 and n_in != n_out:
+            # Nyquist bin of the shorter length: +/- pair joined (down) or split (up)
+            nyquist_gain = 2.0 if n_out < n_in else 0.5
+            spec = torch.cat([spec[..., :-1], spec[..., -1:] * nyquist_gain], dim=-1)
+        spec = nn.functional.pad(spec, (0, n_out // 2 + 1 - spec.shape[-1]))
+        return torch.fft.irfft(spec, n=n_out, dim=-1) * (n_out / n_in)
+
+
+def real_channels(x: torch.Tensor) -> torch.Tensor:
+    """``(B, C)`` mask of the channels of ``x`` ``(B, C, T)`` that are not padding.
+
+    A channel that is zero over the window is padding (``channel_order:
+    per_recording`` zero-pads a batch to its widest recording), unless every
+    channel of its sample is: a sample holds at least one real channel, here a
+    flat one (e.g. a dead contact a ``TriggerChannelIeeg`` task reads alone).
+    """
+    real = x.abs().amax(dim=-1) > 0
+    return real | ~real.any(dim=1, keepdim=True)
+
+
+@contextlib.contextmanager
+def full_fp32(device_type: str) -> tp.Iterator[None]:
+    """IEEE fp32 within the block: no autocast, and no TF32 in cuDNN (its default on
+    Ampere and newer) nor in matmuls."""
+    backends: tp.Any = torch.backends  # fp32_precision is untyped in torch's stubs
+    flags: tuple[tp.Any, ...] = (backends.cudnn, backends.cuda.matmul)
+    attr, ieee = "allow_tf32", tp.cast(str | bool, False)
+    if hasattr(getattr(backends.cudnn, "conv", None), "fp32_precision"):  # newer torch
+        flags = (backends.cudnn.conv, backends.cudnn.rnn, backends.cuda.matmul)
+        attr, ieee = "fp32_precision", "ieee"
+    saved = [getattr(flag, attr) for flag in flags]
+    try:
+        for flag in flags:
+            setattr(flag, attr, ieee)
+        with torch.autocast(device_type, enabled=False):
+            yield
+    finally:
+        for flag, value in zip(flags, saved):
+            setattr(flag, attr, value)
+
+
+def require(package: str, extra: str = "models") -> None:
+    """Raise an ImportError naming the extra that installs *package*, if it is missing."""
+    if importlib.util.find_spec(package) is None:
+        raise ImportError(
+            f"{package} is not installed: pip install 'neuraltrain[{extra}]'"
+        )
+
+
+def weights_cache(model: str) -> Path:
+    """Default folder of *model*'s downloaded weights: ``~/.cache/neuraltrain/<model>``."""
+    legacy = Path.home() / ".cache" / "brainai" / model
+    # weights an earlier internal install downloaded there are not fetched again
+    return legacy if legacy.is_dir() else Path.home() / ".cache" / "neuraltrain" / model

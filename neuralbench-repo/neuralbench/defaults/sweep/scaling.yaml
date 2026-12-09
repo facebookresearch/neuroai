@@ -1,0 +1,18 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
+# Task-specific models only (see sampling_rate). For the devices whose default is a
+# RobustScaler clamped at 20.
+kind: sensitivity
+label: Scaling and clamping
+devices: [eeg, meg, ieeg, ecg]
+applies_to: [task_specific]
+levels:
+  standard scaler:
+    data.neuro.scaler: StandardScaler
+  default: default
+  no clamp:
+    data.neuro.clamp: null

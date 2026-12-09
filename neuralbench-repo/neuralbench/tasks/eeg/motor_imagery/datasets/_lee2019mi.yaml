@@ -1,0 +1,15 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
+# unvalidated: participants look toward the arrow, and the gaze (frontal EOG proxy 70%, chance 50%) survives every window and channel choice tested
+data:
+  study:
+    source:
+      name: Lee2019EegMi
+  duration: 3.0  # the arrow, and the imagery, end 4 s after the cue
+brain_model_output_size: &brain_model_output_size 2
+metrics: !!python/object/apply:neuralbench.metric_configs.get_classification_metric_configs
+  - *brain_model_output_size

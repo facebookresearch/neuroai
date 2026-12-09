@@ -1,0 +1,55 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
+# diver1.yaml for scalp EEG: the same joint iEEG/EEG checkpoint, which embeds each
+# electrode by its MNI coordinates and EEG type, any montage
+brain_model_name: NtDiver1
+data:
+  neuro:
+    # the paper's EEG preprocessing (App. F.3): 500 Hz, 0.3 Hz high-pass, no
+    # low-pass, a 60 Hz notch (50 Hz added for European mains)
+    frequency: 500.0
+    filter:
+      - 0.3
+      - null
+    notch_filter:
+      - 50.0
+      - 60.0
+    baseline: null
+    scaler: null
+    scale_factor: 10000.0  # V -> 100 uV units (iEEG: 200 uV)
+    clamp: null  # pretraining clips at the scale, the reference fine-tuning doesn't
+  channel_positions:
+    # meters, as DIVER-1 reads, not the extractor's default min-max rescaling
+    normalize: false
+    factor: 1.0
+    # unplaced stays INVALID_VALUE, which NtDiver1 reads as missing, not 0 (an origin)
+    zero_unknown: false
+  channel_types:
+    name: ChannelType
+    # once per recording, computed in-process on first use: ChannelType re-opens each
+    # recording's raw (event.read()), hours uncached on many-recording datasets
+    infra:
+      folder: !!python/name:neuralbench.config_manager.CACHE_DIR
+      cluster: null
+brain_model_config:
+  =replace=: true
+  name: NtDiver1
+  from_pretrained_name: braindecode/DIVER-1-1s-small
+  ch_type: eeg
+  # pretraining places electrodes at Colin27 10-05 template positions, MNI frame
+  head_to_mni: true
+downstream_model_wrapper:
+  channel_adapter_config: null  # a virtual channel has no coordinate or type
+  lora_target_modules:
+    - q_proj
+    - k_proj
+    - v_proj
+    - out_proj
+trainer_config:
+  precision: bf16-mixed
+
+# Han et al. 2025 (arXiv v2): 512-dim, 12 layers, patch 500 at 500 Hz, ~50.6M params; EEG tasks fine-tuned at 500 Hz (Table 4)

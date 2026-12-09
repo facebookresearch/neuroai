@@ -1,0 +1,43 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
+# neuralbench's reve.yaml with each recording's MEG sensors moved to their nearest
+# REVE position-bank entry (the electrode positions REVE was pretrained with)
+data:
+  neuro:
+    frequency: 200.0
+    filter:
+      - 0.5
+      - 99.5
+    notch_filter:  # the device default, as in the authors' downstream data
+      - 50.0
+      - 60.0
+    baseline: null
+    scaler: StandardScaler
+    scale_factor: null
+    clamp: 15
+  channel_positions:
+    normalize: false  # meters
+    coord_frame: mni  # the bank's frame: standard_1005's native frame
+# results and plots tell it apart from reve.yaml, the same weights at the sensors' own positions
+brain_model_name: NtReveMeg
+brain_model_config:
+  =replace=: true
+  name: NtReve
+  from_pretrained_name: brain-bzh/reve-base
+  from_pretrained_revision: 33841986f6cc1438d9dcdbca5a2137d60f6007d9
+  snap_to_bank: true
+downstream_model_wrapper:
+  on_the_fly_preprocessor:
+    min_temporal_samples: 200  # one 1 s patch: 0.5 s MEG windows are zero-padded
+  aggregation: mean
+  # transformer.layers.*.0.{to_qkv,to_out}, as in the REVE paper
+  lora_target_modules:
+    - to_qkv
+    - to_out
+trainer_config:
+  # 306 sensors x 5 s at batch 64: ~60 GB in bf16 (OOM in fp32), so an 80 GB GPU
+  precision: bf16-mixed

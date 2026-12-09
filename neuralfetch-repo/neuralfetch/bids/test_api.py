@@ -17,7 +17,9 @@ from neuralset import base
 from neuralset.events import study
 
 
-@pytest.mark.parametrize("name", ["BidsEeg", "BidsFmri", "BidsIeeg", "BidsMeg"])
+@pytest.mark.parametrize(
+    "name", ["BidsEeg", "BidsFmri", "BidsFnirs", "BidsIeeg", "BidsMeg"]
+)
 def test_public_bids_base(name: str, tmp_path: Path) -> None:
     cls = getattr(bids, name)
     assert not hasattr(ns, name)
@@ -37,6 +39,7 @@ def test_bids_public_namespace() -> None:
         "BidsEeg",
         "BidsExporter",
         "BidsFmri",
+        "BidsFnirs",
         "BidsIeeg",
         "BidsMeg",
         "study_to_bids",

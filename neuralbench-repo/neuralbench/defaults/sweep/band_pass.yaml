@@ -1,0 +1,17 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
+# Task-specific models only (see sampling_rate). Absolute levels, for EEG and MEG.
+kind: sensitivity
+label: Band-pass filter (Hz)
+devices: [eeg, meg]
+applies_to: [task_specific]
+set:
+  - data.neuro.filter
+levels:
+  0.5-40: [0.5, 40.0]
+  default: default
+  none: null

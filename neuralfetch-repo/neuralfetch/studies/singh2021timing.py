@@ -20,9 +20,6 @@ logger = logging.getLogger(__name__)
 
 
 class Singh2021Timing(study.Study):
-    url: tp.ClassVar[str] = (
-        "https://huggingface.co/datasets/jalauer/Singh2021Timing/tree/main/data"
-    )
     """Singh2021Timing: EEG responses during an interval timing task in Parkinson's disease.
 
     EEG recordings from 83 Parkinson's disease patients and 37 healthy controls
@@ -44,6 +41,10 @@ class Singh2021Timing(study.Study):
           headers hold brainproducts-RNP-BA-128's native coordinates without
           fiducials
     """
+
+    url: tp.ClassVar[str] = (
+        "https://huggingface.co/datasets/jalauer/Singh2021Timing/tree/main/data"
+    )
 
     bibtex: tp.ClassVar[str] = """
     @article{singh2021timing,

@@ -9,12 +9,16 @@ data:
     =replace=: true
     source:
       name: Allen2022MassiveRaw
-    # Keep a single preprocessed fMRI space per timeline (see above). The
-    # subject-id LabelEncoder and other downstream extractors have no
-    # from_space filter, so we narrow to fsaverage upstream of segmentation.
+    # DeepPrep: fsaverage and MNI152NLin2009cAsym; fMRIPrep: fsLR 91k and MNI152NLin6Asym
+    # (as visual_category's spaces): each space reads one tree
+    select_derivatives:
+      name: QueryEvents
+      query: >-
+        type != "Fmri" or derivatives_folder in
+        ["derivatives/deepprep/bids", "derivatives/fmriprep-mni6cifti"]
     filter_fmri_space:
       name: QueryEvents
-      query: 'type != "Fmri" or space == "fsaverage"'
+      query: 'type != "Fmri" or space == "MNI152NLin2009cAsym"'
     split:
       name: PredefinedSplit
       test_split_query: null
@@ -22,8 +26,8 @@ data:
       valid_split_by: timeline
       valid_split_ratio: 0.2
       valid_random_state: 33
-  neuro:
-    from_space: auto
-space_name: fsaverage5
+default_space: fsaverage5
 available_spaces:
-  [fsaverage4, fsaverage5, fsaverage6, mni, mni2fsaverage4, mni2fsaverage5, mni2fsaverage6]
+  [fsaverage4, fsaverage5, fsaverage6, mni, mni2fsaverage4, mni2fsaverage5, mni2fsaverage6,
+   mni2schaefer100, mni2difumo64, mni2brainnetome246, mni6_96, fslr32k, cifti2flat,
+   schaefer400x17, schaefer400_tians3, schaefer400x7_tians3]

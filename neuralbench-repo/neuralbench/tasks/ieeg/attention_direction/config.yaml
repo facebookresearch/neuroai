@@ -1,0 +1,50 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
+# Is attention turned outward or inward?  SEEG of default mode and dorsal
+# attention network contacts (Hammer2024Antagonistic) after a switch between
+# visual search on a letter grid and yes/no statements about one's own past;
+# each task has its own screen.
+
+data:
+  study:
+    source:
+      name: Hammer2024Antagonistic
+    split:
+      name: SklearnSplit
+      split_by: subject
+      valid_split_ratio: 0.2
+      test_split_ratio: 0.2
+      valid_random_state: 33
+      test_random_state: 33
+  # 8 s epochs are shorter than the 0.1 Hz high-pass's 33 s
+  neuro:
+    on_filter_too_long: drop
+  target:
+    =replace=: true
+    name: LabelEncoder
+    event_types: Stimulus
+    event_field: description
+    # the task after the switch
+    predefined_mapping:
+      I-E: 0  # external
+      E-I: 1  # internal
+    return_one_hot: true
+    aggregation: trigger
+  trigger_event_type: Stimulus
+  start: 0.0
+  # the next switch follows within 2 s for 3% of switches, within 4 s for 22%
+  duration: 2.0
+  summary_columns: [description]
+brain_model_output_size: &brain_model_output_size 2
+trainer_config.monitor: val/bal_acc
+trainer_config.mode: max
+loss:
+  name: CrossEntropyLoss
+  kwargs:
+    label_smoothing: 0.1
+metrics: !!python/object/apply:neuralbench.metric_configs.get_classification_metric_configs
+  - *brain_model_output_size

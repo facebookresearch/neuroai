@@ -47,6 +47,7 @@ from .neuro import (
     BaseFmriProjector,
     BaseReference,
     BipolarReference,
+    CiftiParcelAverageProjector,
     CiftiProjector,
     CommonAverageReference,
     EcgExtractor,

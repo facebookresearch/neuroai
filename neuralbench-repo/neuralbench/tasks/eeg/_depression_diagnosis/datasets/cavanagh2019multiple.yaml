@@ -1,0 +1,15 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
+# Recruitment order aliases the label (lab ids 507-549 are all controls, 610-628 all
+# depressed) and the EEG carries the recording period: CovTsLR tells early from mid
+# controls at AUC 0.73, mid from late depressed at 0.82. Its 61% balanced accuracy on
+# the split (ShallowFBCSPNet 61%, EEGNet 50%) falls to AUC 0.50 within the period
+# both groups were recruited in (ids 550-609).
+data:
+  study:
+    source:
+      name: Cavanagh2019Multiple

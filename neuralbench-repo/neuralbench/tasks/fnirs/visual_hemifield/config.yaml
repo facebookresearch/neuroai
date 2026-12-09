@@ -1,0 +1,287 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
+# Which side was the flickering checkerboard on: a wedge in the lower-left or
+# lower-right quadrant of the screen, 10 s blocks with 24 s rest, under a
+# whole-head very-high-density DOT cap (Fogarty2025Functional). One pseudorandom
+# order, the same for every participant (task page, Controls).
+
+data:
+  # one source-detector distance band (~30 mm, the cap's third-nearest
+  # neighbors): ~750 of the ~10,000 pairs, at a conventional fNIRS depth
+  neuro:
+    distance_threshold: 0.027
+    max_distance: 0.033
+    # visual-cortex ROI, defined anatomically before looking at labels: the 115
+    # pairs of that band whose midpoint lies over the occipital lobe (y < -6 cm in
+    # each recording's head frame from its Nz / LPA / RPA landmarks), measured in
+    # all 17 recordings; both wavelengths. Over the whole band the lateralized
+    # occipital response is diluted among ~750 whole-head pairs at 136 training
+    # windows, and most networks fall to chance (task page, Dataset notes).
+    picks:
+      - S71_D79 685
+      - S71_D79 830
+      - S72_D77 685
+      - S72_D77 830
+      - S72_D80 685
+      - S72_D80 830
+      - S73_D78 685
+      - S73_D78 830
+      - S73_D81 685
+      - S73_D81 830
+      - S74_D79 685
+      - S74_D79 830
+      - S75_D80 685
+      - S75_D80 830
+      - S76_D68 685
+      - S76_D68 830
+      - S76_D85 685
+      - S76_D85 830
+      - S77_D66 685
+      - S77_D66 830
+      - S77_D69 685
+      - S77_D69 830
+      - S77_D83 685
+      - S77_D83 830
+      - S77_D86 685
+      - S77_D86 830
+      - S78_D67 685
+      - S78_D67 830
+      - S78_D84 685
+      - S78_D84 830
+      - S79_D68 685
+      - S79_D68 830
+      - S79_D85 685
+      - S79_D85 830
+      - S80_D86 685
+      - S80_D86 830
+      - S81_D87 685
+      - S81_D87 830
+      - S82_D73 685
+      - S82_D73 830
+      - S82_D91 685
+      - S82_D91 830
+      - S83_D71 685
+      - S83_D71 830
+      - S83_D74 685
+      - S83_D74 830
+      - S83_D89 685
+      - S83_D89 830
+      - S83_D92 685
+      - S83_D92 830
+      - S84_D72 685
+      - S84_D72 830
+      - S84_D75 685
+      - S84_D75 830
+      - S84_D90 685
+      - S84_D90 830
+      - S84_D93 685
+      - S84_D93 830
+      - S85_D73 685
+      - S85_D73 830
+      - S85_D76 685
+      - S85_D76 830
+      - S85_D91 685
+      - S85_D91 830
+      - S86_D74 685
+      - S86_D74 830
+      - S86_D92 685
+      - S86_D92 830
+      - S87_D75 685
+      - S87_D75 830
+      - S87_D93 685
+      - S87_D93 830
+      - S88_D79 685
+      - S88_D79 830
+      - S88_D97 685
+      - S88_D97 830
+      - S89_D77 685
+      - S89_D77 830
+      - S89_D80 685
+      - S89_D80 830
+      - S89_D95 685
+      - S89_D95 830
+      - S89_D98 685
+      - S89_D98 830
+      - S90_D78 685
+      - S90_D78 830
+      - S90_D81 685
+      - S90_D81 830
+      - S90_D96 685
+      - S90_D96 830
+      - S90_D99 685
+      - S90_D99 830
+      - S91_D82 685
+      - S91_D82 830
+      - S91_D97 685
+      - S91_D97 830
+      - S91_D100 685
+      - S91_D100 830
+      - S92_D98 685
+      - S92_D98 830
+      - S93_D99 685
+      - S93_D99 830
+      - S94_D85 685
+      - S94_D85 830
+      - S94_D103 685
+      - S94_D103 830
+      - S95_D83 685
+      - S95_D83 830
+      - S95_D86 685
+      - S95_D86 830
+      - S95_D101 685
+      - S95_D101 830
+      - S95_D104 685
+      - S95_D104 830
+      - S96_D84 685
+      - S96_D84 830
+      - S96_D87 685
+      - S96_D87 830
+      - S96_D102 685
+      - S96_D102 830
+      - S96_D105 685
+      - S96_D105 830
+      - S97_D85 685
+      - S97_D85 830
+      - S97_D88 685
+      - S97_D88 830
+      - S97_D103 685
+      - S97_D103 830
+      - S97_D106 685
+      - S97_D106 830
+      - S98_D86 685
+      - S98_D86 830
+      - S98_D104 685
+      - S98_D104 830
+      - S100_D91 685
+      - S100_D91 830
+      - S100_D109 685
+      - S100_D109 830
+      - S101_D89 685
+      - S101_D89 830
+      - S101_D92 685
+      - S101_D92 830
+      - S101_D107 685
+      - S101_D107 830
+      - S101_D110 685
+      - S101_D110 830
+      - S102_D90 685
+      - S102_D90 830
+      - S102_D93 685
+      - S102_D93 830
+      - S102_D108 685
+      - S102_D108 830
+      - S102_D111 685
+      - S102_D111 830
+      - S103_D91 685
+      - S103_D91 830
+      - S103_D94 685
+      - S103_D94 830
+      - S103_D109 685
+      - S103_D109 830
+      - S103_D112 685
+      - S103_D112 830
+      - S104_D92 685
+      - S104_D92 830
+      - S104_D110 685
+      - S104_D110 830
+      - S105_D93 685
+      - S105_D93 830
+      - S106_D97 685
+      - S106_D97 830
+      - S106_D115 685
+      - S106_D115 830
+      - S107_D95 685
+      - S107_D95 830
+      - S107_D98 685
+      - S107_D98 830
+      - S107_D113 685
+      - S107_D113 830
+      - S107_D116 685
+      - S107_D116 830
+      - S108_D96 685
+      - S108_D96 830
+      - S108_D114 685
+      - S108_D114 830
+      - S108_D117 685
+      - S108_D117 830
+      - S109_D97 685
+      - S109_D97 830
+      - S109_D100 685
+      - S109_D100 830
+      - S109_D115 685
+      - S109_D115 830
+      - S109_D118 685
+      - S109_D118 830
+      - S110_D98 685
+      - S110_D98 830
+      - S112_D103 685
+      - S112_D103 830
+      - S112_D121 685
+      - S112_D121 830
+      - S113_D101 685
+      - S113_D101 830
+      - S113_D104 685
+      - S113_D104 830
+      - S113_D119 685
+      - S113_D119 830
+      - S114_D102 685
+      - S114_D102 830
+      - S114_D105 685
+      - S114_D105 830
+      - S115_D103 685
+      - S115_D103 830
+      - S116_D104 685
+      - S116_D104 830
+      - S117_D105 685
+      - S117_D105 830
+      - S118_D109 685
+      - S118_D109 830
+      - S119_D107 685
+      - S119_D107 830
+      - S119_D110 685
+      - S119_D110 830
+      - S120_D108 685
+      - S120_D108 830
+      - S120_D111 685
+      - S120_D111 830
+      - S121_D109 685
+      - S121_D109 830
+      - S122_D110 685
+      - S122_D110 830
+  study:
+    source:
+      name: Fogarty2025Functional
+    select_checkerboards:
+      name: QueryEvents
+      query: "task.str.startswith('AC0') and (type == 'Fnirs' or description.isin(['LEFT', 'RIGHT']))"
+    split:
+      name: SklearnSplit
+      split_by: subject
+      valid_split_ratio: 0.2
+      test_split_ratio: 0.2
+      valid_random_state: 33
+      test_random_state: 33
+  target:
+    =replace=: true
+    name: LabelEncoder
+    event_types: Stimulus
+    event_field: description
+    return_one_hot: true
+    aggregation: trigger
+  trigger_event_type: Stimulus
+  start: 0.0
+  duration: 16.0  # 10 s flicker + hemodynamic lag, a multiple of GeoNIRS's 2 s patches
+  summary_columns: [description]
+brain_model_output_size: &brain_model_output_size 2
+trainer_config.monitor: val/bal_acc
+trainer_config.mode: max
+loss:
+  name: CrossEntropyLoss
+  kwargs:
+    label_smoothing: 0.1
+metrics: !!python/object/apply:neuralbench.metric_configs.get_classification_metric_configs
+  - *brain_model_output_size

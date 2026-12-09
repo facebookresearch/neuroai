@@ -6,7 +6,7 @@
 
 # The model has its own ChannelMerger and output head, so no DownstreamWrapper on any
 # device: a wrapper here would default to a linear probe and build the model without
-# n_outputs
+# n_outputs (and on iEEG it would add a second ChannelMerger)
 downstream_model_wrapper: null
 brain_model_config:
   name: SimpleConvTimeAgg

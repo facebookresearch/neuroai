@@ -63,6 +63,7 @@ import typing as tp
 import numpy as np
 import pandas as pd
 import pytest
+import torch.utils.data
 
 import neuralset as ns
 from neuralset import dataloader as dl
@@ -90,11 +91,6 @@ def _extractors(stim_ext: tp.Any, dur: float) -> dict[str, ns.extractors.Pulse]:
         )
         for name, event_types in [("neuro", "Stimulus"), ("stim", stim_ext.event_types)]
     }
-
-
-# ---------------------------------------------------------------------------
-# Data builders (cached)
-# ---------------------------------------------------------------------------
 
 
 def _build_nastase() -> tuple[pd.DataFrame, pd.Series, float, tp.Any]:
@@ -194,11 +190,6 @@ def _segments(scenario: str) -> seg.SegmentList:
     return _SEGS[scenario]
 
 
-# ---------------------------------------------------------------------------
-# Benchmarks
-# ---------------------------------------------------------------------------
-
-
 @pytest.fixture(params=["nastase", "allen"])
 def scenario(request: pytest.FixtureRequest) -> str:
     return request.param
@@ -254,9 +245,6 @@ def _run_epoch(loader: tp.Any) -> tuple[float, float]:
 
 @pytest.mark.parametrize("num_workers", [0, 2, 4, 8])
 def test_epoch(scenario: str, num_workers: int) -> None:
-    """Two full epochs through DataLoader."""
-    import torch.utils.data
-
     _, _, dur, stim_ext = _data(scenario)
     segs = _segments(scenario)[:MAX_SEGS]
     ds = dl.SegmentDataset(_extractors(stim_ext, dur), segs)

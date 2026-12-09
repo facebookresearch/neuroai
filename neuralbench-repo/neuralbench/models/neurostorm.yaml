@@ -1,0 +1,21 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
+# NeuroSTORM reads the mni6_96 space shared with SwiFT (MNI6 volumes at 96³, 1 Hz); each task
+# window is padded with its mean to the checkpoint's 20 frames.
+default_space: mni6_96
+compatible_spaces: [mni6_96]
+data:
+  batch_size: 8  # fine-tuning keeps ~3 GB per 20-frame clip (blocks recomputed in the backward pass)
+brain_model_config:
+  =replace=: true
+  name: NtNeuroStorm
+downstream_model_wrapper:
+  aggregation: mean
+  # layers.*.blocks.*.mamba.{in_proj,out_proj}, the Mamba mixers' projections
+  lora_target_modules:
+    - in_proj
+    - out_proj

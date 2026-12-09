@@ -1,0 +1,59 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
+# meg/age: chronological age from resting-state MEG.  Mirrors tasks/eeg/age but
+# on WAND.  The label is a subject property, hence the subject-level split.
+
+data:
+  study:
+    source:
+      name: McNabb2025Wand
+    # pipeline step, not ``source.query``: debug mode overwrites the latter
+    filter_resting_state_with_age:
+      name: QueryEvents
+      query: "(task == 'resting') & age.notnull()"
+    # same crop as the eeg task, so the two are comparable (600 s available): the
+    # file's first 120 s (start_offset_s moves the timeline, not the file read)
+    crop_timelines:
+      name: CropTimelines
+      event_type: Meg
+      start_offset_s: 60.0
+      max_duration_s: 120.0
+    # by participant, without the study prefix: the same test participants in
+    # every WAND task, so pretraining can hold them out of all of them
+    split:
+      name: DeterministicSplit
+      split_by: subject
+      remove_regex: "^[^/]+/"
+      valid_split_ratio: 0.2
+      test_split_ratio: 0.2
+      valid_random_state: 33
+      test_random_state: 33
+  target:
+    =replace=: true
+    name: EventField
+    event_types: Meg
+    event_field: age
+    aggregation: single
+  trigger_event_type: Meg
+  start: 0.0
+  duration: 2.0
+  stride: 2.0
+  summary_columns: [age]
+# raw years (mean ~30): unscaled, several models never fit the offset
+target_scaler:
+  dim: 1
+brain_model_output_size: &brain_model_output_size 1
+trainer_config:
+  monitor: val/pearsonr
+  mode: max
+  strategy: auto
+  patience: 7
+  n_epochs: 40
+loss:
+  name: MSELoss
+metrics: !!python/object/apply:neuralbench.metric_configs.get_regression_metric_configs
+  - *brain_model_output_size

@@ -1,0 +1,34 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
+# Unvalidated: BrainOmni's SomatoMotor setup (Xiao et al., 2025), stimulus versus
+# finger lift in 2 s windows centered on each event, from the 70 EEG channels of
+# meg/motor_execution[lin2025somatomotor]. The lift follows each right median-nerve
+# shock by 0.15-0.9 s (median 0.27 s), so most windows hold both events and the
+# classes differ in where the responses sit. The benchmark's task on these
+# recordings is reaction_time[lin2025somatomotor].
+
+data:
+  study:
+    source:
+      name: Lin2025SomatomotorEeg
+  target:
+    =replace=: true
+    name: LabelEncoder
+    event_types: Stimulus
+    event_field: description
+    # 40 stimuli to 41 lifts per run, so the classes are balanced
+    predefined_mapping:
+      somatosensory: 0
+      Finger: 1
+    return_one_hot: true
+    aggregation: trigger
+  start: -1.0
+  duration: 2.0
+  summary_columns: [description]
+brain_model_output_size: &brain_model_output_size 2
+metrics: !!python/object/apply:neuralbench.metric_configs.get_classification_metric_configs
+  - *brain_model_output_size

@@ -110,63 +110,39 @@ def test_on_the_fly_preprocessor_clamp(fake_meg: torch.Tensor) -> None:
 
 @pytest.mark.parametrize("quantile", [0.5, 0.75, 0.95])
 def test_quantile_abs_scaler(quantile: float) -> None:
-    """Verify QuantileAbsScaler divides each channel by the correct quantile."""
     torch.manual_seed(42)
     x = torch.randn(2, 3, 200)
-
+    x[:, 0] = 0.0
     preproc = OnTheFlyPreprocessor(
         scaler="QuantileAbsScaler",
         scaler_quantile=quantile,
         scale_dim=-1,
     ).build()
     x_out, _ = preproc(x)
-
     expected_q = torch.quantile(x.abs(), quantile, dim=-1, keepdim=True)
     expected_q[expected_q == 0.0] = 1.0
-    expected = x / expected_q
-
-    assert x_out.shape == x.shape
-    assert torch.allclose(x_out, expected, atol=1e-6)
-
-
-def test_quantile_abs_scaler_zero_channel() -> None:
-    """A channel that is all zeros should remain zero (no division by zero)."""
-    x = torch.randn(1, 2, 100)
-    x[:, 0, :] = 0.0
-
-    preproc = OnTheFlyPreprocessor(
-        scaler="QuantileAbsScaler",
-        scaler_quantile=0.95,
-        scale_dim=-1,
-    ).build()
-    x_out, _ = preproc(x)
-
-    assert torch.all(x_out[:, 0, :] == 0.0)
-    assert not torch.any(torch.isnan(x_out))
-    assert not torch.any(torch.isinf(x_out))
+    torch.testing.assert_close(x_out, x / expected_q, atol=1e-6, rtol=0)
+    assert (x_out[:, 0] == 0.0).all(), "a zero channel must stay zero, not NaN"
 
 
 def test_minmax_scaler() -> None:
-    """MinMaxScaler rescales each channel to [-1, 1] along the time dim."""
     x = torch.randn(2, 3, 50)
     x[:, 0, :] *= 100.0
-    x[:, 1, :] += 500.0
-
-    preproc = OnTheFlyPreprocessor(scaler="MinMaxScaler").build()
-    x_out, _ = preproc(x)
-
+    x[:, 1, :] = 5.0
+    x_out, _ = OnTheFlyPreprocessor(scaler="MinMaxScaler").build()(x)
     assert x_out.min() >= -1.0 - 1e-6
     assert x_out.max() <= 1.0 + 1e-6
-    assert not torch.any(torch.isnan(x_out))
+    assert torch.allclose(x_out[:, 1], torch.tensor(-1.0)), "constant channel"
 
 
-def test_minmax_scaler_constant_channel() -> None:
-    """A constant channel should be mapped to -1 (not NaN)."""
-    x = torch.randn(1, 2, 50)
-    x[:, 0, :] = 5.0
-
-    preproc = OnTheFlyPreprocessor(scaler="MinMaxScaler").build()
-    x_out, _ = preproc(x)
-
-    assert torch.allclose(x_out[:, 0, :], torch.tensor(-1.0))
-    assert not torch.any(torch.isnan(x_out))
+@pytest.mark.parametrize(
+    "scaler", ["RobustScaler", "StandardScaler", "QuantileAbsScaler", "MinMaxScaler"]
+)
+def test_scalers_backpropagate(scaler: str) -> None:
+    model = OnTheFlyPreprocessor(scaler=scaler, scale_dim=-1).build()  # type: ignore[arg-type]
+    x = torch.randn(2, 3, 50, requires_grad=True)
+    y = torch.cat([x[:, :2], torch.zeros_like(x[:, 2:])], dim=1)  # a constant channel
+    out, _ = model(y)
+    out.sum().backward()
+    msg = "scaling a trainable layer's output (e.g. a channel adapter) must backprop"
+    assert x.grad is not None and torch.isfinite(x.grad).all(), msg

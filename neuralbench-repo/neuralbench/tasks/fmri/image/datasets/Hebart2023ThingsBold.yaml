@@ -9,6 +9,18 @@ data:
     =replace=: true
     source:
       name: Hebart2023ThingsBold
+    # MNI152NLin2009aSym volumes from fMRIPrep 23.2.0 ("derivatives"); surfaces and
+    # MNI152NLin6Asym volumes from fMRIPrep 24.1.1 (all three subjects): one event per run in
+    # each space
+    select_derivatives:
+      name: QueryEvents
+      query: >-
+        type != "Fmri" or (derivatives_folder == "derivatives" and space != "fsaverage") or
+        (derivatives_folder == "derivatives/fmriprep-24.1.1" and
+        space in ["fsaverage", "fsLR", "MNI152NLin6Asym"])
+    filter_fmri_space:
+      name: QueryEvents
+      query: 'type != "Fmri" or space == "MNI152NLin2009aSym"'
     split:
       name: PredefinedSplit
       test_split_query: null
@@ -16,8 +28,9 @@ data:
       valid_split_by: timeline
       valid_split_ratio: 0.2
       valid_random_state: 33
-  neuro:
-    from_space: auto
-  # TR = 1.5 s: a 5.7 s window yields exactly 4 TRs to match fmri_mlp's fixed
-  # n_repetition_times (the default 7.0 s window gives 5 and crashes the model).
+  # TR = 1.5 s: 4 TRs at the native rate
   duration: 5.7
+available_spaces:
+  [fsaverage4, fsaverage5, fsaverage6, mni, mni2fsaverage4, mni2fsaverage5, mni2fsaverage6,
+   mni2schaefer100, mni2difumo64, schaefer400x17, schaefer400x7_tians3, mni2brainnetome246,
+   cifti2flat, schaefer400_tians3, fslr32k, mni6_96]

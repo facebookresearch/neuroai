@@ -1,0 +1,30 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
+# BrainMass reads the 100 parcels of the shared mni2schaefer100 space, in the 7-network order
+# its checkpoint expects, and correlates each window itself, like fmri_connectome. The authors
+# correlate whole band-passed (0.01-0.08 Hz) scans and classify the 800 readout features with
+# an SVM.
+default_space: mni2schaefer100
+compatible_spaces: [mni2schaefer100]
+# the authors' C-PAC cleaning (paper p. 5): their 24 head-motion regressors (Friston-24) and a
+# 0.01-0.08 Hz band-pass, without detrending
+data:
+  neuro:
+    cleaning:
+      confounds: friston24
+      detrend: false
+      high_pass: 0.01
+      low_pass: 0.08
+      filter: butterworth
+brain_model_config:
+  =replace=: true
+  name: NtBrainMass
+downstream_model_wrapper:
+  aggregation: mean  # a single token: the 8 readout features of each of the 100 regions
+  # attention_list.*.self_attn, whole nn.MultiheadAttention (no LoRA in the paper or code)
+  lora_target_modules:
+    - self_attn

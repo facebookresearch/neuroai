@@ -18,12 +18,54 @@ Download Backends
    Dryad
    Figshare
    Huggingface
+   Nemar
+   NemarCli
    Openneuro
    Osf
    Physionet
    Synapse
    Zenodo
 
+
+BIDS study bases
+----------------
+
+.. currentmodule:: neuralfetch.bids
+
+.. autosummary::
+   :toctree: generated/
+   :nosignatures:
+
+   BidsEeg
+   BidsFmri
+   BidsFnirs
+   BidsIeeg
+   BidsMeg
+
+Loading BIDS recordings belongs to the source-neutral bases in
+:mod:`neuralfetch.bids`. Compose an OpenNeuro mixin on the left to add
+an automated download without changing the loader:
+
+.. code-block:: python
+
+   import typing as tp
+
+   from neuralfetch import bids, download
+
+   class MyMegStudy(download.OpenneuroMixin, bids.BidsMeg):
+       dataset_name: tp.ClassVar[str] = "ds005810"
+
+Use a named subclass, not a generic base as a catalog entry. Install
+``neuralfetch[bids]`` for the optional BIDS readers and
+``neuralfetch[quickstart]`` for the OpenNeuro download dependency.
+
+.. currentmodule:: neuralfetch.download
+
+.. autosummary::
+   :toctree: generated/
+   :nosignatures:
+
+   OpenneuroMixin
 
 Utilities
 ---------
@@ -37,23 +79,6 @@ Utilities
    compute_study_info
    update_source_info
    root_study_folder
-
-
-BIDS
-----
-
-.. currentmodule:: neuralfetch.bids
-
-.. autosummary::
-   :toctree: generated/
-   :nosignatures:
-
-   BidsEeg
-   BidsMeg
-   BidsIeeg
-   BidsFmri
-   BidsExporter
-   study_to_bids
 
 
 Command-line interface
@@ -72,3 +97,12 @@ and ``export-bids`` (export a study to a BIDS directory tree).
 
    download_study
    list_downloadable_studies
+
+.. currentmodule:: neuralfetch.bids
+
+.. autosummary::
+   :toctree: generated/
+   :nosignatures:
+
+   BidsExporter
+   study_to_bids

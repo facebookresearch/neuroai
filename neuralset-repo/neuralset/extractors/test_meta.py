@@ -283,6 +283,7 @@ def test_hf_pca_text(tmp_path: Path) -> None:
     msg = "static must sum the (layer-aggregated) words of the segment"
     np.testing.assert_allclose(out, expected[:2, 1].sum(axis=0), atol=1e-4, err_msg=msg)
     np.testing.assert_array_equal(static(event, start=0.65, duration=0.3), np.zeros(4))
+    # opt-in fit on a subsample of the words
     sub = meta.HuggingFacePCA(extractor=inner, n_components=4, max_fit_samples=10)
     assert sub.infra.uid_folder() != feat.infra.uid_folder(), (
         "max_fit_samples must rekey the cache"

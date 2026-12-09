@@ -1,0 +1,104 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
+# fmri/motor_execution: which of 12 body parts moves in a block of ds004044's whole-body motor task
+# (Ma et al. 2022): toe, ankle, left leg, right leg, finger, wrist, forearm, upper arm, jaw, lip,
+# tongue or eye; 62 participants x 6 runs of 24 movement blocks of 16 s, as NB-EEG / NB-MEG's
+# motor_execution.
+data:
+  study:
+    source:
+      name: Ma2022Fmri
+    # MNI152NLin6Asym and fsLR from the fMRIPrep 24.1.1 tree; fsaverage, which it lacks, from
+    # an fMRIPrep 23.2.3 tree
+    select_derivatives:
+      name: QueryEvents
+      query: >-
+        type != "Fmri" or (space in ["MNI152NLin6Asym", "fsLR"] and derivatives_folder ==
+        "derivatives/fmriprep-24.1.1") or (space == "fsaverage" and derivatives_folder ==
+        "derivatives/fmriprep-23.2.3")
+    filter_fmri_space:
+      name: QueryEvents
+      query: 'type != "Fmri" or space == "MNI152NLin6Asym"'
+    filter_blocks:
+      name: QueryEvents
+      query: 'type != "Action" or description != "Rest"'
+    drop_windows_beyond_recording:
+      name: DropWindowsBeyondRecording
+      event_type: Action
+      window_start: &bold_delay 4.0
+      window_duration: &window_duration 12.0
+    split:
+      name: SklearnSplit
+      split_by: subject
+      valid_split_ratio: 0.2
+      test_split_ratio: 0.2
+      valid_random_state: 33
+      test_random_state: 33
+    # some block orders recur across participants (58 orders in 372 runs), so a block's time in
+    # its run would predict its label: models train on the first half of each run's blocks and
+    # are tested on the second half of the test runs (no time in common), each half holding
+    # every body part; _motor_execution_swapped_halves is the reverse, scored with this task
+    # (TASK_FOLDS)
+    run_half:
+      name: ChronologicalSplit
+      event_type: Action
+      group_by: timeline
+      valid_split_ratio: 0.5
+      test_split_ratio: 0.0
+      col_name: run_half
+    cross_half:
+      name: QueryEvents
+      query: >-
+        type != "Action" or (split != "test" and run_half == "train")
+        or (split == "test" and run_half == "val")
+  # the BOLD 4 s after each block onset (past the hemodynamic rise) for 12 s, within the 16 s
+  # block; blocks start every 16 s, on the 2 s scan grid
+  neuro:
+    offset: *bold_delay
+    infra:
+      keep_in_ram: false
+  target:
+    =replace=: true
+    name: LabelEncoder
+    event_types: Action
+    event_field: description
+    predefined_mapping:
+      Toe movements: 0
+      Ankle movements: 1
+      Left leg movements: 2
+      Right leg movements: 3
+      Finger movements: 4
+      Wrist movements: 5
+      Forearm movements: 6
+      Upper arm movements: 7
+      Jaw movements: 8
+      Lip movements: 9
+      Tongue movements: 10
+      Eye movements: 11
+    return_one_hot: true
+    aggregation: trigger
+  trigger_event_type: Action
+  start: 0.0
+  duration: *window_duration
+  drop_incomplete: true
+  summary_columns: [description]
+brain_model_config:
+  n_repetition_times: 6  # 12 s at TR = 2 s
+default_space: fsaverage5
+available_spaces:
+  [fsaverage4, fsaverage5, fsaverage6, mni2fsaverage4, mni2fsaverage5, mni2fsaverage6,
+   mni2schaefer100, mni2difumo64, schaefer400_tians3, schaefer400x7_tians3, schaefer400x17,
+   mni6_96, cifti2flat, fslr32k, mni2brainnetome246]
+brain_model_output_size: &brain_model_output_size 12
+trainer_config.monitor: val/bal_acc
+trainer_config.mode: max
+loss:
+  name: CrossEntropyLoss
+  kwargs:
+    label_smoothing: 0.1
+metrics: !!python/object/apply:neuralbench.metric_configs.get_classification_metric_configs
+  - *brain_model_output_size

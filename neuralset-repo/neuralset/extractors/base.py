@@ -81,7 +81,6 @@ class BaseExtractor(base.NamedModel, base._Module):
         outputs of the collated segments, by key, e.g. padding to a uniform size,
         normalization or augmentation.  A list is converted to a chain applied
         in order.  See :mod:`neuralset.extractors.batch_transforms`.
-        Experimental: batch transforms will probably evolve in form.
     """
 
     event_types: str | tuple[str, ...] = ""
@@ -569,7 +568,10 @@ class EventField(BaseStatic):
         events = self._event_types_helper.extract(obj)
         if not events:
             raise ValueError(f"No events found for {self.name}")
-        return {e._get_field_or_extra(self.event_field) for e in events}
+        return {self._field_value(e) for e in events}
+
+    def _field_value(self, event: etypes.Event) -> tp.Any:
+        return event._get_field_or_extra(self.event_field)
 
     def prepare(self, obj: pd.DataFrame | tp.Sequence[Event] | SegmentList) -> None:
         events = self._event_types_helper.extract(obj)
@@ -594,10 +596,7 @@ class EventField(BaseStatic):
         if self._dtype is None:
             msg = f"{self.name}: Must call extractor.prepare(events) before using the extractor."
             raise ValueError(msg)
-        return torch.tensor(
-            [event._get_field_or_extra(self.event_field)],
-            dtype=self._dtype,
-        )
+        return torch.tensor([self._field_value(event)], dtype=self._dtype)
 
 
 class LabelEncoder(EventField):
@@ -607,8 +606,9 @@ class LabelEncoder(EventField):
     ----------
     event_types : str or tuple of str
         Type of event(s) to apply this extractor to.
-    event_field : str
-        Field to encode from the event.
+    event_field : str or list of str
+        Field to encode from the event. With a list, each combination of the
+        fields' values is one label, e.g. ``[subject, session]``.
     allow_missing : bool
         If True, allow missing events without raising errors.
     treat_missing_as_separate_class : bool
@@ -625,12 +625,18 @@ class LabelEncoder(EventField):
         must be contiguous and start from 0.
     """
 
+    event_field: str | list[str]  # type: ignore[assignment]
     treat_missing_as_separate_class: bool = False
     return_one_hot: bool = False
     predefined_mapping: dict[str, int] | None = None
 
     _label_to_ind: dict[str, int] = {}
     _n_classes: int = 0
+
+    def _field_value(self, event: etypes.Event) -> tp.Any:
+        if isinstance(self.event_field, str):
+            return super()._field_value(event)
+        return tuple(event._get_field_or_extra(f) for f in self.event_field)
 
     def model_post_init(self, log__):
         super().model_post_init(log__)
@@ -723,7 +729,7 @@ class LabelEncoder(EventField):
         if not self._label_to_ind:
             msg = f"{self.name}: Must call extractor.prepare(events) before using the extractor."
             raise ValueError(msg)
-        inds = [self._label_to_ind[event._get_field_or_extra(self.event_field)]]
+        inds = [self._label_to_ind[self._field_value(event)]]
         label = torch.tensor(inds, dtype=torch.long)
         if self.return_one_hot:
             # Remove the batch dim

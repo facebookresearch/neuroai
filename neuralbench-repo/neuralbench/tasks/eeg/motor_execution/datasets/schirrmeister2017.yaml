@@ -15,6 +15,7 @@ data:
       test_split_ratio: 0.2
       valid_random_state: 33
       test_random_state: 33
+# right hand / left hand / rest / feet
 brain_model_output_size: &brain_model_output_size 4
 metrics: !!python/object/apply:neuralbench.metric_configs.get_classification_metric_configs
   - *brain_model_output_size

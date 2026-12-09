@@ -1,43 +1,42 @@
 BENDR
 =====
 
-| **Config name**: ``bendr``
-| **Pretrained checkpoint**: ``braindecode/braindecode-bendr`` (HuggingFace Hub)
-| **Reference**: Kostas et al., *BENDR: Using Transformers and a Contrastive Self-Supervised Learning Task to Learn From Massive Amounts of EEG Data*, Front. Hum. Neurosci. 2021
+.. neuralbench-model:: bendr
 
-BENDR is a wav2vec 2.0-inspired foundation model for EEG. It consists of a
-convolutional encoder followed by a transformer contextualizer. The pretrained
-checkpoint was self-supervised on the Temple University Hospital EEG Corpus
-(TUEG v1.1/1.2) at 256 Hz using 20 channels (19 standard 10/20 EEG electrodes
-+ 1 relative amplitude channel).
+Description
+~~~~~~~~~~~
 
-Pretraining data overlap
-~~~~~~~~~~~~~~~~~~~~~~~~
+BENDR is a wav2vec 2.0-style model: a convolutional encoder followed by a
+transformer contextualizer, pretrained contrastively on the TUH EEG Corpus
+(TUEG v1.1/1.2) at 256 Hz with 19 10-20 channels plus a relative-amplitude
+channel [#Kostas2021]_.
 
-.. warning::
+Channel handling
+~~~~~~~~~~~~~~~~
 
-   The ``braindecode-bendr`` checkpoint was pretrained on the Temple University
-   Hospital EEG Corpus (TUEG), which encompasses **TUAB** and **TUEV**.  These
-   are used both in pretraining and as NeuralBench evaluation datasets, so
-   results on the affected tasks may be inflated.
-
-.. list-table::
-   :header-rows: 1
-   :widths: 30 30 40
-
-   * - Pretraining dataset
-     - NeuralBench task
-     - NeuralBench study
-   * - TUAB (subset of TUEG)
-     - ``pathology``
-     - Lopez2017
-   * - TUEV (subset of TUEG)
-     - ``clinical_event``
-     - Harati2015
+A learned 1x1 ``Conv1d`` channel adapter projects the dataset channels to the
+19 pretraining channels.  It is identity-initialized by name, so on 10-20
+montages it starts as a pass-through, and target channels missing from the
+montage start at zero.  ``NtBendr`` appends the relative-amplitude channel
+itself.
 
 Known limitations
 ~~~~~~~~~~~~~~~~~
 
-* **Dropout at inference** -- The pretrained checkpoint stores
-  ``drop_prob=0.1``; the paper uses 0 during fine-tuning.  If needed, this can
-  be overridden via ``kwargs: {drop_prob: 0.0}`` in the model config.
+* **Relative-amplitude channel** -- computed from each window's peak-to-peak
+  range divided by TUEG's configured range (4861).  That range is in
+  µV-scale units while the reference loader returns volts, so the channel was
+  constant at about -1 during pretraining; ``NtBendr`` reproduces this on
+  every dataset.
+* **Read-out** -- the last contextualizer token, as the released
+  ``BENDRClassification`` (the paper describes the first, start-token
+  position, whose output does not depend on the input).  It covers the end
+  of the window, so frozen, it misses responses at window onset and is weak on
+  long windows; fine-tuning carries the model there.
+
+References
+~~~~~~~~~~
+
+.. [#Kostas2021] Kostas, Demetres, et al. "BENDR: Using Transformers and a
+   Contrastive Self-Supervised Learning Task to Learn From Massive Amounts of
+   EEG Data." Frontiers in Human Neuroscience (2021).

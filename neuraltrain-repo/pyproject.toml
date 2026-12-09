@@ -1,6 +1,6 @@
 [project]
 name = "neuraltrain"
-version = "0.4.0"
+version = "0.5.0"
 authors = [{name = "Meta FAIR"}]
 license = "MIT"
 license-files = ["LICENSE"]
@@ -16,24 +16,47 @@ dependencies = [
   "pandas>=2.0.1",
   "numpy>=2.1",
   "scikit-learn>=0.21.2",
-  "torch>=2.5.1",
+  "torch>=2.10",
+  "torchtitan>=0.2.2,<0.3",
   "torchvision>=0.20.1",
+  "tyro",  # imported by torchtitan, undeclared
   "exca>=0.6.2,<=0.6.4",
   "packaging",
   "pydantic>=2.5.0",
+  "einops",
   "torchmetrics>=1.1.2",
   "tqdm>=4.65.0",
 ]
+
+[dependency-groups]
+neurostorm = ["mamba-ssm>=2.2.2"]  # NeuroSTORM's CUDA scan; a group: --all-extras skips it
 
 [project.optional-dependencies]
     all = ["neuraltrain[models,metrics,lightning]"]
     models = [
         "braindecode>=2.1.0",
-        "x_transformers>=1.27.20",
         "vit_pytorch",
+        "timm>=1.0.23",  # Block's attn_layer and attn_mask (Omni-fMRI)
+        "huggingface_hub",  # Hub weights
     ]
+    # Brain-JEPA's weights, on Google Drive
+    brainjepa = ["gdown>=6.4.0"]
+    # CortexMAE-ReadyNeuro's template cortex mask, built once
+    cortexmae_readyneuro = ["nibabel", "nitransforms>=25.1.0", "templateflow"]
     metrics = [
         "openai-clip",
+    ]
+    pretrain = [
+        "neuraltrain[lightning]",
+        "neuralfetch~=0.5.0",
+        "neuralset~=0.5.0",
+        "huggingface_hub",  # releases
+        "matplotlib",
+        "nilearn",  # fsaverage patches
+        "pyyaml",
+        "safetensors",
+        "torchinfo",
+        "vector-quantize-pytorch>=1.32",
     ]
     lightning = [  # For use with pytorch-lightning and wandb
         "lightning>=2.0.8,<=2.6.1",
@@ -81,7 +104,7 @@ namespaces = false  # to disable scanning PEP 420 namespaces (true by default)
   plugins = ['pydantic.mypy']
   show_error_codes = true
 [[tool.mypy.overrides]]
-  module = ['pytest', 'setuptools', 'av', 'mne', 'torchvision', 'julius', 'spacy', 'spacy.cli', 'osfclient', 'botocore', 'botocore.*', 'boto3', 'wordfreq', 'transformers', 'pyunpack', 'moviepy', 'moviepy.*', 'torchvision.*', 'mne_bids', 'torchaudio', 'torchaudio.*', 'raft.*', 'cloudpickle', 'plotext', 'sklearn.*', 'scipy.*', 'torchmetrics', 'torchmetrics.*', 'braindecode', 'braindecode.*', 'lightning.pytorch.*', 'x_transformers', 'clip', 'dalle2_pytorch', 'dalle2_pytorch.dalle2_pytorch', 'vit_pytorch.*']
+  module = ['pytest', 'setuptools', 'av', 'mne', 'mne.surface', 'torchvision', 'julius', 'spacy', 'spacy.cli', 'osfclient', 'botocore', 'botocore.*', 'boto3', 'wordfreq', 'transformers', 'pyunpack', 'moviepy', 'moviepy.*', 'torchvision.*', 'mne_bids', 'torchaudio', 'torchaudio.*', 'raft.*', 'cloudpickle', 'plotext', 'sklearn.*', 'scipy.*', 'torchmetrics', 'torchmetrics.*', 'braindecode', 'braindecode.*', 'lightning.pytorch.*', 'torchtitan', 'torchtitan.*', 'clip', 'dalle2_pytorch', 'dalle2_pytorch.dalle2_pytorch', 'vit_pytorch.*', 'vector_quantize_pytorch', 'vector_quantize_pytorch.*', 'timm', 'timm.*', 'gdown', 'mamba_ssm', 'mamba_ssm.*', 'nilearn', 'nilearn.*', 'nitransforms', 'nitransforms.*', 'templateflow', 'templateflow.*']
   ignore_missing_imports = true
 
 

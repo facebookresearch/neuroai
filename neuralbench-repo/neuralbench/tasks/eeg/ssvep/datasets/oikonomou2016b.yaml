@@ -15,7 +15,10 @@ data:
       test_split_ratio: 0.2
       valid_random_state: 33
       test_random_state: 33
+  start: 1.0  # MOABB's epoch start (interval [1, 4])
+  neuro.picks: [E85, E86, E99, E101, E141, E162, E171, E106, E107, E108, E118, E151, E160, E169, E115, E137, E159]  # EGI channels nearest Wang2017's picks: with 5 boxes on screen, the face channels carry the gaze to the target
 
+# its 5 flicker frequencies
 brain_model_output_size: &brain_model_output_size 5
 metrics: !!python/object/apply:neuralbench.metric_configs.get_classification_metric_configs
   - *brain_model_output_size

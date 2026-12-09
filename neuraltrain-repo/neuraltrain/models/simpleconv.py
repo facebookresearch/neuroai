@@ -16,7 +16,7 @@ from torch import nn
 
 from . import common
 from .base import BaseBrainModelConfig
-from .transformer import TransformerEncoder
+from .transformer import TitanTransformer
 
 logger = logging.getLogger(__name__)
 
@@ -178,7 +178,7 @@ class SimpleConv(BaseBrainModelConfig):
         Apply batch normalization after each convolution.
     relu_leakiness : float
         Negative slope for ``LeakyReLU`` (0 gives standard ReLU).
-    transformer_config : TransformerEncoder or None
+    transformer_config : TitanTransformer or None
         If set, append a Transformer encoder after the convolutional stack.
     subject_layers_config : SubjectLayers or None
         If set, prepend a per-subject linear projection.
@@ -224,7 +224,7 @@ class SimpleConv(BaseBrainModelConfig):
     batch_norm: bool = False
     relu_leakiness: float = 0.0
     # Optional transformer
-    transformer_config: TransformerEncoder | None = None
+    transformer_config: TitanTransformer | None = None
     # Subject-specific settings
     subject_layers_config: common.SubjectLayers | None = None
     subject_layers_dim: tp.Literal["input", "hidden"] = "hidden"

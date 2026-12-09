@@ -1,0 +1,31 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
+# Handcrafted classification baseline:
+# per-volume channel mean + flatten + StandardScaler + LogisticRegressionCV.
+#
+# Classification counterpart of ``channel_mean_ridge.yaml``; see it for why the
+# covariance leaves cannot serve a study-wide contact union.
+brain_model_name: channel_mean_lr
+eval_only: true
+# the per-volume mean is the spatial model: a position-keyed adapter upstream
+# would hand it 64 interpolated virtual channels instead of real contacts
+downstream_model_wrapper:
+  channel_adapter_config: null
+  # the fitted pipeline is the head: the default probe adds an untrained one on top
+  aggregation: null
+  probe_config: null
+brain_model_config:
+  =replace=: true
+  name: ChannelMeanLR
+  n_brain_volumes: 8  # octants
+trainer_config:
+  n_epochs: 1
+  limit_train_batches: 1
+lightning_optimizer_config:
+  optimizer:
+    lr: 0.0
+  scheduler: null

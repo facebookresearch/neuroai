@@ -5,6 +5,7 @@
 # LICENSE file in the root directory of this source tree.
 
 data:
+  duration: 3.0  # imagery ends 4 s after the cue (MOABB's interval)
   # no electrode locations recorded (NaN ch_locs)
   channel_positions.layout_or_montage_name: standard_1005
   study:
@@ -27,6 +28,7 @@ data:
       valid_split_by: _index
       valid_split_ratio: 0.2
       valid_random_state: 33
+# rest / left hand / right hand: the classes its test run holds
 brain_model_output_size: &brain_model_output_size 3
 metrics: !!python/object/apply:neuralbench.metric_configs.get_classification_metric_configs
   - *brain_model_output_size

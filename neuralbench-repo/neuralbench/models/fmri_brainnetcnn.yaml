@@ -1,0 +1,21 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
+# BrainNetCNN trained from scratch on each window's Pearson connectome: 0.29M, 0.45M and
+# 2.0M encoder parameters on 64, 100 and 450 regions; the probe reads 256 features
+default_space: mni2schaefer100
+compatible_spaces: [mni2schaefer100, mni2difumo64, schaefer400_tians3]
+# no detrend, as the other parcel models: BNT's code reads precomputed connectomes and cleans nothing
+data:
+  neuro:
+    cleaning:
+      detrend: false
+brain_model_config:
+  =replace=: true
+  name: NtBrainNetCNN
+downstream_model_wrapper:
+  aggregation: mean  # a single token: the node-to-graph features
+  probe_config: linear

@@ -73,8 +73,10 @@ def test_fmri_pipeline_matches_extractor(
         ("FmriSurface", {"mesh": "fsaverage5", "radius": 5.0}),
         ("FmriMask", {"mask": "mni152_wm", "resolution": 1}),
         ("FmriAtlas", {"atlas": "schaefer_2018", "resampling_target": "labels"}),
+        ("FmriAtlas", {"atlas": "brainnetome246", "keep_all_labels": True}),
         ("FmriGlasser", {"selected_rois": ["V1"], "mode": "zero"}),
         ("FmriCifti", {"selected_rois": ["V1"]}),
+        ("FmriCiftiParcelAverage", {"atlas": "schaefer400_tians3"}),
     ],
 )
 def test_projection_steps_forward_their_fields(
@@ -139,6 +141,22 @@ def test_volume_pipeline_rebuilds_the_volume(
 
     assert volume.shape == (4, 5, 6, 4)
     assert not volume[0].any(), "voxels outside the mask must be zeros"
+
+
+def test_resample_antialias() -> None:
+    times = np.arange(400) * 0.72
+    slow, fast = (np.sin(2 * np.pi * f * times) for f in (0.05, 0.6))  # cut-off 0.4 Hz
+    value = neuro.FmriTimedArray(
+        data=np.stack([slow, fast]), frequency=1 / 0.72, start=0.0, header={}
+    )
+    plain = fmri.FmriResample(frequency=1.0)
+    antialias = fmri.FmriResample(frequency=1.0, antialias=True)
+    edges = slice(20, -20)  # filter transients
+    out, ref = (step._run(value).data[:, edges] for step in (antialias, plain))
+    np.testing.assert_allclose(out[0], ref[0], atol=0.02)
+    assert np.abs(out[1]).max() < 0.01 < np.abs(ref[1]).max()
+    up = value.copy(frequency=0.5, duration=None)  # upsampling: no filter
+    np.testing.assert_array_equal(antialias._run(up).data, plain._run(up).data)
 
 
 def test_flip_and_crop_or_pad() -> None:

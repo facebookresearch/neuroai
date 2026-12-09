@@ -1,0 +1,37 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
+# 91k fsLR grayordinates averaged into 450 parcels, Tian-S3 (rows 1-50) then
+# Schaefer-400 (rows 51-450), as Brain-JEPA reads them. HCP labels these Fmri events
+# "CIFTI", fMRIPrep-based studies "fsLR"; a task offers this space in available_spaces.
+# At 1 Hz, each parcel z-scored (the authors robust-scale each ROI); the detrend drops the
+# scanner offsets their scaling keeps.
+data:
+  study:
+    filter_fmri_space:
+      name: QueryEvents
+      query: 'type != "Fmri" or space in ["CIFTI", "fsLR"]'
+  neuro:
+    =replace=: true
+    name: FmriPipeline
+    pipeline:
+      parcel_average:
+        =after=: read
+        name: FmriCiftiParcelAverage
+        atlas: schaefer400_tians3
+      resample.frequency: 1.0
+    # parcel averaging runs on CPU, like the fMRI extractor of defaults/fmri/config.yaml
+    infra:
+      backend: Auto
+      folder: !!python/name:neuralbench.config_manager.CACHE_DIR
+      account: !!python/name:neuralbench.config_manager.SLURM_ACCOUNT
+      partition: !!python/name:neuralbench.config_manager.SLURM_CPU_PARTITION
+      qos: !!python/name:neuralbench.config_manager.SLURM_CPU_QOS
+      gpus_per_node: 0
+      cpus_per_task: !!python/name:neuralbench.config_manager.N_CPUS
+      timeout_min: 180
+      min_items_per_job: 4
+      max_jobs: 256

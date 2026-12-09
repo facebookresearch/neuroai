@@ -1,0 +1,72 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
+# Participant sex from Omni-iEEG interictal and sleep recordings (8 centers).
+# Mirrors eeg/sex: one recording per participant, 120 s of it in 2 s windows, split
+# by participant.
+
+data:
+  study:
+    source:
+      name: Duan2026OmniIeeg
+    # Omni-iEEG's patient split, one for all its tasks: the release's test patients
+    # (anatomical_region, seizure_onset_zone and seizure agree on them; HFO's are among
+    # them); a third of them, by a hash of the patient ID, is the validation set
+    split:
+      name: PredefinedSplit
+      test_split_query: >-
+        subject.isin(subject.where((anatomical_split == 'test') | (soz_split == 'test')
+        | (ictal_period_split == 'test')))
+      col_name: split
+      valid_split_by: subject
+      valid_split_ratio: 0.33
+      valid_from_test: true
+      valid_remove_regex: "^[^/]+/"
+    filter_ieeg_with_sex:
+      name: QueryEvents
+      query: "type == 'Ieeg' and task != 'ictal' and sex.notnull()"
+    first_recording:
+      name: QueryEvents
+      query: "subject_timeline_index < 1"
+    # meant to skip the release's first second; start_offset_s moves the timeline,
+    # not the file read, so the read starts at the file's beginning
+    crop_timelines:
+      name: CropTimelines
+      event_type: Ieeg
+      start_offset_s: 1.0
+      max_duration_s: 120.0
+  target:
+    =replace=: true
+    name: LabelEncoder
+    event_types: Ieeg
+    event_field: sex
+    predefined_mapping:
+      female: 0
+      male: 1
+    return_one_hot: true
+    aggregation: single
+  trigger_event_type: Ieeg
+  start: 0.0
+  duration: 2.0
+  stride: 2.0
+  summary_columns: [sex]
+compute_class_weights: true
+brain_model_output_size: &brain_model_output_size 2
+trainer_config:
+  monitor: val/bal_acc
+  mode: max
+  strategy: auto
+  patience: 7
+  n_epochs: 40
+loss:
+  name: CrossEntropyLoss
+  kwargs:
+    label_smoothing: 0.1
+metrics: !!python/object/apply:operator.add
+  - !!python/object/apply:neuralbench.metric_configs.get_classification_metric_configs
+    - *brain_model_output_size
+  - !!python/object/apply:neuralbench.metric_configs.get_timeline_metric_configs
+    - *brain_model_output_size

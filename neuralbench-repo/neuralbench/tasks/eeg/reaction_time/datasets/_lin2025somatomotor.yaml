@@ -1,0 +1,34 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
+# Reaction time to a right median-nerve shock, answered by lifting the left index
+# finger as quickly as possible, from the 70 EEG channels of ds006035 (Lin2025).
+# As in meg/reaction_time, the window starts at the stimulus and holds the response.
+
+data:
+  study:
+    =replace=: true
+    source:
+      name: Lin2025SomatomotorEeg
+    # shocks answered by a lift at a plausible latency; the ``type == 'Eeg'`` arm
+    # keeps the device row
+    filter_reaction_time:
+      name: QueryEvents
+      query: "type == 'Eeg' | (reaction_time >= 0.15 & reaction_time <= 1.0)"
+    # leave-subjects-out, as the other reaction time tasks: 3 / 1 / 1 of the 5
+    # participants
+    split:
+      name: SklearnSplit
+      split_by: subject
+      valid_split_ratio: 0.2
+      test_split_ratio: 0.2
+      valid_random_state: 33
+      test_random_state: 33
+  # 0 to 1.0 s: contains the response of every kept trial
+  start: 0.0
+  duration: 1.0
+  drop_incomplete: true
+  summary_columns: [reaction_time]

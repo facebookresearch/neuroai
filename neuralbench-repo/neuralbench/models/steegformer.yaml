@@ -1,0 +1,44 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
+data:
+  batch_size: 32  # memory-bound, see steegformer.rst
+  neuro:
+    # 128 Hz and the per-window z-score of the reference code; band-pass and notch added
+    frequency: 128.0
+    filter:
+      - 0.1
+      - 64.0
+    notch_filter:  # both mains everywhere; the reference code notches each dataset's own
+      - 50.0
+      - 60.0
+    baseline: null
+    scaler: null
+    scale_factor: null
+    clamp: null
+brain_model_config:
+  =replace=: true
+  name: NtSteegformer
+  from_pretrained_name: braindecode/STEEGFormer-base
+  channel_mapping: !include channel_mappings/steegformer.json
+downstream_model_wrapper:
+  on_the_fly_preprocessor:  # per-window, per-channel z-score
+    scaler: StandardScaler
+    scale_dim: -1
+  aggregation: mean
+  # attention and feed-forward (fn.1.{0,3}) linears, as the authors' LoRA (eeg_foundation_2025)
+  lora_target_modules:
+    - queries
+    - keys
+    - values
+    - projection
+    - fn.1.0
+    - fn.1.3
+trainer_config:
+  precision: bf16-mixed  # needs an Ampere or newer GPU
+  accumulate_grad_batches: 2  # effective batch 32 * 2 = 64
+
+# Paper config (Yang et al., ICLR 2026): meant to be fine-tuned; a frozen linear probe under-reads capacity.

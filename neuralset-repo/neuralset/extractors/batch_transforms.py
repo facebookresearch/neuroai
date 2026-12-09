@@ -15,10 +15,6 @@ before stacking. Steps run uncached.
 ``dim`` parameters index the extractor output, i.e. the batch dimension is not
 counted. Stochastic transforms (e.g. augmentations) always act: configure
 them only on the extractors of the training dataset.
-
-Note
-----
-Experimental: batch transforms will probably evolve in form.
 """
 
 import typing as tp

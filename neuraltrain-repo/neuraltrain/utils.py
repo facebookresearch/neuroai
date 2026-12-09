@@ -159,10 +159,11 @@ def run_grid(
         for quick sanity checking of the experiment configuration.
     infra_mode :
         Whether to rerun existing or failed experiments.
+
         - cached: cache is returned if available (error or not),
-                otherwise computed (and cached)
+          otherwise computed (and cached)
         - retry: cache is returned if available except if it's an error,
-                otherwise (re)computed (and cached)
+          otherwise (re)computed (and cached)
         - force: cache is ignored, and result is (re)computed (and cached)
     random_state :
         Random state for random sampling of the grid.

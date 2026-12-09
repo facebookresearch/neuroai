@@ -5,7 +5,18 @@
 # LICENSE file in the root directory of this source tree.
 
 eval_only: true
+# no GPU needed.  Fits on every train and val target, which on the large
+# datasets (e.g. EEG speech, one window per word token) exceeds the default 64 GB
+infra:
+  gpus_per_node: 0
+  slurm_partition: !!python/name:neuralbench.config_manager.SLURM_CPU_PARTITION
+  slurm_qos: !!python/name:neuralbench.config_manager.SLURM_CPU_QOS
+  slurm_constraint: ""  # no GPU-node feature on CPU nodes
+  mem_gb: 400
+  cpus_per_task: 24
 compatible_spaces: all
+# predicts from the training targets alone, never reads the channel axis
+downstream_model_wrapper: null
 brain_model_config:
   =replace=: true
   name: DummyPredictor

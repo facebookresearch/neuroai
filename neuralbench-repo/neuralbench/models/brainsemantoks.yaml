@@ -1,0 +1,32 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
+# Brain-Semantoks reads Schaefer-400 (7-network order), Tian-S3 and Buckner-7 parcels at
+# 1 Hz: all 457 from MNI volumes, or 450 from fsLR 91k CIFTI with its cerebellum tokens
+# masked. A task runs in each of the two it offers. The authors read out 200 s crops with
+# the class token and the token mean, a batch norm and a linear head.
+default_space: [mni2schaefer400x7_tians3_buckner7, schaefer400x7_tians3]
+compatible_spaces: [mni2schaefer400x7_tians3_buckner7, schaefer400x7_tians3]
+# the authors' preprocessing: a 0.01-0.1 Hz band-pass, the shared z-score of each parcel
+# over the recording; NB-fMRI's 1 Hz instead of their 0.5 Hz pretraining rate
+data:
+  neuro:
+    cleaning:
+      detrend: false  # band-pass only, as the authors
+      filter: butterworth
+      high_pass: 0.01
+      low_pass: 0.1
+    frequency: 1.0
+brain_model_config:
+  =replace=: true
+  name: NtBrainSemantoks
+downstream_model_wrapper:
+  aggregation: mean
+  probe_config: linear
+  # inter_network_transformer.transformer_blocks.*.attn.{qkv,proj}
+  lora_target_modules:
+    - qkv
+    - attn.proj

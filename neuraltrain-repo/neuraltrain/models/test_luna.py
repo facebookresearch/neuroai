@@ -8,7 +8,7 @@ import braindecode.models
 import pytest
 import torch
 
-from .luna import NtLuna, _LunaEncoderWrapper
+from . import luna
 
 _N_CHANS = 4
 _N_TIMES = 120
@@ -35,7 +35,7 @@ def _make_luna(n_outputs: int = _N_OUTPUTS):
 
 
 def test_wrapper_mapping():
-    wrapper = _LunaEncoderWrapper(_make_luna())
+    wrapper = luna._LunaEncoderWrapper(_make_luna())
     mapping = wrapper.mapping
 
     for v in mapping.values():
@@ -48,12 +48,12 @@ def test_wrapper_mapping():
 
 
 def test_build_classification():
-    cfg = NtLuna(kwargs=_TINY_LUNA_KWARGS)
+    cfg = luna.NtLuna(kwargs=_TINY_LUNA_KWARGS)
     model = cfg.build(
         n_spatial_locations=_N_CHANS, n_temporal_samples=_N_TIMES, n_outputs=_N_OUTPUTS
     )
 
-    assert isinstance(model, _LunaEncoderWrapper)
+    assert isinstance(model, luna._LunaEncoderWrapper)
 
     X = torch.randn(2, _N_CHANS, _N_TIMES)
     pos = torch.randn(2, _N_CHANS, 3)
@@ -69,12 +69,12 @@ def test_build_encoder_only(n_times):
     num_queries = _TINY_LUNA_KWARGS["num_queries"]
     embed_dim = _TINY_LUNA_KWARGS["embed_dim"]
 
-    cfg = NtLuna(kwargs=_TINY_LUNA_KWARGS)
+    cfg = luna.NtLuna(kwargs=_TINY_LUNA_KWARGS)
     model = cfg.build(
         n_spatial_locations=_N_CHANS, n_temporal_samples=n_times, n_outputs=None
     )
 
-    assert isinstance(model, _LunaEncoderWrapper)
+    assert isinstance(model, luna._LunaEncoderWrapper)
     assert isinstance(model.model.final_layer, torch.nn.Identity)
 
     X = torch.randn(1, _N_CHANS, n_times)

@@ -59,4 +59,4 @@ restrictions that govern your use of that content.
 
 ## License
 
-This project is licensed under the MIT License. See [LICENSE](LICENSE) for details.
+This project is licensed under the MIT License. See [LICENSE](https://github.com/facebookresearch/neuroai/blob/main/neuralset-repo/LICENSE) for details.

@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 
-from . import config_manager
+from . import config_manager, registry
 from .data import Data
 
 
@@ -36,7 +36,7 @@ def neuralbench_config(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Non
     for name in ("data", "cache", "save"):
         config[f"{name.upper()}_DIR"] = str(root / name)
     path = root / "config.json"
-    path.write_text(json.dumps(config))
+    path.write_text(json.dumps(config), encoding="utf8")
     with pytest.MonkeyPatch.context() as monkeypatch:
         monkeypatch.setenv("NEURALBENCH_CONFIG", str(path))
         _install_config(monkeypatch, None)
@@ -56,6 +56,16 @@ def patch_config(monkeypatch: pytest.MonkeyPatch) -> Callable[..., None]:
         _install_config(monkeypatch, config_manager.load_config() | overrides)
 
     return _apply
+
+
+@pytest.fixture
+def public_tasks(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Hide plugin task and defaults roots: a plugin may add spaces to a public task,
+    and define spaces that a public config lists."""
+    monkeypatch.setattr(
+        registry, "_all_task_roots", lambda: [registry.BASE_DIR / "tasks"]
+    )
+    monkeypatch.setattr(registry, "_all_defaults_roots", lambda: [registry.DEFAULTS_DIR])
 
 
 @pytest.fixture(scope="session")
