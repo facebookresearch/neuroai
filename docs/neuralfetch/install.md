@@ -46,11 +46,12 @@ uv venv .venv
 source .venv/bin/activate
 ```
 
-**Step 2:** Install NeuralFetch in editable mode:
+**Step 2:** Install NeuralSet and NeuralFetch in editable mode:
 
 ```bash
 # from the repo root
-uv pip install -e 'neuralfetch-repo/.'
+uv pip install -e 'neuralset-repo/.[dev]'
+uv pip install -e 'neuralfetch-repo/.[dev]'
 ```
 
 **Step 3:** For strict type checking (optional):
@@ -86,11 +87,12 @@ conda install pip
 pip install uv
 ```
 
-**Step 3:** Install NeuralFetch in editable mode:
+**Step 3:** Install NeuralSet and NeuralFetch in editable mode:
 
 ```bash
 # from the repo root
-uv pip install -e 'neuralfetch-repo/.'
+uv pip install -e 'neuralset-repo/.[dev]'
+uv pip install -e 'neuralfetch-repo/.[dev]'
 ```
 
 **Step 4:** For strict type checking (optional):

@@ -38,7 +38,7 @@ Choose the one that best fits your data:
 
 **Key requirements:**
 - Data must be **publicly accessible** (or at least requestable with a free account).
-- Include a clear **licence** (CC-BY-4.0, CC0-1.0, etc.).
+- Include a clear **license** (CC-BY-4.0, CC0-1.0, etc.).
 - Stimulus files should be included or separately downloadable.
 
 ----
@@ -95,13 +95,13 @@ class AuthorYearKeyword(study.Study):
         "EEG recordings from N participants during task."
     )
 
-    _info: tp.ClassVar[study.StudyInfo] = None  # populated after validation
+    _info: tp.ClassVar[study.StudyInfo | None] = None  # populated after validation
 
-    def _download(self) -> None:
+    def _download(self, overwrite: bool = False) -> None:
         # Each repository has a matching download class (Openneuro, Osf,
         # Physionet, Huggingface, …) — see the API reference.
-        dl = download.Openneuro(study="dsXXXXXX", dset_dir=self.path / "download")
-        dl.download()
+        dl = download.Openneuro(study="dsXXXXXX", dset_dir=self.path)
+        dl.download(overwrite=overwrite)
 
     def iter_timelines(self) -> tp.Iterator[dict[str, tp.Any]]:
         for sub_dir in sorted((self.path / "download").glob("sub-*")):
@@ -165,7 +165,7 @@ so populating `_info` is what enables test coverage.
 
 ## 4. Open a Pull Request
 
-1. **Branch** from the current dev branch:
+1. **Branch** from `main`:
    ```bash
    git checkout -b add-authoryearkeyword
    ```
