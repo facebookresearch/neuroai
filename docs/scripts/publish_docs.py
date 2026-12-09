@@ -5,9 +5,9 @@
 # LICENSE file in the root directory of this source tree.
 
 """Publish a Sphinx HTML build into the versioned gh-pages tree: ``dev/`` (main),
-``X.Y/`` (latest vX.Y.* tag), ``stable/`` (copy of the highest X.Y), ``versions.json``,
-redirects from the unversioned root URLs to ``stable/`` and a ``404.html`` retrying
-missing URLs in ``stable/`` then ``dev/``.
+``X.Y/`` (latest vX.Y.* tag), ``stable/`` (copy of the highest X.Y), and ``versions.json``.
+The public landing pages follow ``main``; unversioned package docs redirect to
+``stable/``. The ``404.html`` fallback tries ``stable/`` then ``dev/``.
 """
 
 import argparse
@@ -19,6 +19,7 @@ from pathlib import Path
 _SWITCHER = Path(__file__).with_name("version_switcher.js")
 _NOT_FOUND = Path(__file__).with_name("404.html")
 _KEEP = {".git", ".nojekyll", "CNAME", "robots.txt", "404.html", "versions.json"}
+_LANDING_PAGES = ("index.html", "publications.html", "packages.html")
 _BLOB = "https://github.com/facebookresearch/neuroai/blob/"
 _REDIRECT = """<!DOCTYPE html>
 <html><head><meta charset="utf-8"><title>Redirecting</title>
@@ -70,6 +71,8 @@ def _write_root_redirects(site: Path, keep: set[str]) -> None:
     stable = site / "stable"
     pages = {p.relative_to(stable) for p in stable.rglob("*.html")}
     for rel in pages | routes:  # routes missing from stable/ go to its index
+        if rel.as_posix() in keep:
+            continue
         dest = rel if rel in pages else Path("index.html")
         target = "../" * (len(rel.parts) - 1) + f"stable/{dest.as_posix()}"
         (site / rel).parent.mkdir(parents=True, exist_ok=True)
@@ -100,9 +103,21 @@ def publish(site: Path, build: Path, ref: str) -> None:
     shutil.copy(_SWITCHER, site / _SWITCHER.name)
     shutil.copy(_NOT_FOUND, site / _NOT_FOUND.name)
     (site / ".nojekyll").touch()
+    landing_published = "dev" in versions and (site / "_static/landing.css").is_file()
     if version == stable:
         _copy_build(build, site / "stable", "stable", ref)
-        _write_root_redirects(site, _KEEP | {_SWITCHER.name, "stable", *versions})
+        keep = _KEEP | {_SWITCHER.name, "stable", *versions}
+        if landing_published:
+            keep.update(_LANDING_PAGES)
+        _write_root_redirects(site, keep)
+    if version == "dev":
+        for page in _LANDING_PAGES:
+            shutil.copyfile(build / page, site / page)
+    if version == "dev" or (version == stable and landing_published):
+        static = site / "_static"
+        static.mkdir(exist_ok=True)
+        for asset in ("landing.css", "landing.js"):
+            shutil.copyfile(site / "dev/_static" / asset, static / asset)
 
 
 if __name__ == "__main__":

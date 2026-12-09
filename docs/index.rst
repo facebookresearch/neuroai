@@ -33,6 +33,11 @@
      <h2 class="landing-section-title">Models</h2>
      <ol class="landing-latest landing-models">
        <li class="landing-pub project-card">
+         <h3 class="project-card-name"><a href="https://aidemos.atmeta.com/universal-brain/blog/"><span class="project-card-media landing-model-mark"><span class="landing-lockup"><img src="https://dl.fbaipublicfiles.com/neuroai/site-media/logos/universal-brain-model-tile-words.svg" alt="Universal Brain Model" width="1000" height="711"><img class="landing-lockup-brain" src="https://dl.fbaipublicfiles.com/neuroai/site-media/logos/brain-wordmark.svg" alt="" width="2196" height="734"><img class="landing-lockup-brain landing-lockup-lit" src="https://dl.fbaipublicfiles.com/neuroai/site-media/logos/brain-wordmark.svg" alt="" width="2196" height="734"></span></span></a></h3>
+         <p class="project-card-kicker">Foundation model</p>
+         <p class="project-card-pitch">One foundation model for the main devices used to record human brain activity.</p>
+       </li>
+       <li class="landing-pub project-card">
          <h3 class="project-card-name"><a href="https://aidemos.atmeta.com/tribev2/"><span class="project-card-media landing-model-mark"><span class="landing-lockup"><img src="https://dl.fbaipublicfiles.com/neuroai/site-media/logos/trimodal-brain-encoder-v2-tile-words.svg" alt="Trimodal Brain Encoder v2" width="1000" height="711"><img class="landing-lockup-brain" src="https://dl.fbaipublicfiles.com/neuroai/site-media/logos/brain-wordmark.svg" alt="" width="2196" height="734"><img class="landing-lockup-brain landing-lockup-lit" src="https://dl.fbaipublicfiles.com/neuroai/site-media/logos/brain-wordmark.svg" alt="" width="2196" height="734"></span></span></a></h3>
          <p class="project-card-kicker">Encoding · fMRI</p>
          <p class="project-card-pitch">TRIBE v2: a tri-modal foundation model that predicts brain responses to video, audio and language.</p>
