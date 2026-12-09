@@ -473,17 +473,9 @@ class Study(patterns.Scatter, base.Step):  # type: ignore[misc]
         ``kwargs`` (e.g. ``overwrite``) go to :meth:`_download`.
         """
         self._check_requirements()
-<<<<<<< HEAD
-        # The study subfolder is settled in ``model_post_init`` (see there), so
-        # ``download()`` never reassigns ``self.path`` and is safe to call on a
-        # frozen post-``run()`` instance.
         root = self._download_parent()
         if not root.exists():
             msg = f"Data folder {root} of {type(self).__name__}.path={self.path}"
-=======
-        if not self.path.parent.exists():
-            msg = f"Parent folder {self.path.parent} of {type(self).__name__}.path"
->>>>>>> upstream/main
             raise RuntimeError(f"{msg} must exist first.")
         self.path.mkdir(parents=True, exist_ok=True)
         self._download(**kwargs)
