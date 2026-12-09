@@ -19,7 +19,7 @@
     links:
       Website: https://aidemos.atmeta.com/universal-brain/blog/
       Code: https://github.com/facebookresearch/universal-brain
-      Weights: https://huggingface.co/facebook/universal-brain-large
+      Weights: https://huggingface.co/facebook/universal-brain-base
 
 - title: "RoPE is dead, long live RoPE: towards scalable data-aware positional encodings"
   authors: Lévy et al.
