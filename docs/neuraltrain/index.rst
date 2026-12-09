@@ -12,9 +12,14 @@ transformers on brain recordings and stimulus features by masked reconstruction.
 NeuralSet prepares the data, NeuralTrain builds what learns from it, and NeuralBench
 evaluates the result.
 
+Quick install
+-------------
+
 .. code-block:: bash
 
    pip install 'neuraltrain[all]'
+
+See `Installation`_ below for what each extra adds.
 
 Quickstart
 ----------
@@ -98,8 +103,9 @@ file and a sweep can vary any of it. :doc:`concepts` explains the pattern.
 Installation
 ------------
 
-``pip install neuraltrain`` installs the core: model, loss, metric and optimizer
-configs, and the models that need nothing beyond PyTorch. Extras add the rest:
+NeuralTrain needs Python 3.12 or newer. ``pip install neuraltrain`` installs the
+core: model, loss, metric and optimizer configs, and the models that need nothing
+beyond PyTorch. Extras add the rest:
 
 .. list-table::
    :header-rows: 1
@@ -163,4 +169,4 @@ If you use NeuralTrain in your research, please cite
    :hidden:
    :caption: Reference
 
-   reference
+   API reference <reference>

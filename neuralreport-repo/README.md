@@ -9,9 +9,9 @@ NeuralReport checks data quality and event alignment and evaluates basic linear
 decoding and encoding of stimuli. It produces an interactive HTML report and
 a machine-readable record. It is not a replication of a study's analysis.
 
-## Source preview installation
+## Install
 
-NeuralReport is not on PyPI. From `neuralreport-repo/` in a fresh Python 3.12+
+NeuralReport is a source preview: it is not on PyPI. From `neuralreport-repo/` in a fresh Python 3.12+
 environment:
 
 ```bash
@@ -20,7 +20,7 @@ python -m pip check
 neuralreport --help
 ```
 
-## Quick example
+## Quickstart
 
 With study data already available locally, generate and serve a report:
 
