@@ -608,7 +608,7 @@
       const c = el._nbCnt[id] || el._nbCnt[""], box = $("sb-counts");
       if (!box || !c) return;
       const k1 = (x) => (x >= 1000 ? `${(x / 1000).toFixed(1)}k` : `${Math.round(x)}`);
-      box.innerHTML = [[fmtN(c.tasks), c.tasks === 1 ? "Task" : "Tasks"], [fmtN(c.datasets), c.datasets === 1 ? "Dataset" : "Datasets"], [k1(c.hours), "Hours"]]
+      box.innerHTML = [[fmtN(c.tasks), c.tasks === 1 ? "Device-task" : "Device-tasks"], [fmtN(c.datasets), c.datasets === 1 ? "Dataset" : "Datasets"], [k1(c.hours), "Hours"]]
         .map(([v, l]) => `<div class="counter"><div class="num">${v}</div><div class="lab">${l}</div></div>`).join("");
       box.title = c.label;
     };
