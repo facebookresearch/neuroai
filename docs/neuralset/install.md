@@ -9,7 +9,7 @@ pip install neuralset
 
 **NeuralSet** is the data pipeline and only ships with testing/synthetic studies. To load the full catalog of public datasets, also install {doc}`NeuralFetch </neuralfetch/index>`.
 
-To follow the tutorials (which use spacy embeddings and audio data):
+To follow the tutorials (spacy embeddings, audio, fMRI and plots):
 
 ```bash
 pip install 'neuralset[tutorials]'

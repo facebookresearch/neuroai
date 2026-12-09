@@ -105,7 +105,7 @@ See the :doc:`tutorials <auto_examples/walkthrough/index>` for how they fit toge
       Method on :term:`extractors <Extractor>` that **precomputes results
       for all events** in one pass, triggering disk caching and optional
       cluster dispatch.  Called on every extractor of a dataset by
-      :meth:`SegmentDataset.prepare() <neuralset.dataloader.SegmentDataset.prepare>`.
+      ``SegmentDataset.prepare()``.
       · :doc:`Caching & Cluster Execution <caching_and_cluster>`
 
    infra

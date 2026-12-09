@@ -46,9 +46,8 @@ print(repr(word))
 # --------------------
 #
 # The standard way to work with events is a **pandas DataFrame** where
-# each row is one event.  This is what :meth:`Study.run()
-# <neuralset.Study.run>` produces, but you can also
-# build one by hand:
+# each row is one event.  This is what ``Study.run()`` produces, but
+# you can also build one by hand:
 
 import pandas as pd
 
@@ -89,6 +88,7 @@ print(f"{len(words)} word events")
 #    │   ├── BaseSplittableEvent           # audio/video/neuro with partial loading
 #    │   │   ├── Audio                     # WAV audio files
 #    │   │   ├── Video                     # video files
+#    │   │   ├── Kinematics                # motion timeseries (e.g. joint angles)
 #    │   │   ├── MneRaw                    # brain recordings (MNE format)
 #    │   │   │   ├── Meg, Eeg, Emg, Ecg    # MEG, EEG, electromyography, electrocardiography
 #    │   │   │   ├── Ieeg                  # intracranial EEG (sEEG, ECoG)
@@ -99,7 +99,7 @@ print(f"{len(words)} word events")
 #    ├── BaseText                          # text-based events
 #    │   ├── Text, Sentence, Word          # from paragraph to single word
 #    │   ├── AlignedText                   # text with its word timings
-#    │   ├── Phoneme                       # single phoneme
+#    │   ├── Phoneme, Syllable             # single phoneme or syllable
 #    │   └── Keystroke                     # keystroke with text label
 #    ├── CategoricalEvent                  # discrete labels / categories
 #    │   ├── Action                        # motor execution or imagination
@@ -114,10 +114,10 @@ print("Registered event types:", sorted(etypes.Event._CLASSES.keys()))
 # Creating Events from Dicts
 # --------------------------
 #
-# :meth:`Event.from_dict() <neuralset.events.Event.from_dict>`
+# :meth:`Event.from_dict() <neuralset.events.etypes.Event.from_dict>`
 # dispatches to the right subclass based on the ``type`` field.
 # Fields not in the subclass schema are stored in
-# :attr:`~neuralset.events.Event.extra`:
+# :attr:`~neuralset.events.etypes.Event.extra`:
 
 data = {
     "type": "Word",
@@ -130,7 +130,7 @@ event = etypes.Event.from_dict(data)
 print(f"class: {type(event).__name__},  extra: {event.extra}")
 
 # %%
-# :meth:`~neuralset.events.Event.to_dict` flattens back to a plain dict
+# :meth:`~neuralset.events.etypes.Event.to_dict` flattens back to a plain dict
 # (``extra`` fields become top-level keys):
 
 print(event.to_dict())

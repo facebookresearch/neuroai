@@ -54,7 +54,7 @@ code you can run and modify.
        <div class="pipeline-vcard-icon"><i class="fas fa-shuffle"></i></div>
        <div class="pipeline-vcard-body">
          <div class="pipeline-vcard-title">Transforms</div>
-         <div class="pipeline-vcard-desc">Modify the events DataFrame: split, chunk, align, add context.</div>
+         <div class="pipeline-vcard-desc">Modify the events DataFrame: split, chunk, align, group words into texts.</div>
          <div class="pipeline-sub-links">
            <a class="pipeline-sub-link pipeline-accordion-toggle" href="#" data-target="acc-transforms">Snippet</a>
            <a class="pipeline-sub-link" href="03_transforms.html">Tutorial</a>

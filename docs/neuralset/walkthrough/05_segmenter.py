@@ -86,7 +86,10 @@ print(f"Dataset: {len(dataset)} segments")
 #    * - ``start``
 #      - offset relative to trigger (negative = before)
 #    * - ``duration``
-#      - segment length; ``None`` = use trigger event duration
+#      - segment length; ``None`` = use trigger event duration (pad the
+#        varying lengths with a
+#        :class:`~neuralset.extractors.batch_transforms.Padding` ``batch_transform``
+#        on the extractors)
 #    * - ``drop_incomplete``
 #      - remove segments missing events for any extractor
 
