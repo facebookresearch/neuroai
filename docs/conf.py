@@ -245,6 +245,7 @@ html_theme = "furo"
 font_awesome = "https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/"
 html_css_files = [
     "custom.css",
+    "lab-theme.css",
     "conf.css",
     "landing.css",
     f"{font_awesome}all.min.css",
@@ -272,14 +273,23 @@ html_theme_options = {
     "light_css_variables": {
         "admonition-font-size": "100%",
         "admonition-title-font-size": "100%",
-        "color-brand-primary": "#448aff",
-        "color-brand-content": "#448aff",
-        "color-admonition-title--note": "#448aff",
-        "color-admonition-title-background--note": "#448aff10",
+        # the lab pages' Meta blue, darker on white for contrast
+        "color-brand-primary": "#0064e0",
+        "color-brand-content": "#0064e0",
+        "color-admonition-title--note": "#0064e0",
+        "color-admonition-title-background--note": "#0064e010",
     },
     "dark_css_variables": {
-        "color-brand-primary": "#448aff",
-        "color-brand-content": "#448aff",
+        # the lab pages' palette (landing.css)
+        "color-background-primary": "#000",
+        "color-background-secondary": "#0b0d11",
+        "color-background-hover": "#12151b",
+        "color-background-border": "rgba(255, 255, 255, 0.1)",
+        "color-foreground-primary": "#fff",
+        "color-foreground-secondary": "#94a3b8",
+        "color-foreground-muted": "#74839a",
+        "color-brand-primary": "#0082fb",
+        "color-brand-content": "#3d9bff",
         "color-announcement-background": "#935610",
         "color-announcement-text": "#FFFFFF",
     },

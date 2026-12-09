@@ -1,0 +1,102 @@
+/* Docs pages in the look of the lab pages (landing.css): the Meta top bar, black,
+   Meta blue, the system font, plain medium-weight headings.
+   Loaded after custom.css; landing pages drop it like every docs stylesheet. */
+
+body {
+    --font-stack: system-ui, -apple-system, "Segoe UI", Helvetica, Arial, sans-serif;
+    --font-stack--headings: var(--font-stack);
+}
+
+/* ---- top bar: the landing's, on every docs page ---- */
+.lab-topbar {
+    background: #000;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+    font-family: var(--font-stack);
+    -webkit-font-smoothing: antialiased;
+}
+.lab-topbar-inner {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1.5rem;
+    height: 5rem;
+    padding: 0 2rem;
+}
+.lab-topbar a {
+    display: inline-flex;
+    align-items: center;
+    color: #cbd5e1;
+    text-decoration: none;
+}
+.lab-topbar a:hover {
+    color: #fff;
+}
+.lab-topbar nav {
+    display: flex;
+    align-items: center;
+    gap: 2.25rem;
+    font-size: 1.125rem;
+}
+.lab-topbar nav svg {
+    display: block;
+}
+.lab-topbar img {
+    display: block;
+    height: 28px;
+    width: auto;
+}
+
+/* ---- headings: plain text, as on the landing (no gradients, bars or dots) ---- */
+article :is(h1, h2, h3) {
+    background: none !important;
+    -webkit-text-fill-color: currentColor !important;
+    color: var(--color-foreground-primary) !important;
+    padding-left: 0;
+    font-weight: 500;
+    letter-spacing: -0.01em;
+}
+article h1 {
+    font-weight: 600;
+}
+article h1::after,
+article h2::before,
+article h3::before {
+    display: none;
+}
+article hr {
+    background: var(--color-background-border);
+}
+article .highlight pre {
+    border-left: none;
+}
+article .admonition {
+    border-left-color: var(--color-brand-primary);
+}
+
+/* accents that custom.css hard-codes in the old blue */
+.pipeline-vcard,
+.tip-card {
+    border-left-color: var(--color-brand-primary);
+}
+
+/* narrow screens: two rows, the logo then the links, as on the landing */
+@media (max-width: 720px) {
+    .lab-topbar-inner {
+        flex-wrap: wrap;
+        row-gap: 0.6rem;
+        height: auto;
+        padding: 0.9rem 1.5rem 0.7rem;
+    }
+    .lab-topbar img {
+        height: 22px;
+    }
+    .lab-topbar nav {
+        width: 100%;
+        justify-content: space-between;
+        gap: 0.75rem;
+        font-size: 1rem;
+    }
+    .lab-topbar nav a[aria-label="Home"] {
+        display: none; /* the logo links home */
+    }
+}
