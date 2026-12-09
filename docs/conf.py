@@ -301,8 +301,12 @@ html_title = "neuroai"
 html_short_title = "neuroai"
 html_show_sourcelink = False
 html_favicon = (
-    "https://dl.fbaipublicfiles.com/neuroai/site-media/logos/neuroai-favicon-v1.ico"
+    "https://dl.fbaipublicfiles.com/neuroai/site-media/logos/neuroai-favicon-v2.ico"
 )
+# link previews (Slack, X, LinkedIn) of the docs pages, read by _templates/page.html
+html_context = {
+    "og_image": "https://dl.fbaipublicfiles.com/neuroai/site-media/logos/neuroai-social-v2.png",
+}
 
 # Sphinx copybutton config
 copybutton_prompt_text = ">>> "
