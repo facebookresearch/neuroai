@@ -1,4 +1,9 @@
-# neuraltrain
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/facebookresearch/neuroai/main/neuraltrain-repo/assets/logo-on-dark.svg">
+    <img src="https://raw.githubusercontent.com/facebookresearch/neuroai/main/neuraltrain-repo/assets/logo-on-light.svg" alt="neuraltrain" height="80">
+  </picture>
+</p>
 
 Models, losses, metrics and optimizers for brain recordings, each a typed config that
 builds its PyTorch object, and `neuraltrain.pretrain`, a framework to pretrain

@@ -1,4 +1,11 @@
-# NeuralBench: benchmarking NeuroAI models
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/facebookresearch/neuroai/main/neuralbench-repo/assets/logo-on-dark.svg">
+    <img src="https://raw.githubusercontent.com/facebookresearch/neuroai/main/neuralbench-repo/assets/logo-on-light.svg" alt="neuralbench" height="80">
+  </picture>
+</p>
+
+<p align="center"><strong>Benchmarking NeuroAI models</strong></p>
 
 <p align="center">
   <img src="https://raw.githubusercontent.com/facebookresearch/neuroai/main/neuralbench-repo/assets/neuralbench_at_a_glance.png" alt="NeuralBench at a glance: the five recording devices and the task categories they cover, and every model's NeuralBench score (0 = Dummy, 100 = perfect) on each device" width="100%">

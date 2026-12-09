@@ -1,4 +1,9 @@
-# NeuralReport
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/facebookresearch/neuroai/main/neuralreport-repo/assets/logo-on-dark.svg">
+    <img src="https://raw.githubusercontent.com/facebookresearch/neuroai/main/neuralreport-repo/assets/logo-on-light.svg" alt="neuralreport" height="80">
+  </picture>
+</p>
 
 NeuralReport checks data quality and event alignment and evaluates basic linear
 decoding and encoding of stimuli. It produces an interactive HTML report and

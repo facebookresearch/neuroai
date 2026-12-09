@@ -1,3 +1,7 @@
+.. raw:: html
+
+   <p class="landing-logo-hero"><img class="only-light" src="../_static/logos/neuralreport-on-light.svg" alt="neuralreport"><img class="only-dark" src="../_static/logos/neuralreport-on-dark.svg" alt="neuralreport"></p>
+
 NeuralReport
 ============
 
