@@ -1,6 +1,6 @@
 .. raw:: html
 
-   <p class="landing-logo-hero"><img class="only-light" src="../_static/logos/neuraltrain-on-light.svg" alt="neuraltrain"><img class="only-dark" src="../_static/logos/neuraltrain-on-dark.svg" alt="neuraltrain"></p>
+   <p class="landing-logo-hero"><img class="only-light" src="https://dl.fbaipublicfiles.com/neuroai/site-media/logos/neuraltrain-on-light.svg" alt=""><img class="only-dark" src="https://dl.fbaipublicfiles.com/neuroai/site-media/logos/neuraltrain-on-dark.svg" alt=""></p>
 
 NeuralTrain
 ===========
