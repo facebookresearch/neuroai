@@ -1,5 +1,6 @@
 <p align="center">
-  <img src="https://dl.fbaipublicfiles.com/neuroai/site-media/logos/neuroai-on-light.svg#gh-light-mode-only" alt="neuroai" height="96"><img src="https://dl.fbaipublicfiles.com/neuroai/site-media/logos/neuroai-on-dark.svg#gh-dark-mode-only" alt="neuroai" height="96">
+  <a href="https://facebookresearch.github.io/neuroai/#gh-light-mode-only"><img src="https://dl.fbaipublicfiles.com/neuroai/site-media/logos/neuroai-on-light.svg" alt="NeuroAI" height="96"></a>
+  <a href="https://facebookresearch.github.io/neuroai/#gh-dark-mode-only"><img src="https://dl.fbaipublicfiles.com/neuroai/site-media/logos/neuroai-on-dark.svg" alt="NeuroAI" height="96"></a>
 </p>
 
 <p align="center">
