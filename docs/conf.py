@@ -60,8 +60,12 @@ extensions = [
     "neuralbench_task",
     "neuralbench_model",
     "neuralbench_landing",
+    "docs_redirects",
     "publications",
 ]
+
+# docs_redirects: old path -> new path, from the docs root
+redirects = {"neuralbench/full_benchmark.html": "neuralbench/run_benchmark.html"}
 
 # autodoc-pydantic: needed to document pydantic fields (``extra``, ``start``,
 # ...) which vanilla autodoc skips.
