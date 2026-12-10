@@ -9,7 +9,7 @@
   var t = (p === "light" || p === "dark") ? p : (h === "light" || h === "dark") ? h : (window.matchMedia && matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
   document.documentElement.setAttribute("data-nb-theme", t); })();</script>
 <link rel="stylesheet" href="nb-landing.css">
-<script src="https://cdn.plot.ly/plotly-3.0.1.min.js" integrity="sha384-8cEu0XVLh4s92OG4Ua4ZS75MN//b+0KqyCrhQqaXgHMVHnKC3DNVhwUyH5spa1J2" crossorigin="anonymous" charset="utf-8"></script>
+<script src="https://cdn.jsdelivr.net/npm/plotly.js-dist-min@3.0.1/plotly.min.js" integrity="sha384-8cEu0XVLh4s92OG4Ua4ZS75MN//b+0KqyCrhQqaXgHMVHnKC3DNVhwUyH5spa1J2" crossorigin="anonymous" charset="utf-8"></script>
 <!--DATA-->
 <script src="nb-landing.js"></script>
 </head>
