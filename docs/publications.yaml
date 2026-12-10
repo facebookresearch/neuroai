@@ -2,6 +2,23 @@
 # media: a clip under https://dl.fbaipublicfiles.com/neuroai/site-media/, with its poster's size
 
 # ---------------------------------------------------------------- 2026
+- title: "Brain Perception Decoder: Reconstructing Long-Form Videos, Sounds and Language from fMRI"
+  authors: Careil, Raugel et al.
+  venue: Website
+  date: "2026-12-10"
+  url: https://aidemos.atmeta.com/brain-perception-decoder/
+  feature:
+    name: Brain Perception Decoder
+    kicker: Brain decoding · fMRI
+    pitch: Decodes video, audio and text from brain activity alone.
+    facts: Continuous reconstructions of long-form videos, their sounds and dialogue, from whole-brain fMRI.
+    media: brain-perception-decoder/preview-v2.poster.webp
+    media_size: [780, 360]
+    media_style: dark
+    alt: Original and decoded video frames flanking a visualisation of brain activity.
+    links:
+      Code: https://github.com/facebookresearch/brain-perception-decoder
+
 - title: "Universal Brain Model: A unified and scalable architecture for human brain activity"
   authors: Banville et al.
   venue: Preprint
