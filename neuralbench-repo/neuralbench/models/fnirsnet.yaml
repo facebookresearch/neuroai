@@ -1,0 +1,33 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
+# the paper's BBCI band-pass, butter(3, [0.01 0.1]) forward-backward (Wang et al. 2023)
+data:
+  neuro:
+    filter: [0.01, 0.1]
+brain_model_config:
+  =replace=: true
+  name: FNIRSNet
+  # the reference's cross-subject (LOSO) size, as NeuralBench splits by subject
+  kwargs:
+    n_dhr_filters: 8
+    n_pw_filters: 16
+# the reference's lr: at the 1e-4 default this tiny sigmoid net predicts a single class
+lightning_optimizer_config:
+  optimizer:
+    name: AdamW
+    lr: 1.0e-3
+    kwargs:
+      weight_decay: 0.05
+  scheduler:
+    name: OneCycleLR
+    kwargs:
+      max_lr: 1.0e-3
+      pct_start: 0.1
+      anneal_strategy: cos
+  interval: step
+
+# Paper config (Wang et al. TNSRE 2023, wzhlearning/fNIRSNet@11d9dad): AdamW lr 1e-3, label smoothing 0.1, batch 64, 3 s windows (40 samples at 13.3 Hz, 30 at 10 Hz); LOSO: 30 epochs, cosine, 8 DHR / 16 DW filters; subject-specific 5-fold: 120 epochs, MultiStepLR [60, 90], 4 DHR / 8 DW filters.

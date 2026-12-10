@@ -24,6 +24,7 @@ from lightning.pytorch.callbacks import (
     EarlyStopping,
     LearningRateMonitor,
     ModelCheckpoint,
+    Timer,
 )
 from lightning.pytorch.loggers import CSVLogger, WandbLogger
 from lightning.pytorch.loggers.logger import DummyLogger, Logger
@@ -33,7 +34,9 @@ from tqdm import tqdm
 
 import neuralset as ns
 from neuraltrain.losses import BaseLoss
+from neuraltrain.losses import losses as nt_losses
 from neuraltrain.metrics import BaseMetric
+from neuraltrain.metrics import metrics as nt_metrics
 from neuraltrain.models.base import BaseModelConfig
 from neuraltrain.optimizers import LightningOptimizer
 from neuraltrain.utils import (
@@ -43,6 +46,7 @@ from neuraltrain.utils import (
     WandbLoggerConfig,
 )
 
+from . import baselines, external, metrics, transforms, utils  # noqa: F401
 from .aggregator import (  # noqa: F401
     BenchmarkAggregator as BenchmarkAggregator,
 )
@@ -50,11 +54,10 @@ from .callbacks import (
     PlotConfusionMatrix,
     PlotRegressionScatter,
     PlotRegressionVectors,
-    RecordingLevelEval,
     ResetPerStream,
-    TestFullRetrievalMetrics,
     WindowPredictionCollector,
 )
+from .cli import setup_logging
 from .data import Data as Data  # noqa: F401
 from .model_factory import build_brain_model
 from .modules import DownstreamWrapper
@@ -62,6 +65,42 @@ from .pl_module import BrainModule
 from .utils import TrainerConfig, compute_class_weights_from_dataset
 
 LOGGER = logging.getLogger(__name__)
+
+# losses whose class imbalance compute_class_weights corrects, and how
+_CLASS_WEIGHT_TASKS: dict[str, tp.Literal["multiclass", "multilabel"]] = {
+    "CrossEntropyLoss": "multiclass",
+    "BCEWithLogitsLoss": "multilabel",
+}
+
+
+def _trainer_devices(gpus_per_node: int | None, is_test: bool) -> dict[str, tp.Any]:
+    """Lightning ``accelerator`` and ``devices``: one device to test on, and one CPU
+    for jobs without a GPU (e.g. the sklearn baselines), as Lightning rejects
+    ``devices=0``.  An unset ``gpus_per_node`` trains on one device."""
+    if gpus_per_node == 0:
+        return {"accelerator": "cpu", "devices": 1}
+    return {"accelerator": "auto", "devices": 1 if is_test else gpus_per_node or 1}
+
+
+def stopped_by_max_time(trainer: pl.Trainer) -> bool:
+    """Whether the last ``fit`` ended because ``max_time`` ran out."""
+    return any(
+        isinstance(cb, Timer) and (cb.time_remaining() or 0.0) <= 0.0
+        for cb in trainer.callbacks  # type: ignore[attr-defined]
+    )
+
+
+def _scores_within_batch(config: BaseLoss | BaseMetric) -> bool:
+    """Whether ``config`` scores each window against the rest of its batch: a
+    ``ClipLoss`` (also inside a ``MultiLoss``) or a ``Rank`` metric outside a
+    retrieval set."""
+    losses = getattr(config, "losses", None)  # MultiLoss
+    if isinstance(losses, dict):
+        return any(map(_scores_within_batch, losses.values()))
+    if losses is not None:
+        return _scores_within_batch(losses)
+    in_batch = (nt_losses.ClipLoss, nt_metrics.Rank)
+    return issubclass(getattr(type(config), "_cls", object), in_batch)
 
 
 class Experiment(BaseExperiment):
@@ -76,9 +115,7 @@ class Experiment(BaseExperiment):
 
     # Model
     brain_model_config: BaseModelConfig
-    brain_model_output_size: int | None = (
-        None  # For convenience, e.g. when making yaml configs
-    )
+    brain_model_output_size: int | None = None  # for YAML anchors and the metric check
     pretrained_weights_fname: str | None = None
     downstream_model_wrapper: DownstreamWrapper | None = None
 
@@ -94,10 +131,8 @@ class Experiment(BaseExperiment):
     eval_only: bool = False
     metrics: list[BaseMetric]
     validate_before_training: bool = True
-    test_full_metrics: list[BaseMetric] = []
-    test_full_retrieval_metrics: list[BaseMetric] = []
-    retrieval_item: tp.Literal["trigger", "window"] = "trigger"
-    retrieval_window_decimals: int = 0
+    # Batch field of stream ids, e.g. timeline_id; see ResetPerStream
+    stream_by: str | None = None
     # When True, raw per-window test predictions/targets are folded into the
     # cached ``run`` result (see ``WindowPredictionCollector``).
     save_test_predictions: bool = False
@@ -121,38 +156,60 @@ class Experiment(BaseExperiment):
     dummy: dict[str, tp.Any] = {}  # Useful to avoid overwriting experiments between grids
     brain_model_name: str = ""
     space_name: str | None = None  # data representation, e.g. a spaces/ variant
+    dataset_name: str | None = None  # results label, if not the study name
+    # sensitivity sweep axis and level label of the run (see neuralbench.sweep):
+    # labels only, out of the cache uid, so a level reuses the run of its config
+    sweep_axis: str | None = None
+    sweep_level: str | None = None
+
+    @classmethod
+    def _exclude_from_cls_uid(cls) -> list[str]:
+        return [*super()._exclude_from_cls_uid(), "sweep_axis", "sweep_level"]
 
     @model_validator(mode="after")
     def _populate_brain_model_name(self) -> "Experiment":
-        """Auto-populate brain_model_name from brain_model_config class when unset."""
         if not self.brain_model_name:
             self.brain_model_name = type(self.brain_model_config).__name__
         return self
 
     @model_validator(mode="after")
     def _validate_metrics_num_classes(self) -> "Experiment":
-        """Guard against stale num_classes in metrics after cross-file YAML merging.
-
-        YAML anchors are resolved at parse time within a single file.  When a
-        dataset override changes ``brain_model_output_size`` without redefining
-        ``metrics``, the inherited metric dicts still contain the old
-        ``num_classes`` value.  This validator catches such mismatches early.
-        """
+        """Catch a dataset override that changes ``brain_model_output_size`` but keeps
+        the task's metrics, whose ``num_classes`` YAML anchors resolved in the task file."""
         if self.brain_model_output_size is None:
             return self
-        for metric in [*self.metrics, *self.test_full_metrics]:
-            kwargs = getattr(metric, "kwargs", None)
-            if kwargs is None:
-                continue
-            for key in ("num_classes", "num_labels"):
-                value = kwargs.get(key)
-                if value is not None and value != self.brain_model_output_size:
-                    raise ValueError(
-                        f"Metric '{metric.log_name}' has {key}={value} but "
-                        f"brain_model_output_size={self.brain_model_output_size}. "
-                        f"Dataset override likely changed brain_model_output_size "
-                        f"without redefining metrics."
-                    )
+        for metric in self.metrics:
+            sub_configs = getattr(metric, "metrics", {}).values()  # e.g. PooledMetric
+            for kwargs in [
+                getattr(metric, "kwargs", None),
+                *(config.get("kwargs") for config in sub_configs),
+            ]:
+                if kwargs is None:
+                    continue
+                for key in ("num_classes", "num_labels"):
+                    value = kwargs.get(key)
+                    if value is not None and value != self.brain_model_output_size:
+                        raise ValueError(
+                            f"Metric '{metric.log_name}' has {key}={value} but "
+                            f"brain_model_output_size={self.brain_model_output_size}. "
+                            f"Dataset override likely changed brain_model_output_size "
+                            f"without redefining metrics."
+                        )
+        return self
+
+    @model_validator(mode="after")
+    def _validate_group_by(self) -> "Experiment":
+        available = self.data.group_fields
+        readers = [
+            (f"Metric '{m.log_name}'", getattr(m, "group_by", None)) for m in self.metrics
+        ]
+        readers.append(("stream_by", self.stream_by))
+        for reader, field in readers:
+            if field is not None and field not in available:
+                raise ValueError(
+                    f"{reader} reads {field!r}, which batches lack (define it in "
+                    f"data.group_ids); available: {available}"
+                )
         return self
 
     def prepare_pl_module(
@@ -163,6 +220,28 @@ class Experiment(BaseExperiment):
         # Seed before any model construction so wrapper/adapters/lazy init do
         # not depend on RNG already consumed by data preparation or setup.
         pl.seed_everything(self.seed, workers=True)
+        if self.target_scaler is not None:
+            # Fit on train only, before fit-once models materialize their
+            # train + validation targets. Both paths must use the same scale.
+            assert isinstance(train_loader.dataset, ns.SegmentDataset)
+            # own loader: train_loader's persistent workers keep their dataset copy
+            target_dataset = ns.SegmentDataset(
+                extractors={"target": train_loader.dataset.extractors["target"]},
+                segments=train_loader.dataset.segments,
+            )
+            target_loader = DataLoader(
+                target_dataset,
+                batch_size=train_loader.batch_size,
+                collate_fn=target_dataset.collate_fn,
+                num_workers=train_loader.num_workers,
+                shuffle=True,
+            )
+            for batch in tqdm(target_loader, "Fitting target scaler"):
+                self.target_scaler.partial_fit(batch.data["target"])
+                if self.target_scaler._n_samples_seen > 5e5:
+                    break
+            # Iterating the loader must not change model initialization.
+            pl.seed_everything(self.seed, workers=True)
         (
             brain_model,
             self._n_total_params,
@@ -176,26 +255,16 @@ class Experiment(BaseExperiment):
             val_loader=val_loader,
             wandb_logger=self._wandb_logger,
             loss=self.loss,
+            target_scaler=self.target_scaler,
         )
 
-        if self.target_scaler is not None:
-            assert hasattr(train_loader.dataset, "extractors")
-            neuro_extractor = train_loader.dataset.extractors.pop("neuro")
-            for batch in tqdm(train_loader, "Fitting target scaler"):
-                self.target_scaler.partial_fit(batch.data["target"])
-                if self.target_scaler._n_samples_seen > 5e5:
-                    break
-            train_loader.dataset.extractors["neuro"] = neuro_extractor
-
         loss_kwargs: dict[str, tp.Any] = {}
-        if self.compute_class_weights:
+        # on by default (defaults/config.yaml): ignored for the other losses
+        class_weight_task = _CLASS_WEIGHT_TASKS.get(type(self.loss).__name__)
+        if self.compute_class_weights and class_weight_task is not None:
             loss_kwargs, _ = compute_class_weights_from_dataset(
                 train_loader.dataset,  # type: ignore[arg-type]
-                task=(
-                    "multiclass"
-                    if self.loss.__class__.__name__ == "CrossEntropyLoss"
-                    else "multilabel"
-                ),
+                task=class_weight_task,
                 logger=LOGGER,
             )
 
@@ -205,13 +274,10 @@ class Experiment(BaseExperiment):
             target_scaler=self.target_scaler,
             loss=self.loss.build(**loss_kwargs),
             lightning_optimizer_config=self.lightning_optimizer_config,
-            metrics={metric.log_name: metric.build() for metric in self.metrics},
-            test_full_metrics={
-                metric.log_name: metric.build() for metric in self.test_full_metrics
-            },
-            test_full_retrieval_metrics={
-                metric.log_name: metric.build()
-                for metric in self.test_full_retrieval_metrics
+            metrics={
+                f"{split}/{metric.log_name}": metric.build()
+                for metric in self.metrics
+                for split in metric.splits
             },
         )
         pl.seed_everything(self.seed, workers=True)
@@ -236,39 +302,28 @@ class Experiment(BaseExperiment):
             val_dataloaders=valid_loader,
         )
 
-    def setup_wandb_logger(
-        self,
-        wandb_config: WandbLoggerConfig,
-        savedir: str,
-    ) -> WandbLogger:
-        """Setup wandb logger and launch initialization."""
-        import wandb
-
-        wandb.login(host=wandb_config.host)
-        logger = wandb_config.build(
-            save_dir=savedir,
-            xp_config=self.model_dump(),
-        )
-        try:
-            logger.experiment.config["_dummy"] = None  # To launch initialization
-        except TypeError:
-            pass  # Crashes if called in a second process, e.g. with DDP
-
-        return logger
-
     def setup_run(self):
-        """Setup paths and wandb logger."""
+        """Create the uid folder, with the config, and the loggers."""
         savedir = self.infra.uid_folder()
         LOGGER.info(f"UID folder: {savedir}")
-
-        # Save full config as yaml
         if not savedir.exists():
             savedir.mkdir(parents=True, exist_ok=False)
-            with (savedir / "config.yaml").open("w", encoding="utf8") as outfile:
-                yaml.dump(self.model_dump(), outfile, indent=4, default_flow_style=False)
-
+            (savedir / "config.yaml").write_text(
+                yaml.dump(self.model_dump(), indent=4, default_flow_style=False),
+                encoding="utf8",
+            )
         if self.wandb_config is not None:
-            self._wandb_logger = self.setup_wandb_logger(self.wandb_config, str(savedir))
+            import wandb
+
+            wandb.login(host=self.wandb_config.host)
+            logger = self.wandb_config.build(
+                save_dir=str(savedir), xp_config=self.model_dump()
+            )
+            try:
+                logger.experiment.config["_dummy"] = None  # starts the run
+            except TypeError:
+                pass  # raised in a second process, e.g. with DDP
+            self._wandb_logger = logger
         if self.csv_config is not None:
             self._csv_logger = self.csv_config.build(save_dir=savedir)
 
@@ -277,8 +332,8 @@ class Experiment(BaseExperiment):
     ) -> pl.Trainer:
         """Create callbacks and setup Trainer, overriding ``limit_train_batches`` if given."""
         callbacks: list[Callback] = []
-        if self.data.stream_by is not None:
-            callbacks.append(ResetPerStream())
+        if self.stream_by is not None:
+            callbacks.append(ResetPerStream(self.stream_by))
             neuro = self.data.neuro
             if (
                 is_test
@@ -312,43 +367,16 @@ class Experiment(BaseExperiment):
                         folder=uid_folder / self._TEST_PREDICTIONS_DIR
                     )
                 )
-            if self.test_full_metrics:
-                callbacks.append(RecordingLevelEval())
-            if self.test_full_retrieval_metrics:
-                callbacks.append(
-                    TestFullRetrievalMetrics(
-                        event_type=self.data.target.event_types,  # type: ignore[arg-type]
-                        retrieval_item=self.retrieval_item,
-                        window_decimals=self.retrieval_window_decimals,
-                        retrieval_set_sizes=(None, 250),
-                        logger=LOGGER,
-                        eval_val=False,
-                    )
-                )
-            # Add regression vector visualization for multi-dimensional outputs
-            if (
-                self.brain_model_output_size is not None
-                and self.brain_model_output_size > 1
+            n_outputs = self.brain_model_output_size or 0
+            loss_name = getattr(self.loss, "name", type(self.loss).__name__)
+            if n_outputs > 1 and loss_name in (
+                "MSELoss",
+                "ClipLoss",
+                "DistributedClipLoss",
             ):
-                loss_name = (
-                    self.loss.name
-                    if hasattr(self.loss, "name")
-                    else self.loss.__class__.__name__
-                )
-                if loss_name in ["MSELoss", "ClipLoss", "DistributedClipLoss"]:
-                    callbacks.append(PlotRegressionVectors(num_samples=10))
-            # Add scatter plot for 1D regression outputs
-            if (
-                self.brain_model_output_size is not None
-                and self.brain_model_output_size == 1
-            ):
-                loss_name = (
-                    self.loss.name
-                    if hasattr(self.loss, "name")
-                    else self.loss.__class__.__name__
-                )
-                if loss_name == "MSELoss":
-                    callbacks.append(PlotRegressionScatter())
+                callbacks.append(PlotRegressionVectors(num_samples=10))
+            elif n_outputs == 1 and loss_name == "MSELoss":
+                callbacks.append(PlotRegressionScatter())
         else:
             callbacks.append(LearningRateMonitor(logging_interval="step"))
             callbacks.append(
@@ -389,19 +417,14 @@ class Experiment(BaseExperiment):
         return trainer_config.build(
             logger=loggers,
             callbacks=callbacks,
-            accelerator="cpu" if self.infra.gpus_per_node == 0 else "auto",
-            devices=1 if is_test else self.infra.gpus_per_node,
+            **_trainer_devices(self.infra.gpus_per_node, is_test),
             num_nodes=1,
             single_process=is_test,
         )
 
     def _train_batch_limit(self, train_loader: DataLoader) -> int | None:
-        """Per-rank ``limit_train_batches`` holding ``max_neuro_hours_per_epoch``.
-
-        ``trainer_config.limit_train_batches`` is returned unchanged when the
-        training set is within the budget, and kept whenever it is stricter
-        (e.g. debug mode).
-        """
+        """Per-rank ``limit_train_batches`` holding ``max_neuro_hours_per_epoch``, or the
+        configured one when the training set is within budget or it is stricter."""
         assert self.max_neuro_hours_per_epoch is not None
         configured = self.trainer_config.limit_train_batches
         dataset = train_loader.dataset
@@ -430,35 +453,16 @@ class Experiment(BaseExperiment):
         )
         return limit if configured is None else min(limit, configured)
 
-    def _test(
-        self,
-        loaders: dict[str, DataLoader],
-        best_model_path: str | None,
-    ) -> dict[str, float | None]:
-        """Run the test phase on rank 0 with a dedicated trainer."""
-        tester = self.setup_trainer(is_test=True)
-        return dict(
-            tester.test(
-                self._brain_module,
-                dataloaders=loaders["test"],
-                ckpt_path=best_model_path,
-            )[0]
-        )
-
     def _cleanup(self, trainer: pl.Trainer) -> None:
-        """Delete checkpoint and finalize W&B."""
+        """Delete the checkpoint and finish the W&B run."""
+        best_model_path = getattr(trainer.checkpoint_callback, "best_model_path", None)
+        # rank zero only: another rank could delete it before rank zero tests with it
         if (
-            # Deleting from another rank can strip the checkpoint before rank
-            # zero has tested with it.
             trainer.global_rank == 0
             and self.delete_checkpoints_on_exit
             and not self.eval_only
-            and hasattr(trainer.checkpoint_callback, "best_model_path")
+            and best_model_path is not None
         ):
-            best_model_path = getattr(
-                trainer.checkpoint_callback, "best_model_path", None
-            )
-            assert best_model_path is not None
             Path(best_model_path).unlink(missing_ok=True)
             LOGGER.info("Deleted checkpoint: %s", best_model_path)
 
@@ -468,14 +472,25 @@ class Experiment(BaseExperiment):
             wandb.finish()
 
     def _exclude_from_cache_uid(self) -> list[str]:
-        """Config paths that must not affect the cache key.
-
-        ``space_name`` only labels a run: the ``spaces/`` overlay it names
-        already changes the config. The LoRA fields are inert while
-        ``lora_config`` is unset, so dropping them then keeps finetune / probe
-        runs on the cache keys they had before LoRA support landed.
+        """Config paths that must not affect the cache key: labels (``space_name`` and
+        ``dataset_name`` name an overlay that already changes the config), the compute
+        budget ``trainer_config.max_time``, the evaluation batch sizes unless a stream
+        or a within-batch score depends on them (:func:`_scores_within_batch`), and the
+        LoRA fields while ``lora_config`` is unset (the keys of runs before LoRA).
         """
-        excluded = ["wandb_config", "csv_config", "brain_model_name", "space_name"]
+        excluded = [
+            "wandb_config",
+            "csv_config",
+            "brain_model_name",
+            "space_name",
+            "dataset_name",
+            "trainer_config.max_time",
+        ]
+        scored_within_batch = _scores_within_batch(self.loss) or any(
+            map(_scores_within_batch, self.metrics)
+        )
+        if self.stream_by is None and not scored_within_batch:
+            excluded += ["data.val_batch_size", "data.test_batch_size"]
         wrapper = self.downstream_model_wrapper
         if wrapper is not None and wrapper.lora_config is None:
             excluded += [
@@ -486,23 +501,13 @@ class Experiment(BaseExperiment):
 
     @infra.apply(exclude_from_cache_uid="method:_exclude_from_cache_uid")
     def run(self) -> dict[str, tp.Any]:
-        """Execute the full experiment lifecycle: setup, train, test, cleanup.
+        """Set up, train, test and clean up the experiment.
 
-        Returns a dict of test metrics (e.g. ``{"test/bal_acc": 0.85, ...}``)
-        plus ``n_total_params`` and ``n_trainable_params``.
+        Returns the test metrics (e.g. ``{"test/bal_acc": 0.85, ...}``), parameter
+        counts, training time and peak memory.
         """
-        logging.basicConfig(level=logging.INFO)
-        logging.getLogger("numexpr").setLevel(logging.WARNING)
-        logging.getLogger("fontTools").setLevel(logging.WARNING)
-        logging.getLogger("fontTools.subset").setLevel(logging.WARNING)
-        logging.getLogger("fontTools.ttLib").setLevel(logging.WARNING)
-        logging.getLogger("matplotlib.font_manager").setLevel(logging.WARNING)
-        logging.getLogger("exca").propagate = False
-        logging.getLogger("neuralset").propagate = False
-        # Defense-in-depth seeding at the top of ``run()``.  Data-side
-        # determinism (shuffle, weighted sampler, worker RNGs) is driven by
-        # ``Data.seed`` via explicit ``torch.Generator``s and is immune to
-        # the global RNG state when set.
+        setup_logging()
+        # with Data.seed unset, the data shuffles from the global RNG
         pl.seed_everything(self.seed, workers=True)
         self.setup_run()
         loaders = self.data.prepare()
@@ -515,6 +520,7 @@ class Experiment(BaseExperiment):
         test_results: dict[str, tp.Any] = {}
 
         best_model_path: str | None = None
+        budget_limited = False
         training_time_s: float | None = None
         peak_gpu_memory_mb: float | None = None
         peak_cpu_memory_mb: float | None = None
@@ -526,6 +532,14 @@ class Experiment(BaseExperiment):
             t0 = time.perf_counter()
             self.fit(trainer, loaders["train"], loaders["val"])
             training_time_s = time.perf_counter() - t0
+            budget_limited = stopped_by_max_time(trainer)
+            if budget_limited:
+                LOGGER.warning(
+                    "Training stopped by max_time=%s at epoch %i of %i.",
+                    self.trainer_config.max_time,
+                    trainer.current_epoch,
+                    self.trainer_config.n_epochs,
+                )
 
             if torch.cuda.is_available():
                 peak_gpu_memory_mb = torch.cuda.max_memory_allocated() / (1024**2)
@@ -553,20 +567,18 @@ class Experiment(BaseExperiment):
                     if logger is not None:
                         logger.log_metrics({"best_epoch": best_epoch})
 
-        if (
-            getattr(self.infra, "gpus_per_node", 0) > 1
-            and torch.distributed.is_initialized()
-        ):
+        if (self.infra.gpus_per_node or 1) > 1 and torch.distributed.is_initialized():
             torch.distributed.destroy_process_group()
 
-        if trainer.global_rank == 0:
-            # ``WindowPredictionCollector`` (added in ``setup_trainer`` when
-            # ``save_test_predictions`` is set) streams the raw per-window
-            # predictions to ``infra.uid_folder()/<_TEST_PREDICTIONS_DIR>`` as a
-            # byproduct of the test loop. They live next to ``job.pkl`` so they
-            # survive cache hits and stay out of the cached result dict; read
-            # them back via ``test_predictions()``.
-            test_results.update(self._test(loaders, best_model_path))
+        if trainer.global_rank == 0:  # with a single-device trainer
+            tester = self.setup_trainer(is_test=True)
+            test_results.update(
+                tester.test(
+                    self._brain_module,
+                    dataloaders=loaders["test"],
+                    ckpt_path=best_model_path,
+                )[0]
+            )
 
         self._cleanup(trainer)
 
@@ -575,34 +587,25 @@ class Experiment(BaseExperiment):
                 "n_total_params": self._n_total_params,
                 "n_trainable_params": self._n_trainable_params,
                 "training_time_s": training_time_s,
+                "budget_limited": budget_limited,
                 "peak_gpu_memory_mb": peak_gpu_memory_mb,
                 "peak_cpu_memory_mb": peak_cpu_memory_mb,
             }
         )
         return test_results
 
-    # Subfolder (under ``infra.uid_folder()``) where ``WindowPredictionCollector``
-    # streams the per-window test prediction artifacts via exca's ``CacheDict``.
+    # uid-folder subfolder where WindowPredictionCollector streams the test predictions
     _TEST_PREDICTIONS_DIR: tp.ClassVar[str] = "test_predictions"
 
     def test_predictions(self) -> dict[str, tp.Any]:
-        """Raw per-window test predictions.
+        """Raw per-window test predictions of a run with ``save_test_predictions=True``.
 
-        Requires ``save_test_predictions=True``. Returns a dict with:
-
-        - ``"metadata"``: a :class:`pandas.DataFrame` with one row per test
-          window (``timeline``, ``batch_idx``, ``dataloader_idx``, plus
-          ``subject_id`` and a retrieval ``group`` label when available);
-        - ``"y_true"`` / ``"y_pred"``: arrays of shape ``(n_windows, ...)``
-          aligned with ``metadata``, concatenated across batches.
-
-        ``WindowPredictionCollector`` streams the predictions to the uid folder
-        during the test loop (metadata as CSV, arrays appended to a shared
-        memmap file), so they survive cache hits and are read straight from
-        disk. This is a read-only accessor: call :meth:`run` first (a cache hit
-        is fine); if the artifacts are missing it raises rather than launching a
-        run. The per-batch array chunks are concatenated on read, so loading
-        materializes the full arrays in RAM.
+        Returns ``"metadata"``, a :class:`pandas.DataFrame` with one row per test
+        window (``timeline``, ``batch_idx``, ``dataloader_idx``, plus ``subject_id``
+        and a retrieval ``group`` label when available), and ``"y_true"`` /
+        ``"y_pred"``, arrays of shape ``(n_windows, ...)`` aligned with it. Reads the
+        files the test loop wrote next to the cached result (call :meth:`run` first;
+        a cache hit is fine) and raises if they are missing.
         """
         uid_folder = self.infra.uid_folder()
         if uid_folder is None:
@@ -631,7 +634,5 @@ class Experiment(BaseExperiment):
         }
 
 
-# BenchmarkAggregator lives in aggregator.py and forward-references Experiment
-# (under TYPE_CHECKING to avoid a circular import).  Pydantic needs the real
-# class at validation time, so we rebuild the schema here once both are defined.
+# aggregator.py forward-references Experiment, which pydantic needs to validate it
 BenchmarkAggregator.model_rebuild(_types_namespace={"Experiment": Experiment})

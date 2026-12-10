@@ -30,10 +30,12 @@ data:
   # The contrast change; `filter_reaction_time` drops the `trial` and `feedback`
   # Stimulus subtypes, which carry no `reaction_time`.
   trigger_event_type: Stimulus
-  start: 0.5
+  start: 0.5  # the 2025 EEG Challenge's window (Challenge 1)
   duration: 2.0
   summary_columns: [release]
 brain_model_output_size: &brain_model_output_size 1
+target_scaler:
+  dim: 1
 trainer_config.monitor: val/pearsonr
 trainer_config.mode: max
 loss:

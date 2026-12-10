@@ -1,0 +1,19 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
+# MNI volume projected onto the 64 soft DiFuMo components; the dataset picks the
+# volume with its `filter_fmri_space` study step (task config.yaml or
+# datasets/<Study>.yaml)
+data:
+  neuro:
+    from_space: null
+    projection:
+      =replace=: true
+      name: AtlasProjector
+      atlas: difumo
+      atlas_kwargs: {dimension: 64, resolution_mm: 2}
+      # resample each scan onto the atlas grid, so that every scan keeps every component
+      resampling_target: labels

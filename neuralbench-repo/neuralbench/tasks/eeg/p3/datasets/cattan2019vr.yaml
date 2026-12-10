@@ -5,7 +5,7 @@
 # LICENSE file in the root directory of this source tree.
 
 data:
-  # no electrode locations recorded (NaN ch_locs)
+  # no electrode locations recorded (MOABB < 1.7.1 also set no montage)
   channel_positions.layout_or_montage_name: standard_1005
   study:
     source:
@@ -17,7 +17,5 @@ data:
       test_split_ratio: 0.2
       valid_random_state: 33
       test_random_state: 33
-  neuro.baseline: [0.0, 0.2]
-  neuro.on_filter_too_long: drop  # 0.1 Hz highpass too long for every recording
-  start: -0.2
+  neuro.filter: [1.0, 75.0]  # no FIR highpass below 0.7 Hz fits its 4.8 s recordings; 1 Hz as MOABB's P300 band
   duration: 1.0

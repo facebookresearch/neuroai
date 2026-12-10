@@ -10,6 +10,16 @@
 # + LogisticRegressionCV.
 brain_model_name: cospectra_log_lr
 eval_only: true
+# numpy / scikit-learn: no GPU needed.  Cross-spectra grow with the square of
+# the channel count, which on high-density montages (e.g. 256-channel SSVEP)
+# exceeds the default 64 GB
+infra:
+  gpus_per_node: 0
+  slurm_partition: !!python/name:neuralbench.config_manager.SLURM_CPU_PARTITION
+  slurm_qos: !!python/name:neuralbench.config_manager.SLURM_CPU_QOS
+  slurm_constraint: ""  # no GPU-node feature on CPU nodes
+  mem_gb: 400
+  cpus_per_task: 24
 brain_model_config:
   =replace=: true
   name: CoSpectraLogLR

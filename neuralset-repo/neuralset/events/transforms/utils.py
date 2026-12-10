@@ -433,3 +433,47 @@ class DeterministicSplitter:
             if score < cdf_val:
                 return names[idx]
         raise ValueError
+
+
+def hash_score(key: str, seed: int, salt: str = "") -> float:
+    """Uniform score in ``[0, 1)`` of ``key``, fixed for a ``seed`` and ``salt``.
+
+    Assigning groups by thresholding their score depends on each group's own
+    value only: not on the order of the events, nor on the other groups.
+    """
+    digest = hashlib.sha256(f"{salt}\0{seed}\0{key}".encode()).digest()
+    return int.from_bytes(digest[:8], "big") / 2**64
+
+
+def fill_empty_splits(
+    splits: np.ndarray, scores: dict[str, np.ndarray], ratios: dict[str, float]
+) -> list[tuple[str, int]]:
+    """Give one group to each split that hash scores left empty, in place.
+
+    ``splits`` holds each group's split name, ``scores`` each group's hash score
+    for every split but train, and ``ratios`` the target ratio of those splits.
+    Train is required if the ratios leave it room. An empty split takes a group
+    from the largest split that has more than one: its group with the lowest
+    score for the empty split, or for train, its group with the highest score
+    for its own split. Returns the ``(split, group position)`` moves.
+    """
+    required = [name for name, ratio in ratios.items() if ratio > 0]
+    if sum(ratios.values()) < 1:
+        required.insert(0, "train")
+    moves = []
+    for name in required:
+        if (splits == name).any():
+            continue
+        names, counts = np.unique(splits, return_counts=True)
+        donors = {str(n): int(c) for n, c in zip(names, counts) if c > 1}
+        if not donors:
+            break
+        donor = max(donors, key=lambda n: donors[n])
+        rows = np.flatnonzero(splits == donor)
+        if name == "train":
+            pick = int(rows[np.argmax(scores[donor][rows])])
+        else:
+            pick = int(rows[np.argmin(scores[name][rows])])
+        splits[pick] = name
+        moves.append((name, pick))
+    return moves

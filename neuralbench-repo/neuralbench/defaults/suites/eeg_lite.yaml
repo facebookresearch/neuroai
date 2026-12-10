@@ -1,0 +1,35 @@
+# Selected among the default datasets of the NeuralBench-EEG-Extended grid, without its unvalidated items (26 models, 107 items)
+name: NeuralBench-EEG-Lite
+version: '2.0'
+device: eeg
+description: 'One default dataset per task category: the one whose normalized scores are closest
+  to the category''s Extended benchmark score across 23 reference models. Spearman rho with the
+  Extended global score: 0.945 (0.930 on held-out models). Selected with python -m neuralbench.lite.'
+evals:
+- task: video
+  dataset: Gifford2026Large
+  category: Vision
+- task: typing
+  dataset: Levy2026NoninvasiveEeg
+  category: Audition & language
+- task: reaction_time
+  dataset: Shirazi2024Hbn
+  category: Motor
+- task: p3
+  dataset: Kappenman2021ErpP3
+  category: Executive function
+- task: emotion
+  dataset: Chen2023Large
+  category: States
+- task: clinical_event
+  dataset: Harati2015Tuev
+  category: Clinical
+- task: age
+  dataset: Getzmann2024Resting
+  category: Traits
+selection:
+  criterion: closeness
+  reference_models: 23
+  excluded_models: []
+  max_minutes: 60.0
+  core: true

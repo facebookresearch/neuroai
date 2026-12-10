@@ -1,0 +1,49 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
+# meg/mental_imagery: which of four imagined actions (two motor, two cognitive)
+# a subject is rehearsing.  Mirrors tasks/eeg/mental_imagery but on MEG-BCI.
+
+data:
+  study:
+    source:
+      name: Rathee2021Magnetoencephalography
+    split:
+      name: SklearnSplit
+      split_by: subject
+      valid_split_ratio: 0.2
+      test_split_ratio: 0.2
+      valid_random_state: 33
+      test_random_state: 33
+  target:
+    =replace=: true
+    name: LabelEncoder
+    event_types: Stimulus
+    event_field: description
+    predefined_mapping:
+      "Both Hand Imagery": 0
+      "Both Feet Imagery": 1
+      "Word Generation Imagery": 2
+      "Subtraction Imagery": 3
+    return_one_hot: true
+    aggregation: trigger
+  trigger_event_type: Stimulus
+  # 0.5-3.5 s after the cue, as the dataset's technical validation: no cue
+  # transient, nor the end of the 5 s imagery period
+  start: 0.5
+  duration: 3.0
+  drop_incomplete: true
+  summary_columns: [description]
+# both hands / both feet / word generation / subtraction
+brain_model_output_size: &brain_model_output_size 4
+trainer_config.monitor: val/bal_acc
+trainer_config.mode: max
+loss:
+  name: CrossEntropyLoss
+  kwargs:
+    label_smoothing: 0.1
+metrics: !!python/object/apply:neuralbench.metric_configs.get_classification_metric_configs
+  - *brain_model_output_size

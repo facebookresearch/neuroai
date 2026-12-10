@@ -153,7 +153,7 @@ class Albrecht2019Increased(study.Study):
         # Convert trigger to str for easier parsing
         events_df["description"] = events_df["trigger"].transform(trigger_to_description)
 
-        # own loader name: neuro caches key on this JSON, not on the version
+        # renamed from _load_raw: neuro caches key on this JSON, not on the version
         info = study.SpecialLoader(method=self._load_eeg, timeline=timeline).to_json()
         eeg = dict(type="Eeg", filepath=info, start=0)
         events = pd.concat([pd.DataFrame([eeg]), events_df], ignore_index=True)

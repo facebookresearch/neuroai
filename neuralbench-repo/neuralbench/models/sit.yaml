@@ -1,0 +1,41 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
+# SiT trained from scratch on fsaverage or fs_LR surfaces.  The tokenizer's mesh
+# resolution follows the input vertex count of the space (FS5, FS6 or fs_LR 32k;
+# the tokenizer has no fsaverage4 patch table).
+compatible_spaces: [fsaverage5, fsaverage6, mni2fsaverage5, mni2fsaverage6, fslr32k]
+brain_model_config:
+  =replace=: true
+  name: SiTConfig
+  dim: 192
+  tokenizer_config:
+    name: TokenizerConfig
+    grid_resolution: 1
+    hemi: both
+  pos_emb_config:
+    name: PositionalEmbeddingConfig
+    pe_type: sin-cos
+    exclude_cls_token: true
+  in_time_agg: in_channels
+  use_cls_token: false
+  emb_dropout: 0.0
+  patch_embed_activation: null
+  # headless: the wrapper pools the token sequence and probes it
+  pool: null
+  output_head_config: null
+downstream_model_wrapper:
+  model_output_key: null
+  aggregation: mean
+  probe_config: linear
+lightning_optimizer_config:
+  optimizer:
+    lr: 1.0e-4
+    kwargs:
+      weight_decay: 0.0
+  scheduler:
+    kwargs:
+      max_lr: 1.0e-4

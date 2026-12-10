@@ -1,3 +1,7 @@
+.. raw:: html
+
+   <p class="landing-logo-hero"><img class="only-light" src="https://dl.fbaipublicfiles.com/neuroai/site-media/logos/neuralfetch-on-light.svg" alt=""><img class="only-dark" src="https://dl.fbaipublicfiles.com/neuroai/site-media/logos/neuralfetch-on-dark.svg" alt=""></p>
+
 NeuralFetch
 ===========
 
@@ -29,7 +33,7 @@ system and returns the same tidy events DataFrame regardless of the source.
        <span class="hub-source"><i class="fas fa-archive"></i> Zenodo</span>
      </div>
      <div class="hub-arrows">↓ ↓ ↓ ↓ ↓</div>
-     <div class="hub-center"><i class="fas fa-download"></i> NeuralFetch</div>
+     <div class="hub-center"><img class="only-light hub-logo" src="https://dl.fbaipublicfiles.com/neuroai/site-media/logos/neuralfetch-on-light.svg" alt="NeuralFetch"><img class="only-dark hub-logo" src="https://dl.fbaipublicfiles.com/neuroai/site-media/logos/neuralfetch-on-dark.svg" alt="NeuralFetch"></div>
      <div class="hub-arrow-down">↓</div>
      <div class="hub-output">
        <i class="fas fa-table"></i>

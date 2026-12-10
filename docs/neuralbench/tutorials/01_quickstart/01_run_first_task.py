@@ -1,6 +1,6 @@
 """
-Running Your First Benchmark Task
-==================================
+Running your first benchmark task
+=================================
 
 Evaluate a deep learning model on a downstream brain-modeling task with NeuralBench.
 This tutorial walks through the full workflow: listing available tasks
@@ -14,7 +14,7 @@ results programmatically.
 #
 # NeuralBench discovers tasks by scanning the ``tasks/{device}/``
 # directory and models by scanning ``models/``.  The available
-# EEG tasks and models are listed on the
+# tasks and models are listed on the
 # :doc:`task index </neuralbench/tasks/tasks>` and
 # :doc:`model index </neuralbench/models/models>` pages.
 #
@@ -53,8 +53,12 @@ results programmatically.
 #      - Debug mode: run locally, subsample the dataset, 2 epochs / 5 batches.
 #    * - ``-m MODEL``
 #      - Override the model.  Use ``all_classic`` or ``all_fm`` for predefined groups.
+#    * - ``--dataset NAME``
+#      - Run on dataset variant(s) instead of the task's default (``all`` for every
+#        one).  ``TASK:NAME1,NAME2`` gives a single task its own datasets.
 #    * - ``-g, --grid``
-#      - Expand the task-specific hyperparameter grid.
+#      - Also expand the task's own hyperparameter grid (``grid.yaml``), if it has
+#        one.
 #    * - ``--download``
 #      - Download the dataset without running experiments.
 #    * - ``-p, --prepare``
@@ -62,6 +66,9 @@ results programmatically.
 #    * - ``--plot-cached``
 #      - Generate comparison plots and tables from cached results (no
 #        retraining).
+#    * - ``--pdb``
+#      - On an exception, open the ``pdb`` post-mortem debugger instead of
+#        exiting.
 #
 # Typical three-step workflow
 # ~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -78,7 +85,8 @@ results programmatically.
 #    neuralbench eeg audiovisual_stimulus
 #
 # The ``audiovisual_stimulus`` task uses the single-subject MNE-Python
-# sample dataset (~1.5 GB), which is downloaded automatically. We use it
+# sample dataset (~1.5 GB), which step 1 downloads: a run never downloads
+# data on its own. We use it
 # both as a quick sanity-check task and as a probe of model behavior in
 # very-low-data regimes (288 trials, 4-class classification).
 #
@@ -103,14 +111,16 @@ results programmatically.
 #
 # - Every experiment configuration is hashed into a unique **UID**.
 #   The output folder is named after this UID.
-# - By default (``mode="retry"``), if results for that UID already
+# - By default (``mode="cached"``), if results for that UID already
 #   exist on disk, the run is **skipped** and the cached results are
 #   returned instantly.
-# - **Changing any config parameter** — model, seed, preprocessing
-#   option, loss, etc. — produces a different UID, so it will run
+# - **Changing any config parameter** (model, seed, preprocessing
+#   option, loss, etc.) produces a different UID, so it will run
 #   from scratch.
 # - The ``--force`` flag (or ``-f``) overrides this behavior and
 #   **re-executes** every experiment regardless of cache.
+# - The ``--retry`` flag (or ``-r``) reruns only the experiments that
+#   failed, keeping completed results.
 #
 # Data preparation (``--prepare``) also benefits from caching:
 # preprocessed data and targets are stored on disk and reused in
@@ -128,15 +138,16 @@ results programmatically.
 # grid point.  Each ``Experiment`` is a Pydantic model created by
 # layering YAML configs:
 #
-# 1. ``defaults/config.yaml`` — global defaults (optimizer, trainer,
+# 1. ``defaults/config.yaml``: global defaults (optimizer, trainer,
 #    data loading)
-# 2. ``defaults/{device}/config.yaml`` — device defaults (extractor,
+# 2. ``defaults/{device}/config.yaml``: device defaults (extractor,
 #    preprocessing, channel positions, default model)
-# 3. ``tasks/{device}/{task}/config.yaml`` — task-specific overrides
+# 3. ``tasks/{device}/{task}/config.yaml``: task-specific overrides
 #    (dataset, target, loss, metrics)
-# 4. ``models/{model}.yaml`` — model-specific overrides
+# 4. ``models/{model}.yaml``: model-specific overrides
 #    (architecture, preprocessing, probing strategy)
-# 5. ``tasks/{device}/{task}/grid.yaml`` — hyperparameter grid
+# 5. ``tasks/{device}/{task}/grid.yaml``: optional hyperparameter grid, expanded
+#    with ``-g`` (only the unvalidated ``ieeg _neuroprobe`` ships one)
 #
 # Here is the config for the ``audiovisual_stimulus`` task
 # (``tasks/eeg/audiovisual_stimulus/config.yaml``):
@@ -148,26 +159,28 @@ results programmatically.
 #        source:
 #          name: Mne2013SampleEeg
 #        split:
-#          name: SklearnSplit
-#          split_by: _index
+#          name: ChronologicalSplit
+#          event_type: Stimulus
+#          group_by: timeline
 #          valid_split_ratio: 0.2
 #          test_split_ratio: 0.2
-#          valid_random_state: 33
-#          test_random_state: 33
 #          stratify_by: description
+#      channel_positions.layout_or_montage_name: null
 #      target:
 #        =replace=: true
 #        name: LabelEncoder
 #        event_types: Stimulus
 #        event_field: description
 #        return_one_hot: true
-#        aggregation: first
-#      neuro.baseline: [0.0, 0.2]
+#        aggregation: trigger
 #      trigger_event_type: Stimulus
-#      start: -0.2
+#      start: 0.0
 #      duration: 1.0
+#      summary_columns: [description]
 #
 #    brain_model_output_size: &brain_model_output_size 4
+#    trainer_config.monitor: val/bal_acc
+#    trainer_config.mode: max
 #    loss:
 #      name: CrossEntropyLoss
 #      kwargs:
@@ -176,19 +189,21 @@ results programmatically.
 #      - *brain_model_output_size
 #
 # The ``Experiment.run()`` method returns a dictionary of test
-# metrics — for example ``{"test/bal_acc": 0.72, "test/loss": 0.31,
+# metrics, for example ``{"test/bal_acc": 0.72, "test/loss": 0.31,
 # ...}``.  This is also what ``BenchmarkAggregator`` collects when
 # producing plots and tables (see the
 # :doc:`visualizing results tutorial
-# </neuralbench/auto_examples/results/plot_visualize_results>`).
+# </neuralbench/auto_examples/guides/01_visualize_results>`).
 #
 # Switching models
 # ~~~~~~~~~~~~~~~~
 #
-# Two convenient model groups are available via the CLI:
+# Model groups select every model of the device (listed on the
+# :doc:`model pages </neuralbench/models/models>`):
 #
-# - ``all_classic`` — 8 task-specific architectures trained from scratch
-# - ``all_fm`` — 6 pretrained foundation models
+# - ``all_classic``: task-specific architectures, trained from scratch
+# - ``all_fm``: pretrained foundation models
+# - ``all_baseline``: Chance, Dummy and handcrafted pipelines
 #
 # For example:
 #
@@ -209,8 +224,10 @@ results programmatically.
 # Hyperparameter grids
 # ~~~~~~~~~~~~~~~~~~~~~
 #
-# Pass ``-g`` to expand the task-specific grid (from the task's
-# ``grid.yaml``).  The default grid sweeps over random seeds only:
+# Pass ``-g`` to expand a task-specific grid, from a ``grid.yaml`` next to the
+# task's ``config.yaml`` (see :doc:`Adding a new task
+# </neuralbench/auto_examples/guides/02_add_task>`).  Without one, only
+# the default grid applies, which sweeps over random seeds:
 #
 # .. code-block:: yaml
 #
@@ -231,11 +248,11 @@ results programmatically.
 #   </neuralbench/auto_examples/quickstart/03_evaluate_your_own_model>`, with no
 #   config in this repo.
 # - :doc:`Visualize results
-#   </neuralbench/auto_examples/results/plot_visualize_results>` from
+#   </neuralbench/auto_examples/guides/01_visualize_results>` from
 #   completed experiments.
 # - :doc:`Add a new task
-#   </neuralbench/auto_examples/adding_task/create_new_task>` to the
+#   </neuralbench/auto_examples/guides/02_add_task>` to the
 #   benchmark.
 # - :doc:`Add a new model
-#   </neuralbench/auto_examples/adding_model/create_new_model>` for
+#   </neuralbench/auto_examples/guides/03_add_model>` for
 #   evaluation.

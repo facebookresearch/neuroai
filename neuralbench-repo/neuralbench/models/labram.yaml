@@ -6,11 +6,12 @@
 
 data:
   neuro:
+    # as the reference code
     frequency: 200.0
     filter:
       - 0.1
       - 75.0
-    notch_filter:
+    notch_filter:  # the reference code's, on US recordings too (60 Hz stays in band)
       - 50.0
     baseline: null
     scaler: null

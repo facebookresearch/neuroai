@@ -44,13 +44,17 @@ data:
   duration: 15.0
   stride: 15.0
   stride_drop_incomplete: true
+  # most windows hold no arousal: drawn by inverse class frequency
   sampler:
     name: ClassificationSampler
   summary_columns: [state, label]
+compute_class_weights: false  # the ClassificationSampler already balances the classes
 brain_model_output_size: &brain_model_output_size 2
 trainer_config.monitor: val/bal_acc
 trainer_config.mode: max
 loss:
   name: CrossEntropyLoss
+  kwargs:
+    label_smoothing: 0.1
 metrics: !!python/object/apply:neuralbench.metric_configs.get_classification_metric_configs
   - *brain_model_output_size

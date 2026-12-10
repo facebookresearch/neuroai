@@ -1,0 +1,63 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
+# Is anyone speaking?  A second either opens on a word or holds no speech at
+# all, Neuroprobe's ``speech``.  Every word is a positive, so the two classes
+# stand in whatever proportion the film's dialogue and its pauses do.
+
+data:
+  study:
+    source:
+      name: Wang2024Brain
+    # a window's class is what the transcript says fills it whole; negatives
+    # tile the stretches holding no speech, and one overlapping a positive is
+    # dropped
+    add_segments:
+      name: AddSpeechSegments
+      duration: 1.0
+      # Neuroprobe's NEURAL_DATA_NONVERBAL_WINDOW_PADDING_TIME: without it a
+      # third of the negatives open on the response to the word that just
+      # ended, putting speech in the class that says there is none
+      guard: 2.0
+      query: null
+      align: onset
+      codes:
+        - no_speech
+        - speech
+    # a movie is watched once, so cutting each session by onset holds out time
+    # the model has not seen; train never abuts test, which overlapping windows
+    # would otherwise straddle
+    split:
+      name: ChronologicalSplit
+      event_type: SpeechSegment
+      group_by: timeline
+      valid_split_ratio: 0.25
+      test_split_ratio: 0.25
+      stratify_by: code
+  target:
+    =replace=: true
+    name: LabelEncoder
+    event_types: SpeechSegment
+    event_field: code
+    return_one_hot: true
+    aggregation: trigger
+  # the emitted window is the segment: no striding over it
+  trigger_event_type: SpeechSegment
+  start: 0.0
+  duration: 1.0
+  summary_columns: [code]
+compute_class_weights: true
+brain_model_output_size: &brain_model_output_size 2
+trainer_config.monitor: val/auroc
+trainer_config.mode: max
+loss:
+  name: CrossEntropyLoss
+  kwargs:
+    label_smoothing: 0.1
+# bal_acc and auroc per session, averaged (Neuroprobe scores each session): class
+# prevalence differs between films, so pooled, the session alone won 0.62-0.66
+metrics: !!python/object/apply:neuralbench.metric_configs.get_per_group_classification_metric_configs
+  - *brain_model_output_size

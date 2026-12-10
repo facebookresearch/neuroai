@@ -1,0 +1,36 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
+# Handcrafted regression / retrieval baseline:
+# per-volume mean spectrogram + flatten + StandardScaler + RidgeCV.
+#
+# Shares the wide-channel-axis constraint of ``channel_mean_ridge.yaml`` (see it
+# for why the covariance leaves are unusable), but collapses the contacts into a
+# mean power spectrogram rather than a mean waveform: the frequency axis takes
+# over as the axis the head sees, keeping the band power that averaging
+# waveforms of opposite phase cancels.
+brain_model_name: spectrogram_mean_ridge
+eval_only: true
+# the per-volume mean is the spatial model: a position-keyed adapter upstream
+# would hand it 64 interpolated virtual channels instead of real contacts
+downstream_model_wrapper:
+  channel_adapter_config: null
+  # the fitted pipeline is the head: the default probe adds an untrained one on top
+  aggregation: null
+  probe_config: null
+brain_model_config:
+  =replace=: true
+  name: SpectrogramMeanRidge
+  n_brain_volumes: 8  # octants
+  n_fft: 128
+  hop_length: 128  # no overlap: n_fft // 4 quadruples the features RidgeCV decomposes
+trainer_config:
+  n_epochs: 1
+  limit_train_batches: 1
+lightning_optimizer_config:
+  optimizer:
+    lr: 0.0
+  scheduler: null

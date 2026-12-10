@@ -8,6 +8,11 @@ data:
   study:
     source:
       name: Schwarz2020Analyzing
+  # movement-locked: from 2 s before the movement onset
+  start: -2.0
+# palmar grasp / lateral grasp / rest: all of BNCI2020_001's classes
 brain_model_output_size: &brain_model_output_size 3
 metrics: !!python/object/apply:neuralbench.metric_configs.get_classification_metric_configs
   - *brain_model_output_size
+# at 27:1 class weights (rest: 2% of windows), label smoothing pinned the argmax on rest
+loss.kwargs.label_smoothing: 0.0

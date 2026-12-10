@@ -1,0 +1,55 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
+# fs_LR 91k CIFTI grayordinates (cortex) on CortexMAE's 224 x 560 flat-map grid, the authors'
+# input: a z-score per pixel over the recording, 1 Hz, then a z-score per frame over the cortex
+# clipped to +-3, NaN outside the cortex (NtCortexMae's docstring). HCP labels these Fmri
+# events "CIFTI", fMRIPrep-based studies "fsLR". A task offers it in available_spaces; replacing
+# data.neuro, it gets the task's delay (data.neuro.offset) as its crop step's offset.
+data:
+  study:
+    filter_fmri_space:
+      name: QueryEvents
+      query: 'type != "Fmri" or space in ["CIFTI", "fsLR"]'
+  neuro:
+    =replace=: true
+    name: FmriPipeline
+    pipeline:
+      =replace=: true
+      read:
+        name: FmriRead
+      flat_map:
+        name: FmriFlatMap
+      clean:
+        name: FmriClean
+        cleaning:
+          detrend: false  # a z-score per pixel only, as the authors
+      resample:
+        name: FmriResample
+        frequency: 1.0
+        antialias: true  # the authors' low-pass before downsampling (sub-second TRs)
+      standardize:
+        name: FrameStandardize
+        ddof: 1  # as the authors' torch.std
+        clip: 3.0
+      crop:
+        name: Crop
+        margin: 1
+      unmask:
+        name: FmriFlatUnmask
+    # the projection runs on CPU, like the fMRI extractor of defaults/fmri/config.yaml
+    infra:
+      backend: Auto
+      folder: !!python/name:neuralbench.config_manager.CACHE_DIR
+      account: !!python/name:neuralbench.config_manager.SLURM_ACCOUNT
+      partition: !!python/name:neuralbench.config_manager.SLURM_CPU_PARTITION
+      qos: !!python/name:neuralbench.config_manager.SLURM_CPU_QOS
+      gpus_per_node: 0
+      cpus_per_task: !!python/name:neuralbench.config_manager.N_CPUS
+      timeout_min: 180
+      min_items_per_job: 4
+      max_jobs: 256
+      keep_in_ram: false  # 77763 pixels per frame: a recording can take GBs

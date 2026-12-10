@@ -19,7 +19,6 @@ logger.propagate = False
 
 
 class Zyma2019Electroencephalograms(study.Study):
-    url: tp.ClassVar[str] = "https://physionet.org/files/eegmat/1.0.0/"
     """EEG Mental Arithmetic Tasks (EEGMAT): EEG responses during mental arithmetic.
 
     This study provides EEG data from participants performing serial subtraction
@@ -41,6 +40,8 @@ class Zyma2019Electroencephalograms(study.Study):
         - Participant metadata: age, gender, count quality, number of subtractions
 
     """
+
+    url: tp.ClassVar[str] = "https://physionet.org/files/eegmat/1.0.0/"
 
     aliases: tp.ClassVar[tuple[str, ...]] = ("EEG Mental Arithmetic Tasks", "EEGMAT")
 

@@ -435,7 +435,7 @@ class Segmenter(base.Step):
         :attr:`~neuralset.extractors.BaseExtractor.batch_transform`.
     start : float
         Start time (in seconds) of the segment, with respect to the
-        :term:`trigger` event (or stride). E.g. use -1.0 if you want the
+        trigger event (or stride). E.g. use -1.0 if you want the
         segment to start 1s before the event.
     duration : float or None
         Duration (in seconds) of the segment. Required: pass ``None`` to use each

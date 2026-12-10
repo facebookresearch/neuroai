@@ -6,7 +6,7 @@ description = "A Python toolkit for building neuroimaging data pipelines."
 license = "MIT"
 license-files = ["LICENSE"]
 requires-python = ">=3.12"
-version = "0.4.0"
+version = "0.5.0"
 
 dependencies = [
   "pandas>=2.2.2",
@@ -25,6 +25,7 @@ dependencies = [
 ]
 
 [project.urls]
+  Documentation = "https://facebookresearch.github.io/neuroai/stable/neuralset/"
   Source = "https://github.com/facebookresearch/neuroai"
   Tracker = "https://github.com/facebookresearch/neuroai/issues"
 

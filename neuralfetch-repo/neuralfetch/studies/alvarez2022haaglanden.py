@@ -17,7 +17,6 @@ logger = logging.getLogger(__name__)
 
 
 class Alvarez2022Haaglanden(study.Study):
-    url: tp.ClassVar[str] = "https://physionet.org/content/hmc-sleep-staging/1.1/"
     """Haaglanden Medisch Centrum Sleep Staging Database (HMC-Sleep-Staging): EEG recordings during whole-night polysomnographic sleep monitoring.
 
     A collection of 151 whole-night polysomnographic sleep recordings collected at the Haaglanden
@@ -31,6 +30,8 @@ class Alvarez2022Haaglanden(study.Study):
         - 1 session per participant (whole-night recording)
         - Paradigm: whole-night sleep staging with annotated sleep stages (W, N1, N2, N3, R)
     """
+
+    url: tp.ClassVar[str] = "https://physionet.org/content/hmc-sleep-staging/1.1/"
 
     aliases: tp.ClassVar[tuple[str, ...]] = (
         "Haaglanden Medisch Centrum Sleep Staging Database",

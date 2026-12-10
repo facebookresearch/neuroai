@@ -1,160 +1,101 @@
 # Installation
 
-## Prerequisites
-
-- Python >= 3.12
-- For GPU training, an NVIDIA driver new enough for the `torch` wheel that pip
-  resolves. `pip install neuralbench` takes the default PyPI `torch`, which
-  tracks the newest CUDA release, so an older driver fails on every GPU call.
-  Check with `python -c "import torch; print(torch.cuda.get_device_capability(0))"`
-  -- if it raises (typically `The NVIDIA driver on your system is too old`),
-  install a build matching your driver, for example CUDA 12.6:
-
-  ```bash
-  pip install --force-reinstall torch torchvision torchaudio \
-    --index-url https://download.pytorch.org/whl/cu126
-  ```
-
-  Every training run needs a working GPU, `--debug` included: there is no CPU
-  fallback, so a mismatched driver stops the quick sanity check each task page
-  opens with. `--download` and `--plot-cached` need none of this, and neither
-  does `--prepare` for most tasks -- but one whose target extractor runs a
-  vision or audio model, as `eeg image` embeds its stimuli with DINOv2, uses
-  the GPU to build that cache.
-
-## Install from PyPI
-
 ```bash
 pip install neuralbench
 ```
 
+NeuralBench needs Python 3.12 or newer, and a CUDA GPU for foundation models and
+whole suites. Without one, training runs on the CPU, which is enough for
+`--debug` and for `evaluate_model` on a small model. `--download` and
+`--plot-cached` need no GPU, nor does `--prepare` unless the task's targets come
+from a vision or audio model (as `eeg image`). The install takes about 6.5 GB,
+mostly the CUDA libraries of `torch`: without a GPU, install the CPU build of
+`torch` first (`--index-url https://download.pytorch.org/whl/cpu`, or
+`--torch-backend=cpu` with uv).
+
+## GPU drivers
+
+`pip` installs the default PyPI `torch`, built for the newest CUDA release. If
+`python -c "import torch; print(torch.cuda.get_device_capability(0))"` fails
+(typically `The NVIDIA driver on your system is too old`), install a build that
+matches your driver, for example CUDA 12.6:
+
+```bash
+pip uninstall -y torch torchvision torchaudio
+pip install torch torchvision torchaudio --index-url https://download.pytorch.org/whl/cu126
+```
+
 ## Install with uv
 
-[uv](https://docs.astral.sh/uv/) is a drop-in alternative to `pip` and every
-route on this page has a `uv` equivalent, with no `neuralbench`-side
-configuration. It also fetches its own CPython, which is the easy way out if
-the system Python is older than 3.12:
+[uv](https://docs.astral.sh/uv/) works as a drop-in replacement for `pip`, and
+fetches its own Python if the system one is older than 3.12:
 
 ```bash
-# 1. Get uv (or `pip install uv`, if your network blocks astral.sh)
-curl -LsSf https://astral.sh/uv/install.sh | sh
-
-# 2. Create and activate a Python 3.12 environment
-uv venv --python 3.12 .venv
-source .venv/bin/activate
-
-# 3. Install, with the optional extras from below
-uv pip install 'neuralbench[wandb]' 'moabb>=1.7.1' 'eegdash>=0.8.2'
-
-# ... or from a monorepo checkout, editable for development
-uv pip install ./neuralbench-repo
-uv pip install -e 'neuralbench-repo/.[dev]'
-
-# 4. Check it landed
-python -c "import importlib.metadata as m; print(m.version('neuralbench'))"
-neuralbench --help
+uv venv --python 3.12 .venv && source .venv/bin/activate
+uv pip install neuralbench
 ```
 
-For the driver-matched `torch` described above, use uv's `--torch-backend`
-rather than the `--index-url` from the `pip` recipe:
-
-```bash
-uv pip install --torch-backend=cu126 --reinstall-package torch \
-  --reinstall-package torchvision --reinstall-package torchaudio \
-  torch torchvision torchaudio
-```
-
-Both give you the same `+cu126` build, but `--index-url` *replaces* PyPI in uv
-instead of adding to it, so every transitive dependency gets resolved from the
-PyTorch mirror too -- which quietly downgrades `numpy`, `setuptools` and
-`filelock`. `--torch-backend=auto` picks the build matching the detected
-driver.
-
-One difference to know about: uv does not read `pip.conf`. If your packages
-come from an internal mirror configured there, pass `--extra-index-url` or set
-`UV_EXTRA_INDEX_URL` explicitly.
-
-## Install from source
-
-From the monorepo root:
-
-```bash
-pip install ./neuralbench-repo
-```
-
-Or from inside the sub-repo:
-
-```bash
-cd neuralbench-repo
-pip install .
-```
-
-(Use `pip install -e .` instead if you intend to modify the source -- see
-[Developer install](developer-install) below.)
+`uv venv` installs no `pip`: run the `pip` commands of this page as `uv pip`.
+For a driver-matched `torch`, use `--torch-backend=cu126` (or `auto`) rather
+than `--index-url`, which in uv replaces PyPI for every dependency. uv does not
+read `pip.conf`: pass an internal mirror with `--extra-index-url`.
 
 (developer-install)=
-## Developer install
+## Install from source
 
-Editable mode picks up local source changes without reinstalling, and the
-`[dev]` extra brings in `pytest`, `ruff`, `mypy`, `pre-commit`, and the
-type stubs that `mypy neuralbench` requires:
+From the repository root, in editable mode with the development tools
+(`pytest`, `ruff`, `mypy`, `pre-commit`). Install the four packages together, or
+pip takes the released `neuralset`, `neuraltrain` and `neuralfetch` from PyPI:
 
 ```bash
-pip install -e 'neuralbench-repo/.[dev]'
+pip install -e neuralset-repo -e neuraltrain-repo -e neuralfetch-repo -e 'neuralbench-repo/.[dev]'
 pre-commit install
 ```
 
+(optional-dependencies)=
 ## Optional dependencies
 
-The base install loads pretrained model weights (via `braindecode[hub]`) and
-downloads most datasets (via `neuralfetch[quickstart]`). Two dataset families
-reach their host through a client `neuralbench` does not depend on:
+Some datasets need a package that `neuralbench` does not install; the error
+names it, with its `pip install` command. The most common:
 
 | Package | Needed by |
 | --- | --- |
-| `moabb>=1.7.1` | every MOABB-backed EEG dataset, including the `eeg motor_imagery` default |
-| `eegdash>=0.8.2` | every EEG-Dash-served dataset, including `emg pose` |
+| `moabb>=1.7.1` | MOABB datasets, including the `eeg motor_imagery` and `eeg p3` defaults |
+| `eegdash>=0.8.2` | EEG-Dash datasets, including `emg pose` |
+| `pyicu`, `polyglot`, `pycld2`, `morfessor` | `eeg typing` (Lite) |
+| `moviepy>=2.2.1` | video datasets, including `eeg video` (Lite) |
+| `python-calamine` | `eeg emotion` (Lite) |
 
-The error names the missing package, so installing on demand works; to have
-both up front:
+Two need a system program too: DataLad datasets (THINGS-MEG, THINGS-fMRI, WAND)
+need `git-annex`, and `pyicu` (`eeg typing`) builds against the ICU library
+(`libicu-dev` and `pkg-config` on Debian or Ubuntu).
 
-```bash
-pip install 'moabb>=1.7.1' 'eegdash>=0.8.2'
-```
-
-`wandb` is the package's only runtime extra -- `dev` and `docs` exist for
-working on `neuralbench` itself -- and it enables the optional experiment
-tracking described below:
-
-```bash
-pip install 'neuralbench[wandb]'
-```
+`pip install 'neuralbench[fmri]'` adds what the fMRI tasks need: `pybids` for the
+BIDS fMRI datasets (e.g. NSD), `nilearn` and `templateflow` for the spaces.
+`pip install 'neuralbench[wandb]'` adds Weights & Biases logging.
 
 (pretrained-weights)=
 ## Pretrained model weights
 
-Foundation-model checkpoints are pulled from the HuggingFace Hub the first
-time a model is built, and read from the local hub cache on every build after
-that, so that first build is the only one needing network access.
+Foundation-model checkpoints are downloaded from the HuggingFace Hub the first
+time a model is built, then read from the local cache. Where compute nodes have
+no network, build each model once on a machine that has it, with `HF_HOME` on
+a filesystem the jobs can read.
 
-Where compute nodes have no outbound network, build the model once somewhere
-that does, and point `HF_HOME` at a filesystem the jobs can read.
+(first-run-configuration)=
+## Configuration
 
-## First-run configuration
+The first run asks for three folders (Enter keeps the default, under
+`~/neuralbench/`) and an optional W&B server, and saves them to
+`~/.neuralbench/config.json`:
 
-The first time you run `neuralbench`, you will be prompted to set three
-paths:
+- **`CACHE_DIR`**: preprocessed data and targets.
+- **`SAVE_DIR`**: results.
+- **`DATA_DIR`**: downloaded datasets.
 
-- **`DATA_DIR`** -- where datasets are downloaded.
-- **`CACHE_DIR`** -- where preprocessed data is cached.
-- **`SAVE_DIR`** -- where results are saved.
-
-The configuration is stored in `~/.neuralbench/config.json` by default, and the
-three directories are created if they do not exist.
-
-A config file you write yourself has to define everything the prompt would have
-written. These six keys have no default, and a missing one fails with a bare
-`KeyError`:
+The prompt needs a terminal. In a batch job, CI or a notebook, write the file
+first. It needs these six keys (`USER`, `ENTITY_NAME` and `PROJECT_NAME` only
+label runs):
 
 ```json
 {
@@ -167,56 +108,37 @@ written. These six keys have no default, and a missing one fails with a bare
 }
 ```
 
-`USER`, `ENTITY_NAME` and `PROJECT_NAME` only label runs and W&B entries, so
-any string does. Every remaining key -- `CLUSTER`, `SLURM_PARTITION`,
-`SLURM_CONSTRAINT`, `N_CPUS`, `WANDB_HOST` -- is optional.
+The other keys are optional: `CLUSTER`, `N_CPUS`, `WANDB_HOST` and the SLURM
+keys below.
 
-The prompt needs a terminal. Where stdin is not one -- a SLURM batch script,
-`nohup`, CI, some notebooks -- `neuralbench` skips it, prints a notice, and
-falls back to `/tmp/neuralbench/{data,cache,save}`. Write the config file
-beforehand, or point `NEURALBENCH_CONFIG` at one, to keep such runs off local
-disk.
+(execution-backend)=
+### Execution backend
 
-### Execution backend (SLURM vs. local)
+`CLUSTER` decides where `--prepare` and training jobs run:
 
-`neuralbench` dispatches preparation and training jobs through the `CLUSTER`
-key in `~/.neuralbench/config.json`:
+- **`"auto"`** (default): on SLURM when it is detected, otherwise in-process,
+  as `null`. Training on SLURM goes to `SLURM_PARTITION`, or to the cluster's
+  default partition when it is empty.
+- **`null`**: locally, in-process, with the full config (unlike `--debug`,
+  which subsamples the data and trains for 2 epochs of 5 batches).
+- **`"slurm"`**: always on SLURM.
 
-- **`"auto"`** (default) -- submit to SLURM when it is auto-detected, otherwise
-  run locally. Non-debug SLURM runs additionally require `SLURM_PARTITION` to be
-  set in the config.
-- **`null`** -- force everything (training plus the preprocessing/target caches)
-  to run locally, in-process, even on a SLURM cluster. Unlike `--debug`, this
-  keeps the full config (full epochs and batches). `--prepare` likewise builds
-  caches locally when `CLUSTER` is `null`.
-- **`"slurm"`** -- always submit to SLURM.
+`SLURM_ACCOUNT` applies to every job and `SLURM_QOS` to training jobs; cache
+jobs use
+`SLURM_EXTRACTOR_QOS`, or `SLURM_CPU_PARTITION` and `SLURM_CPU_QOS` when they
+need no GPU; `SLURM_CONSTRAINT` restricts the nodes. Set them in the config:
+jobs go through submitit, which ignores `SBATCH_*` variables.
 
-For example, to run the full benchmark locally without SLURM, add this
-alongside the required keys above:
+### Weights & Biases
 
-```json
-{
-  "CLUSTER": null
-}
-```
-
-### Weights & Biases (optional)
-
-W&B logging is off unless `WANDB_HOST` is set in your config, and nothing
-requires it: results are written to `SAVE_DIR` either way and stay accessible
-through `--plot-cached`. To opt in, install the `wandb` extra and set
-`WANDB_HOST` to your host.
+Logging is off unless `WANDB_HOST` is set (with the `wandb` extra and
+`WANDB_API_KEY` exported). Results go to `SAVE_DIR` either way.
 
 ### Custom config location
 
-Set the `NEURALBENCH_CONFIG` environment variable to point at a different
-file (useful on shared machines, for CI, or when juggling multiple
-profiles):
+`NEURALBENCH_CONFIG` points `neuralbench` at another config file, read at every
+start:
 
 ```bash
 export NEURALBENCH_CONFIG=/path/to/my/neuralbench-config.json
-neuralbench eeg audiovisual_stimulus --debug
 ```
-
-The variable is read every time `neuralbench` starts, so you can switch
-configs by re-exporting it.

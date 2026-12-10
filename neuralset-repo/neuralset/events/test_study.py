@@ -541,3 +541,22 @@ def test_no_full_scan_on_unpickle(tmp_path: Path) -> None:
         f"unpickling triggered {len(full_scans)} full package scan(s): "
         "__new__ must skip _resolve_study without a name"
     )
+
+
+def test_concat_studies(tmp_path: Path) -> None:
+    for name in ("Test2023Meg", "Test2024Eeg"):
+        (tmp_path / name).mkdir()
+    eeg = {"name": "Chain", "steps": [{"name": "Test2024Eeg", "path": tmp_path}]}
+    step = ns.Step.model_validate(
+        {
+            "name": "ConcatStudies",
+            "path": tmp_path,
+            "infra": {"backend": "Cached", "folder": tmp_path / "cache"},
+            "steps": {"meg": {"name": "Test2023Meg"}, "eeg": eeg},
+        }
+    )
+    assert isinstance(step, base.ConcatStudies)
+    assert step.steps["meg"].infra is not None, "a study defaults to the infra"
+    assert step.steps["eeg"].infra is None, "a chain is left as is"
+    assert step.label == "Test2023Meg+Chain"
+    assert set(step.run().study) == {"Test2023Meg", "Test2024Eeg"}

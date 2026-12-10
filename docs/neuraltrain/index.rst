@@ -1,163 +1,143 @@
+.. raw:: html
+
+   <p class="landing-logo-hero"><img class="only-light" src="https://dl.fbaipublicfiles.com/neuroai/site-media/logos/neuraltrain-on-light.svg" alt=""><img class="only-dark" src="https://dl.fbaipublicfiles.com/neuroai/site-media/logos/neuraltrain-on-dark.svg" alt=""></p>
+
 NeuralTrain
 ===========
 
-NeuralTrain allows training PyTorch models on NeuralSet datasets at scale.
-
-Quick install
--------------
-
-.. code-block:: bash
-
-   pip install neuraltrain
-
-For the full model zoo, Lightning support, and dev tools:
+NeuralTrain holds the deep-learning side of the neuroai packages: models, losses,
+metrics and optimizers for brain recordings, each a typed config that builds its
+PyTorch object, and ``neuraltrain.pretrain``, a framework to pretrain
+transformers on brain recordings and stimulus features by masked reconstruction.
+NeuralSet prepares the data, NeuralTrain builds what learns from it, and NeuralBench
+evaluates the result.
 
 .. code-block:: bash
 
-   pip install 'neuraltrain[dev,lightning,models]'
+   pip install 'neuraltrain[all]'
 
-----
-
-Quick start
------------
-
-Define training pieces as config objects, then build concrete PyTorch modules
-at runtime.
+Quickstart
+----------
 
 .. code-block:: python
 
    import torch
 
-   from neuraltrain.losses import base as losses
-   from neuraltrain.metrics import base as metrics
-   from neuraltrain import models
-   from neuraltrain.optimizers import base as optimizers
+   from neuraltrain import BaseLoss, BaseMetric, LightningOptimizer, models
 
-   # Model
-   model_cfg = models.SimpleConvTimeAgg(hidden=32, depth=4, merger_config=None)
-   model = model_cfg.build(n_in_channels=208, n_outputs=4)
-
-   # Loss & metrics
-   loss_cfg = losses.CrossEntropyLoss()
-   metric_cfg = metrics.Accuracy(
-       log_name="acc",
-       kwargs={"task": "multiclass", "num_classes": 4},
+   context = models.BrainModelBuildContext(
+       n_spatial_locations=64, n_temporal_samples=256, n_outputs=4
    )
+   model = models.SimpleConvTimeAgg(hidden=32, merger_config=None).build_from_context(context)
+   loss = BaseLoss(name="CrossEntropyLoss").build()
+   accuracy = BaseMetric(
+       name="Accuracy", log_name="acc", kwargs={"task": "multiclass", "num_classes": 4}
+   ).build()
+   optimizer = LightningOptimizer(optimizer={"name": "AdamW", "lr": 1e-3}).build(
+       model.parameters()
+   )["optimizer"]
 
-   # Optimizer
-   optim_cfg = optimizers.LightningOptimizer(
-       optimizer=optimizers.Adam(lr=1e-4),
-       scheduler=optimizers.OneCycleLR(
-           kwargs={"max_lr": 3e-3, "pct_start": 0.2},
-       ),
-   )
-
-   x = torch.randn(8, 208, 120)
-   y = torch.randint(0, 4, (8,))
-
+   x, y = torch.randn(8, 64, 256), torch.randint(0, 4, (8,))  # (batch, channels, time)
    logits = model(x)
-   loss = loss_cfg.build()(logits, y)
+   loss(logits, y).backward()
+   optimizer.step()
+   accuracy.update(logits, y)
 
-   metric = metric_cfg.build()
-   metric.update(logits, y)
+Every object above is a config first: it validates its fields, serializes to plain
+data, and is chosen by ``name``, so an experiment's whole recipe fits in one YAML
+file and a sweep can vary any of it. :doc:`concepts` explains the pattern.
 
-   optimizer_bundle = optim_cfg.build(model.parameters(), total_steps=100)
+.. grid:: 1 2 3 3
+   :gutter: 2
 
-   print(logits.shape)
-   print(float(loss))
-   print(metric.compute())
-   print(sorted(optimizer_bundle))
+   .. grid-item-card:: :fas:`graduation-cap` Tutorials
+      :link: auto_examples/index
+      :link-type: doc
+      :class-card: sd-shadow-sm
 
-----
+      Models, objectives, a decoder trained end to end, and pretraining, all
+      executable.
 
-Tutorials
----------
+   .. grid-item-card:: :fas:`cubes` Concepts
+      :link: concepts
+      :link-type: doc
+      :class-card: sd-shadow-sm
 
-Each tutorial covers one stage of the training pipeline.
+      Configs that build modules, registration by name, the build context.
 
-.. raw:: html
+   .. grid-item-card:: :fas:`brain` Models
+      :link: models
+      :link-type: doc
+      :class-card: sd-shadow-sm
 
-   <div class="pipeline-vertical">
-     <div class="pipeline-vcard">
-       <div class="pipeline-vcard-icon"><i class="fas fa-layer-group"></i></div>
-       <div class="pipeline-vcard-body">
-         <div class="pipeline-vcard-title">Data</div>
-         <div class="pipeline-vcard-desc">Use NeuralSet studies and a Segmenter to build train/val/test loaders.</div>
-         <div class="pipeline-sub-links">
-           <a class="pipeline-sub-link pipeline-accordion-toggle" href="#" data-target="acc-nt-data">Snippet</a>
-           <a class="pipeline-sub-link" href="auto_examples/data/01_data.html">Tutorial</a>
-         </div>
-         <div class="pipeline-accordion-panel" id="acc-nt-data">
-           <pre><code>events = self.study.run()&#10;dataset = self.segmenter.apply(events)&#10;dataset.prepare()&#10;loaders = {split: DataLoader(ds, ...)&#10;           for split, ds in ...}</code></pre>
-           <div class="accordion-footer"><a href="auto_examples/data/01_data.html">Open full tutorial &#x2192;</a></div>
-         </div>
-       </div>
-     </div>
-     <div class="pipeline-varrow">&#x2193;</div>
-     <div class="pipeline-vcard">
-       <div class="pipeline-vcard-icon"><i class="fas fa-brain"></i></div>
-       <div class="pipeline-vcard-body">
-         <div class="pipeline-vcard-title">Model Config</div>
-         <div class="pipeline-vcard-desc">Define serializable model configs and build the PyTorch module when shapes are known.</div>
-         <div class="pipeline-sub-links">
-           <a class="pipeline-sub-link pipeline-accordion-toggle" href="#" data-target="acc-nt-model">Snippet</a>
-           <a class="pipeline-sub-link" href="auto_examples/models/02_models.html">Tutorial</a>
-         </div>
-         <div class="pipeline-accordion-panel" id="acc-nt-model">
-           <pre><code>from neuraltrain import models&#10;&#10;model_cfg = models.SimpleConvTimeAgg(&#10;    hidden=32, depth=4,&#10;    merger_config=None)&#10;model = model_cfg.build(&#10;    n_in_channels=208,&#10;    n_outputs=4)</code></pre>
-           <div class="accordion-footer"><a href="auto_examples/models/02_models.html">Open full tutorial &#x2192;</a></div>
-         </div>
-       </div>
-     </div>
-     <div class="pipeline-varrow">&#x2193;</div>
-     <div class="pipeline-vcard">
-       <div class="pipeline-vcard-icon"><i class="fas fa-bullseye"></i></div>
-       <div class="pipeline-vcard-body">
-         <div class="pipeline-vcard-title">Objective</div>
-         <div class="pipeline-vcard-desc">Compose losses, metrics, optimizers, and schedulers as typed config objects.</div>
-         <div class="pipeline-sub-links">
-           <a class="pipeline-sub-link pipeline-accordion-toggle" href="#" data-target="acc-nt-objective">Snippet</a>
-           <a class="pipeline-sub-link" href="auto_examples/objectives/03_objectives.html">Tutorial</a>
-         </div>
-         <div class="pipeline-accordion-panel" id="acc-nt-objective">
-           <pre><code>loss = CrossEntropyLoss()&#10;metric = Accuracy(&#10;    log_name="acc",&#10;    kwargs={"task": "multiclass",&#10;            "num_classes": 4})&#10;optim = LightningOptimizer(...)</code></pre>
-           <div class="accordion-footer"><a href="auto_examples/objectives/03_objectives.html">Open full tutorial &#x2192;</a></div>
-         </div>
-       </div>
-     </div>
-     <div class="pipeline-varrow">&#x2193;</div>
-     <div class="pipeline-vcard">
-       <div class="pipeline-vcard-icon"><i class="fas fa-person-running"></i></div>
-       <div class="pipeline-vcard-body">
-         <div class="pipeline-vcard-title">Trainer</div>
-         <div class="pipeline-vcard-desc">Wrap the model in a Lightning module with train, validation, and test loops.</div>
-         <div class="pipeline-sub-links">
-           <a class="pipeline-sub-link pipeline-accordion-toggle" href="#" data-target="acc-nt-trainer">Snippet</a>
-           <a class="pipeline-sub-link" href="auto_examples/trainer/04_trainer.html">Tutorial</a>
-         </div>
-         <div class="pipeline-accordion-panel" id="acc-nt-trainer">
-           <pre><code>brain_module = BrainModule(&#10;    model=brain_model,&#10;    loss=self.loss.build(),&#10;    optim_config=self.optim,&#10;    metrics={m.log_name: m.build()&#10;             for m in self.metrics})</code></pre>
-           <div class="accordion-footer"><a href="auto_examples/trainer/04_trainer.html">Open full tutorial &#x2192;</a></div>
-         </div>
-       </div>
-     </div>
-   </div>
+      neuraltrain's architectures, every braindecode model, EEG, MEG, iEEG, fMRI
+      and fNIRS foundation models, building blocks.
 
-.. raw:: html
+   .. grid-item-card:: :fas:`layer-group` Pretraining
+      :link: pretrain
+      :link-type: doc
+      :class-card: sd-shadow-sm
 
-   <div class="page-nav">
-     <a href="install.html" class="page-nav-btn page-nav-btn--outline">Installation &rarr;</a>
-     <a href="auto_examples/data/01_data.html" class="page-nav-btn">Start: Data Pipeline &rarr;</a>
-   </div>
+      Tokenizers, masking strategies, the pretraining experiment and its
+      checkpoints.
 
-----
+   .. grid-item-card:: :fas:`folder-open` Example projects
+      :link: examples
+      :link-type: doc
+      :class-card: sd-shadow-sm
+
+      A supervised and a self-supervised project to start from, grids and logging.
+
+   .. grid-item-card:: :fas:`book` API reference
+      :link: reference
+      :link-type: doc
+      :class-card: sd-shadow-sm
+
+      Every public class and function.
+
+Installation
+------------
+
+``pip install neuraltrain`` installs the core: model, loss, metric and optimizer
+configs, and the models that need nothing beyond PyTorch. Extras add the rest:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 20 80
+
+   * - Extra
+     - Adds
+   * - ``models``
+     - braindecode (its models and the foundation models built on them), timm,
+       vit-pytorch and the Hugging Face Hub, for pretrained weights.
+   * - ``metrics``
+     - CLIP, for :class:`~neuraltrain.metrics.metrics.ImageSimilarity`.
+   * - ``lightning``
+     - PyTorch Lightning and Weights & Biases, for training loops and loggers.
+   * - ``all``
+     - ``models``, ``metrics`` and ``lightning``.
+   * - ``pretrain``
+     - ``neuraltrain.pretrain``: ``lightning``, NeuralSet, NeuralFetch and the
+       framework's own dependencies.
+   * - ``brainjepa``, ``cortexmae_readyneuro``
+     - The checkpoint download of Brain-JEPA, the template mask of
+       CortexMAE-ReadyNeuro.
+
+NeuroSTORM's CUDA scan (``mamba-ssm``) is in the ``neurostorm`` dependency group,
+which ``--all-extras`` does not install.
+
+From a clone of the repository, install the package in editable mode:
+
+.. code-block:: bash
+
+   pip install -e 'neuraltrain-repo/.[all,pretrain,dev]'
 
 Citation
 --------
 
-If you use ``NeuralTrain`` in your research, please cite
-`A foundation model of vision, audition, and language for in-silico
-neuroscience <https://ai.meta.com/research/publications/a-foundation-model-of-vision-audition-and-language-for-in-silico-neuroscience/>`_:
+If you use NeuralTrain in your research, please cite
+`A foundation model of vision, audition, and language for in-silico neuroscience
+<https://ai.meta.com/research/publications/a-foundation-model-of-vision-audition-and-language-for-in-silico-neuroscience/>`_:
 
 .. code-block:: text
 
@@ -172,13 +152,15 @@ neuroscience <https://ai.meta.com/research/publications/a-foundation-model-of-vi
    :hidden:
    :caption: NeuralTrain
 
-   Installation <install>
-   Tutorials <tutorials>
-   Project Example <project_example>
+   auto_examples/index
+   concepts
+   models
+   pretrain
+   examples
 
 .. toctree::
    :maxdepth: 1
    :hidden:
    :caption: Reference
 
-   API <reference/reference>
+   reference

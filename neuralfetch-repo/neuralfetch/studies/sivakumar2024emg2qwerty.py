@@ -90,6 +90,15 @@ class Sivakumar2024Emg2qwerty(study.Study):
 
     _bids_root_cache: Path | None = pydantic.PrivateAttr(default=None)
 
+    _info: tp.ClassVar[study.StudyInfo | None] = study.StudyInfo(
+        num_timelines=1135,
+        num_subjects=108,
+        num_events_in_query=4750,
+        event_types_in_query={"BidsEmg", "Keystroke", "Sentence"},
+        data_shape=(32, 2058000),
+        frequency=2000.0,
+    )
+
     def _download(self, overwrite: bool = False) -> None:
         download.Nemar(
             study=self.NEMAR_DATASET_ID,

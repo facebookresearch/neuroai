@@ -1,0 +1,41 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
+# the preprocessing of the pretraining
+data:
+  neuro:
+    name: MegExtractor
+    picks: [mag, grad]
+    compensation_grade: 3
+    frequency: 200.0
+    filter: [0.1, 75.0]
+    notch_filter: [50.0, 60.0]
+    baseline: null
+    scaler: RobustScaler
+    clamp: 20.0
+    store_dtype: float16
+    apply_sss: maxshield
+    allow_maxshield: true
+  channel_positions:
+    name: MegChannelPositions
+    event_types: Meg
+    layout_or_montage_name: null
+    n_spatial_dims: 3
+    normalize: null
+    include_ref_eeg: false
+    coord_frame: mni
+    unknown_recordings: true
+brain_model_name: UniversalBrainMeg
+brain_model_config:
+  =replace=: true
+  name: UniversalBrain
+  # Base, the largest released size (the paper's Large is coming soon)
+  checkpoint: hf://facebook/universal-brain-base
+  device: meg
+downstream_model_wrapper:
+  lora_target_modules: [wq, wk, wv, wo]
+trainer_config:
+  precision: bf16-mixed

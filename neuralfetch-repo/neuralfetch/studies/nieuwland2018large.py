@@ -62,6 +62,7 @@ class Nieuwland2018Large(study.Study):
     """
 
     url: tp.ClassVar[str] = "https://osf.io/eyzaq/"
+
     bibtex: tp.ClassVar[str] = """@article{nieuwland2018large,
         title={Large-scale replication study reveals a limit on probabilistic prediction in language comprehension},
         author={Nieuwland, Mante S and Politzer-Ahles, Stephen and Heyselaar, Evelien and Segaert, Katrien and Darley, Emily and Kazanina, Nina and Von Grebmer Zu Wolfsthurn, Sarah and Bartolozzi, Federica and Kogan, Vita and Ito, Aine and others},
@@ -219,9 +220,8 @@ def _preproc_stimuli(path: str):
 
     if not xls_file.exists():
         with zipfile.ZipFile(str(zip_file), "r") as archive:
-            with xls_file.open("wb") as f:
-                xls = archive.read("Stimuli/Sentence Materials/REPLICATION_ITEMS.xlsx")
-                f.write(xls)
+            xls = archive.read("Stimuli/Sentence Materials/REPLICATION_ITEMS.xlsx")
+            xls_file.write_bytes(xls)
 
     sheets = pd.read_excel(
         xls_file,
@@ -569,8 +569,7 @@ class _Birm(BaseSite):
 
     def _parse_log(self, fname: Path) -> pd.DataFrame:
         """Parse BIRM eprime file to retrieve triggers and sentences"""
-        with fname.open(encoding="utf-8", errors="ignore") as f:
-            txt = f.read()
+        txt = Path(fname).read_text(encoding="utf-8", errors="ignore")
 
         txt_ = []
         for c in txt:
@@ -783,8 +782,9 @@ class _Birm(BaseSite):
         with zipfile.ZipFile(str(zip_file), "r") as archive:
             for ext in exts:
                 fname = f"birm{subject:02}.{ext}"
-                with (self.path_preprocessed / fname).open("wb") as f:
-                    f.write(archive.read(f"{archiv_fname}/{fname}"))
+                (self.path_preprocessed / fname).write_bytes(
+                    archive.read(f"{archiv_fname}/{fname}")
+                )
 
         # symbolic link for remaining files
         if subject not in extras:
@@ -1001,10 +1001,8 @@ class _York(BaseSite):
 
             zip_file = str(self.path_download / fname)
             with zipfile.ZipFile(zip_file, "r") as archive:
-                with vmrk_file.open("wb") as f:
-                    f.write(archive.read(vmrk_file.name))
-                with vhdr_file.open("wb") as f:
-                    f.write(archive.read(vhdr_file.name))
+                vmrk_file.write_bytes(archive.read(vmrk_file.name))
+                vhdr_file.write_bytes(archive.read(vhdr_file.name))
                 os.link(self.path_download / eeg_file.name, eeg_file)
 
     def iter(self) -> tp.Iterator[_Recording]:

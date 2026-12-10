@@ -1,0 +1,17 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
+# The maximum number of epochs and the early-stopping patience times the level.
+kind: sensitivity
+label: Max epochs and patience
+applies_to: [foundation, task_specific]
+scale:
+  - trainer_config.n_epochs
+  - trainer_config.patience
+levels:
+  x0.5: 0.5
+  x1: default
+  x2: 2.0

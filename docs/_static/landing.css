@@ -1084,19 +1084,16 @@ body:has(.landing-page) :is(.sidebar-toggle, .overlay, .skip-to-content, .mobile
     background: var(--color-background-hover);
 }
 
-.landing-section .package-card-icon {
+.landing-section .package-card-logo {
     margin-bottom: 0.6rem;
 }
 
-.landing-section .package-card-icon img {
+.landing-section .package-card-logo img {
     display: block;
     width: auto;
-    height: 1.5rem;
-}
-
-.landing-section .package-card-name {
-    font-size: 1rem;
-    font-weight: 700;
+    max-width: 100%;
+    height: auto;
+    max-height: 2rem;
 }
 
 .landing-section .package-card-tagline {
@@ -1240,10 +1237,6 @@ body:has(.landing-page) :is(.sidebar-toggle, .overlay, .skip-to-content, .mobile
 
     .landing-section .package-card {
         padding: 1.1rem 0.75rem;
-    }
-
-    .landing-section .package-card-name {
-        font-size: 0.9375rem;
     }
 
     .landing-section .package-card:last-child:nth-child(odd) {

@@ -294,6 +294,12 @@ class Phoneme(BaseText):
     sentence: str = ""
 
 
+class Syllable(BaseText):
+    """Single syllable event."""
+
+    sentence: str = ""
+
+
 class Keystroke(BaseText):
     """Keystroke event with associated text."""
 
@@ -504,6 +510,57 @@ class Artifact(CategoricalEvent):
     """
 
     state: tp.Literal["eyem", "musc", "chew", "shiv", "elpp", "artf"]
+
+
+class ChannelAnnotation(CategoricalEvent):
+    """Clinical annotations of one ``Ieeg`` channel, spanning its recording.
+
+    Parameters
+    ----------
+    channel : str
+        Name of the ``Ieeg`` channel.
+    region : str or None
+        The study's anatomical label of the channel, ``None`` where unlabelled.
+    lobe : {'frontal', 'temporal', 'parietal', 'occipital', 'limbic'} or None
+        Lobe of ``region``, ``None`` outside the five (white matter, ventricles,
+        subcortical nuclei, ...).
+    in_soz, in_resection : bool or None
+        Whether the channel is in the seizure onset zone / the resected tissue,
+        ``None`` where the study does not say.
+    epileptogenic : bool or None
+        Omni-iEEG's SOZ-identification label: ``False`` where the resection of
+        a seizure-free (Engel I) patient spared the channel, else ``True`` in
+        the seizure onset zone, else ``None``.
+    """
+
+    channel: str = ""
+    region: str | None = None
+    lobe: tp.Literal["frontal", "temporal", "parietal", "occipital", "limbic"] | None = (
+        None
+    )
+    in_soz: bool | None = None
+    in_resection: bool | None = None
+    epileptogenic: bool | None = None
+
+
+class Hfo(CategoricalEvent):
+    """Algorithmically detected 80-500 Hz burst used as an epileptogenicity biomarker.
+
+    Parameters
+    ----------
+    channel : str
+        Name of the ``Ieeg`` channel the HFO was detected on (a contact, or a
+        bipolar ``A-B`` pair in re-referenced recordings).
+    detector : str
+        ``"ste"`` (short-time energy), ``"mni"``, or ``"hil"`` (Hilbert).
+    state : {'spkHFO', 'nonSpkHFO', 'artifact'} or None
+        Expert label from four board-certified epileptologists (Fleiss' κ = 0.93),
+        ``None`` when unreviewed.
+    """
+
+    channel: str = ""
+    detector: str = ""
+    state: tp.Literal["spkHFO", "nonSpkHFO", "artifact"] | None = None
 
 
 class Seizure(CategoricalEvent):

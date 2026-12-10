@@ -5,7 +5,14 @@
 # LICENSE file in the root directory of this source tree.
 #
 # Downstream adaptation-strategy presets, selected via ``-w`` (e.g.
-# ``-w linear_probe_flatten lora_r4_flatten finetune_mean``).
+# ``-w frozen_flatten_linear lplora-r8_mean_linear ft_mean_linear``).
+#
+# Names read ``{approach}_{aggregation}_{probe}`` and must match the tag
+# ``aggregator._infer_eval_mode`` derives from the preset (``plots._constants.
+# AdaptationMode``): approach in frozen / ft / lpft / lora-r{rank} /
+# lplora-r{rank}, aggregation in mean / flatten / no-agg, probe in linear /
+# attentive / mlp.  ``lp`` in lpft / lplora is the probe phase, whatever the probe:
+# plots name them after it (AP-FT, AP-LoRA with the attentive probe).
 #
 # Each preset is a multi-key overlay merged into the assembled config;
 # ``downstream_model_wrapper`` is partial-merged, so model-specific fields such
@@ -14,8 +21,8 @@
 # --- Frozen-backbone probing (linear or attentive head) ----------------------
 # High LR / no weight decay, since few params train.  The optimizer anchor below
 # is reused by every frozen-backbone preset, LoRA included.
-linear_probe_flatten:
-  downstream_model_wrapper:
+frozen_flatten_linear:
+  downstream_model_wrapper: &probe_flatten
     layers_to_unfreeze: [""]
     aggregation: flatten
     probe_config: linear
@@ -27,57 +34,33 @@ linear_probe_flatten:
     scheduler:
       kwargs:
         max_lr: 5.0e-4
-linear_probe_mean:
-  downstream_model_wrapper:
+frozen_mean_linear:
+  downstream_model_wrapper: &probe_mean
     layers_to_unfreeze: [""]
     aggregation: mean
     probe_config: linear
   lightning_optimizer_config: *head_only_optimizer
-attentive_probe:
-  downstream_model_wrapper:
+frozen_no-agg_attentive:
+  downstream_model_wrapper: &probe_attentive
     layers_to_unfreeze: [""]
     aggregation: null
     probe_config: attention
-  lightning_optimizer_config: *head_only_optimizer
-
-# --- LoRA: frozen backbone + low-rank adapters on attention projections -------
-# ``lora_alpha = 2 * r``; ``target_modules`` comes from each model's YAML.
-lora_r4_flatten:
-  downstream_model_wrapper:
-    layers_to_unfreeze: [""]
-    aggregation: flatten
-    probe_config: linear
-    lora_config: {r: 4, lora_alpha: 8, lora_dropout: 0.1, bias: none}
-  lightning_optimizer_config: *head_only_optimizer
-lora_r4_attentive:
-  downstream_model_wrapper:
-    layers_to_unfreeze: [""]
-    aggregation: null
-    probe_config: attention
-    lora_config: {r: 4, lora_alpha: 8, lora_dropout: 0.1, bias: none}
-  lightning_optimizer_config: *head_only_optimizer
-lora_r32_flatten:
-  downstream_model_wrapper:
-    layers_to_unfreeze: [""]
-    aggregation: flatten
-    probe_config: linear
-    lora_config: {r: 32, lora_alpha: 64, lora_dropout: 0.1, bias: none}
   lightning_optimizer_config: *head_only_optimizer
 
 # --- Full fine-tune: train all weights + probe head, default optimizer -------
-finetune_mean:
+ft_mean_linear:
   downstream_model_wrapper:
     layers_to_unfreeze: null
     layers_to_freeze: null
     aggregation: mean
     probe_config: linear
-finetune_flatten:
+ft_flatten_linear:
   downstream_model_wrapper:
     layers_to_unfreeze: null
     layers_to_freeze: null
     aggregation: flatten
     probe_config: linear
-finetune_attentive:
+ft_no-agg_attentive:
   downstream_model_wrapper:
     layers_to_unfreeze: null
     layers_to_freeze: null
@@ -87,21 +70,37 @@ finetune_attentive:
 # --- LP-FT: fit the head on the frozen backbone, then fine-tune everything ----
 # Starting the fine-tune from a fitted head keeps early gradients from a random
 # head out of the pretrained weights (Kumar et al. 2022).
-lpft_attentive:
-  downstream_model_wrapper:
-    layers_to_unfreeze: [""]
-    aggregation: null
-    probe_config: attention
+lpft_no-agg_attentive:
+  downstream_model_wrapper: &lpft_attentive
+    <<: *probe_attentive
     unfreeze_at_epoch: 3
-lpft_mean:
-  downstream_model_wrapper:
-    layers_to_unfreeze: [""]
-    aggregation: mean
-    probe_config: linear
+  lightning_optimizer_config: &two_phase_optimizer
+    scheduler: &two_phase_scheduler
+      =replace=: true
+      name: TwoPhaseCosine
+      probe_lr: 5.0e-4
+lpft_mean_linear:
+  downstream_model_wrapper: &lpft_mean
+    <<: *probe_mean
     unfreeze_at_epoch: 3
-lpft_flatten:
+  lightning_optimizer_config: *two_phase_optimizer
+lpft_flatten_linear:
   downstream_model_wrapper:
-    layers_to_unfreeze: [""]
-    aggregation: flatten
-    probe_config: linear
+    <<: *probe_flatten
     unfreeze_at_epoch: 3
+  lightning_optimizer_config: *two_phase_optimizer
+
+# --- LP-LoRA: LP-FT, but the unfreeze releases only LoRA adapters ------------
+# ``lora_alpha = 2 * r``; ``target_modules`` comes from each model's YAML.
+lplora-r8_mean_linear:
+  downstream_model_wrapper:
+    <<: *lpft_mean
+    lora_config: &lora_r8 {r: 8, lora_alpha: 16, lora_dropout: 0.1}
+  lightning_optimizer_config: &two_phase_head_only_optimizer
+    <<: *head_only_optimizer
+    scheduler: *two_phase_scheduler
+lplora-r8_no-agg_attentive:
+  downstream_model_wrapper:
+    <<: *lpft_attentive
+    lora_config: *lora_r8
+  lightning_optimizer_config: *two_phase_head_only_optimizer

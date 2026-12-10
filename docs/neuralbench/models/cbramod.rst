@@ -1,34 +1,33 @@
 CBraMod
 =======
 
-| **Config name**: ``CBraMod``
-| **Pretrained checkpoint**: ``braindecode/cbramod-pretrained`` (HuggingFace Hub)
-| **Reference**: Wang et al., *CBraMod: A Criss-Cross Brain Foundation Model for EEG Decoding*, 2025
+.. neuralbench-model:: cbramod
 
-CBraMod is a criss-cross transformer for EEG that decomposes attention into
-separate spatial (S-Attention across channels) and temporal (T-Attention across
-patches) streams.  The pretrained checkpoint was trained on the Temple
-University Hospital EEG corpus (TUEG) at 200 Hz with a patch size of 200
-samples (1 s) and 19 standard 10-20 channels. CBraMod accepts any number of
-input channels without a fixed channel set or channel projection.
+Description
+~~~~~~~~~~~
 
-Pretraining data overlap
-~~~~~~~~~~~~~~~~~~~~~~~~
+CBraMod is a criss-cross transformer that splits attention into spatial
+(across channels) and temporal (across patches) streams [#Wang2025]_.  It was
+pretrained by masked patch reconstruction on the TUH EEG Corpus (TUEG, without
+recordings shorter than 5 minutes or 30 s segments exceeding 100 µV) at
+200 Hz, with 1 s patches (200 samples) and 19 10-20 channels.
 
-.. warning::
+Channel handling
+~~~~~~~~~~~~~~~~
 
-   CBraMod was pretrained on the full TUEG corpus.  The TUEG corpus overlaps
-   with the NeuralBench ``pathology`` task (TUH Abnormal EEG Corpus),
-   ``artifact`` task (TUH EEG Artifact Corpus), and ``clinical_event`` task
-   (TUH EEG Events Corpus), all of which are subsets of TUEG.  Results on
-   these tasks may therefore be inflated.
+Any number of channels is accepted as is: there is no channel embedding to
+match, so no channel set or adapter is needed.
 
 Known limitations
 ~~~~~~~~~~~~~~~~~
 
-* ``n_times`` must be exactly divisible by ``patch_size`` (200).  Tasks with
-  non-integer-second durations at 200 Hz will fail unless the window duration
-  is adjusted.
-* The spectral projection path contains a hardcoded reshape that assumes
-  ``patch_size=200``.  Using a different patch size would require changes to
-  the braindecode implementation.
+* **Window length** -- ``n_times`` must be a multiple of the 200-sample patch;
+  windows that are not a whole number of seconds fail.
+* **Patch size** -- the spectral branch hard-codes ``patch_size=200`` in
+  braindecode.
+
+References
+~~~~~~~~~~
+
+.. [#Wang2025] Wang, Jiquan, et al. "CBraMod: A Criss-Cross Brain Foundation
+   Model for EEG Decoding." ICLR (2025).

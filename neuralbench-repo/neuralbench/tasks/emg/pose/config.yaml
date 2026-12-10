@@ -19,6 +19,8 @@ data:
       query: "duration >= 5.895"
     # The paper scores its three test sets separately (Table 4), so a pooled
     # ``test/mae`` matches none of them; ``val`` keeps both of its scenarios.
+    # test: the held-out user+stage set only; val keeps both of its scenarios,
+    # as emg2pose selects models on them
     keep_held_out_user_stage_test:
       name: QueryEvents
       query: "split != 'test' or generalization == 'user_stage'"
@@ -118,11 +120,11 @@ metrics:
   - log_name: mae
     name: MeanAbsoluteError
   - log_name: mae_subject_mean
-    name: GroupedMetric
+    name: PerGroupMetric
     metric_name: MeanAbsoluteError
     reduction: mean
   - log_name: mae_subject_std
-    name: GroupedMetric
+    name: PerGroupMetric
     metric_name: MeanAbsoluteError
     reduction: std
   - log_name: rmse

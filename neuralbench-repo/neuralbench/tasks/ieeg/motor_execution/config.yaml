@@ -1,0 +1,58 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
+# Was the hand or the tongue moved?  Cued 3 s blocks of repeated hand clenching
+# or tongue protrusion, each followed by 3 s of rest.
+
+data:
+  study:
+    source:
+      name: Miller2019Library
+    # the imagery_basic, imagery_feedback and gestures copies of mot_t_h are
+    # channel subsets of these same sessions, sample for sample
+    recordings:
+      name: QueryEvents
+      query: "experiment == 'motor_basic'"
+    # gf's shoulder and zt's "move" blocks have no counterpart elsewhere; de and
+    # gf also open a run with a 40 ms cue blip, 10 s before the first block
+    keep_hand_tongue:
+      name: QueryEvents
+      query: >-
+        type != 'Stimulus'
+        or (description in ['hand', 'tongue'] and duration >= 1.0)
+    # blocks drawn at random, stratified by class: one session per subject, and jf
+    # ran all 30 tongue blocks before all 36 hand ones, so a chronological split
+    # holds out hand only there. The recording row has no description, so no split
+    split:
+      name: SklearnSplit
+      split_by: _index
+      stratify_by: description
+      valid_split_ratio: 0.2
+      test_split_ratio: 0.2
+      valid_random_state: 33
+      test_random_state: 33
+  target:
+    =replace=: true
+    name: LabelEncoder
+    event_types: Stimulus
+    event_field: description
+    return_one_hot: true
+    aggregation: trigger
+  trigger_event_type: Stimulus
+  start: 0.0
+  duration: 3.0
+  summary_columns: [description]
+compute_class_weights: true
+# hand / tongue: the two movements of the motor blocks
+brain_model_output_size: &brain_model_output_size 2
+trainer_config.monitor: val/bal_acc
+trainer_config.mode: max
+loss:
+  name: CrossEntropyLoss
+  kwargs:
+    label_smoothing: 0.1
+metrics: !!python/object/apply:neuralbench.metric_configs.get_classification_metric_configs
+  - *brain_model_output_size

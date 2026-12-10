@@ -1,0 +1,29 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
+data:
+  neuro:
+    frequency: 10.0  # MtReNIRS's 10 s tokens are 100 samples at 10 Hz
+    # the reference's normalize_run: per-channel z-score over the run, clipped at +-6
+    scaler: StandardScaler
+    clamp: 6.0
+  channel_positions:
+    normalize: null  # meters: the model standardizes them with the checkpoint's center and scale
+brain_model_config:
+  =replace=: true
+  name: NtMtReNirs
+downstream_model_wrapper:
+  model_output_key: null
+  aggregation: flatten
+  probe_config: linear
+  # the encoder blocks' attention and feed-forward linears, as the paper's MtReNIRS-LoRA
+  lora_target_modules:
+    - qkv
+    - proj
+    - mlp.0
+    - mlp.3  # the blocks' mlp.2 is a Dropout
+
+# Paper config (Chae et al. 2026, microsoft/MtReNIRS@16c3082): HbO/HbR at 10 Hz, run-normalized, positions mapped to the Standard 10-05 frame; frozen encoder + linear or MLP probe, LoRA, or full fine-tuning; few-shot calibration.

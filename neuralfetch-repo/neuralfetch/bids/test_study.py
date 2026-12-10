@@ -9,15 +9,19 @@ import os
 import typing as tp
 from pathlib import Path
 
+import h5py
+import mne
+import numpy as np
 import pandas as pd
 import pytest
 
 from neuralset.events import fmri_derivatives
+from neuralset.events.testing.examplemultimodal import _make_fnirs
 
 from . import study as bids
 
 
-def _tree(root: Path, files: dict[str, tp.Any]) -> None:
+def _write_tree(root: Path, files: dict[str, tp.Any]) -> None:
     """Write files: .json as JSON, .tsv as a table, callables call(path), others empty."""
     for rel, content in files.items():
         path = root / rel
@@ -36,6 +40,15 @@ def _inst(cls: type[tp.Any], path: Path) -> tp.Any:
     obj = object.__new__(cls)
     object.__setattr__(obj, "path", path)
     return obj
+
+
+def _write_snirf(path: Path) -> None:
+    """A 4-channel SNIRF recording with 'left' stimuli at 2 s and 12 s."""
+    _make_fnirs(path.parent, path.name, 4, 10.0, np.random.RandomState(0))
+    with h5py.File(path, "a") as f:
+        stim = f["nirs"].create_group("stim1")
+        stim.create_dataset("name", data=np.bytes_("left"))
+        stim.create_dataset("data", data=np.array([[2.0, 5.0, 1.0], [12.0, 5.0, 1.0]]))
 
 
 def _annex_symlink(path: Path) -> None:
@@ -77,6 +90,12 @@ _RECORDINGS: dict[str, dict[str, tp.Any]] = {
             "RepetitionTime": 1.5
         },
     },
+    "fnirs": {
+        "sub-06/nirs/sub-06_task-tapping_nirs.snirf": _write_snirf,
+        "sub-06/nirs/sub-06_task-tapping_events.tsv": [
+            {"onset": 2.0, "duration": 5.0, "trial_type": "left"}
+        ],
+    },
 }
 _BOLD = "sub-01/func/sub-01_task-rest_bold.nii.gz"
 
@@ -116,7 +135,7 @@ _BOLD = "sub-01/func/sub-01_task-rest_bold.nii.gz"
     ids=["renames", "default_type", "extra_cols"],
 )
 def test_column_mapping(tmp_path: Path, rows: list[dict], checks: dict) -> None:
-    _tree(tmp_path, {"events.tsv": rows})
+    _write_tree(tmp_path, {"events.tsv": rows})
     df = _inst(bids.BidsMeg, tmp_path)._parse_bids_events(tmp_path / "events.tsv")
     for col, val in checks.items():
         assert df.iloc[0][col] == val
@@ -126,7 +145,7 @@ def test_column_mapping(tmp_path: Path, rows: list[dict], checks: dict) -> None:
 @pytest.mark.parametrize("modality", ["meg", "eeg", "ieeg", "fmri"])
 def test_sidecar_found(tmp_path: Path, modality: str) -> None:
     files = _RECORDINGS[modality]
-    _tree(tmp_path, files)
+    _write_tree(tmp_path, files)
     (recording,) = (rel for rel in files if rel.endswith((".fif", ".edf", ".nii.gz")))
     result = _inst(bids.BidsMeg, tmp_path)._find_events_tsv(tmp_path / recording)
     assert result is not None and result.name.endswith("_events.tsv")
@@ -134,7 +153,7 @@ def test_sidecar_found(tmp_path: Path, modality: str) -> None:
 
 def test_missing_sidecar(tmp_path: Path) -> None:
     fake = "sub-01/meg/sub-01_task-x_meg.fif"
-    _tree(tmp_path, {fake: None})
+    _write_tree(tmp_path, {fake: None})
     assert _inst(bids.BidsMeg, tmp_path)._find_events_tsv(tmp_path / fake) is None
 
 
@@ -153,13 +172,18 @@ def test_missing_sidecar(tmp_path: Path) -> None:
             bids.BidsFmri,
             {"subject": "03", "session": "01", "task": "vis", "run": "01"},
         ),
+        (
+            "fnirs",
+            bids.BidsFnirs,
+            {"subject": "06", "task": "tapping", "extension": ".snirf"},
+        ),
     ],
-    ids=["meg", "eeg", "ieeg", "fmri"],
+    ids=["meg", "eeg", "ieeg", "fmri", "fnirs"],
 )
 def test_discovers_file(
     tmp_path: Path, modality: str, cls: type, expected: dict[str, tp.Any]
 ) -> None:
-    _tree(tmp_path, _RECORDINGS[modality])
+    _write_tree(tmp_path, _RECORDINGS[modality])
     timelines = list(_inst(cls, tmp_path).iter_timelines())
     assert len(timelines) == 1
     for key, val in expected.items():
@@ -186,13 +210,13 @@ def test_discovers_file(
     ],
 )
 def test_ignore_filtering(tmp_path: Path, cls: type, relpath: str, count: int) -> None:
-    _tree(tmp_path, {relpath: None})
+    _write_tree(tmp_path, {relpath: None})
     assert len(list(_inst(cls, tmp_path).iter_timelines())) == count
 
 
 def test_brainvision_triplet_deduplicated(tmp_path: Path) -> None:
     stem = "sub-05/ieeg/sub-05_task-motor_run-01_ieeg"
-    _tree(tmp_path, {f"{stem}{ext}": None for ext in (".vhdr", ".eeg", ".vmrk")})
+    _write_tree(tmp_path, {f"{stem}{ext}": None for ext in (".vhdr", ".eeg", ".vmrk")})
     timelines = list(_inst(bids.BidsIeeg, tmp_path).iter_timelines())
     msg = (
         "a .vhdr/.eeg/.vmrk triplet must yield one timeline: without an extensions "
@@ -209,8 +233,9 @@ def test_brainvision_triplet_deduplicated(tmp_path: Path) -> None:
         ("meg", bids.BidsMeg, "Meg", {"Meg", "Stimulus"}, ".fif", True),
         ("eeg", bids.BidsEeg, "Eeg", {"Eeg", "Stimulus"}, ".edf", True),
         ("fmri", bids.BidsFmri, "Fmri", {"Fmri", "Stimulus"}, ".nii.gz", False),
+        ("fnirs", bids.BidsFnirs, "Fnirs", {"Fnirs", "Stimulus"}, ".snirf", True),
     ],
-    ids=["meg", "eeg", "fmri"],
+    ids=["meg", "eeg", "fmri", "fnirs"],
 )
 def test_load_timeline_events(
     tmp_path: Path,
@@ -221,7 +246,7 @@ def test_load_timeline_events(
     ext: str,
     special: bool,
 ) -> None:
-    _tree(tmp_path, _RECORDINGS[modality])
+    _write_tree(tmp_path, _RECORDINGS[modality])
     inst = _inst(cls, tmp_path)
     tl = list(inst.iter_timelines())[0]
     events = inst._load_timeline_events(tl)
@@ -236,6 +261,50 @@ def test_load_timeline_events(
         assert filepath.endswith(ext)
         assert not filepath.startswith("{")
     assert set(events.type) == event_types
+
+
+@pytest.mark.parametrize(
+    "files, starts",
+    [
+        (_RECORDINGS["fnirs"], [2.0]),
+        ({"sub-06/nirs/sub-06_task-tapping_nirs.snirf": _write_snirf}, [2.0, 12.0]),
+    ],
+    ids=["events_tsv", "annotations"],
+)
+def test_fnirs_stimuli_source(
+    tmp_path: Path, files: dict[str, tp.Any], starts: list[float]
+) -> None:
+    _write_tree(tmp_path, files)
+    inst = _inst(bids.BidsFnirs, tmp_path)
+    stimuli = inst._load_timeline_events(next(inst.iter_timelines())).query(
+        "type == 'Stimulus'"
+    )
+    assert list(stimuli.start) == starts
+    assert set(stimuli.description) == {"left"}
+
+
+def test_fnirs_td_moments_as_cw() -> None:
+    # moments 0-2 of two wavelengths, as MNE reads SNIRF dataType 301
+    names, types = [], []
+    for wavelength in (690, 905):
+        for order, kind in enumerate(("intensity", "mean", "variance")):
+            names.append(f"S1_D1 {wavelength} moment{order}")
+            types.append(f"fnirs_td_moments_{kind}")
+    info = mne.create_info(names, 5.0, types)
+    for channel, name in zip(info["chs"], names):
+        channel["loc"][3:9] = [0.0, 0.0, 0.0, 0.03, 0.0, 0.0]  # 3 cm apart
+        channel["loc"][9] = float(name.split()[1])
+    rng = np.random.RandomState(0)
+    raw = mne.io.RawArray(1e4 + rng.rand(len(names), 500), info, verbose="ERROR")
+    assert bids._td_moments_as_cw(raw.copy().pick("fnirs_td_moments_mean")).ch_names
+    cw = bids._td_moments_as_cw(raw)
+    assert cw.ch_names == ["S1_D1 690", "S1_D1 905"]
+    assert set(cw.get_channel_types()) == {"fnirs_cw_amplitude"}
+    np.testing.assert_array_equal(cw.get_data(), raw.get_data(picks=[0, 3]))
+    od = mne.preprocessing.nirs.optical_density(cw, verbose="ERROR")
+    hb = mne.preprocessing.nirs.beer_lambert_law(od, ppf=0.1)
+    assert set(hb.get_channel_types()) == {"hbo", "hbr"}
+    assert np.isfinite(hb.get_data()).all()
 
 
 def test_reads_file_split_not_split(tmp_path: Path) -> None:
@@ -270,7 +339,7 @@ def test_modality_overrides(tmp_path: Path) -> None:
 
 
 def test_single_root_honours_override(tmp_path: Path) -> None:
-    _tree(tmp_path, {"ds001234/dataset_description.json": {"Name": "raw"}})
+    _write_tree(tmp_path, {"ds001234/dataset_description.json": {"Name": "raw"}})
 
     class _Overridden(bids.BidsMeg):
         def _bids_root(self) -> Path:
@@ -327,12 +396,14 @@ def test_bids_roots(
     roots: list[str],
     msg: str,
 ) -> None:
-    derivative_description = {"Name": "derivative", "DatasetType": "derivative"}
-    _tree(tmp_path, {f"{name}/dataset_description.json": {"Name": "raw"} for name in raw})
-    _tree(
+    _write_tree(
         tmp_path,
-        {
-            f"{name}/dataset_description.json": derivative_description
+        {f"{name}/dataset_description.json": {"Name": "raw"} for name in raw}
+        | {
+            f"{name}/dataset_description.json": {
+                "Name": "derivative",
+                "DatasetType": "derivative",
+            }
             for name in derivative
         },
     )
@@ -376,11 +447,14 @@ def test_tr_from_sidecars(
     expected: float | None,
     reason: str,
 ) -> None:
-    # the fMRI recording without its TR sidecar
-    fmri = {k: v for k, v in _RECORDINGS["fmri"].items() if not k.endswith(".json")}
-    _tree(tmp_path, {**fmri, "dataset_description.json": {"Name": "raw"}})
+    fmri_without_tr = {
+        k: v for k, v in _RECORDINGS["fmri"].items() if not k.endswith(".json")
+    }
+    _write_tree(
+        tmp_path, {**fmri_without_tr, "dataset_description.json": {"Name": "raw"}}
+    )
     if sidecar is not None:
-        _tree(tmp_path, {sidecar: {"RepetitionTime": tr}})
+        _write_tree(tmp_path, {sidecar: {"RepetitionTime": tr}})
     inst = _inst(bids.BidsFmri, tmp_path)
     timeline = list(inst.iter_timelines())[0]
     if expected is None:
@@ -391,9 +465,10 @@ def test_tr_from_sidecars(
 
 
 def test_class_tr_without_sidecar(tmp_path: Path) -> None:
-    # the fMRI recording without its TR sidecar
-    fmri = {k: v for k, v in _RECORDINGS["fmri"].items() if not k.endswith(".json")}
-    _tree(tmp_path, fmri)
+    fmri_without_tr = {
+        k: v for k, v in _RECORDINGS["fmri"].items() if not k.endswith(".json")
+    }
+    _write_tree(tmp_path, fmri_without_tr)
 
     class _CustomTr(bids.BidsFmri):
         TR: tp.ClassVar[float | None] = 2.0
@@ -403,7 +478,7 @@ def test_class_tr_without_sidecar(tmp_path: Path) -> None:
 
 
 def test_raw_fmri_row(tmp_path: Path) -> None:
-    _tree(tmp_path, _RECORDINGS["fmri"])
+    _write_tree(tmp_path, _RECORDINGS["fmri"])
     inst = _inst(bids.BidsFmri, tmp_path)
     events = inst._load_timeline_events(list(inst.iter_timelines())[0])
     row = events[events.type == "Fmri"].iloc[0]
@@ -418,7 +493,7 @@ def test_raw_fmri_row(tmp_path: Path) -> None:
 def test_phase_encoding_pair_keeps_own_events(tmp_path: Path) -> None:
     for direction, onset in (("ap", 11.0), ("pa", 11.117)):
         stem = f"sub-01/ses-03/func/sub-01_ses-03_task-emotion_dir-{direction}"
-        _tree(
+        _write_tree(
             tmp_path,
             {
                 f"{stem}_bold.nii.gz": None,
@@ -487,7 +562,7 @@ def test_bold_discovered(
     expected: dict[str, tuple[str, ...]],
     msg: str,
 ) -> None:
-    _tree(tmp_path / func_dir, dict.fromkeys(names))
+    _write_tree(tmp_path / func_dir, dict.fromkeys(names))
     inst = _inst(bids.BidsFmri, tmp_path)
     timelines = sorted(inst.iter_timelines(), key=lambda tl: tl["bold_path"])
     bolds = sorted(name for name in names if "_bold." in name)
@@ -504,7 +579,7 @@ def test_bold_discovered(
 def test_malformed_name_warns_and_skips(
     tmp_path: Path, caplog: pytest.LogCaptureFixture, stem: str
 ) -> None:
-    _tree(tmp_path, {f"sub-01/func/{stem}_bold.nii.gz": None})
+    _write_tree(tmp_path, {f"sub-01/func/{stem}_bold.nii.gz": None})
     with caplog.at_level("WARNING"):
         timelines = list(_inst(bids.BidsFmri, tmp_path).iter_timelines())
     assert timelines == []
@@ -514,7 +589,7 @@ def test_malformed_name_warns_and_skips(
 def test_ignore_matched_below_root_only(tmp_path: Path) -> None:
     # A study stored under a folder named like an IGNORE entry still loads.
     root = tmp_path / "derivatives-cache" / "study"
-    _tree(root, {_BOLD: None})
+    _write_tree(root, {_BOLD: None})
     assert len(list(_inst(bids.BidsFmri, root).iter_timelines())) == 1
 
 
@@ -530,13 +605,13 @@ def test_ignore_matched_below_root_only(tmp_path: Path) -> None:
     ids=["sourcedata", "wrong-datatype", "wrong-subject", "wrong-session", "nested"],
 )
 def test_bold_outside_raw_func_dir_skipped(tmp_path: Path, relative_dir: str) -> None:
-    _tree(tmp_path / relative_dir, {"sub-01_task-rest_bold.nii.gz": None})
+    _write_tree(tmp_path / relative_dir, {"sub-01_task-rest_bold.nii.gz": None})
     assert list(_inst(bids.BidsFmri, tmp_path).iter_timelines()) == []
 
 
 @pytest.mark.skipif(os.geteuid() == 0, reason="root ignores directory permissions")
 def test_non_raw_trees_not_traversed(tmp_path: Path) -> None:
-    _tree(tmp_path, {_BOLD: None})
+    _write_tree(tmp_path, {_BOLD: None})
     locked = tmp_path / "derivatives" / "fmriprep"
     locked.mkdir(parents=True)
     locked.chmod(0)
@@ -548,22 +623,22 @@ def test_non_raw_trees_not_traversed(tmp_path: Path) -> None:
 
 
 def test_broken_symlink_skipped(tmp_path: Path) -> None:
-    _tree(tmp_path, {_BOLD: _annex_symlink})
+    _write_tree(tmp_path, {_BOLD: _annex_symlink})
     msg = "datalad/git-annex placeholder symlinks of unfetched files"
     assert list(_inst(bids.BidsFmri, tmp_path).iter_timelines()) == [], msg
 
 
 def test_inherited_json_is_merged(tmp_path: Path) -> None:
-    d = "sub-01/func/sub-01_task-rest"
-    _tree(
+    stem = "sub-01/func/sub-01_task-rest"
+    _write_tree(
         tmp_path,
         {
             "dataset_description.json": {"Name": "raw"},
             "task-rest_bold.json": {"RepetitionTime": 3.0},
-            f"{d}_run-1_bold.nii.gz": None,
-            f"{d}_run-2_bold.nii.gz": None,
-            f"{d}_run-1_bold.json": {"SliceTiming": [0.0, 0.5]},
-            f"{d}_run-2_bold.json": {"RepetitionTime": 1.5},
+            f"{stem}_run-1_bold.nii.gz": None,
+            f"{stem}_run-2_bold.nii.gz": None,
+            f"{stem}_run-1_bold.json": {"SliceTiming": [0.0, 0.5]},
+            f"{stem}_run-2_bold.json": {"RepetitionTime": 1.5},
         },
     )
     inst = _inst(bids.BidsFmri, tmp_path)
@@ -573,11 +648,12 @@ def test_inherited_json_is_merged(tmp_path: Path) -> None:
 
 
 def test_same_directory_sidecars_are_merged(tmp_path: Path) -> None:
-    _tree(
+    bold = "sub-01/func/sub-01_task-rest_run-1_bold.nii.gz"
+    _write_tree(
         tmp_path,
         {
             "dataset_description.json": {"Name": "raw"},
-            "sub-01/func/sub-01_task-rest_run-1_bold.nii.gz": None,
+            bold: None,
             "sub-01/func/sub-01_task-rest_bold.json": {
                 "RepetitionTime": 2.0,
                 "EchoTime": 0.03,
@@ -588,8 +664,9 @@ def test_same_directory_sidecars_are_merged(tmp_path: Path) -> None:
             },
         },
     )
-    bold = tmp_path / "sub-01/func/sub-01_task-rest_run-1_bold.nii.gz"
-    assert [p.name for p in bids._inherited_sidecars(bold, "bold", "json")] == [
+    assert [
+        p.name for p in bids._inherited_sidecars(tmp_path / bold, "bold", "json")
+    ] == [
         "sub-01_task-rest_run-1_bold.json",
         "sub-01_task-rest_bold.json",
     ]
@@ -601,7 +678,7 @@ def test_same_directory_sidecars_are_merged(tmp_path: Path) -> None:
 def test_echoes_share_run_level_events(tmp_path: Path) -> None:
     # Multi-echo runs ship one events table without `echo`.
     run = "sub-01/func/sub-01_task-rest_run-1"
-    _tree(
+    _write_tree(
         tmp_path,
         {
             f"{run}_echo-1_bold.nii.gz": None,
@@ -617,7 +694,7 @@ def test_echoes_share_run_level_events(tmp_path: Path) -> None:
 
 
 def test_inherited_events_tsv_attaches_for_fmri(tmp_path: Path) -> None:
-    _tree(
+    _write_tree(
         tmp_path,
         {
             _BOLD: None,
@@ -635,7 +712,7 @@ def test_inherited_events_tsv_attaches_for_fmri(tmp_path: Path) -> None:
 
 def test_inherited_events_tsv_ignored_for_mne_modalities(tmp_path: Path) -> None:
     recording = "sub-01/eeg/sub-01_task-rest_eeg.edf"
-    _tree(
+    _write_tree(
         tmp_path,
         {
             recording: None,
@@ -650,7 +727,7 @@ def test_inherited_events_tsv_ignored_for_mne_modalities(tmp_path: Path) -> None
 
 def test_fmri_same_label_across_sites_stays_distinct(tmp_path: Path) -> None:
     for site in ("CMU_a", "Yale"):
-        _tree(
+        _write_tree(
             tmp_path / "download" / site,
             {"dataset_description.json": {"Name": "raw"}, _BOLD: None},
         )
@@ -668,7 +745,7 @@ def test_fmri_same_label_across_sites_stays_distinct(tmp_path: Path) -> None:
 
 def test_mne_same_label_across_sites_resolves_own_file(tmp_path: Path) -> None:
     for site in ("CMU_a", "Yale"):
-        _tree(
+        _write_tree(
             tmp_path / "download" / site,
             {"dataset_description.json": {"Name": "raw"}, **_RECORDINGS["eeg"]},
         )
@@ -683,7 +760,7 @@ def test_mne_same_label_across_sites_resolves_own_file(tmp_path: Path) -> None:
 
 
 def test_single_root_subject_unprefixed(tmp_path: Path) -> None:
-    _tree(tmp_path, _RECORDINGS["eeg"])
+    _write_tree(tmp_path, _RECORDINGS["eeg"])
     (tl,) = _inst(bids.BidsEeg, tmp_path).iter_timelines()
     assert tl["subject"] == "02"
     assert "site" not in tl
@@ -712,22 +789,26 @@ def _fmri_rows(inst: tp.Any) -> list[pd.DataFrame]:
 
 
 _MNI = "sub-01_task-rest_space-MNI152NLin2009cAsym_desc-preproc_bold.nii.gz"
+_MNI_MASK = "sub-01_task-rest_space-MNI152NLin2009cAsym_desc-brain_mask.nii.gz"
 _T1W = "sub-01_task-rest_space-T1w_desc-preproc_bold.nii.gz"
 _FMRIPREP_DESCRIPTION: dict[str, tp.Any] = {
     "Name": "fmriprep",
     "DatasetType": "derivative",
     "GeneratedBy": [{"Name": "fMRIPrep"}],
 }
+_RAW_ROOT: dict[str, tp.Any] = {
+    "dataset_description.json": {"Name": "raw"},
+    "task-rest_bold.json": {"RepetitionTime": 2.0},
+}
 
 
 @pytest.fixture
-def fmriprep(tmp_path: Path) -> Path:
+def fmriprep_func(tmp_path: Path) -> Path:
     """A raw root (TR 2 s) with an fMRIPrep tree; returns the tree's sub-01/func."""
-    _tree(
+    _write_tree(
         tmp_path,
         {
-            "dataset_description.json": {"Name": "raw"},
-            "task-rest_bold.json": {"RepetitionTime": 2.0},
+            **_RAW_ROOT,
             "derivatives/fmriprep/dataset_description.json": _FMRIPREP_DESCRIPTION,
         },
     )
@@ -739,11 +820,11 @@ def fmriprep(tmp_path: Path) -> Path:
     [
         (
             "sub-01_task-rest",
-            (_MNI, "sub-01_task-rest_space-MNI152NLin2009cAsym_desc-brain_mask.nii.gz"),
+            (_MNI, _MNI_MASK),
             {},
             ["MNI152NLin2009cAsym"],
             _MNI,
-            "sub-01_task-rest_space-MNI152NLin2009cAsym_desc-brain_mask.nii.gz",
+            _MNI_MASK,
             "",
         ),
         (
@@ -763,13 +844,13 @@ def fmriprep(tmp_path: Path) -> Path:
             "sub-01_task-rest_part-mag",
             (
                 _MNI,
-                "sub-01_task-rest_space-MNI152NLin2009cAsym_desc-brain_mask.nii.gz",
+                _MNI_MASK,
                 "sub-01_task-rest_part-phase_space-T1w_desc-preproc_bold.nii.gz",
             ),
             {},
             ["MNI152NLin2009cAsym"],
             _MNI,
-            "sub-01_task-rest_space-MNI152NLin2009cAsym_desc-brain_mask.nii.gz",
+            _MNI_MASK,
             "a part-mag run takes outputs without part, never a part-phase one",
         ),
         (
@@ -798,9 +879,7 @@ def fmriprep(tmp_path: Path) -> Path:
         (
             "sub-01_task-rest",
             (_MNI,),
-            {
-                "sub-01_task-rest_space-MNI152NLin2009cAsym_desc-brain_mask.nii.gz": _annex_symlink
-            },
+            {_MNI_MASK: _annex_symlink},
             ["MNI152NLin2009cAsym"],
             _MNI,
             None,
@@ -823,7 +902,7 @@ def fmriprep(tmp_path: Path) -> Path:
 )
 def test_fmriprep_outputs_matched(
     tmp_path: Path,
-    fmriprep: Path,
+    fmriprep_func: Path,
     stem: str,
     outputs: tuple[str, ...],
     unfetched: dict[str, tp.Callable[[Path], None]],
@@ -832,8 +911,8 @@ def test_fmriprep_outputs_matched(
     mask: str | None,
     msg: str,
 ) -> None:
-    _tree(tmp_path, {f"sub-01/func/{stem}_bold.nii.gz": None})
-    _tree(fmriprep, dict.fromkeys(outputs) | unfetched)
+    _write_tree(tmp_path, {f"sub-01/func/{stem}_bold.nii.gz": None})
+    _write_tree(fmriprep_func, dict.fromkeys(outputs) | unfetched)
     (rows,) = _fmri_rows(_inst(bids.BidsFmri, tmp_path))
     assert rows.space.tolist() == ["custom", *spaces], msg
     assert rows.preproc.tolist() == ["custom"] + ["fmriprep"] * len(spaces)
@@ -847,11 +926,10 @@ def test_fmriprep_outputs_matched(
 
 
 def test_discovered_under_bids_root_derivatives(tmp_path: Path) -> None:
-    _tree(
+    _write_tree(
         tmp_path / "download",
         {
-            "dataset_description.json": {"Name": "raw"},
-            "task-rest_bold.json": {"RepetitionTime": 2.0},
+            **_RAW_ROOT,
             _BOLD: None,
             "derivatives/fmriprep/dataset_description.json": _FMRIPREP_DESCRIPTION,
             f"derivatives/fmriprep/sub-01/func/{_MNI}": None,
@@ -879,17 +957,16 @@ def test_discovered_under_bids_root_derivatives(tmp_path: Path) -> None:
 def test_derivative_tree_attached(
     tmp_path: Path, tree: str, description: dict | None, expected: list[str]
 ) -> None:
-    _tree(
+    _write_tree(
         tmp_path,
         {
-            "dataset_description.json": {"Name": "raw"},
-            "task-rest_bold.json": {"RepetitionTime": 2.0},
+            **_RAW_ROOT,
             _BOLD: None,
             f"{tree}/sub-01/func/{_MNI}": None,
         },
     )
     if description is not None:
-        _tree(tmp_path, {f"{tree}/dataset_description.json": description})
+        _write_tree(tmp_path, {f"{tree}/dataset_description.json": description})
     (rows,) = _fmri_rows(_inst(bids.BidsFmri, tmp_path))
     assert rows.preproc.tolist() == expected
 
@@ -899,11 +976,10 @@ def test_derivative_tree_attached(
 )
 def test_malformed_description_tolerated(tmp_path: Path, meta: tp.Any) -> None:
     tree = "derivatives/odd"
-    _tree(
+    _write_tree(
         tmp_path,
         {
-            "dataset_description.json": {"Name": "raw"},
-            "task-rest_bold.json": {"RepetitionTime": 2.0},
+            **_RAW_ROOT,
             _BOLD: None,
             f"{tree}/dataset_description.json": meta,
             f"{tree}/sub-01/func/{_MNI}": None,
@@ -915,14 +991,7 @@ def test_malformed_description_tolerated(tmp_path: Path, meta: tp.Any) -> None:
 
 
 def test_unreadable_derivatives_ignored(tmp_path: Path) -> None:
-    _tree(
-        tmp_path,
-        {
-            "dataset_description.json": {"Name": "raw"},
-            "task-rest_bold.json": {"RepetitionTime": 2.0},
-            _BOLD: None,
-        },
-    )
+    _write_tree(tmp_path, {**_RAW_ROOT, _BOLD: None})
     derivatives = tmp_path / "derivatives"
     derivatives.mkdir()
     derivatives.chmod(0o000)
@@ -935,38 +1004,41 @@ def test_unreadable_derivatives_ignored(tmp_path: Path) -> None:
     assert rows.preproc.tolist() == ["custom"], msg
 
 
-def test_study_reading_its_derivatives_left_alone(tmp_path: Path, fmriprep: Path) -> None:
-    _tree(tmp_path, {_BOLD: None})
-    _tree(fmriprep, {_MNI: None, _T1W: None})
+def test_study_reading_its_derivatives_left_alone(
+    tmp_path: Path, fmriprep_func: Path
+) -> None:
+    _write_tree(tmp_path, {_BOLD: None})
+    _write_tree(fmriprep_func, {_MNI: None, _T1W: None})
 
     class _Own(bids.BidsFmri):
         def _load_timeline_events(self, timeline: dict[str, tp.Any]) -> pd.DataFrame:
             events = super()._load_timeline_events(timeline)
-            own = dict(type="Fmri", start=0.0, filepath=str(fmriprep / _MNI))
+            own = dict(type="Fmri", start=0.0, filepath=str(fmriprep_func / _MNI))
             return pd.concat([events, pd.DataFrame([own])], ignore_index=True)
 
     (rows,) = _fmri_rows(_inst(_Own, tmp_path))
     assert len(rows) == 2 and rows.filepath[1].endswith(_MNI)
 
 
-def test_echoes_share_combined_output(tmp_path: Path, fmriprep: Path) -> None:
+def test_echoes_share_combined_output(tmp_path: Path, fmriprep_func: Path) -> None:
     # fMRIPrep combines a multi-echo run into one echo-less output.
-    _tree(fmriprep, {_MNI: None})
+    _write_tree(fmriprep_func, {_MNI: None})
     for e in ("1", "2"):
         stem = f"sub-01_task-rest_echo-{e}"
-        _tree(tmp_path, {f"sub-01/func/{stem}_bold.nii.gz": None})
-        _tree(
-            fmriprep, {f"{stem}_space-MNI152NLin2009cAsym_desc-preproc_bold.nii.gz": None}
+        _write_tree(tmp_path, {f"sub-01/func/{stem}_bold.nii.gz": None})
+        _write_tree(
+            fmriprep_func,
+            {f"{stem}_space-MNI152NLin2009cAsym_desc-preproc_bold.nii.gz": None},
         )
     for rows in _fmri_rows(_inst(bids.BidsFmri, tmp_path)):
         assert len(rows) == 2
         assert rows.filepath[1].endswith(_MNI)
 
 
-def test_unfetched_outputs_skipped(tmp_path: Path, fmriprep: Path) -> None:
+def test_unfetched_outputs_skipped(tmp_path: Path, fmriprep_func: Path) -> None:
     second = "derivatives/fmriprep-rerun"
-    _tree(fmriprep, {_MNI: _annex_symlink})
-    _tree(
+    _write_tree(fmriprep_func, {_MNI: _annex_symlink})
+    _write_tree(
         tmp_path,
         {
             _BOLD: None,
@@ -980,30 +1052,30 @@ def test_unfetched_outputs_skipped(tmp_path: Path, fmriprep: Path) -> None:
     assert rows.filepath[1].startswith(str(tmp_path / second / "sub-01/func")), msg
 
 
-def test_gifti_needs_right_hemisphere(tmp_path: Path, fmriprep: Path) -> None:
+def test_gifti_needs_right_hemisphere(tmp_path: Path, fmriprep_func: Path) -> None:
     left = "sub-01_task-rest_hemi-L_space-fsaverage5_bold.func.gii"
     right = left.replace("hemi-L", "hemi-R")
-    _tree(tmp_path, {_BOLD: None})
-    _tree(fmriprep, {left: None})
+    _write_tree(tmp_path, {_BOLD: None})
+    _write_tree(fmriprep_func, {left: None})
     (rows,) = _fmri_rows(_inst(bids.BidsFmri, tmp_path))
     msg = "Fmri reads the hemi-R partner: a missing one would fail at read time"
     assert rows.space.tolist() == ["custom"], msg
-    _tree(fmriprep, {right: _annex_pointer})
+    _write_tree(fmriprep_func, {right: _annex_pointer})
     (rows,) = _fmri_rows(_inst(bids.BidsFmri, tmp_path))
     assert rows.space.tolist() == ["custom"], "an unfetched hemi-R partner"
-    (fmriprep / right).write_bytes(b"\0" * 512)
+    (fmriprep_func / right).write_bytes(b"\0" * 512)
     (rows,) = _fmri_rows(_inst(bids.BidsFmri, tmp_path))
     assert rows.space.tolist() == ["custom", "fsaverage5"]
 
 
-def test_surface_and_cifti_outputs(tmp_path: Path, fmriprep: Path) -> None:
+def test_surface_and_cifti_outputs(tmp_path: Path, fmriprep_func: Path) -> None:
     outputs = (
         "sub-01_task-rest_hemi-L_space-fsaverage_bold.func.gii",
         "sub-01_task-rest_hemi-R_space-fsaverage_bold.func.gii",
         "sub-01_task-rest_space-fsLR_den-91k_bold.dtseries.nii",
     )
-    _tree(tmp_path, {_BOLD: None})
-    _tree(fmriprep, dict.fromkeys(outputs))
+    _write_tree(tmp_path, {_BOLD: None})
+    _write_tree(fmriprep_func, dict.fromkeys(outputs))
     (rows,) = _fmri_rows(_inst(bids.BidsFmri, tmp_path))
     derived = rows[rows.preproc == "fmriprep"].set_index("space")
     assert sorted(derived.index) == ["fsLR", "fsaverage"]
@@ -1011,27 +1083,30 @@ def test_surface_and_cifti_outputs(tmp_path: Path, fmriprep: Path) -> None:
     assert derived.spec["fsLR"] == {"den": "91k"}
 
 
-def test_outputs_matched_by_entities(tmp_path: Path, fmriprep: Path) -> None:
+def test_outputs_matched_by_entities(tmp_path: Path, fmriprep_func: Path) -> None:
     # `run-1` must not pick up `run-10`, nor `dir-ap` the `dir-pa` output.
     stems = ("sub-01_task-rest_dir-ap_run-1", "sub-01_task-rest_dir-pa_run-10")
     for stem in stems:
-        _tree(tmp_path, {f"sub-01/func/{stem}_bold.nii.gz": None})
-        _tree(
-            fmriprep, {f"{stem}_space-MNI152NLin2009cAsym_desc-preproc_bold.nii.gz": None}
+        _write_tree(tmp_path, {f"sub-01/func/{stem}_bold.nii.gz": None})
+        _write_tree(
+            fmriprep_func,
+            {f"{stem}_space-MNI152NLin2009cAsym_desc-preproc_bold.nii.gz": None},
         )
     for stem, rows in zip(stems, _fmri_rows(_inst(bids.BidsFmri, tmp_path)), strict=True):
         assert len(rows) == 2
         assert Path(rows.filepath[1]).name.startswith(f"{stem}_space-")
 
 
-def test_acquisitions_keep_own_outputs(tmp_path: Path, fmriprep: Path) -> None:
+def test_acquisitions_keep_own_outputs(tmp_path: Path, fmriprep_func: Path) -> None:
     stems = ("sub-01_task-rest_acq-mb4_run-1", "sub-01_task-rest_acq-mb6_run-1")
     acq_less = "sub-01_task-rest_run-1_space-MNI152NLin2009cAsym_desc-preproc_bold.nii.gz"
-    _tree(fmriprep, {acq_less: None})
+    _write_tree(fmriprep_func, {acq_less: None})
     for stem in stems:
-        _tree(tmp_path, {f"sub-01/func/{stem}_bold.nii.gz": None})
+        _write_tree(tmp_path, {f"sub-01/func/{stem}_bold.nii.gz": None})
         for desc in ("desc-preproc_bold", "desc-brain_mask"):
-            _tree(fmriprep, {f"{stem}_space-MNI152NLin2009cAsym_{desc}.nii.gz": None})
+            _write_tree(
+                fmriprep_func, {f"{stem}_space-MNI152NLin2009cAsym_{desc}.nii.gz": None}
+            )
     for stem, rows in zip(stems, _fmri_rows(_inst(bids.BidsFmri, tmp_path)), strict=True):
         msg = "fMRIPrep keeps acq: acquisitions apart, an acq-less output fits neither"
         assert rows.preproc.tolist() == ["custom", "fmriprep"], msg
@@ -1042,11 +1117,10 @@ def test_acquisitions_keep_own_outputs(tmp_path: Path, fmriprep: Path) -> None:
 
 def test_every_tree_kept_per_space(tmp_path: Path) -> None:
     # Select one with `derivatives_folder` in the events query.
-    _tree(
+    _write_tree(
         tmp_path,
         {
-            "dataset_description.json": {"Name": "raw"},
-            "task-rest_bold.json": {"RepetitionTime": 2.0},
+            **_RAW_ROOT,
             _BOLD: None,
             **{f"derivatives/{name}/sub-01/func/{_MNI}": None for name in "ab"},
         },
@@ -1058,15 +1132,8 @@ def test_every_tree_kept_per_space(tmp_path: Path) -> None:
 def test_multi_root_skips_lookup(tmp_path: Path) -> None:
     # Sites can share subject labels, which one shared tree can't tell apart.
     for site in ("NYU", "Yale"):
-        _tree(
-            tmp_path / "download" / site,
-            {
-                "dataset_description.json": {"Name": "raw"},
-                "task-rest_bold.json": {"RepetitionTime": 2.0},
-                _BOLD: None,
-            },
-        )
-    _tree(
+        _write_tree(tmp_path / "download" / site, {**_RAW_ROOT, _BOLD: None})
+    _write_tree(
         tmp_path / "derivatives/fmriprep",
         {"dataset_description.json": _FMRIPREP_DESCRIPTION, f"sub-01/func/{_MNI}": None},
     )

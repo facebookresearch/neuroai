@@ -1,0 +1,32 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
+# Brant: per-contact 6 s patches, then across contacts; NtBrant zero-pads to one patch
+brain_model_name: NtBrant
+data:
+  neuro:
+    frequency: 250.0  # the checkpoint's rate
+    # upstream neither filters nor clips
+    filter: null
+    notch_filter: null
+    scaler: null
+    clamp: null
+brain_model_config:
+  =replace=: true
+  name: NtBrant
+  from_pretrained_name: braindecode/brant-pretrained
+  from_pretrained_revision: 35a60f42fd55e1f2982da16ab543a874c011943c
+downstream_model_wrapper:
+  channel_adapter_config: null  # each contact is patched alone
+  on_the_fly_preprocessor:  # pretrained on standardized channels (yzz673/Brant#3)
+    scaler: StandardScaler
+    scale_dim: -1
+  lora_target_modules:  # whole nn.MultiheadAttention (no LoRA in the paper or code)
+    - self_attn
+trainer_config:
+  precision: bf16-mixed
+
+# Zhang et al. NeurIPS 2023: 2048-dim, 12 temporal + 5 spatial layers, ~508M params

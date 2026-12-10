@@ -2,6 +2,43 @@
 # media: a clip under https://dl.fbaipublicfiles.com/neuroai/site-media/, with its poster's size
 
 # ---------------------------------------------------------------- 2026
+- title: "Brain Perception Decoder: Reconstructing Long-Form Videos, Sounds and Language from fMRI"
+  authors: Careil, Raugel et al.
+  venue: Preprint
+  date: "2026-12-10"
+  url: https://github.com/facebookresearch/brain-perception-decoder/blob/main/paper/brain_perception_decoder.pdf
+  feature:
+    name: Brain Perception Decoder
+    kicker: Brain decoding · fMRI
+    pitch: Decodes video, audio and text from brain activity alone.
+    facts: Continuous reconstructions of long-form videos, their sounds and dialogue, from whole-brain fMRI.
+    media: brain-perception-decoder/preview-v2.poster.webp
+    media_size: [780, 360]
+    media_style: dark
+    alt: Original and decoded video frames flanking a visualisation of brain activity.
+    links:
+      Demo: https://aidemos.atmeta.com/brain-perception-decoder/
+      Code: https://github.com/facebookresearch/brain-perception-decoder
+
+- title: "Universal Brain Model: A unified and scalable architecture for human brain activity"
+  authors: Banville et al.
+  venue: Preprint
+  date: "2026-12-09"
+  url: https://github.com/facebookresearch/universal-brain/blob/main/paper/universal_brain_model.pdf
+  feature:
+    name: Universal Brain Model
+    kicker: Brain foundation model · EEG / MEG / iEEG / fMRI / fNIRS
+    pitch: One foundation model for the main devices used to record human brain activity.
+    facts: Pretrained on recordings from five devices and evaluated on NeuralBench.
+    media: universal-brain/preview-v1.mp4
+    media_size: [780, 360]
+    media_style: dark
+    alt: "Five heads drawn in points, each recorded with one device (EEG, MEG, intracranial EEG, fMRI, fNIRS), merging into one brain, Universal Brain Model, and back"
+    links:
+      Website: https://aidemos.atmeta.com/universal-brain/blog/
+      Code: https://github.com/facebookresearch/universal-brain
+      Weights: https://huggingface.co/facebook/universal-brain-base
+
 - title: "RoPE is dead, long live RoPE: towards scalable data-aware positional encodings"
   authors: Lévy et al.
   venue: arXiv

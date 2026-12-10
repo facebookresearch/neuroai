@@ -4,7 +4,6 @@
 # This source code is licensed under the license found in the
 # LICENSE file in the root directory of this source tree.
 
-from __future__ import annotations
 
 import inspect
 from pathlib import Path
@@ -60,10 +59,10 @@ def test_all_registered_studies_accept_overwrite() -> None:
 def test_clean_study_dirs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     _clean_study_dirs(tmp_path, assume_yes=False)  # nothing to clean: no prompt
     (tmp_path / "download").mkdir()
-    (tmp_path / "download" / "sub-01.fif").write_text("data")
+    (tmp_path / "download" / "sub-01.fif").write_text("data", encoding="utf8")
     (tmp_path / "prepare").mkdir()
-    (tmp_path / "prepare" / "cache.tsv").write_text("cache")
-    (tmp_path / "notes.md").write_text("keep me")
+    (tmp_path / "prepare" / "cache.tsv").write_text("cache", encoding="utf8")
+    (tmp_path / "notes.md").write_text("keep me", encoding="utf8")
     monkeypatch.setattr("builtins.input", lambda *_: "n")
     with pytest.raises(SystemExit):
         _clean_study_dirs(tmp_path, assume_yes=False)

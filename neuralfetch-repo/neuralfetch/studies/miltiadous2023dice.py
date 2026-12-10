@@ -20,7 +20,6 @@ logger = logging.getLogger(__name__)
 
 
 class Miltiadous2023Dice(study.Study):
-    url: tp.ClassVar[str] = "https://openneuro.org/datasets/ds004504/"
     """Miltiadous2023Dice: EEG resting-state recordings from Alzheimer's disease, frontotemporal dementia, and healthy participants.
 
     This dataset contains resting-state eyes-closed EEG recordings from 88
@@ -38,6 +37,8 @@ class Miltiadous2023Dice(study.Study):
         - Electrode positions come from MNE's 10-05 template, as the ``.set`` files
           hold standard_1005's native coordinates without fiducials
     """
+
+    url: tp.ClassVar[str] = "https://openneuro.org/datasets/ds004504/"
 
     bibtex: tp.ClassVar[str] = """
     @article{miltiadous2023dice,

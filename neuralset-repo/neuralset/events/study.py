@@ -709,3 +709,51 @@ class Study(patterns.Scatter, base.Step):  # type: ignore[misc]
         if apply_query and self.query is not None:
             out = utils.query_with_index(out, self.query)
         return out
+
+
+class ConcatStudies(base.Step):
+    """Concatenated events of independent steps: studies, or chains starting with one.
+
+    Parameters
+    ----------
+    steps : dict of str to Step
+        The steps to run; a study among them defaults to this step's ``path`` and
+        ``infra``, so it is cached on its own.
+    path : Path or None
+        Default ``path`` of the studies in ``steps``.
+    """
+
+    CACHE_TYPE: tp.ClassVar[str | None] = "ValidatedParquet"
+    steps: dict[str, base.Step]
+    path: Path | None = None
+
+    @classmethod
+    def _exclude_from_cls_uid(cls) -> list[str]:
+        return super()._exclude_from_cls_uid() + ["path"]
+
+    @pydantic.model_validator(mode="before")
+    @classmethod
+    def _study_defaults(cls, value: tp.Any) -> tp.Any:
+        if not isinstance(value, dict) or not isinstance(value.get("steps"), dict):
+            return value
+        defaults = {k: value[k] for k in ("path", "infra") if value.get(k) is not None}
+        steps = dict(value["steps"])
+        for key, step in steps.items():
+            name = step.get("name") if defaults and isinstance(step, dict) else None
+            if name is None:
+                continue
+            subclasses = base.Step._get_discriminated_subclasses()
+            step_cls = subclasses.get(name) or _resolve_study(name)
+            if step_cls is not None and issubclass(step_cls, Study):
+                steps[key] = {**defaults, **step}
+        return {**value, "steps": steps}
+
+    @property
+    def label(self) -> str:
+        """The class names of ``steps`` joined by ``+``, e.g. a pooled dataset's name."""
+        return "+".join(type(step).__name__ for step in self.steps.values())
+
+    def _run(self) -> pd.DataFrame:
+        if not self.steps:
+            raise ValueError("ConcatStudies requires at least one step")
+        return pd.concat([step.run() for step in self.steps.values()], ignore_index=True)

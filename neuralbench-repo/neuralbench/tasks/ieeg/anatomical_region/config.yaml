@@ -1,0 +1,78 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
+# Which lobe is a contact in: frontal, temporal, parietal, occipital or limbic?
+# Omni-iEEG's exploratory anatomical task, on 30 s of the contact alone.
+
+data:
+  study:
+    source:
+      name: Duan2026OmniIeeg
+    # the task's recordings, whose Stimulus carries their patient split; contacts
+    # outside the five lobes (white matter, ventricles, nuclei) go
+    select:
+      name: QueryEvents
+      query: >-
+        timeline.isin(timeline.where(anatomical_split.notnull()))
+        and (type != 'ChannelAnnotation' or lobe.notnull())
+    # the paper's 300 s, from the file's beginning (start_offset_s moves the
+    # timeline, not the file read: the release's first second is kept)
+    crop_timelines:
+      name: CropTimelines
+      start_offset_s: 1.0
+      max_duration_s: 300.0
+    # the contacts of a recording span it together, which the segmenter refuses
+    # as triggers on one timeline
+    isolate:
+      name: SplitTimelinesByEvent
+      event_types: ChannelAnnotation
+    # the release's 111 train / 74 test patients; a third of the test patients (hash of
+    # the patient ID, the same in every Omni task) is the validation set
+    split:
+      name: PredefinedSplit
+      test_split_query: "timeline.isin(timeline.where(anatomical_split == 'test'))"
+      col_name: split
+      valid_split_by: subject
+      valid_split_ratio: 0.33
+      valid_from_test: true
+      valid_remove_regex: "^[^/]+/"
+  # the contact alone: the channel its ChannelAnnotation trigger names
+  neuro:
+    name: TriggerChannelIeeg
+    channel_field: channel
+  # a model reading the contact's atlas region would read the label; its position stays,
+  # as no labeled contact of the task has coordinates (all read 0)
+  dont_include: [channel_regions]
+  target:
+    =replace=: true
+    name: LabelEncoder
+    event_types: ChannelAnnotation
+    event_field: lobe
+    return_one_hot: true
+    aggregation: trigger
+  trigger_event_type: ChannelAnnotation
+  start: 0.0
+  duration: 30.0
+  stride: 30.0
+  stride_drop_incomplete: true
+  sampler:
+    name: ClassificationSampler
+  summary_columns: [lobe]
+compute_class_weights: false  # the ClassificationSampler already balances the classes
+# frontal / temporal / parietal / occipital / limbic
+brain_model_output_size: &brain_model_output_size 5
+trainer_config.monitor: val/bal_acc
+trainer_config.mode: max
+loss:
+  name: CrossEntropyLoss
+  kwargs:
+    label_smoothing: 0.1
+# ``full``: one vote per contact
+metrics: !!python/object/apply:operator.add
+  - !!python/object/apply:neuralbench.metric_configs.get_classification_metric_configs
+    - *brain_model_output_size
+  - !!python/object/apply:neuralbench.metric_configs.get_timeline_metric_configs
+    - *brain_model_output_size

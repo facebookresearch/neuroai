@@ -1,0 +1,67 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
+data:
+  study:
+    source:
+      name: Angrick2025Real
+    # cleaning precedes the split so case and punctuation cannot break one word
+    # into two groups
+    preprocess_text:
+      name: TextPreprocessor
+      neuro_event_type: Ieeg
+    # the 5 of Verwoert2022Dataset's 139 words that nl_core_news_lg has no vector
+    # for (absent here, kept from when it was the core study)
+    drop_oov_words:
+      name: QueryEvents
+      query: >-
+        type != 'Word'
+        or text not in ['braadde', 'dakker', 'tuwiet', 'wegpakte', 'zanddak']
+    # 50 words, each read twice per run: repetitions held out, not words, by day
+    split:
+      name: PredefinedSplit
+      test_split_query: "session in ['2023_01_12', '2023_01_13']"
+      valid_split_query: "session == '2023_01_10'"
+    # the 20 offline runs, Nov 2022 - Jan 2023; the 2 online ones date from Jun 2024
+    offline_50words:
+      name: QueryEvents
+      query: "task == '50words' and session != 'online'"
+  # static spaCy vectors, in the language of the study's Word events
+  target:
+    name: SpacyEmbedding
+    aggregation: trigger
+    infra:
+      cluster: !!python/name:neuralbench.config_manager.CLUSTER
+      keep_in_ram: true
+      timeout_min: 180
+      cpus_per_task: 10
+      min_samples_per_job: 16
+  trigger_event_type: Word
+  group_ids:
+    stimulus_id:
+      name: LabelEncoder
+      event_types: Word
+      event_field: text
+      aggregation: trigger
+  start: 0.0
+  # speech ends within 3.1 s of the prompt in 99% of trials; the next prompt is 5 s on
+  duration: 3.5
+  summary_columns: [text]
+brain_model_output_size: 300
+target_scaler:
+  dim: 1
+trainer_config.monitor: val/batch_inv_norm_rank_mean
+trainer_config.mode: max
+loss:
+  name: ClipLoss
+  norm_kind: y
+  temperature: false
+  symmetric: false
+metrics: !!python/object/apply:operator.add
+  - !!python/name:neuralbench.metric_configs.retrieval_metrics
+  # per word type (plots._constants.DEVICE_TASK_METRICS), as eeg/meg word: a
+  # word read by more participants would count more often per window
+  - !!python/name:neuralbench.metric_configs.full_retrieval_metrics_per_item

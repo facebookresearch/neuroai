@@ -1,0 +1,45 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
+# Which hand is about to reach, left or right?  Instructed-delay touchscreen
+# reaches, one arm per 40-trial block, ECoG over one hemisphere (Merrick2022Left);
+# reach onsets from kinematics rebuilt from button and touch times, >= 2.1 s
+# after the previous reach ends.  Movement-locked, ending before the onset.
+
+data:
+  study:
+    source:
+      name: Merrick2022Left
+    split:
+      name: SklearnSplit
+      split_by: subject
+      valid_split_ratio: 0.2
+      test_split_ratio: 0.2
+      valid_random_state: 33
+      test_random_state: 33
+  target:
+    =replace=: true
+    name: LabelEncoder
+    event_types: Action
+    # left vs right would flip with the implanted hemisphere
+    event_field: laterality
+    return_one_hot: true
+    aggregation: trigger
+  trigger_event_type: Action
+  # ends 100 ms before the movement onset (press or reach)
+  start: -1.1
+  duration: 1.0
+  drop_incomplete: true
+  summary_columns: [laterality]
+brain_model_output_size: &brain_model_output_size 2
+trainer_config.monitor: val/bal_acc
+trainer_config.mode: max
+loss:
+  name: CrossEntropyLoss
+  kwargs:
+    label_smoothing: 0.1
+metrics: !!python/object/apply:neuralbench.metric_configs.get_classification_metric_configs
+  - *brain_model_output_size

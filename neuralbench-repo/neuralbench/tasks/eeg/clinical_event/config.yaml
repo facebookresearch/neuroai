@@ -8,6 +8,10 @@ data:
   study:
     source:
       name: Harati2015Tuev
+    # 5 patients have train and eval files: their train files go, so eval is unseen
+    drop_eval_patients:
+      name: QueryEvents
+      query: "~((split == 'train') & subject.isin(subject.where(split == 'eval')))"
     split:
       name: PredefinedSplit
       test_split_query: "split == 'eval'"
@@ -43,6 +47,7 @@ data:
       - Fz
       - Cz
       - Pz
+  # all the classes present in the window: TUEV's events overlap
   target:
     =replace=: true
     name: LabelEncoder
@@ -51,18 +56,18 @@ data:
     return_one_hot: true
     aggregation: sum
     allow_missing: true
-  trigger_event_type: Event
-  start: -1.0
+  trigger_event_type: Event  # one segment per onset (AddOnsetEvents) where events share it
+  start: -1.0  # 3 s centered on each 1 s step of the event (TUEV labels per second)
   duration: 3.0
   stride: 1.0
   stride_drop_incomplete: false
   summary_columns: [state]
-compute_class_weights: true
+# artf / eyem / gped / pled / spsw / bckg
 brain_model_output_size: &brain_model_output_size 6
 trainer_config.monitor: val/f1_score_macro
 trainer_config.mode: max
+# multilabel: TUEV's annotations overlap (e.g. an artifact during epileptiform activity)
 loss:
-  =replace=: true
   name: BCEWithLogitsLoss
 metrics: !!python/object/apply:neuralbench.metric_configs.get_classification_metric_configs
   - *brain_model_output_size

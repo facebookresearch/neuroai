@@ -1,0 +1,47 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
+data:
+  study:
+    source:
+      name: Szalardy2024Temporal
+    split:
+      name: SklearnSplit
+      split_by: subject
+      valid_split_ratio: 0.2
+      test_split_ratio: 0.2
+      valid_random_state: 33
+      test_random_state: 33
+  neuro:
+    # a 0.1 Hz highpass needs a 33 s FIR, longer than one dataset's 24-30 s clips
+    on_filter_too_long: drop
+  # the stage of the scoring epoch (or clip) each window covers
+  target:
+    =replace=: true
+    name: LabelEncoder
+    event_types: SleepStage
+    event_field: stage
+    return_one_hot: true
+    aggregation: trigger
+  trigger_event_type: SleepStage
+  start: 0.0
+  # the 20 s scoring epoch; one window per clip on one dataset's 24-30 s clips
+  duration: 20.0
+  stride: 20.0
+  stride_drop_incomplete: true
+  # four subjects' scoring outlasts their recording by a few epochs
+  drop_incomplete: true
+  summary_columns: [stage]
+# W / N1 / N2 / N3 / R
+brain_model_output_size: &brain_model_output_size 5
+trainer_config.monitor: val/bal_acc
+trainer_config.mode: max
+loss:
+  name: CrossEntropyLoss
+  kwargs:
+    label_smoothing: 0.1
+metrics: !!python/object/apply:neuralbench.metric_configs.get_classification_metric_configs
+  - *brain_model_output_size

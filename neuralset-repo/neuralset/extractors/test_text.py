@@ -75,16 +75,7 @@ def test_word_embedding(extractor_cls: type[text.BaseText]) -> None:
     assert isinstance(out, torch.Tensor)
 
 
-def test_spacy_empty() -> None:
-    events = _make_test_events()
-    extractor = text.SpacyEmbedding(aggregation="sum", allow_missing=True)
-    extractor.prepare(events)
-    out = extractor([], 0, 1)
-    assert out.shape == (300,)
-
-
 def test_spacy_embedding_api() -> None:
-    """model_name and language are mutually exclusive; language resolves from events."""
     with pytest.raises(ValueError, match="mutually exclusive"):
         text.SpacyEmbedding(model_name="en_core_web_lg", language="english")
     # model_name bypasses language resolution
@@ -95,20 +86,16 @@ def test_spacy_embedding_api() -> None:
     out = ext.get_static(events_list[0])  # type: ignore[arg-type]
     assert isinstance(out, torch.Tensor)
     assert out.shape == (300,)
-    # no language anywhere → clear error
-    ext_bare = text.SpacyEmbedding(aggregation="sum")
+    missing = text.SpacyEmbedding(aggregation="sum", allow_missing=True)
+    missing.prepare(events)
+    assert missing([], 0, 1).shape == (300,)
     with pytest.raises(ValueError, match="No language"):
-        ext_bare.get_embedding("hello")
+        text.SpacyEmbedding(aggregation="sum").get_embedding("hello")
 
 
 def test_spacy_prepare_installs_each_model_once_before_dispatch(
     mocker: tp.Any,
 ) -> None:
-    """prepare() installs every needed model up front, in the submitting process.
-
-    Cluster workers sharing the environment then find the models instead of each
-    pip-installing the same one concurrently.
-    """
     calls: list[str] = []
     mocker.patch.object(
         text.utils, "install_spacy_model", side_effect=lambda m: calls.append(m)
@@ -127,30 +114,23 @@ def test_spacy_prepare_installs_each_model_once_before_dispatch(
     ]
     events = standardize_events(pd.DataFrame(words))
     text.SpacyEmbedding(aggregation="sum").prepare(events)
-    msg = "install each model before dispatch, so workers do not pip-install concurrently"
     assert calls == [
         "ca_core_news_lg",
         "el_core_news_lg",
         "en_core_web_lg",
         "dispatch",
-    ], msg
+    ], "install each model before dispatch, so workers do not pip-install concurrently"
     dispatch.assert_called_once()
-    # An unsupported language fails here, before anything is dispatched.
     calls.clear()
     bad = standardize_events(pd.DataFrame([{**words[0], "language": "klingon"}]))
     with pytest.raises(ValueError, match="not available"):
         text.SpacyEmbedding(aggregation="sum").prepare(bad)
-    assert calls == []
+    assert calls == [], "an unsupported language must fail before dispatch"
 
 
 def test_spacy_prepare_skips_install_when_cached(
     mocker: tp.Any, tmp_path: tp.Any
 ) -> None:
-    """A fully cached run (or no events) requests no spaCy model install.
-
-    Nothing is downloaded or loaded: ``install_spacy_model`` is mocked to record
-    the requested model names and ``get_embedding`` returns a stub vector.
-    """
     installs: list[str] = []
     mocker.patch.object(
         text.utils, "install_spacy_model", side_effect=lambda m: installs.append(m)
@@ -164,20 +144,20 @@ def test_spacy_prepare_skips_install_when_cached(
     ]
     events = standardize_events(pd.DataFrame(words))
     ext = text.SpacyEmbedding(aggregation="sum", infra={"folder": tmp_path})  # type: ignore
-    ext.prepare(events)  # first run computes, so it requests the model (mocked)
-    assert installs == ["el_core_news_lg"]
+    ext.prepare(events)
+    assert installs == ["el_core_news_lg"], "the first run computes"
     installs.clear()
     text.SpacyEmbedding(aggregation="sum", infra={"folder": tmp_path}).prepare(  # type: ignore
         events
     )
-    assert installs == []  # every embedding is cached now
+    assert installs == [], "a cached run must not install"
     named = text.SpacyEmbedding(
         model_name="xx_custom",
         aggregation="sum",
         infra={"folder": tmp_path},  # type: ignore
     )
     named.prepare([])
-    assert installs == []  # no events, nothing to compute
+    assert installs == [], "nothing to compute without events"
 
 
 def test_tfidf() -> None:
@@ -200,7 +180,6 @@ def test_tfidf() -> None:
             }
         )
 
-    # Adding a non-Sentence event
     mock_events.append(
         {
             "type": "Image",
@@ -261,19 +240,16 @@ def test_layer_aggregation(
     assert isinstance(out, torch.Tensor)
     if layer_aggregation in ["group_mean", None]:
         assert out.ndim == 2
-        if layer_aggregation == "group_mean":
-            assert out.shape[0] == 2  # 2 groups of layers
-        else:
-            assert out.shape[0] == 3  # 3 layers
+        n_layers = 2 if layer_aggregation == "group_mean" else 3
+        assert out.shape[0] == n_layers, "one row per (group of) layer(s)"
     else:
         assert out.ndim == 1
 
 
-@text.HuggingFaceMixin.no_snapshot_download()
 def test_aggregate_layers_depth_grid() -> None:
     latents = np.arange(13)[:, None]
     for k, depth in [*enumerate(np.linspace(0, 1, 13)), (7, 0.58)]:
-        extractor = text.HuggingFaceSentence(layers=float(depth))
+        extractor = text.HuggingFaceWord(layers=float(depth))
         assert extractor._aggregate_layers(latents).item() == k, depth
 
 
@@ -286,8 +262,8 @@ def test_huggingface_sentence() -> None:
     out = extractor(sentence, 0, 1)
     assert isinstance(out, torch.Tensor)
     assert out.shape == (768,)
-    # the static vector of the event, as returned to e.g. splitters
-    torch.testing.assert_close(extractor.get_static(sentence), out)
+    static = extractor.get_static(sentence)  # as splitters read it
+    torch.testing.assert_close(static, out)
     # each event is embedded alone: no context windows
     with pytest.raises(pydantic.ValidationError, match="context"):
         text.HuggingFaceSentence.model_validate({"context": {"duration": 10.0}, **GPT2})
@@ -301,11 +277,10 @@ def test_dynamic_text() -> None:
 
 
 def test_word_tokens() -> None:
-    """With token_aggregation=None, the token dimension of the word is kept."""
     extractor = text.HuggingFaceWord(aggregation="sum", token_aggregation=None, **GPT2)
-    # GPT-2 tokenizes "internationalization" as 2 sub-tokens
     word = etypes.Word(text="internationalization", start=0, duration=1, timeline="x")
-    assert extractor(word, 0, 1).shape == (2, 768)
+    msg = "token_aggregation=None keeps GPT-2's 2 sub-tokens"
+    assert extractor(word, 0, 1).shape == (2, 768), msg
 
 
 @pytest.mark.parametrize("model_name", ["openai-community/gpt2", "google-t5/t5-small"])
@@ -344,17 +319,15 @@ def test_max_length_real_limit() -> None:
 
 @pytest.mark.skipif("IN_GITHUB_ACTION" in os.environ, reason="OPT not in CI cache")
 def test_max_length_sentinel_fallback() -> None:
-    """OPT's tokenizer reports the HF 'infinite' sentinel, so _max_length must
-    fall back to the model's position table and an over-length text must
-    truncate instead of overflowing OPT's learned positions."""
     sentence = _make_sentence(4000)  # >2050 tokens
     try:
         extractor = text.HuggingFaceSentence(model_name="facebook/opt-125m", device="cpu")
         tokenizer = extractor.tokenizer
         assert tokenizer.model_max_length >= int(1e29), "sentinel, not a real limit"
         config: tp.Any = extractor.model.config  # type: ignore[union-attr]
-        assert extractor._max_length() == config.max_position_embeddings
-        _ = extractor(sentence, 0, 1)
+        msg = "the position table, not the tokenizer's sentinel"
+        assert extractor._max_length() == config.max_position_embeddings, msg
+        _ = extractor(sentence, 0, 1)  # truncated, not overflowing the positions
     except (OSError, RuntimeError, pydantic.ValidationError):
         pytest.skip("opt-125m unreachable")
 
@@ -395,7 +368,6 @@ def test_llm_pretrained() -> None:
 
 
 def test_batched_output_excludes_pads() -> None:
-    """A text's output must not depend on what it's batched with."""
     extractor = text.HuggingFaceSentence(token_aggregation="sum", batch_size=2, **GPT2)
     # alone vs batched would otherwise hit the same MapInfra cache entry
     extractor.infra.keep_in_ram = False
@@ -410,11 +382,14 @@ def test_batched_output_excludes_pads() -> None:
     short_batched, long_batched = (
         np.asarray(x) for x in extractor._get_data([short, long])
     )
-    np.testing.assert_allclose(short_batched, short_alone, rtol=1e-3, atol=1e-3)
-    np.testing.assert_allclose(long_batched, long_alone, rtol=1e-3, atol=1e-3)
+    msg = "an output depends on what it is batched with"
+    np.testing.assert_allclose(
+        short_batched, short_alone, rtol=1e-3, atol=1e-3, err_msg=msg
+    )
+    np.testing.assert_allclose(
+        long_batched, long_alone, rtol=1e-3, atol=1e-3, err_msg=msg
+    )
 
-
-# HuggingFaceText: contextual word embeddings of AlignedText events
 
 TEXT = "The cat sat on the mat. It was very happy, and then it slept. Nobody woke it."
 
@@ -453,8 +428,7 @@ def _aligned_text(word_starts: np.ndarray, start: float = 0.0) -> etypes.Aligned
 
 
 def _contextual_vectors(contexts: list[str], words: list[str]) -> np.ndarray:
-    """Reference: the last tokens of each context, which spell its word (the
-    word-by-word pipeline, with a context string per word)."""
+    """Reference: the last tokens of each context, those of its word."""
     ref = text.HuggingFaceWord(**GPT2)
     tokenizer = ref.tokenizer
     out = []
@@ -511,7 +485,6 @@ def test_timed_windows(causal: bool) -> None:
     embedded = [np.arange(w.embed_from, w.embed_stop) for w in windows]
     np.testing.assert_array_equal(np.concatenate(embedded), np.arange(len(word_starts)))
     assert [w.is_last for w in windows] == [False] * (len(windows) - 1) + [True]
-    # each word sees the words starting within its guaranteed context (up to ticks)
     onsets = np.maximum.accumulate(word_starts)
     past = overlap * duration if causal else overlap * duration / 2
     future = 0.0 if causal else past - 2e-3
@@ -520,24 +493,28 @@ def test_timed_windows(causal: bool) -> None:
         for i in range(w.embed_from, w.embed_stop):
             lower, upper = onsets[i] - past + 2e-3, onsets[i] + future
             context = np.flatnonzero((onsets >= lower) & (onsets <= upper))
-            assert w.first <= context[0] <= i <= context[-1] < w.stop
-    # word onsets set the cache uid of timed texts, wherever the text starts
+            msg = "a word must see the words in its guaranteed context"
+            assert w.first <= context[0] <= i <= context[-1] < w.stop, msg
     shifted = _aligned_text(word_starts + 2.0, start=5.0)
     retimed = _aligned_text(word_starts * 1.1)
-    assert text._AlignedText(shifted, True).uid() == text._AlignedText(event, True).uid()
-    assert text._AlignedText(retimed, True).uid() != text._AlignedText(event, True).uid()
+    msg = "word onsets, not the text start, set the uid of timed texts"
+    assert (
+        text._AlignedText(shifted, True).uid() == text._AlignedText(event, True).uid()
+    ), msg
+    assert (
+        text._AlignedText(retimed, True).uid() != text._AlignedText(event, True).uid()
+    ), msg
     assert (
         text._AlignedText(retimed, False).uid() == text._AlignedText(event, False).uid()
     )
     assert text._AlignedText(event, False).uid() == event.content_uid()
     with pytest.raises(ValueError, match="exactly one of words and duration"):
         text.WordContextWindow(words=5, duration=1)
-    # missing context fields keep the extractor defaults
     config = dict(frequency=1, context={"duration": 30}, **GPT2)
     extractor = text.HuggingFaceText.model_validate(config)
     assert extractor.context == text.WordContextWindow(
         duration=30, overlap=0.5, causal=True
-    )
+    ), "missing context fields keep the extractor defaults"
     config = dict(frequency=1, context={"min_context_words": 128}, **GPT2)
     extractor = text.HuggingFaceText.model_validate(config)
     assert extractor.context == text.WordContextWindow(
@@ -557,12 +534,14 @@ def test_single_window_matches_word_pipeline() -> None:
     actual = next(iter(new._get_data(new._texts([event]))))
     assert actual.shape == expected.shape == (len(words), 768)
     np.testing.assert_allclose(actual, expected, rtol=1e-4, atol=1e-4)
-    # each word fills its own time span, and frequency=0 sums the words of the segment
     out = new(event, start=0, duration=float(events.stop.max()))
     assert out.shape == (768, int(10 * events.stop.max()))
     static = text.HuggingFaceText(aggregation="sum", frequency=0, **GPT2)
     out = static(event, start=0.0, duration=2.0)  # first 2 words
-    np.testing.assert_allclose(out, expected[:2].sum(axis=0), rtol=1e-4, atol=1e-4)
+    msg = "frequency=0 must sum the words of the segment"
+    np.testing.assert_allclose(
+        out, expected[:2].sum(axis=0), rtol=1e-4, atol=1e-4, err_msg=msg
+    )
 
 
 def test_sentence_only_context_matches_word_pipeline() -> None:

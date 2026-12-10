@@ -1,6 +1,7 @@
-<h1 align="center">
-  <span style="font-family: 'Segoe UI', 'Helvetica Neue', Arial, sans-serif; font-weight: 800; font-size: 3em; color: #4169e1; letter-spacing: -1px;">Neuro AI</span>
-</h1>
+<p align="center">
+  <a href="https://facebookresearch.github.io/neuroai/#gh-light-mode-only"><img src="https://dl.fbaipublicfiles.com/neuroai/site-media/logos/neuroai-on-light.svg" alt="NeuroAI" height="96"></a>
+  <a href="https://facebookresearch.github.io/neuroai/#gh-dark-mode-only"><img src="https://dl.fbaipublicfiles.com/neuroai/site-media/logos/neuroai-on-dark.svg" alt="NeuroAI" height="96"></a>
+</p>
 
 <p align="center">
   <strong style="font-size: 1.15em; letter-spacing: 0.04em;">made easy</strong>
@@ -23,34 +24,34 @@ See the [full documentation](https://facebookresearch.github.io/neuroai/) for in
 
 ## Packages
 
-### [NeuralSet](https://facebookresearch.github.io/neuroai/neuralset/index.html)
+### <a href="https://facebookresearch.github.io/neuroai/neuralset/index.html#gh-light-mode-only"><img src="https://dl.fbaipublicfiles.com/neuroai/site-media/logos/neuralset-on-light.svg#gh-light-mode-only" alt="NeuralSet" height="40"></a><a href="https://facebookresearch.github.io/neuroai/neuralset/index.html#gh-dark-mode-only"><img src="https://dl.fbaipublicfiles.com/neuroai/site-media/logos/neuralset-on-dark.svg#gh-dark-mode-only" alt="NeuralSet" height="40"></a>
 
-Build your efficient Neuro AI data loader.
+Build your efficient NeuroAI data loader.
 
 ```bash
 pip install neuralset
 ```
 
 
-### [NeuralFetch](https://facebookresearch.github.io/neuroai/neuralfetch/index.html)
+### <a href="https://facebookresearch.github.io/neuroai/neuralfetch/index.html#gh-light-mode-only"><img src="https://dl.fbaipublicfiles.com/neuroai/site-media/logos/neuralfetch-on-light.svg#gh-light-mode-only" alt="NeuralFetch" height="40"></a><a href="https://facebookresearch.github.io/neuroai/neuralfetch/index.html#gh-dark-mode-only"><img src="https://dl.fbaipublicfiles.com/neuroai/site-media/logos/neuralfetch-on-dark.svg#gh-dark-mode-only" alt="NeuralFetch" height="40"></a>
 
-Fetch curated Neuro AI datasets.
+Fetch curated NeuroAI datasets.
 
 ```bash
 pip install neuralfetch
 ```
 
 
-### [NeuralTrain](https://facebookresearch.github.io/neuroai/neuraltrain/index.html)
+### <a href="https://facebookresearch.github.io/neuroai/neuraltrain/index.html#gh-light-mode-only"><img src="https://dl.fbaipublicfiles.com/neuroai/site-media/logos/neuraltrain-on-light.svg#gh-light-mode-only" alt="NeuralTrain" height="40"></a><a href="https://facebookresearch.github.io/neuroai/neuraltrain/index.html#gh-dark-mode-only"><img src="https://dl.fbaipublicfiles.com/neuroai/site-media/logos/neuraltrain-on-dark.svg#gh-dark-mode-only" alt="NeuralTrain" height="40"></a>
 
-Train Neuro AI models at scale.
+Train NeuroAI models at scale.
 
 ```bash
 pip install neuraltrain
 ```
 
 
-### [NeuralBench](https://facebookresearch.github.io/neuroai/neuralbench/index.html)
+### <a href="https://facebookresearch.github.io/neuroai/neuralbench/index.html#gh-light-mode-only"><img src="https://dl.fbaipublicfiles.com/neuroai/site-media/logos/neuralbench-on-light.svg#gh-light-mode-only" alt="NeuralBench" height="40"></a><a href="https://facebookresearch.github.io/neuroai/neuralbench/index.html#gh-dark-mode-only"><img src="https://dl.fbaipublicfiles.com/neuroai/site-media/logos/neuralbench-on-dark.svg#gh-dark-mode-only" alt="NeuralBench" height="40"></a>
 
 Unified benchmark for NeuroAI models.
 
@@ -60,7 +61,7 @@ pip install neuralbench
 
 ---
 
-### [NeuralReport](https://facebookresearch.github.io/neuroai/neuralreport/index.html)
+### <a href="https://facebookresearch.github.io/neuroai/neuralreport/index.html#gh-light-mode-only"><img src="https://dl.fbaipublicfiles.com/neuroai/site-media/logos/neuralreport-on-light.svg#gh-light-mode-only" alt="NeuralReport" height="40"></a><a href="https://facebookresearch.github.io/neuroai/neuralreport/index.html#gh-dark-mode-only"><img src="https://dl.fbaipublicfiles.com/neuroai/site-media/logos/neuralreport-on-dark.svg#gh-dark-mode-only" alt="NeuralReport" height="40"></a>
 
 Validate neural studies and generate interactive reports. See the
 [source preview installation](https://facebookresearch.github.io/neuroai/neuralreport/install.html).
@@ -69,7 +70,7 @@ Validate neural studies and generate interactive reports. See the
 
 ## Related projects
 
-- **[exca](https://facebookresearch.github.io/exca/)** — Execution & caching framework powering neuroai's backbone
+- <a href="https://facebookresearch.github.io/exca/#gh-light-mode-only"><img src="https://raw.githubusercontent.com/facebookresearch/exca/main/docs/_static/exca-on-light.svg#gh-light-mode-only" alt="exca" height="40" align="absmiddle"></a><a href="https://facebookresearch.github.io/exca/#gh-dark-mode-only"><img src="https://raw.githubusercontent.com/facebookresearch/exca/main/docs/_static/exca-on-dark.svg#gh-dark-mode-only" alt="exca" height="40" align="absmiddle"></a> — Execution & caching framework powering neuroai's backbone
 
 ---
 

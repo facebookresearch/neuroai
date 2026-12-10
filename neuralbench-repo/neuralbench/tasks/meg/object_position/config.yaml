@@ -1,0 +1,52 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
+# meg/object_position: where on its circular path (one of four diagonal start
+# positions, 3 deg from fixation) the moving shape appears, from the dynamic-
+# occlusion study.  Trial-onset-locked on the occlusion and disappearance
+# trials; trials start >= 2.1 s apart, so a 1 s window holds one trial.
+
+data:
+  study:
+    source:
+      name: Teichmann2022Nature
+    # non-target dynamic trials: target trials carry a button press, and the
+    # unpredictable-position flashes come every 133 ms
+    # pipeline step, not ``source.query``: debug mode overwrites the latter
+    filter_trials:
+      name: QueryEvents
+      query: "(type == 'Meg') | ((condition in ['occlusion', 'disappearance']) & (target == 'no'))"
+    split:
+      name: SklearnSplit
+      split_by: subject
+      valid_split_ratio: 0.2
+      test_split_ratio: 0.2
+      valid_random_state: 33
+      test_random_state: 33
+  target:
+    =replace=: true
+    name: LabelEncoder
+    event_types: Stimulus
+    event_field: position
+    # start positions 1-4 (sorted), counterbalanced with shape, luminance and
+    # direction; no predefined_mapping: the codes are numeric, its keys strings
+    return_one_hot: true
+    aggregation: trigger
+  trigger_event_type: Stimulus
+  start: 0.0
+  duration: 1.0
+  drop_incomplete: true
+  summary_columns: [position]
+# the 4 diagonal start positions
+brain_model_output_size: &brain_model_output_size 4
+trainer_config.monitor: val/bal_acc
+trainer_config.mode: max
+loss:
+  name: CrossEntropyLoss
+  kwargs:
+    label_smoothing: 0.1
+metrics: !!python/object/apply:neuralbench.metric_configs.get_classification_metric_configs
+  - *brain_model_output_size

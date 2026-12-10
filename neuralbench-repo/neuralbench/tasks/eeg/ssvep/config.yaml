@@ -24,7 +24,8 @@ data:
     return_one_hot: true
     aggregation: trigger
   trigger_event_type: Stimulus
-  start: 0.0
+  neuro.picks: [P5, P3, P1, Pz, P2, P4, P6, PO7, PO5, PO3, POz, PO4, PO6, PO8, O1, Oz, O2]  # frontal channels carry the gaze to the target
+  start: 0.5  # the flicker, 0.5 s after the cue
   duration: 4.0
   summary_columns: [code]
 brain_model_output_size: &brain_model_output_size 40

@@ -1,0 +1,56 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
+# iEEG-specific defaults applied on top of ``neuralbench/defaults/config.yaml`` when
+# the device is ``ieeg``. Centralizes the ``IeegExtractor`` /
+# ``ChannelPositions`` / channel-adapter boilerplate so per-task configs
+# only need to specify the task-specific deltas.
+
+data:
+  neuro:
+    name: IeegExtractor
+    picks: [seeg, ecog, dbs]
+    channel_order: per_recording
+    frequency: 512.0
+    filter:
+      - 0.1
+      - 150.0
+    notch_filter:
+      - 50.0
+      - 60.0
+    baseline: null
+    scaler: RobustScaler
+    clamp: 20.0
+    store_dtype: float16
+    # ``neuro.infra`` inherited from ``neuralbench/defaults/config.yaml``.
+  channel_positions:
+    n_spatial_dims: 3
+    # ``normalize`` min-maxes per recording and per axis; ``factor`` instead
+    # maps a fixed anatomical span onto the [0, 1] ``FourierEmb`` expects
+    normalize: null
+    # 1 / 0.230 m, MNI152NLin2009's widest field-of-view axis (y: -132..96 mm),
+    # which bounds both the MNI and ACPC mm montages
+    factor: 4.348
+    include_ref_eeg: false
+    zero_unknown: true
+# slot i holds each recording's i-th contact, a different site in every patient,
+# so adapters key on 3D position
+downstream_model_wrapper:
+  channel_adapter_config:
+    n_virtual_channels: 64
+    fourier_emb_config:
+      n_freqs: null
+      total_dim: 1024
+      n_dims: 3
+    subject_layer: null
+    select_first_if_positions_equal: true
+  # probe-less: the brain model keeps its own head and the task's output size.
+  # Models with their own head override these; models carrying an internal
+  # merger set ``downstream_model_wrapper: null``.
+  aggregation: null
+  probe_config: null
+brain_model_config:
+  name: EEGNet

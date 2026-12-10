@@ -21,12 +21,15 @@ from collections import defaultdict
 from difflib import get_close_matches
 from itertools import compress
 from pathlib import Path
+from types import SimpleNamespace
 
 import mne
 import mne.baseline  # type: ignore
+import nibabel
 import numpy as np
 import pandas as pd
 import pydantic
+import scipy.signal
 import sklearn.preprocessing
 import torch
 from exca import MapInfra
@@ -34,6 +37,7 @@ from exca.cachedict import DumpContext
 from exca.helpers import DiscriminatedModel
 from mne._fiff.pick import _VALID_CHANNEL_TYPES  # type: ignore
 from mne.annotations import _annotations_starts_stops  # type: ignore
+from scipy.sparse import csr_matrix
 from tqdm import tqdm
 
 import neuralset as ns
@@ -848,10 +852,11 @@ class MneRaw(_ChannelSlots, BaseExtractor):
     ) -> mne.io.Raw:
         notch_filter = [notch_filter] if isinstance(notch_filter, float) else notch_filter
         notch_freqs: list[float] = []
+        nyquist = raw.info["sfreq"] / 2
         for freq in notch_filter:
-            notch_freqs.extend(
-                np.arange(freq, min(raw.info["sfreq"] / 2, 301), freq).tolist()  # type: ignore
-            )
+            harmonics = np.arange(freq, min(nyquist, 301), freq).tolist()  # type: ignore
+            # MNE's notch stop band (f + f / 400 + 0.5 Hz) must end below Nyquist
+            notch_freqs.extend(f for f in harmonics if f * 1.0025 + 0.5 < nyquist)
 
         if len(notch_freqs) == 0:
             logger.info("Not applying notch filter as no valid frequencies were found.")
@@ -883,6 +888,12 @@ class MneRaw(_ChannelSlots, BaseExtractor):
                 "Setting it to None."
             )
             h_freq = None
+        if l_freq is not None and l_freq >= sfreq / 2:
+            logger.warning(
+                "Highpass filter cutoff frequency is higher than or equal to the Nyquist frequency. "
+                "Setting it to None."
+            )
+            l_freq = None
         # raw.filter filters each span between these annotations separately
         skip_by_annotation = ("edge", "bad_acq_skip")
         if method == "iir":
@@ -1420,7 +1431,7 @@ class FnirsExtractor(MneRaw):
     4. Convert raw intensity data to optical density
     5. Exclude channels based on scalp coupling index
     6. Apply Temporal Derivative Distribution Repair (TDDR) to reduce motion artifacts
-    7. Compute haemodynamic responses from optical density
+    7. Compute hemodynamic responses from optical density
     8. Band-pass filtering
     9. Enhance negatively correlated signals
     10. Resampling
@@ -1483,7 +1494,9 @@ class FnirsExtractor(MneRaw):
 
         # step prerequisites
         if self.compute_heamo_response and not self.compute_optical_density:
-            msg = "Computing haemodynamic response requires computing optical density first."
+            msg = (
+                "Computing hemodynamic response requires computing optical density first."
+            )
             raise ValueError(msg)
         if self.scalp_coupling_index_threshold is not None:
             if not self.compute_optical_density:
@@ -1492,7 +1505,7 @@ class FnirsExtractor(MneRaw):
                 )
 
         if self.enhance_negative_correlation and not self.compute_heamo_response:
-            msg = "Applying negative correlation enhancement requires haemodynamic responses."
+            msg = "Applying negative correlation enhancement requires hemodynamic responses."
             raise ValueError(msg)
 
     def _preprocess_raw(self, raw: mne.io.Raw, event: etypes.MneRaw) -> MneTimedArray:
@@ -1987,7 +2000,7 @@ class MaskProjector(BaseFmriProjector):
                     atlas = datasets.fetch_atlas_harvard_oxford(
                         f"sub-maxprob-thr50-{self.resolution}mm"
                     )
-                # CSF (lateral ventricles) is not subcortical grey matter
+                # CSF (lateral ventricles) is not subcortical gray matter
                 excluded = ["Cortex", "White", "Stem", "Background", "Ventricle"]
                 selected_indices = [
                     i
@@ -2029,7 +2042,9 @@ class AtlasProjector(BaseFmriProjector):
     Parameters
     ----------
     atlas : str
-        Atlas name; must match a ``nilearn.datasets.fetch_atlas_{atlas}`` function.
+        ``"schaefer400x7_tians3_buckner7"`` or ``"brainnetome246"`` (pinned
+        downloads, no ``atlas_kwargs``), or the name of a
+        ``nilearn.datasets.fetch_atlas_{atlas}`` function.
     atlas_kwargs : dict | None
         Keyword arguments forwarded to the nilearn fetch function.
         Validated against the function signature at init time.
@@ -2041,6 +2056,13 @@ class AtlasProjector(BaseFmriProjector):
         yields the same parcels: required to stack ROI features across subjects
         (e.g. connectivity); pair with a low-resolution atlas (``resolution_mm=2``)
         to keep the resample affordable.
+    keep_all_labels : bool
+        Deterministic atlases only: return one row per label of the atlas, in
+        label order, all-zero for a label that is absent from the scan's grid
+        (``resampling_target="data"``: e.g. a region outside the field of
+        view). A row then always holds the same region, as with ``"labels"``
+        but without resampling every scan: for models that tell regions apart
+        by their row.
 
     Examples
     --------
@@ -2048,13 +2070,42 @@ class AtlasProjector(BaseFmriProjector):
     >>> AtlasProjector(atlas="difumo", atlas_kwargs={"dimension": 64})
     """
 
+    _NIFTI_ATLASES: tp.ClassVar[dict[str, dict[str, str]]] = {
+        # Brain-Semantoks' atlas: Schaefer-400 (7 networks), Tian-S3, Buckner-7
+        "schaefer400x7_tians3_buckner7": {
+            "url": (
+                "https://huggingface.co/SamGijsen/Brain-Semantoks/resolve/"
+                "e7d7bcd8fada4a182204b0d78188ca47bd3f3eb6/"
+                "schaefer400_tian50_buckner7_MNI152_2mm.nii.gz"
+            ),
+            "filename": "schaefer400_tian50_buckner7_MNI152_2mm.nii.gz",
+        },
+        # the Brainnetome atlas (Fan et al., Cereb Cortex 2016) that Brain-OF
+        # parcellates fMRI with: 246 regions (210 cortical, 36 subcortical; odd labels
+        # left), from the Brain-OF repository (Apache-2.0 code); the official release
+        # (atlas.brainnetome.org) states no license and asks to cite Fan et al. 2016
+        "brainnetome246": {
+            "url": (
+                "https://raw.githubusercontent.com/HanningGuo/BrainOF/"
+                "7493659034c0aa289b5bea7e1dea7f7160b75dce/dataset_maker/"
+                "Brainnetome%20Atlas/BN_Atlas_246_2mm.nii.gz"
+            ),
+            "filename": "BN_Atlas_246_2mm.nii.gz",
+        },
+    }
     atlas: str
     atlas_kwargs: dict[str, tp.Any] | None = None
     resampling_target: tp.Literal["data", "labels"] = "data"
+    keep_all_labels: bool = False
     _masker: tp.Any = pydantic.PrivateAttr(default=None)
+    _all_labels: tp.Any = pydantic.PrivateAttr(default=None)
 
     def model_post_init(self, __context: tp.Any) -> None:
         super().model_post_init(__context)
+        if self.atlas in self._NIFTI_ATLASES:
+            if self.atlas_kwargs is not None:
+                raise ValueError(f"Atlas {self.atlas!r} takes no atlas_kwargs")
+            return
         import nilearn.datasets as nds
 
         func_name = f"fetch_atlas_{self.atlas}"
@@ -2068,6 +2119,9 @@ class AtlasProjector(BaseFmriProjector):
                     raise ValueError(f"Invalid {func_name} argument: {k!r}")
 
     def get_atlas(self) -> tp.Any:
+        if self.atlas in self._NIFTI_ATLASES:
+            spec = self._NIFTI_ATLASES[self.atlas]
+            return SimpleNamespace(maps=_fetch_atlas_file(spec["url"], spec["filename"]))
         from nilearn import datasets
 
         atlas_func = getattr(datasets, f"fetch_atlas_{self.atlas}")
@@ -2101,7 +2155,31 @@ class AtlasProjector(BaseFmriProjector):
         if len(rec.shape) != 4:
             raise ValueError(f"Atlas projection requires 4D data, got {rec.shape}")
         masker = self._get_masker()
-        return masker.fit_transform(rec).T  # (n_parcels, time)
+        signals = masker.fit_transform(rec).T  # (n_parcels, time)
+        if self.keep_all_labels and not hasattr(masker, "maps_img"):  # labels
+            signals = self._fill_absent_labels(masker, signals)
+        return signals
+
+    def _fill_absent_labels(self, masker: tp.Any, signals: np.ndarray) -> np.ndarray:
+        """One row per atlas label, zero for those the fitted masker lost."""
+        if self._all_labels is None:
+            labels = np.unique(np.asarray(masker.labels_img.get_fdata()))
+            self._all_labels = labels[labels != masker.background_label]
+        all_labels = self._all_labels
+        present = np.array(
+            [v for k, v in masker.region_ids_.items() if k != "background"]
+        )
+        rows = np.searchsorted(all_labels, present)
+        if len(present) != signals.shape[0] or not np.array_equal(
+            all_labels[np.minimum(rows, len(all_labels) - 1)], present
+        ):
+            raise RuntimeError(
+                f"{len(present)} parcel ids for {signals.shape[0]} rows, or ids "
+                "missing from the atlas"
+            )
+        out = np.zeros((len(all_labels), signals.shape[1]), dtype=signals.dtype)
+        out[rows] = signals
+        return out
 
 
 class _RoiSubsetProjector(BaseFmriProjector):
@@ -2564,6 +2642,120 @@ def _fetch_atlas_file(url: str, filename: str) -> str:
     return str(destination)
 
 
+def _dlabel_labels(dlabel: str) -> np.ndarray:
+    """Load a dlabel as a canonical ``(91282,)`` integer label vector."""
+    image = nibabel.load(dlabel)
+    labels = np.asarray(image.get_fdata()).astype(np.int64).reshape(-1)  # type: ignore[attr-defined]
+    if labels.size != HCP_CIFTI_91K_SIZE:
+        raise ValueError(
+            f"{dlabel} contains {labels.size} labels; expected a complete "
+            f"{HCP_CIFTI_91K_SIZE}-grayordinate dlabel."
+        )
+    return labels
+
+
+# one operator per dlabel: every recording shares the canonical 91k order
+@functools.lru_cache(maxsize=4)
+def _dlabel_avg_operator(dlabel: str) -> tp.Any:
+    """Build a stable numbered-ROI averaging operator for a dlabel."""
+    labels = _dlabel_labels(dlabel)
+    n_labels = int(labels.max()) + 1
+    counts = np.bincount(labels, minlength=n_labels).astype(np.float64)
+    counts[counts == 0] = 1.0
+    weights = 1.0 / counts[labels]
+    columns = np.arange(labels.size)
+    return csr_matrix((weights, (labels, columns)), shape=(n_labels, labels.size))
+
+
+class CiftiParcelAverageProjector(BaseFmriProjector):
+    """Parcel-average canonical HCP 91k CIFTI data with a known dlabel atlas.
+
+    Parameters
+    ----------
+    atlas : str
+        Atlas, with its returned parcels in order: ``"schaefer400_tians3"``
+        (Tian-S3, then Schaefer-400 with 17 networks), ``"schaefer400x7_tians3"``
+        (Schaefer-400 with 7 networks, then Tian-S3) or ``"schaefer400x17"``
+        (Schaefer-400 with 17 networks only).
+    """
+
+    _DLABEL_ATLASES: tp.ClassVar[dict[str, dict[str, tp.Any]]] = {
+        "schaefer400_tians3": {
+            "url": (
+                "https://raw.githubusercontent.com/yetianmed/subcortex/"
+                "dcad93421ea8021d6c5738df0a915a2223cd82aa/Group-Parcellation/3T/"
+                "Cortex-Subcortex/"
+                "Schaefer2018_400Parcels_17Networks_order_Tian_Subcortex_S3.dlabel.nii"
+            ),
+            "filename": (
+                "Schaefer2018_400Parcels_17Networks_order_Tian_Subcortex_S3.dlabel.nii"
+            ),
+            "label_ranges": ((1, 451),),  # Tian-S3, then Schaefer-400
+        },
+        "schaefer400x7_tians3": {
+            "url": (
+                "https://raw.githubusercontent.com/yetianmed/subcortex/"
+                "dcad93421ea8021d6c5738df0a915a2223cd82aa/Group-Parcellation/3T/"
+                "Cortex-Subcortex/"
+                "Schaefer2018_400Parcels_7Networks_order_Tian_Subcortex_S3.dlabel.nii"
+            ),
+            "filename": (
+                "Schaefer2018_400Parcels_7Networks_order_Tian_Subcortex_S3.dlabel.nii"
+            ),
+            "label_ranges": ((51, 451), (1, 51)),  # Schaefer-400, then Tian-S3
+        },
+        "schaefer400x17": {
+            "url": (
+                "https://raw.githubusercontent.com/yetianmed/subcortex/"
+                "dcad93421ea8021d6c5738df0a915a2223cd82aa/Group-Parcellation/3T/"
+                "Cortex-Subcortex/"
+                "Schaefer2018_400Parcels_17Networks_order_Tian_Subcortex_S3.dlabel.nii"
+            ),
+            "filename": (
+                "Schaefer2018_400Parcels_17Networks_order_Tian_Subcortex_S3.dlabel.nii"
+            ),
+            "label_ranges": ((51, 451),),  # Schaefer-400 only
+        },
+    }
+    atlas: str
+
+    @pydantic.field_validator("atlas")
+    @classmethod
+    def _validate_atlas(cls, value: str) -> str:
+        if value not in cls._DLABEL_ATLASES:
+            raise ValueError(
+                f"Unknown atlas {value!r}; choose from {sorted(cls._DLABEL_ATLASES)}"
+            )
+        return value
+
+    def apply(self, rec: tp.Any, **kwargs: tp.Any) -> np.ndarray:
+        return self.project(rec.get_fdata())
+
+    def project(self, data: np.ndarray) -> np.ndarray:
+        """Parcel-average a ``(nodes, time)`` grayordinate array."""
+        data = np.asarray(data, dtype=np.float32)
+        if data.ndim != 2:
+            raise ValueError(
+                "CiftiParcelAverageProjector requires 2-D (nodes, time) grayordinate "
+                f"data, got {data.shape}. Use a CIFTI input space (a ``.dtseries.nii``)."
+            )
+        if data.shape[0] != HCP_CIFTI_91K_SIZE:
+            raise ValueError(
+                "CiftiParcelAverageProjector requires CIFTI/HCP grayordinate input "
+                f"({HCP_CIFTI_91K_SIZE} nodes), got {data.shape[0]}."
+            )
+        spec = self._DLABEL_ATLASES[self.atlas]
+        path = _fetch_atlas_file(spec["url"], spec["filename"])
+        parcelled = _dlabel_avg_operator(path) @ data
+        rows = np.concatenate([np.arange(*bounds) for bounds in spec["label_ranges"]])
+        if parcelled.shape[0] <= rows.max():
+            raise ValueError(
+                f"Atlas {self.atlas!r} provides only {parcelled.shape[0] - 1} "
+                f"numbered labels; expected labels through {rows.max()}."
+            )
+        return np.asarray(parcelled[rows], dtype=np.float32)
+
+
 # ---------------------------------------------------------------------------
 # FmriExtractor
 # ---------------------------------------------------------------------------
@@ -2581,7 +2773,8 @@ class FmriExtractor(BaseExtractor):
     1. **Spatial smoothing** (``fwhm``): isotropic Gaussian kernel.
     2. **Spatial projection** (``projection``): to an array [n_features, time].
     3. **Signal cleaning** (``cleaning``): ``nilearn.signal.clean``.
-    4. **Temporal resampling** (``frequency``): ``np.interp``.
+    4. **Temporal resampling** (``frequency``): ``np.interp`` (after a low-pass
+       when downsampling, with ``antialias``).
 
     Parameters
     ----------
@@ -2595,6 +2788,7 @@ class FmriExtractor(BaseExtractor):
         * ``MaskProjector(mask="mni152_gm", resolution=2)`` (-> [n_voxels, time])
         * ``AtlasProjector(atlas="schaefer_2018", atlas_kwargs={"n_rois": 400})``
           (-> [n_parcels, time])
+        * ``CiftiParcelAverageProjector(atlas="schaefer400_tians3")``
         * ``CiftiProjector(selected_rois={"cortex"})``
         * ``GlasserProjector(selected_rois={"V1"})``
         * ``None`` — keep raw volumetric / surface data
@@ -2603,6 +2797,9 @@ class FmriExtractor(BaseExtractor):
         ``None`` skips all cleaning.
     frequency : ``"native"`` | float
         Target sampling frequency; ``"native"`` keeps the recording's.
+    antialias : bool
+        Before downsampling, ``scipy.signal.decimate``'s zero-phase Chebyshev I
+        low-pass (order 8, 0.05 dB, cut-off at 0.8 of the new Nyquist frequency).
     padding : int | ``"auto"`` | None
         Zero-pad the feature axis of 2-D (features, time) data to this size, or with
         ``"auto"`` to the largest over the events passed to :meth:`prepare`.
@@ -2633,6 +2830,7 @@ class FmriExtractor(BaseExtractor):
     projection: BaseFmriProjector | None = None
     cleaning: FmriCleaner | None = FmriCleaner()
     frequency: tp.Literal["native"] | float = "native"
+    antialias: bool = False
     padding: int | tp.Literal["auto"] | None = None
     query: base.Query | None = None
     _QUERY_FIELDS: tp.ClassVar[frozenset[str]] = frozenset({"space", "preproc", "study"})
@@ -2769,7 +2967,7 @@ class FmriExtractor(BaseExtractor):
                 "fsaverage",
                 "fsaverage7",
             ]
-        elif isinstance(self.projection, CiftiProjector):
+        elif isinstance(self.projection, (CiftiProjector, CiftiParcelAverageProjector)):
             # CIFTI-only: subcortical structures exist only in grayordinate space.
             candidate_spaces = ["fsLR"]
         else:
@@ -2798,6 +2996,14 @@ class FmriExtractor(BaseExtractor):
             )
             self._padding = max(feature_counts)
         super().prepare(events)  # data cached: only records the output shape
+
+    @staticmethod
+    def _antialias(data: np.ndarray, cutoff: float) -> np.ndarray:
+        """``scipy.signal.decimate``'s zero-phase Chebyshev I low-pass (order 8, 0.05 dB,
+        even padding) along the last axis; ``cutoff`` is a fraction of the Nyquist
+        frequency (0.8 x new / old frequency before downsampling)."""
+        sos = scipy.signal.cheby1(8, 0.05, cutoff, output="sos")
+        return scipy.signal.sosfiltfilt(sos, data, axis=-1, padtype="even")
 
     @staticmethod
     def _resample_trs(
@@ -2877,6 +3083,8 @@ class FmriExtractor(BaseExtractor):
         if self.frequency not in ("native", event.frequency):
             orig_tr = 1 / event.frequency
             new_tr = 1 / float(self.frequency)
+            if self.antialias and new_tr > orig_tr:
+                data = self._antialias(data, 0.8 * orig_tr / new_tr)
             data, _ = self._resample_trs(data, orig_tr, new_tr)
 
         freq = event.frequency if self.frequency == "native" else self.frequency

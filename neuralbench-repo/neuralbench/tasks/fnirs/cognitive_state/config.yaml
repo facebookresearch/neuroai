@@ -1,0 +1,50 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
+# Which of seven 3 min tasks is performed: mental arithmetic, auditory 2-back,
+# right-arm motor imagery, passive or active arm movement, 2-back on a running
+# sum, or that 2-back answered with an arm movement (Ajra2026Multimodal).  Each
+# task is its own recording, in random order, so the split holds out whole
+# participants.
+
+data:
+  study:
+    source:
+      name: Ajra2026Multimodal
+    select_blocks:
+      name: QueryEvents
+      query: "type == 'Fnirs' or description == 'block'"
+    split:
+      name: SklearnSplit
+      split_by: subject  # each task is its own recording, in random order (header)
+      valid_split_ratio: 0.2
+      test_split_ratio: 0.2
+      valid_random_state: 33
+      test_random_state: 33
+  target:
+    =replace=: true
+    name: LabelEncoder
+    event_types: Stimulus
+    event_field: task
+    return_one_hot: true
+    aggregation: trigger
+  # six 30 s windows over each 180 s block
+  trigger_event_type: Stimulus
+  start: 0.0
+  duration: 30.0
+  stride: 30.0
+  stride_drop_incomplete: true
+  summary_columns: [task]
+# one class per CMx7-MM task: coarser labels decode no better (task page, Controls)
+brain_model_output_size: &brain_model_output_size 7
+trainer_config.monitor: val/bal_acc
+trainer_config.mode: max
+loss:
+  name: CrossEntropyLoss
+  kwargs:
+    label_smoothing: 0.1
+metrics: !!python/object/apply:neuralbench.metric_configs.get_classification_metric_configs
+  - *brain_model_output_size

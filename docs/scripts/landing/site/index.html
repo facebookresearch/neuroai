@@ -1,0 +1,261 @@
+<!doctype html>
+<html lang="en" data-nb-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NeuralBench</title>
+<script>/* set the theme before first paint (nb-landing.js keeps it in sync afterwards) */
+(function () { var p, h = document.documentElement.getAttribute("data-theme"); try { p = localStorage.getItem("nb-landing-theme"); } catch (e) {}
+  var t = (p === "light" || p === "dark") ? p : (h === "light" || h === "dark") ? h : (window.matchMedia && matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+  document.documentElement.setAttribute("data-nb-theme", t); })();</script>
+<link rel="stylesheet" href="nb-landing.css">
+<script src="https://cdn.jsdelivr.net/npm/plotly.js-dist-min@3.0.1/plotly.min.js" integrity="sha384-8cEu0XVLh4s92OG4Ua4ZS75MN//b+0KqyCrhQqaXgHMVHnKC3DNVhwUyH5spa1J2" crossorigin="anonymous" charset="utf-8"></script>
+<!--DATA-->
+<script src="nb-landing.js"></script>
+</head>
+<body>
+<button id="theme-toggle" class="theme-btn" type="button"></button>
+<nav id="pagenav" class="pagenav" aria-label="Sections"><div class="pagenav-inner" id="pagenav-links"></div></nav>
+<main>
+<a class="to-results" id="to-results" href="#results-head" hidden>Explore the results <span aria-hidden="true">↓</span></a>
+
+<header class="hero">
+  <div class="hero-main">
+    <!-- the neuralbench logo (docs/_static/logos/neuralbench-on-{light,dark}.svg), inlined: one SVG, its ink
+         and accent from the theme's --logo-ink / --logo-acc -->
+    <h1 class="nb-logo-h1"><svg class="nb-logo" viewBox="0 0 319.13 64" role="img" aria-label="NeuralBench"><title>NeuralBench</title><g><path d="M32 8 C25 6 20 10 19 15 C12 15 8 21 10 27 C5 31 5 39 10 43 C9 50 14 56 21 55 C24 59 29 60 32 57" fill="none" class="lg-ink-s" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"></path><path d="M19 15 C21 19 21 22 18 25 M10 43 C14 41 17 42 19 45 M10 35 H20" fill="none" class="lg-ink-s" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"></path></g><rect x="36" y="36" width="6" height="12" rx="2" class="lg-acc"></rect><rect x="45" y="28" width="6" height="20" rx="2" class="lg-acc"></rect><rect x="54" y="18" width="6" height="30" rx="2" class="lg-acc"></rect><path d="M78.755 44.0V23.195H83.581V32.125H83.239Q83.239 28.9235 84.07025 26.7955Q84.9015 24.6675 86.55924999999999 23.598750000000003Q88.217 22.53 90.62049999999999 22.53H90.8865Q94.525 22.53 96.4535 24.909750000000003Q98.382 27.2895 98.382 32.0965V44.0H92.283V31.764000000000003Q92.283 30.092 91.30924999999999 29.0375Q90.3355 27.983 88.6445 27.983Q86.9345 27.983 85.89425 29.05175Q84.854 30.1205 84.854 31.878V44.0Z M112.309 44.741Q109.64899999999999 44.741 107.62549999999999 43.829Q105.60199999999999 42.917 104.24349999999998 41.37325Q102.88499999999999 39.8295 102.18199999999999 37.9105Q101.47899999999998 35.9915 101.47899999999998 33.968V33.227000000000004Q101.47899999999998 31.137 102.18199999999999 29.20375Q102.88499999999999 27.270500000000002 104.22925 25.755250000000004Q105.5735 24.240000000000002 107.55425 23.347Q109.535 22.454 112.08099999999999 22.454Q115.44399999999999 22.454 117.74775 23.95025Q120.05149999999999 25.4465 121.25324999999998 27.87375Q122.45499999999998 30.301000000000002 122.45499999999998 33.132V35.1935H104.044V31.7165H118.79749999999999L116.79299999999999 33.341Q116.79299999999999 31.46 116.26575 30.1395Q115.73849999999999 28.819000000000003 114.69824999999999 28.116Q113.65799999999999 27.413 112.08099999999999 27.413Q110.5135 27.413 109.40199999999999 28.13025Q108.2905 28.8475 107.71574999999999 30.229750000000003Q107.14099999999999 31.612000000000002 107.14099999999999 33.626Q107.14099999999999 35.4785 107.68724999999999 36.8655Q108.23349999999999 38.2525 109.37349999999999 39.01725Q110.5135 39.782 112.309 39.782Q113.9905 39.782 115.064 39.1455Q116.13749999999999 38.509 116.49849999999999 37.5305H122.08449999999999Q121.63799999999999 39.649 120.31275 41.283Q118.98749999999998 42.917 116.95924999999998 43.829Q114.93099999999998 44.741 112.309 44.741Z M132.753 44.665Q129.17149999999998 44.665 127.21924999999999 42.32325Q125.267 39.9815 125.267 35.2505V23.1855H131.36599999999999V35.5735Q131.36599999999999 37.2265 132.31599999999997 38.21925Q133.266 39.212 134.8715 39.212Q136.49599999999998 39.212 137.5125 38.19075Q138.529 37.1695 138.529 35.4215V23.1855H144.628V44.0H139.802V35.2125H140.201Q140.201 38.3855 139.38875 40.485Q138.57649999999998 42.5845 136.98524999999998 43.62475Q135.39399999999998 44.665 133.01899999999998 44.665Z M149.47299999999998 44.0V23.195H154.29899999999998V32.125H154.20399999999998Q154.20399999999998 27.7075 156.07549999999998 25.30875Q157.947 22.91 161.51899999999998 22.91H162.31699999999998V28.173000000000002H160.797Q158.2985 28.173000000000002 156.93525 29.51725Q155.572 30.8615 155.572 33.3885V44.0Z M177.2985 44.0V37.863H176.29149999999998V31.175Q176.29149999999998 29.569499999999998 175.522 28.776249999999997Q174.7525 27.983 173.08999999999997 27.983Q172.254 27.983 170.886 28.021Q169.518 28.059 168.0645 28.125500000000002Q166.611 28.192 165.433 28.268V23.138Q166.326 23.062 167.49925 22.99075Q168.67249999999999 22.9195 169.93124999999998 22.88625Q171.19 22.853 172.273 22.853Q175.47449999999998 22.853 177.66424999999998 23.750750000000004Q179.85399999999998 24.648500000000002 180.98924999999997 26.491500000000002Q182.12449999999998 28.3345 182.12449999999998 31.241500000000002V44.0ZM170.64849999999998 44.532Q168.4255 44.532 166.72975 43.738749999999996Q165.034 42.9455 164.084 41.449250000000006Q163.134 39.953 163.134 37.863Q163.134 35.554500000000004 164.31674999999998 34.09625Q165.49949999999998 32.638 167.618 31.93975Q169.73649999999998 31.241500000000002 172.52949999999998 31.241500000000002H176.95649999999998V34.6045H172.49149999999997Q170.886 34.6045 170.0215 35.39775Q169.15699999999998 36.191 169.15699999999998 37.4925Q169.15699999999998 38.7655 170.0215 39.54925Q170.886 40.333 172.49149999999997 40.333Q173.49849999999998 40.333 174.32025 39.971999999999994Q175.142 39.611 175.67874999999998 38.73224999999999Q176.2155 37.8535 176.29149999999998 36.305L177.7355 37.806Q177.54549999999998 39.972 176.6905 41.463499999999996Q175.8355 42.955 174.3345 43.7435Q172.8335 44.532 170.64849999999998 44.532Z M186.80799999999996 44.0V16.26H192.90699999999998V44.0ZM184.33799999999997 20.744V16.26H192.90699999999998V20.744Z" class="lg-ink-f"/><path d="M210.558 44.684Q207.99299999999997 44.684 206.06449999999995 43.6105Q204.13599999999997 42.537 203.03875 40.470749999999995Q201.9415 38.4045 201.856 35.4405H202.55899999999997V44.0H197.73299999999998V16.26H203.832V30.3485L202.36899999999997 32.182Q202.49249999999998 29.047 203.58499999999998 26.9Q204.67749999999998 24.753 206.56799999999998 23.6605Q208.4585 22.568 210.89049999999997 22.568Q213.028 22.568 214.757 23.3565Q216.486 24.145 217.70675 25.57Q218.92749999999998 26.995 219.58299999999997 28.918750000000003Q220.2385 30.8425 220.2385 33.1225V33.9775Q220.2385 36.2575 219.57824999999997 38.20025Q218.91799999999998 40.143 217.64499999999998 41.606Q216.37199999999999 43.069 214.58599999999998 43.8765Q212.79999999999998 44.684 210.558 44.684ZM208.9715 39.611Q210.51049999999998 39.611 211.67424999999997 38.836749999999995Q212.83799999999997 38.0625 213.48874999999998 36.689750000000004Q214.13949999999997 35.317 214.13949999999997 33.55Q214.13949999999997 31.7545 213.48399999999998 30.42925Q212.8285 29.104 211.67899999999997 28.372500000000002Q210.52949999999998 27.641000000000002 208.9715 27.641000000000002Q207.575 27.641000000000002 206.37324999999998 28.272750000000002Q205.17149999999998 28.9045 204.42575 30.11575Q203.67999999999998 31.326999999999998 203.67999999999998 33.037V34.443Q203.67999999999998 36.077 204.45899999999997 37.23125Q205.23799999999997 38.3855 206.45399999999998 38.99825Q207.67 39.611 208.9715 39.611Z M233.225 44.741Q230.565 44.741 228.54149999999998 43.829Q226.518 42.917 225.15949999999998 41.37325Q223.801 39.8295 223.09799999999998 37.9105Q222.39499999999998 35.9915 222.39499999999998 33.968V33.227000000000004Q222.39499999999998 31.137 223.09799999999998 29.20375Q223.801 27.270500000000002 225.14524999999998 25.755250000000004Q226.4895 24.240000000000002 228.47025 23.347Q230.451 22.454 232.99699999999999 22.454Q236.35999999999999 22.454 238.66375 23.95025Q240.96749999999997 25.4465 242.16924999999998 27.87375Q243.37099999999998 30.301000000000002 243.37099999999998 33.132V35.1935H224.95999999999998V31.7165H239.71349999999998L237.709 33.341Q237.709 31.46 237.18175 30.1395Q236.65449999999998 28.819000000000003 235.61424999999997 28.116Q234.57399999999998 27.413 232.99699999999999 27.413Q231.4295 27.413 230.31799999999998 28.13025Q229.20649999999998 28.8475 228.63174999999998 30.229750000000003Q228.057 31.612000000000002 228.057 33.626Q228.057 35.4785 228.60325 36.8655Q229.1495 38.2525 230.28949999999998 39.01725Q231.4295 39.782 233.225 39.782Q234.9065 39.782 235.98 39.1455Q237.05349999999999 38.509 237.41449999999998 37.5305H243.0005Q242.55399999999997 39.649 241.22875 41.283Q239.90349999999998 42.917 237.87525 43.829Q235.84699999999998 44.741 233.225 44.741Z M246.63899999999998 44.0V23.195H251.46499999999997V32.125H251.123Q251.123 28.9235 251.95425 26.7955Q252.78549999999998 24.6675 254.44324999999998 23.598750000000003Q256.101 22.53 258.5045 22.53H258.77049999999997Q262.409 22.53 264.3375 24.909750000000003Q266.26599999999996 27.2895 266.26599999999996 32.0965V44.0H260.167V31.764000000000003Q260.167 30.092 259.19325 29.0375Q258.2195 27.983 256.5285 27.983Q254.81849999999997 27.983 253.77824999999999 29.05175Q252.738 30.1205 252.738 31.878V44.0Z M280.0125 44.741Q277.30499999999995 44.741 275.31475 43.84325Q273.3245 42.9455 271.99924999999996 41.42075Q270.674 39.896 270.0185 37.977000000000004Q269.363 36.058 269.363 34.025V33.284Q269.363 31.1465 270.047 29.198999999999998Q270.731 27.2515 272.07525 25.73625Q273.41949999999997 24.221 275.405 23.3375Q277.3905 22.454 279.9935 22.454Q282.796 22.454 284.95725 23.5465Q287.1185 24.639 288.41049999999996 26.567500000000003Q289.7025 28.496000000000002 289.8545 31.023H283.90749999999997Q283.7555 29.6075 282.77225 28.63375Q281.789 27.66 279.9935 27.66Q278.4545 27.66 277.45225 28.42Q276.45 29.18 275.956 30.5195Q275.462 31.859 275.462 33.6545Q275.462 35.3455 275.91324999999995 36.689750000000004Q276.36449999999996 38.034 277.37149999999997 38.784499999999994Q278.3785 39.535 280.0125 39.535Q281.238 39.535 282.09299999999996 39.098Q282.948 38.661 283.4515 37.877250000000004Q283.955 37.0935 284.07849999999996 36.058H290.02549999999997Q289.883 38.6515 288.553 40.599000000000004Q287.22299999999996 42.5465 285.02374999999995 43.64375Q282.8245 44.741 280.0125 44.741Z M293.11299999999994 44.0V16.26H299.21199999999993V32.258H298.29999999999995Q298.29999999999995 29.113500000000002 299.09324999999995 26.942750000000004Q299.88649999999996 24.772000000000002 301.44924999999995 23.651000000000003Q303.01199999999994 22.53 305.35849999999994 22.53H305.62449999999995Q309.10149999999993 22.53 310.92074999999994 24.985750000000003Q312.73999999999995 27.4415 312.73999999999995 32.1535V44.0H306.64099999999996V31.764000000000003Q306.64099999999996 30.0635 305.63874999999996 29.02325Q304.63649999999996 27.983 303.00249999999994 27.983Q301.31149999999997 27.983 300.26174999999995 29.085Q299.21199999999993 30.187 299.21199999999993 31.9825V44.0Z" class="lg-acc"/></svg></h1>
+    <p class="tagline">A unified benchmark for brain models across EEG, MEG, iEEG, fMRI and fNIRS: every model evaluated with one protocol.</p>
+    <div class="counters" id="counters"></div>
+    <p class="counters-ext" id="counters-ext"></p>
+    <div class="cta">
+      <div class="links" id="hero-links"></div>
+      <div class="install"><code id="pip-cmd">pip install neuralbench</code><button class="copy" id="pip-copy" title="Copy to clipboard">Copy</button></div>
+    </div>
+    <a class="feat-callout" id="feat-callout" href="#" hidden></a>
+  </div>
+</header>
+
+<section id="blog" class="blog">
+  <h2>Results in brief</h2>
+  <p class="lede" id="blog-lede"></p>
+
+
+
+  <figure class="bfig" id="glance">
+    <div class="bfig-head"><b class="bfig-t">NeuralBench at a glance</b><span class="pn-spacer"></span><div class="segs" id="glance-mode" role="group" aria-label="Score shown"></div>
+    <p class="take" id="glance-take"></p><button type="button" class="replay" id="glance-replay">↻ Replay</button></div>
+    <div class="glance-hint">Swipe sideways to see every device's scores →</div>
+    <div class="glance-card"><div id="glance-svg"></div></div>
+    <details class="about-fig"><summary>About this figure</summary><p>Left: the five recording devices and the task categories their tasks cover (disc area: number of tasks). Right: one mark per model on each device, fine-tuned (AP-FT): its mean score relative to each task's best model, as in the paper's Fig. 1, or its NeuralBench score. Mark: circle, foundation model; star, pretrained on several devices; square, task-specific model; triangle, handcrafted features. Hover for details; click a disc to browse its tasks, a device or a mark to open its rankings.</p></details>
+  </figure>
+
+  <figure class="bfig" id="fig-params">
+    <div class="bfig-head"><b class="bfig-t">Score against model size, per device</b><span class="pn-spacer"></span><div class="segs" id="fig-params-mode" role="group" aria-label="Adaptation of the foundation models"></div>
+    <p class="take" id="fig-params-take"></p></div>
+    <div class="fp-grid" id="fig-params-panels"></div>
+    <div class="fp-legend" aria-hidden="true">
+      <span><svg viewBox="-7 -7 14 14"><defs><linearGradient id="fp-dev-grad" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#1877F2"/><stop offset="0.25" stop-color="#0EAC96"/><stop offset="0.5" stop-color="#5A24C7"/><stop offset="0.75" stop-color="#E42C97"/><stop offset="1" stop-color="#F0701A"/></linearGradient></defs><circle r="5.2" style="fill:url(#fp-dev-grad)"/></svg>foundation model (its device's color)</span>
+      <span><svg viewBox="-7 -7 14 14"><circle r="5.2" style="fill:var(--multi)"/></svg>foundation model pretrained on several devices</span>
+      <span><svg viewBox="-7 -7 14 14"><rect x="-4.3" y="-4.3" width="8.6" height="8.6" rx="1.2"/></svg>task-specific model</span>
+      <span><svg viewBox="-7 -7 14 14"><path d="M0,-5.8 L5.2,3.8 L-5.2,3.8 Z"/></svg>handcrafted features (no trained backbone: at 0)</span>
+    </div>
+    <details class="about-fig"><summary>About this figure</summary><p>NeuralBench score (0 = Dummy, 100 = perfect) of every model against its number of parameters (logarithmic axis), one panel per device; scores are not comparable across devices. Foundation models fine-tuned (AP-FT) or with a frozen encoder (attentive probe); task-specific models and handcrafted features (at 0: no trained backbone) are the same in both. Color: the device; gray: foundation models pretrained on several devices. Named: each device's best foundation model and best task-specific model.<span id="fig-params-miss"></span> Hover for a model; click one to explore it in Scaling.</p></details>
+  </figure>
+</section>
+
+<section id="explore">
+  <h2>Benchmark presentation</h2>
+  <p class="q">What do the tasks, datasets and models of NeuralBench cover, and how does it compare with other benchmarks?</p>
+  <div class="tabs" id="ex-tabs">
+    <button class="tab" data-tab="compare">Compared with other benchmarks</button>
+    <button class="tab" data-tab="structure">Tasks and models</button>
+    <button class="tab" data-tab="quantity">Data quantity</button>
+    <button class="tab" data-tab="sensors">Sensor coverage (3D)</button>
+    <button class="tab" data-tab="datasets">All datasets</button>
+    <button class="tab" data-tab="compute">Compute</button>
+  </div>
+  <div class="controls" id="ex-controls"></div>
+  <div class="take" id="ex-take"></div>
+  <div id="ex-body"></div>
+  <div id="ex-body2"></div>
+  <details class="about-fig"><summary>About this figure</summary><p id="ex-note"></p></details>
+</section>
+
+<section id="browse" class="browse">
+  <h2>Browse every device, task category, task and dataset</h2>
+  <div class="controls sb-controls">
+    <span class="sb-tierlbl">Corpus</span><div class="segs" id="sb-tier" role="group" aria-label="Corpus"></div>
+    <label>Area shows <select id="sb-size">
+      <option value="tasks" selected>one slice per task</option>
+      <option value="datasets">number of datasets</option>
+      <option value="n_subjects">number of subjects</option>
+      <option value="n_recordings">number of recordings</option>
+      <option value="hours_est">recording hours (estimated)</option>
+    </select></label>
+    <span class="muted sb-tierinfo" id="sb-tierinfo"></span>
+  </div>
+  <div class="browse-grid">
+    <div id="sunburst"></div>
+    <aside class="sb-side"><div class="sb-info" id="sb-info"></div><div class="hint" id="sb-hint"></div><div class="counters sb-counters" id="sb-counts"></div></aside>
+  </div>
+</section>
+
+
+
+<section id="results-head" class="sec-head">
+  <h2>Results by device</h2>
+  <p class="q">How do models compare on the single-device NeuralBench scores?</p>
+</section>
+<div id="filterbar"></div>
+
+<section id="results-table" class="rt">
+  <div class="tabs" id="lb-tabs">
+    <button class="tab" data-tab="table">Table</button>
+    <button class="tab" data-tab="rank">Rankings</button>
+    <button class="tab" data-tab="h2h">Head-to-head</button>
+  </div>
+  <div id="rt-pane">
+  <div class="controls" id="rt-controls"></div>
+  <div class="take" id="rt-take"></div>
+  <div class="rt-wrap"><table class="rt-table" id="rt-table"></table></div>
+  <details class="about-fig"><summary>About this table</summary><div id="rt-note"></div></details>
+  </div>
+  <div id="leaderboard" hidden>
+  <div id="lb-rank">
+  <div class="controls">
+    <label>Show <select id="lb-top"><option value="10">top 10 per device</option><option value="all">every model</option></select></label>
+    <label class="chk"><input type="checkbox" id="lb-sem" checked> ± s.e.m.</label>
+    <span id="lb-count" class="muted"></span>
+    <details class="cust" id="lb-cust"><summary>Customize the score</summary><div class="cust-body" id="lb-cust-body"></div></details>
+  </div>
+  <div class="bb-legend" id="lb-legend"></div>
+  <div class="take" id="lb-take"></div>
+  <div id="lb-grid" class="lbgrid"></div>
+  </div>
+  <div id="lb-h2h" hidden>
+    <div class="controls" id="hh-controls"></div>
+    <div class="take" id="hh-take"></div>
+    <div class="hh-wrap"><div id="hh-plot"></div><div id="hh-side"></div></div>
+  </div>
+  <details class="about-fig"><summary>About this figure</summary><p id="lb-about"></p></details>
+  </div>
+</section>
+
+<section id="feat-sec" hidden>
+  <h2>What makes Universal Brain Model work on every device?</h2>
+  <div class="tabs" id="feat-tabs">
+    <button class="tab" data-tab="size">Model size</button>
+    <button class="tab" data-tab="ablations">What each ingredient adds</button>
+    <button class="tab" data-tab="examples">Image reconstructions</button>
+    <button class="tab" data-tab="maps">Over space and time</button>
+  </div>
+  <div class="take" id="feat-take"></div>
+  <div id="feat-body"></div>
+  <details class="about-fig"><summary>About this figure</summary><p id="feat-about"></p></details>
+</section>
+
+<div id="findings"></div>
+<section id="adaptation-sec">
+  <h2>Adaptation</h2>
+  <p class="q">How do the scores and rankings of foundation models change with the adaptation strategy?</p>
+  <div class="tabs" id="h-tabs">
+    <button class="tab" data-tab="summary">Summary</button>
+    <button class="tab" data-tab="ranks">Ranks under each strategy</button>
+  </div>
+  <div class="controls h-pick" id="h-pick"></div>
+  <div class="tabs subtabs" id="h-devtabs"></div>
+  <div class="bb-legend" id="h-legend"></div>
+  <div class="take" id="h-take"></div>
+  <div id="h-plots"></div>
+  <div id="h-agree-wrap">
+  <h3 class="sub-h">Do the two strategies rank the foundation models alike?</h3>
+  <div id="h-agree"></div>
+  </div>
+  <details class="about-fig"><summary>About this figure</summary><p id="h-about"></p></details>
+</section>
+
+<section id="capability-sec">
+  <h2>Robustness</h2>
+  <p class="q">How do frozen representations perform under degraded conditions?</p>
+  <div class="controls i-ctl" id="i-ctl"></div>
+  <div class="bb-legend" id="i-legend"></div>
+  <div class="take" id="i-take"></div>
+  <p class="muted small i-hint" id="i-hint" hidden>Swipe sideways to see every device, or pick one above.</p>
+  <div class="i-wrap"><div id="i-plot"></div></div>
+  <p class="muted small" id="i-note"></p>
+  <details class="about-fig"><summary>About this figure</summary><p>As in the paper's robustness figure: the NeuralBench score on each device's Lite tasks (fMRI: 7 NeuralBench tasks; five seeds) as the data degrade: fewer training data (1 to 100% of the training set), more noise (SNR of the added noise, −18 to 24 dB) and fewer channels (2, 4, 8 or all; fMRI: a fraction of each model's input units). The clean data come last, past an axis break. By default each panel shows the best foundation, task-specific and handcrafted model of the device by clean score; chance dotted. Foundation models are frozen with an attentive probe; the others are trained on the degraded data. fMRI sparsity is not strictly comparable across input spaces; fNIRS-T has no sparsity level. Pick a device or other models above; hover a line for its values.</p></details>
+</section>
+
+<section id="scaling-sec">
+  <h2>Scaling</h2>
+  <p class="q">Do model size, pretraining data or compute predict performance?</p>
+  <div class="controls"><span id="g-dev"></span>
+    <label>x <select id="g-x"><option value="pretrain_n_hours" selected>Pretraining data (hours)</option><option value="n_params">Parameters</option><option value="gpu_hours">GPU-hours to run NeuralBench</option><option value="year">Release date</option></select></label>
+  </div>
+  <div class="take" id="g-take"></div>
+  <div id="g-plot"></div>
+  <details class="about-fig"><summary>About this figure</summary><p>One point per model: its NeuralBench score on one device against its pretraining data (hours, foundation models only), its parameters, the GPU-hours to run NeuralBench or its release date; line: least-squares fit (on log x for the logarithmic axes), with Pearson's r. Color: the device (lighter: task-specific models; gray triangles: handcrafted features); gray circles: foundation models pretrained on several devices. Pretraining hours and release months: from each model's paper; a model without a value is not drawn. Pick a device and the x axis above; hover a point for its model.</p></details>
+</section>
+
+<section id="protocol-sec">
+  <h2>Evaluation protocol</h2>
+  <p class="q">Would other protocol choices change the rankings?</p>
+  <div class="take" id="p-take"></div>
+  <h3 class="sub-h">Lite against Extended</h3>
+  <div id="p-lite"></div>
+  <details class="about-fig"><summary>About this figure</summary><p id="p-about"></p></details>
+</section>
+
+<section id="use">
+  <h2>Use NeuralBench</h2>
+  <p class="q">How do I run a task, or score my own model?</p>
+  <h3 class="sub-h">Quickstart</h3>
+  <div class="nb-code"><button type="button" class="copy" data-copy="qs-code">Copy</button><pre id="qs-code"><code>pip install neuralbench
+neuralbench eeg audiovisual_stimulus --download                       <span class="c"># MNE sample dataset, ~1.5 GB</span>
+neuralbench eeg audiovisual_stimulus --debug                          <span class="c"># quick local check</span>
+neuralbench eeg audiovisual_stimulus -m deep4net dummy                <span class="c"># three seeds each</span>
+neuralbench eeg audiovisual_stimulus -m deep4net dummy --plot-cached  <span class="c"># figures and tables</span></code></pre></div>
+  <p class="use-text">Figures and tables go to <code>SAVE_DIR/outputs/eeg/</code>. <code>--plot-cached</code> reads the runs of the same selection, and scores are normalized against the Dummy baseline.
+    Replace the device and task with any of the <a data-doc="tasks/tasks.html">tasks</a>, change the models with <code>-m</code>, or evaluate a PyTorch model of your own with
+    <a data-doc="generated/neuralbench.evaluate_model.html"><code>neuralbench.evaluate_model</code></a>.</p>
+  <h3 class="sub-h">Documentation</h3>
+  <div class="use-cards" id="use-cards"></div>
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false"><defs><linearGradient id="nb-ic-grad" gradientUnits="userSpaceOnUse" x1="2" y1="2" x2="22" y2="22">
+    <stop offset="0" stop-color="#3487F4"/><stop offset="0.3" stop-color="#2BB6A3"/><stop offset="0.55" stop-color="#6E3ECE"/><stop offset="0.8" stop-color="#E745A3"/><stop offset="1" stop-color="#F28135"/></linearGradient></defs></svg>
+</section>
+
+<section id="cite">
+  <h2>Cite NeuralBench</h2>
+  <p class="use-text">If you use NeuralBench in your research, please cite the <a href="https://github.com/facebookresearch/universal-brain/blob/main/paper/universal_brain_model.pdf" target="_blank" rel="noopener">technical report</a> of this release and the
+    <a href="https://arxiv.org/abs/2605.08495" target="_blank" rel="noopener">NeuralBench white paper</a>:</p>
+  <div class="nb-code"><button type="button" class="copy" data-copy="cite-code">Copy</button><pre id="cite-code"><code>@article{banville2026universal,
+  title  = {Universal Brain Model: A unified and scalable architecture for human brain activity},
+  author = {Banville, Hubert and d'Ascoli, St{\'e}phane and Dahan, Simon
+            and Gadonneix, Julien and Aristimunha, Bruno and others},
+  year   = {2026},
+  url    = {https://github.com/facebookresearch/universal-brain/blob/main/paper/universal_brain_model.pdf},
+}
+
+@article{banville2026neuralbench,
+  title   = {NeuralBench: A Unifying Framework to Benchmark NeuroAI Models},
+  author  = {Banville, Hubert and d'Ascoli, St{\'e}phane and Dahan, Simon
+             and Rapin, J{\'e}r{\'e}my and Careil, Marl{\`e}ne
+             and Benchetrit, Yohann and L{\'e}vy, Jarod
+             and Panchavati, Saarang and Ratouchniak, Antoine
+             and Zhang, Mingfang and Cascardi, Elisa and Begany, Katelyn
+             and Brooks, Teon and King, Jean-R{\'e}mi},
+  year    = {2026},
+  journal = {arXiv preprint arXiv:2605.08495},
+  url     = {https://arxiv.org/abs/2605.08495},
+}</code></pre></div>
+</section>
+
+<footer>
+  <details class="about-fig"><summary>How scores are computed</summary>
+  <p>Each task's score is normalized so that 0 = Dummy (a constant prediction) and 100 = the metric's perfect score; a model's NeuralBench score on a device (NB-EEG, NB-MEG, … score) averages its task scores within each category, then over the categories. Scores are not comparable across devices, so models are ranked per device, among those with results on every task. <a id="scores-link" href="#">How scores, rank intervals and adaptation work</a>.</p>
+  </details>
+  <span id="stamp"></span>
+</footer>
+</main>
+</body>
+</html>

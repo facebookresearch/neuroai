@@ -107,6 +107,20 @@ def test_from_pretrained_build(mocker):
     from_pretrained.assert_called_once()
     kwargs = from_pretrained.call_args[1]
     assert kwargs["drop_prob"] == 0.5 and kwargs["n_outputs"] == 2
+    assert "revision" not in kwargs
+
+
+def test_from_pretrained_revision(mocker):
+    cfg = getattr(base, "EEGNet")(
+        from_pretrained_name="org/repo", from_pretrained_revision="abc123"
+    )
+    from_pretrained = mocker.patch.object(cfg._MODEL_CLASS, "from_pretrained")
+    cfg.build(n_spatial_locations=4, n_temporal_samples=1200, n_outputs=2)
+    assert from_pretrained.call_args[1]["revision"] == "abc123"
+    with pytest.raises(ValueError, match="requires from_pretrained_name"):
+        getattr(base, "EEGNet")(from_pretrained_revision="abc123").build(
+            n_spatial_locations=4, n_temporal_samples=1200, n_outputs=2
+        )
 
 
 def test_deprecated_build_kwargs_aliases(fake_eeg):
@@ -145,10 +159,14 @@ def _context_type_map() -> dict[str, tp.Any]:
     return hints
 
 
-def test_build_params_are_context_backed() -> None:
+def check_build_params_are_context_backed(package: str) -> list[str]:
+    """Check the build parameters of *package*'s brain model configs; return their names."""
     allowed = _context_type_map()
     checked: list[str] = []
     for cls in set(_iter_all_subclasses(BaseBrainModelConfig)):
+        # the package's own: other packages' configs (e.g. neuralbench plugins) may load too
+        if not cls.__module__.startswith(f"{package}."):
+            continue
         # overriding build_from_context opts out
         if cls.build_from_context is not BaseBrainModelConfig.build_from_context:
             continue
@@ -179,6 +197,11 @@ def test_build_params_are_context_backed() -> None:
                 f"{allowed_type!r}. Match it exactly (optionally widened with "
                 f"| None), or override build_from_context to narrow the type."
             )
+    return checked
+
+
+def test_build_params_are_context_backed() -> None:
+    checked = check_build_params_are_context_backed("neuraltrain")
     assert "Linear" in checked, (
         f"expected Linear to be exercised by this gate; only checked {checked}"
     )

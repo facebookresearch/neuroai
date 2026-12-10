@@ -4,14 +4,30 @@
 # This source code is licensed under the license found in the
 # LICENSE file in the root directory of this source tree.
 
+import sys
 from pathlib import Path
 
+import pandas as pd
+
 from neuralfetch._explorer import renderer
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "_ext"))
+from unnamed_datasets import is_unnamed  # noqa: E402
+
+
+class _Summaries(renderer.StudyInfoSummaries):
+    """The shared renderer without the studies the docs do not name (``_ext/unnamed_datasets.py``)."""
+
+    def get_summaries(self) -> pd.DataFrame:
+        summaries = super().get_summaries()
+        if summaries.empty:
+            return summaries
+        return summaries[~summaries["name"].map(is_unnamed)].reset_index(drop=True)
 
 
 def build_docs_study_explorer(path: Path) -> Path:
     """Regenerate the public NeuralFetch docs fragment from StudyInfo metadata."""
-    explorer = renderer.StudyInfoSummaries(
+    explorer = _Summaries(
         device_colors={
             "Eeg": "#2563eb",
             "Emg": "#16a34a",

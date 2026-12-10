@@ -28,19 +28,13 @@ def test_instance_is_serialized(
     model = AdaptiveFm()
     config = _external_config(model)
     assert config.pickle_path == str(tmp_path / "external_models" / f"{config.digest}.pt")
-    # Serializing is not byte-reproducible, so the digest has to come from the
-    # model itself; a call that reused nothing would resubmit everything.
-    assert _external_config(model).digest == config.digest
-    assert _external_config(AdaptiveFm()).digest != config.digest  # other weights
-
-
-def test_an_unusable_model_is_rejected_before_anything_is_submitted(
-    patch_config: Callable[..., None], tmp_path: Path
-) -> None:
-    patch_config(CACHE_DIR=str(tmp_path))
+    assert _external_config(model).digest == config.digest, (
+        "pickles are not byte-reproducible: the digest must come from the model"
+    )
+    assert _external_config(AdaptiveFm()).digest != config.digest, "other weights"
     with pytest.raises(TypeError, match="Build your model first"):
         _external_config(AdaptiveFm)  # type: ignore[arg-type]
-    # Otherwise the forward contract only fails once a worker loads the pickle.
+    # rejected before a worker loads the pickle
     with pytest.raises(ValueError, match="does not accept 'channel_positions'"):
         _external_config(NoPositions())
 
@@ -53,7 +47,9 @@ def _stub_aggregator(
     """Record the experiments of each phase instead of running them."""
 
     class _FakeAggregator:
-        def __init__(self, experiments: list[ConfDict], debug: bool = False) -> None:
+        def __init__(
+            self, experiments: list[ConfDict], debug: bool = False, device: str = ""
+        ) -> None:
             phases.append(experiments)
             if status is None:
                 self.experiments = experiments
@@ -74,7 +70,7 @@ def _assembled(monkeypatch: pytest.MonkeyPatch, **kwargs: tp.Any) -> list[ConfDi
     """Run against a stubbed aggregator, returning the configs it was handed."""
     phases: list[list[ConfDict]] = []
     _stub_aggregator(monkeypatch, phases)
-    kwargs.setdefault("dataset", "schalk2004bci2000")
+    kwargs.setdefault("dataset", "_schalk2004bci2000")
     kwargs.setdefault("download", False)
     kwargs.setdefault("prepare", False)
     evaluate_model(AdaptiveFm(), "eeg", "motor_imagery", **kwargs)
@@ -95,23 +91,31 @@ def test_assembles_external_model_configs(
             "lightning_optimizer_config.optimizer.lr": 1e-4,
         },
     )
-
     for cfg in configs:
         flat = cfg.flat()
         assert flat["brain_model_name"] == "my-fm"
         assert flat["brain_model_config.name"] == "ExternalModel"
         assert flat["brain_model_config.pickle_path"].endswith(".pt")
-        # The dataset variant, not motor_imagery's base Stieger2021Continuous.
-        assert flat["data.study.source.name"] == "Schalk2004Bci2000"
-        # Overrides beat the task config they are layered onto.
-        assert flat["data.neuro.frequency"] == 200.0
+        source = flat["data.study.source.name"]
+        assert source == "Schalk2004Bci2000", "not the dataset variant"
+        assert flat["data.neuro.frequency"] == 200.0, "overrides beat the task config"
         assert flat["lightning_optimizer_config.optimizer.lr"] == 1e-4
-        # A fixed instance has a fixed output width, so the head comes from the
-        # wrapper for one model to span tasks of differing class counts.
         assert flat["downstream_model_wrapper.aggregation"] == "mean"
-        assert flat["downstream_model_wrapper.probe_config"] == "linear"
+        assert flat["downstream_model_wrapper.probe_config"] == "linear", (
+            "a fixed instance has a fixed width: the head spans the class counts"
+        )
+    # assembly only merges dicts: the consuming models catch unknown fields
+    optimizer = LightningOptimizer(**configs[0]["lightning_optimizer_config"])
+    # the dump, as `optimizer` is typed as the BaseOptimizer union
+    assert optimizer.model_dump()["optimizer"]["lr"] == 1e-4
+    model_config = ExternalModel(**configs[0]["brain_model_config"])
+    assert model_config.pickle_path.endswith(".pt")
+    bad = _assembled(monkeypatch, overrides={"lightning_optimizer_config.lr": 1e-4})
+    with pytest.raises(pydantic.ValidationError, match="lr"):
+        LightningOptimizer(**bad[0]["lightning_optimizer_config"])
 
 
+@pytest.mark.usefixtures("public_tasks")
 def test_runs_every_space_a_dataset_provides(
     monkeypatch: pytest.MonkeyPatch, patch_config: Callable[..., None], tmp_path: Path
 ) -> None:
@@ -122,9 +126,27 @@ def test_runs_every_space_a_dataset_provides(
         AdaptiveFm(), "fmri", "image", space="all", download=False, prepare=False
     )
     spaces = {c["space_name"] for c in phases[0]}
-    assert spaces == {"mni", "mni2fsaverage4", "mni2fsaverage5", "mni2fsaverage6"}
+    assert spaces == {
+        "cifti2flat",
+        "fsaverage4",
+        "fsaverage5",
+        "fsaverage6",
+        "fslr32k",
+        "mni",
+        "mni2brainnetome246",
+        "mni2fsaverage4",
+        "mni2fsaverage5",
+        "mni2fsaverage6",
+        "mni2schaefer100",
+        "mni2difumo64",
+        "mni6_96",
+        "schaefer400_tians3",
+        "schaefer400x17",
+        "schaefer400x7_tians3",
+    }
 
 
+@pytest.mark.usefixtures("slurm_available")
 def test_runs_in_process_by_default(
     monkeypatch: pytest.MonkeyPatch, patch_config: Callable[..., None], tmp_path: Path
 ) -> None:
@@ -141,13 +163,11 @@ def test_runs_in_process_by_default(
 def test_overrides_survive_the_debug_overlay(
     monkeypatch: pytest.MonkeyPatch, patch_config: Callable[..., None], tmp_path: Path
 ) -> None:
-    # The overlays run after a model config is merged, so an override has to be
-    # applied later still or debug mode would silently revert it.
     patch_config(SLURM_PARTITION="dummy", CACHE_DIR=str(tmp_path))
     for cfg in _assembled(
         monkeypatch, debug=True, overrides={"trainer_config.n_epochs": 7}
     ):
-        assert cfg.flat()["trainer_config.n_epochs"] == 7
+        assert cfg.flat()["trainer_config.n_epochs"] == 7, "the debug overlay reverted it"
 
 
 def test_phases_run_in_order(
@@ -162,10 +182,9 @@ def test_phases_run_in_order(
         lambda config: downloaded.append(config["task_name"]),
     )
     evaluate_model(
-        AdaptiveFm(), "eeg", "motor_imagery", dataset="schalk2004bci2000", prepare=True
+        AdaptiveFm(), "eeg", "motor_imagery", dataset="_schalk2004bci2000", prepare=True
     )
     assert downloaded == ["motor_imagery"], "downloads once per study, before running"
-    # A prepare pass is cut down to a single epoch; the real one is not.
     epochs = [phase[0].flat()["trainer_config.n_epochs"] for phase in phases]
     assert epochs[0] == 1 and epochs[1] != 1, "prepare pass, then the real one"
 
@@ -173,8 +192,6 @@ def test_phases_run_in_order(
 def test_a_queued_cache_warm_up_holds_the_experiments_back(
     monkeypatch: pytest.MonkeyPatch, patch_config: Callable[..., None], tmp_path: Path
 ) -> None:
-    # On a cluster the warm-up is submitted, not run, so going straight on would
-    # have every experiment race it and recompute the caches once per seed.
     patch_config(SLURM_PARTITION="dummy", CACHE_DIR=str(tmp_path))
     phases: list[list[ConfDict]] = []
     status = ["running"]
@@ -184,37 +201,18 @@ def test_a_queued_cache_warm_up_holds_the_experiments_back(
         AdaptiveFm(),
         "eeg",
         "motor_imagery",
-        dataset="schalk2004bci2000",
+        dataset="_schalk2004bci2000",
         download=False,
         cluster="slurm",
     )
     assert call().empty
-    assert len(phases) == 1, "only the warm-up should have been submitted"
+    assert len(phases) == 1, (
+        "only the submitted warm-up, else every experiment races it for the caches"
+    )
 
     status[0] = "completed"
     call()
     assert len(phases) == 3, "a warm cache no longer holds the experiments back"
-
-
-def test_assembled_config_validates_against_the_real_models(
-    monkeypatch: pytest.MonkeyPatch, patch_config: Callable[..., None], tmp_path: Path
-) -> None:
-    # Assembly only merges dicts, so an override naming a field that does not
-    # exist is caught by pydantic rather than here; check the merged config
-    # against the models that will consume it.
-    patch_config(SLURM_PARTITION="dummy", CACHE_DIR=str(tmp_path))
-    configs = _assembled(
-        monkeypatch, overrides={"lightning_optimizer_config.optimizer.lr": 1e-4}
-    )
-    optimizer = LightningOptimizer(**configs[0]["lightning_optimizer_config"])
-    # Via the dump because `optimizer` is typed as the BaseOptimizer union.
-    assert optimizer.model_dump()["optimizer"]["lr"] == 1e-4
-    model_config = ExternalModel(**configs[0]["brain_model_config"])
-    assert model_config.pickle_path.endswith(".pt")
-
-    bad = _assembled(monkeypatch, overrides={"lightning_optimizer_config.lr": 1e-4})
-    with pytest.raises(pydantic.ValidationError, match="lr"):
-        LightningOptimizer(**bad[0]["lightning_optimizer_config"])
 
 
 def test_check_model_accepts_an_adaptive_model() -> None:
@@ -223,8 +221,7 @@ def test_check_model_accepts_an_adaptive_model() -> None:
     rows = check_model(model, "eeg", "motor_imagery")
     assert len(rows) == 4, "expected one row per probed channel count"
     assert set(rows["status"]) == {"ok"}
-    # Pooled over channels, so the shape is the same at every width.
-    assert set(rows["output_shape"]) == {(2, 4)}
+    assert set(rows["output_shape"]) == {(2, 4)}, "pooled over channels"
     assert model.training, "probing left the caller's model in eval mode"
 
 
@@ -238,22 +235,18 @@ def test_check_model_reports_what_it_could_not_run() -> None:
     rows = check_model(NotBatchFirst(), "eeg", "motor_imagery")
     assert rows["status"].str.startswith("output").all()
 
-    # A contract violation rather than a per-task shape problem, so it raises
-    # instead of filling every row with the same message.
+    # a contract violation raises, not fills every row
     with pytest.raises(ValueError, match="does not accept 'channel_positions'"):
         check_model(NoPositions(), "eeg", "motor_imagery")
 
 
 def test_check_model_probes_the_shapes_the_run_will_use() -> None:
-    # motor_imagery uses a 4 s window, so an override of the sampling rate
-    # changes the width the model will see.
     at_200hz = check_model(
         AdaptiveFm(), "eeg", "motor_imagery", overrides={"data.neuro.frequency": 200.0}
     )
-    assert at_200hz["n_temporal_samples"].eq(800).all()
-
-    # cvep's dataset variants cut the task's 4 s window to 2 s and 1 s, so
-    # probing the task config alone would miss the shapes the run will use.
+    msg = "the overridden rate over motor_imagery's 4 s window"
+    assert at_200hz["n_temporal_samples"].eq(800).all(), msg
     rows = check_model(AdaptiveFm(), "eeg", "cvep", dataset="all")
-    assert set(rows["n_temporal_samples"]) == {480, 240, 120}
+    msg = "cvep's variants cut its 4 s window to 2 s and 1 s"
+    assert set(rows["n_temporal_samples"]) == {480, 240, 120}, msg
     assert set(rows["status"]) == {"ok"}

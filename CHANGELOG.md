@@ -4,6 +4,8 @@ Only what users notice: breaking changes (with what to change), notable features
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-09
+
 ### All packages
 
 - **Breaking:** Study folders, downloads and caches follow the process umask instead of being made world-writable: set up a shared folder once with `exca.utils.setup_shared_folder(root)` and write with `umask 002` (#327, #370, #399).
@@ -20,16 +22,26 @@ Only what users notice: breaking changes (with what to change), notable features
 
 ### neuralfetch
 
+- Study loaders for the MEG, iEEG, fMRI and fNIRS benchmarks (#435).
 - EEG channel positions: about 15 studies whose files hold a cap layout take their positions from a realistic head template, and bipolar channels (e.g. `Fp1-F7`), which had none, sit at their first electrode, so position-based models (`ChannelMerger`, REVE) see different inputs (#353, #389).
 
 ### neuraltrain
 
 - **Breaking:** `neuraltrain.augmentations` is removed: use neuralset's `BraindecodeAugmentation` batch transform (#384).
 - **Breaking:** `ChannelMerger(subject_layer=...)` replaces `per_subject` / `n_subjects` (#388).
+- Foundation models of the benchmark in `neuraltrain.models` (EEG, MEG, iEEG, fMRI and fNIRS), behind the `models` extra (`brainjepa` and `neurostorm` extras for those two), and the Universal Brain Model (`neuraltrain.models.universal_brain`, `neuraltrain.pretrain`) (#435).
 
 ### neuralbench
 
+- **Breaking:** NeuralBench covers five recording devices with one task taxonomy (seven categories): NeuralBench-EEG v2.0 and NeuralBench-MEG, -iEEG, -fMRI and -fNIRS v1.0. `neuralbench <device> all` runs NeuralBench (one dataset per task, formerly "Core"), `neuralbench <device> extended` runs NeuralBench-Extended (every validated dataset, formerly `full`), and `neuralbench <device> lite` runs NeuralBench-Lite (EEG, MEG, iEEG and fMRI). `neuralbench --version` prints the suite versions: report results with the suite and its version, e.g. `NeuralBench-EEG v2.0` (#435).
+- **Breaking:** Tasks whose scores don't rank models reproducibly across seeds (ICC(1,k) < 0.75) leave the suites; they still run when named, with a leading underscore (e.g. `eeg _parkinsons_diagnosis`) (#435).
+- **Breaking:** Participant-level tasks (age, sex, diagnoses) are scored per recording, by majority vote over its windows (#435).
+- **Breaking:** Model classes live in `neuraltrain.models`; `neuralbench` keeps the model configs, so `-m <model>` is unchanged (#435).
 - **Breaking:** BIOT and REVE preprocessing match their reference implementations, so their scores are not comparable with earlier runs (#334, #403).
+- MEG, iEEG, fMRI and fNIRS tasks, models and Lite suites; foundation models for each device, and the Universal Brain Model (`-m universal_brain_<device>`) (#435).
+- A run that needs a dataset whose loader is not public yet says so, and multi-task runs skip it with a warning (#435).
+- `neuralbench[fmri]` installs what the fMRI tasks read (pybids, nilearn, templateflow) (#435).
+- `scripts/release_bundle.py` exports split membership, reference results and per-item floors, to score a new model against the published results (#435).
 
 ## [0.4.0] - 2026-10-10
 

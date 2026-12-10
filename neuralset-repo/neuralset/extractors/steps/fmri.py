@@ -223,6 +223,7 @@ class FmriAtlas(base.Step):
     atlas: str
     atlas_kwargs: dict[str, tp.Any] | None = None
     resampling_target: tp.Literal["data", "labels"] = "data"
+    keep_all_labels: bool = False
     _projector: neuro.AtlasProjector = pydantic.PrivateAttr()
 
     def model_post_init(self, context: tp.Any) -> None:
@@ -284,6 +285,24 @@ class FmriCifti(base.Step):
         return value.copy(data=data)
 
 
+class FmriCiftiParcelAverage(base.Step):
+    """Average HCP 91k CIFTI grayordinates within the parcels of a dlabel atlas:
+    ``[n_parcels, time]``.
+
+    Fields: those of :class:`~neuralset.extractors.neuro.CiftiParcelAverageProjector`.
+    """
+
+    atlas: str
+    _projector: neuro.CiftiParcelAverageProjector = pydantic.PrivateAttr()
+
+    def model_post_init(self, context: tp.Any) -> None:
+        super().model_post_init(context)
+        self._projector = neuro.CiftiParcelAverageProjector(**_non_infra_fields(self))
+
+    def _run(self, value: neuro.FmriTimedArray) -> neuro.FmriTimedArray:
+        return _projected(value, self._projector.project(value.data))
+
+
 class FmriClean(base.Step):
     """Clean each feature along time with ``nilearn.signal.clean``.
 
@@ -305,26 +324,33 @@ class FmriClean(base.Step):
 
 
 class FmriResample(base.Step):
-    """Resample along time.
+    """Resample along time, by linear interpolation at the new sample times.
 
     Parameters
     ----------
     frequency : "native" | float
         Target frequency in Hz; ``"native"`` keeps the recording's.
+    antialias : bool
+        Before downsampling, ``scipy.signal.decimate``'s zero-phase Chebyshev I
+        low-pass (order 8, 0.05 dB, cut-off at 0.8 of the new Nyquist frequency).
     """
 
     frequency: tp.Literal["native"] | pydantic.PositiveFloat = "native"
+    antialias: bool = False
 
     def _run(self, value: neuro.FmriTimedArray) -> neuro.FmriTimedArray:
         data = np.asarray(value.data)
         frequency: float = value.frequency
         if self.frequency not in ("native", value.frequency):
+            target = float(self.frequency)
+            if self.antialias and target < frequency:
+                data = neuro.FmriExtractor._antialias(data, 0.8 * target / frequency)
             data, _ = neuro.FmriExtractor._resample_trs(
                 data,
                 orig_tr=1 / value.frequency,
-                new_tr=1 / float(self.frequency),
+                new_tr=1 / target,
             )
-            frequency = float(self.frequency)
+            frequency = target
         return value.copy(
             data=data.astype(np.float32),
             frequency=frequency,

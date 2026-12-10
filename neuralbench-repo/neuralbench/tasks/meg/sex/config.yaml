@@ -1,0 +1,72 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
+# meg/sex: participant sex from resting-state MEG (MOUS).  Head geometry alone
+# predicts sex (87% balanced accuracy here), so the test participants are 22
+# male-female pairs matched on the propensity P(male | head geometry): fiducial
+# width and nasion-ear distance, head position in the helmet, head-shape extent.
+# A geometry-only model trained on the other participants scores 54.5% on them.
+
+data:
+  study:
+    source:
+      name: Schoffelen2019TwoRest
+    # same crop as eeg/sex (recordings last 5 min): the file's first 120 s
+    # (start_offset_s moves the timeline, not the file read)
+    crop_timelines:
+      name: CropTimelines
+      event_type: Meg
+      start_offset_s: 60.0
+      max_duration_s: 120.0
+    # by participant ID without the study prefix, so the reading / listening
+    # MOUS studies hold out the same participants in pretraining
+    split:
+      name: PredefinedSplit
+      test_split_query: >-
+        subject.str.split('/').str[1] in [
+        'sub-A2003', 'sub-A2013', 'sub-A2015', 'sub-A2019', 'sub-A2020', 'sub-A2032',
+        'sub-A2034', 'sub-A2036', 'sub-A2038', 'sub-A2041', 'sub-A2052', 'sub-A2056',
+        'sub-A2064', 'sub-A2072', 'sub-A2089', 'sub-A2103', 'sub-A2104', 'sub-A2109',
+        'sub-A2110', 'sub-A2122', 'sub-A2124', 'sub-A2125', 'sub-V1006', 'sub-V1010',
+        'sub-V1015', 'sub-V1017', 'sub-V1020', 'sub-V1025', 'sub-V1026', 'sub-V1027',
+        'sub-V1034', 'sub-V1036', 'sub-V1044', 'sub-V1052', 'sub-V1057', 'sub-V1059',
+        'sub-V1069', 'sub-V1070', 'sub-V1084', 'sub-V1086', 'sub-V1097', 'sub-V1111',
+        'sub-V1113', 'sub-V1115']
+      valid_split_by: subject
+      valid_split_ratio: 0.2
+      valid_random_state: 33
+  target:
+    =replace=: true
+    name: LabelEncoder
+    event_types: Meg
+    event_field: sex
+    predefined_mapping:
+      F: 0
+      M: 1
+    return_one_hot: true
+    aggregation: single
+  trigger_event_type: Meg
+  start: 0.0
+  duration: 2.0
+  stride: 2.0
+  summary_columns: [sex]
+compute_class_weights: true
+brain_model_output_size: &brain_model_output_size 2
+trainer_config:
+  monitor: val/bal_acc
+  mode: max
+  strategy: auto
+  patience: 7
+  n_epochs: 40
+loss:
+  name: CrossEntropyLoss
+  kwargs:
+    label_smoothing: 0.1
+metrics: !!python/object/apply:operator.add
+  - !!python/object/apply:neuralbench.metric_configs.get_classification_metric_configs
+    - *brain_model_output_size
+  - !!python/object/apply:neuralbench.metric_configs.get_timeline_metric_configs
+    - *brain_model_output_size
