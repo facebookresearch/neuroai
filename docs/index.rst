@@ -43,6 +43,11 @@
          <p class="project-card-pitch">TRIBE v2: a tri-modal foundation model that predicts brain responses to video, audio and language.</p>
        </li>
        <li class="landing-pub project-card">
+         <h3 class="project-card-name"><a href="https://aidemos.atmeta.com/brain-perception-decoder/"><span class="project-card-media landing-model-mark"><span class="landing-lockup"><img src="https://dl.fbaipublicfiles.com/neuroai/site-media/logos/brain-perception-decoder-tile-words.svg" alt="Brain Perception Decoder" width="1000" height="711"><img class="landing-lockup-brain" src="https://dl.fbaipublicfiles.com/neuroai/site-media/logos/brain-wordmark.svg" alt="" width="2196" height="734"><img class="landing-lockup-brain landing-lockup-lit" src="https://dl.fbaipublicfiles.com/neuroai/site-media/logos/brain-wordmark.svg" alt="" width="2196" height="734"></span></span></a></h3>
+         <p class="project-card-kicker">Decoding · fMRI</p>
+         <p class="project-card-pitch">Decodes video, audio and text from brain activity alone.</p>
+       </li>
+       <li class="landing-pub project-card">
          <h3 class="project-card-name"><a href="https://facebookresearch.github.io/brain2qwerty/"><span class="project-card-media landing-model-mark"><span class="landing-lockup"><img src="https://dl.fbaipublicfiles.com/neuroai/site-media/logos/brain2qwerty-v2-tile-words.svg" alt="Brain2Qwerty v2" width="1000" height="711"><img class="landing-lockup-brain" src="https://dl.fbaipublicfiles.com/neuroai/site-media/logos/brain-wordmark.svg" alt="" width="2196" height="734"><img class="landing-lockup-brain landing-lockup-lit" src="https://dl.fbaipublicfiles.com/neuroai/site-media/logos/brain-wordmark.svg" alt="" width="2196" height="734"></span></span></a></h3>
          <p class="project-card-kicker">Decoding · MEG</p>
          <p class="project-card-pitch">Decodes natural sentences directly from continuous, non-invasive brain recordings.</p>
