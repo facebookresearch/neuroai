@@ -495,8 +495,16 @@ body[data-theme="dark"] .figure img {
     max-width: 100%;
 }
 
-/* the lockup is the visible title; the h1 stays in the page for its title, the nav and links */
 .landing-logo-hero + section > h1:first-child {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+}
+
+.landing-logo-hero + section > h1:first-child .headerlink {
     display: none;
 }
 

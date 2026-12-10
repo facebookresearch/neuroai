@@ -8,7 +8,6 @@
 
 import warnings
 
-import numpy as np
 import pandas as pd
 
 from neuralbench.plots._constants import METRIC_HIGHER_IS_BETTER, task_display_name
@@ -64,10 +63,10 @@ def compute_row_rank_stats(
     where each subplot is one ``(task, dataset)`` cell -- the per-cell
     ranks are then averaged across all cells in the row's task(s).
 
-    Each per-cell rank is divided by the number of models ranked in that cell,
-    giving a value in ``(0, 1]`` (``1/N`` for the best model, ``1.0`` for the
-    worst), comparable across rows whose cells rank different numbers of
-    models.
+    Each per-cell rank is rescaled by the number of models ranked in that cell,
+    ``(rank - 1) / (N - 1)``, giving a value in ``[0, 1]`` (``0`` for the best
+    model, as for a model ranked alone, ``1`` for the worst), comparable across
+    rows whose cells rank different numbers of models.
 
     Returns a DataFrame indexed by *model_order* with columns:
 
@@ -104,8 +103,8 @@ def compute_row_rank_stats(
             f"Mean rank over {row_tasks} covers only some of its "
             f"{int(out['n_cells_total'].iloc[0])} cells for {sorted(partial)}"
         )
-    n_per_cell = ranks.notna().sum(axis=1).replace(0, np.nan)
-    ranks = ranks.div(n_per_cell, axis=0)
+    n_per_cell = ranks.notna().sum(axis=1)
+    ranks = (ranks - 1.0).div((n_per_cell - 1).clip(lower=1), axis=0)
     out["mean"] = ranks.mean(axis=0).reindex(out.index)
     out["sem"] = ranks.sem(axis=0).reindex(out.index)
     return out

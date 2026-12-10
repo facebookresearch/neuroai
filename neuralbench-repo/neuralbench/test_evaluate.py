@@ -47,7 +47,9 @@ def _stub_aggregator(
     """Record the experiments of each phase instead of running them."""
 
     class _FakeAggregator:
-        def __init__(self, experiments: list[ConfDict], debug: bool = False) -> None:
+        def __init__(
+            self, experiments: list[ConfDict], debug: bool = False, device: str = ""
+        ) -> None:
             phases.append(experiments)
             if status is None:
                 self.experiments = experiments
@@ -144,6 +146,7 @@ def test_runs_every_space_a_dataset_provides(
     }
 
 
+@pytest.mark.usefixtures("slurm_available")
 def test_runs_in_process_by_default(
     monkeypatch: pytest.MonkeyPatch, patch_config: Callable[..., None], tmp_path: Path
 ) -> None:

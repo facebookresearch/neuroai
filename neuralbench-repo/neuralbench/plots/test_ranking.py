@@ -24,7 +24,15 @@ def test_row_rank_stats_skip_a_task_no_model_scored():
         }
     )
     stats = compute_row_rank_stats(df, ["a", "b"], ["M1", "M2"])
-    assert stats["mean"].tolist() == [1.0, 0.5]
+    assert stats["mean"].tolist() == [1.0, 0.0]  # worst, best
+
+
+def test_row_rank_stats_a_lone_model_is_the_best():
+    df = pd.DataFrame(
+        {"task_name": "a", "model_name": ["M1"], "metric_name": "test/bal_acc"}
+    ).assign(metric_value=0.4)
+    stats = compute_row_rank_stats(df, ["a"], ["M1"])
+    assert stats["mean"].tolist() == [0.0]
 
 
 def test_row_rank_stats_flag_models_missing_a_cell():

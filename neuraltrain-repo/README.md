@@ -1,7 +1,7 @@
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/facebookresearch/neuroai/main/neuraltrain-repo/assets/logo-on-dark.svg">
-    <img src="https://raw.githubusercontent.com/facebookresearch/neuroai/main/neuraltrain-repo/assets/logo-on-light.svg" alt="neuraltrain" height="80">
+    <source media="(prefers-color-scheme: dark)" srcset="https://dl.fbaipublicfiles.com/neuroai/site-media/logos/neuraltrain-on-dark.svg">
+    <img src="https://dl.fbaipublicfiles.com/neuroai/site-media/logos/neuraltrain-on-light.svg" alt="neuraltrain" height="80">
   </picture>
 </p>
 

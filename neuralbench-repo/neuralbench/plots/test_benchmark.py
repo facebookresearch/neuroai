@@ -100,3 +100,4 @@ def test_every_run_writes_one_folder_per_strategy(
     results = [_row("EEGNet", "default")] + [_row("NtReve", m) for m in fm_modes]
     benchmark.plot_all_results(results, _MAPPING, tmp_path, device="eeg")
     assert written == expected
+    assert "category_leaderboard_perfect.md" in (tmp_path / "README.md").read_text("utf8")

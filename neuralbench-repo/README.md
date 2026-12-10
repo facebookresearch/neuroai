@@ -1,7 +1,7 @@
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/facebookresearch/neuroai/main/neuralbench-repo/assets/logo-on-dark.svg">
-    <img src="https://raw.githubusercontent.com/facebookresearch/neuroai/main/neuralbench-repo/assets/logo-on-light.svg" alt="neuralbench" height="80">
+    <source media="(prefers-color-scheme: dark)" srcset="https://dl.fbaipublicfiles.com/neuroai/site-media/logos/neuralbench-on-dark.svg">
+    <img src="https://dl.fbaipublicfiles.com/neuroai/site-media/logos/neuralbench-on-light.svg" alt="neuralbench" height="80">
   </picture>
 </p>
 
@@ -21,7 +21,7 @@
 pip install neuralbench
 ```
 
-Python 3.12+ and a CUDA GPU. See [Installation](https://facebookresearch.github.io/neuroai/stable/neuralbench/install.html) for uv, source installs, optional dependencies and SLURM.
+Python 3.12+, and a CUDA GPU for foundation models and whole suites (the quick start's `--debug` step also runs on a CPU). See [Installation](https://facebookresearch.github.io/neuroai/stable/neuralbench/install.html) for uv, source installs, optional dependencies and SLURM.
 
 ## Quick start
 
@@ -43,7 +43,7 @@ print(check_model(my_model, "eeg", "motor_imagery"))  # shapes only, no data
 scores = evaluate_model(my_model, "eeg", "audiovisual_stimulus", name="my-model")  # a DataFrame
 ```
 
-Pass `"lite"` for the Lite suite: three of its seven EEG datasets need a [one-time manual step](https://facebookresearch.github.io/neuroai/stable/neuralbench/run_benchmark.html#manual-download-datasets) first, and four need [optional packages](https://facebookresearch.github.io/neuroai/stable/neuralbench/install.html#optional-dependencies). The [quickstart tutorials](https://facebookresearch.github.io/neuroai/stable/neuralbench/auto_examples/quickstart/index.html) cover the CLI, the Python API and your own model.
+Pass `"lite"` for the Lite suite: three of its seven EEG datasets need a [one-time manual step](https://facebookresearch.github.io/neuroai/stable/neuralbench/run_benchmark.html#manual-download-datasets) first, and four need [optional packages](https://facebookresearch.github.io/neuroai/stable/neuralbench/install.html#optional-dependencies). To compare its scores with the published leaderboards, see [Scoring a new model](https://facebookresearch.github.io/neuroai/stable/neuralbench/run_benchmark.html#release-bundle). The [quickstart tutorials](https://facebookresearch.github.io/neuroai/stable/neuralbench/auto_examples/quickstart/index.html) cover the CLI, the Python API and your own model.
 
 ## Benchmarks
 

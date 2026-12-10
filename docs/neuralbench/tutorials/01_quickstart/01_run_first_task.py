@@ -85,7 +85,8 @@ results programmatically.
 #    neuralbench eeg audiovisual_stimulus
 #
 # The ``audiovisual_stimulus`` task uses the single-subject MNE-Python
-# sample dataset (~1.5 GB), which is downloaded automatically. We use it
+# sample dataset (~1.5 GB), which step 1 downloads: a run never downloads
+# data on its own. We use it
 # both as a quick sanity-check task and as a probe of model behavior in
 # very-low-data regimes (288 trials, 4-class classification).
 #
