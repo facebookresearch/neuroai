@@ -4,9 +4,9 @@
 # ---------------------------------------------------------------- 2026
 - title: "Brain Perception Decoder: Reconstructing Long-Form Videos, Sounds and Language from fMRI"
   authors: Careil, Raugel et al.
-  venue: Website
+  venue: Preprint
   date: "2026-12-10"
-  url: https://aidemos.atmeta.com/brain-perception-decoder/
+  url: https://github.com/facebookresearch/brain-perception-decoder/blob/main/paper/brain_perception_decoder.pdf
   feature:
     name: Brain Perception Decoder
     kicker: Brain decoding · fMRI
@@ -17,6 +17,7 @@
     media_style: dark
     alt: Original and decoded video frames flanking a visualisation of brain activity.
     links:
+      Demo: https://aidemos.atmeta.com/brain-perception-decoder/
       Code: https://github.com/facebookresearch/brain-perception-decoder
 
 - title: "Universal Brain Model: A unified and scalable architecture for human brain activity"
