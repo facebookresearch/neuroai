@@ -123,6 +123,22 @@ def test_download_appends_study_name(tmp_path: Path, with_name: bool) -> None:
     assert (study.path / "data.txt").is_file()
 
 
+def test_download_creates_levels_below_download_parent(tmp_path: Path) -> None:
+    # a study nesting path deeper (e.g. MOABB's moabb/ level) needs only the folder
+    # its _download_parent returns; download() creates the levels in between
+    root = tmp_path / "data"
+    study = FakeData2025(path=root / "group")
+    assert study.path == root / "group" / "FakeData2025"
+    study._download_parent = lambda: root  # type: ignore
+    study._download = lambda: (study.path / "data.txt").touch()  # type: ignore
+    with pytest.raises(RuntimeError, match="must exist first"):
+        study.download()
+    assert not root.exists(), "a missing data folder must not be created"
+    root.mkdir()
+    study.download()
+    assert (study.path / "data.txt").is_file()
+
+
 def test_download_after_run_does_not_crash_when_frozen(tmp_path: Path) -> None:
     timelines: tp.Any = {"infra": None}
     study = FakeData2025(path=tmp_path, timelines=timelines)

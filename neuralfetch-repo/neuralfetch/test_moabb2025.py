@@ -17,6 +17,7 @@ import pytest
 from exca.steps import backends
 
 from neuralfetch.studies import moabb2025
+from neuralset.events.study import STUDIES
 
 
 class _SyntheticMoabb(moabb2025._BaseMoabb):
@@ -99,3 +100,44 @@ def test_a_licence_is_checked_before_any_subject_downloads(tmp_path: Path) -> No
     ):
         _SyntheticMoabb(path=tmp_path)._download()
     ds.get_data.assert_not_called()
+
+
+_MOABB_STUDIES = sorted(
+    (c for c in STUDIES.values() if issubclass(c, moabb2025._BaseMoabb)),
+    key=lambda c: c.__name__,
+)
+
+
+@pytest.mark.parametrize("study_cls", _MOABB_STUDIES, ids=lambda c: c.__name__)
+def test_basemoabb_download_creates_moabb_folder(
+    tmp_path: Path, study_cls: type[moabb2025._BaseMoabb]
+) -> None:
+    # download() creates the moabb/ level, but still needs the data folder itself
+    root = tmp_path / "data"
+    study = study_cls(path=root)
+    assert study.path == root / "moabb" / study_cls.__name__
+    study._download = lambda: (study.path / "timelines.csv").touch()  # type: ignore
+    with patch.object(study_cls, "_check_requirements"):
+        with pytest.raises(RuntimeError, match="must exist first"):
+            study.download()
+        assert not root.exists(), "a missing data folder must not be created"
+        root.mkdir()
+        study.download()
+    assert (study.path / "timelines.csv").is_file()
+
+
+@pytest.mark.parametrize("study_cls", _MOABB_STUDIES, ids=lambda c: c.__name__)
+def test_basemoabb_download_needs_a_given_moabb_folder(
+    tmp_path: Path, study_cls: type[moabb2025._BaseMoabb]
+) -> None:
+    # a path that already holds moabb/ is the data folder itself: download() needs
+    # it to exist (e.g. an unmounted share), as for any other study
+    for given in (tmp_path / "moabb", tmp_path / "moabb" / "data"):
+        given.parent.mkdir(exist_ok=True)
+        study = study_cls(path=given)
+        assert study.path == given / study_cls.__name__
+        study._download = lambda: (study.path / "timelines.csv").touch()  # type: ignore
+        with patch.object(study_cls, "_check_requirements"):
+            with pytest.raises(RuntimeError, match="must exist first"):
+                study.download()
+        assert not given.exists(), "a missing data folder must not be created"
