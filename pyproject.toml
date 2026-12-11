@@ -71,9 +71,6 @@ known-first-party = ["neuralset", "neuraltrain", "neuralfetch", "neuralbench"]
     "F811",  # sphinx setup function redefinitions
 ]
 
-[tool.mypy]
-plugins = ["pydantic.mypy"]
-
 [tool.codespell]
 # Use `codespell[toml]` for local runs — plain `codespell` ignores this config.
 # Ref: https://github.com/codespell-project/codespell#using-a-config-file
