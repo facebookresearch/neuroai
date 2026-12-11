@@ -6,6 +6,7 @@
 
 import time
 import typing as tp
+from pathlib import Path
 from types import SimpleNamespace
 
 import lightning.pytorch as pl
@@ -16,6 +17,7 @@ import torch
 import torchmetrics
 from exca import TaskInfra
 from exca.cachedict import CacheDict
+from lightning.pytorch.callbacks import ModelCheckpoint
 from torch import nn
 from torch.utils.data import DataLoader
 
@@ -233,22 +235,25 @@ def test_optional_inputs_reach_a_model_that_reads_them(
 
 @pytest.mark.parametrize("global_rank", [0, 1])
 def test_only_rank_zero_deletes_the_checkpoint(tmp_path, global_rank: int) -> None:
-    checkpoint = tmp_path / "best.ckpt"
-    checkpoint.touch()
-    # the two flags _cleanup reads
+    # The best live and best EMA checkpoints are both deleted.
+    callbacks = []
+    for filename in [Experiment._BEST_CKPT, Experiment._BEST_EMA_CKPT]:
+        callback = ModelCheckpoint(dirpath=tmp_path, filename=filename)
+        callback.best_model_path = str(tmp_path / f"{filename}.ckpt")
+        Path(callback.best_model_path).touch()
+        callbacks.append(callback)
+    # Only the two flags ``_cleanup`` reads; the rest of the config is unused.
     experiment = Experiment.model_construct(  # type: ignore[call-arg]
         delete_checkpoints_on_exit=True, eval_only=False
     )
-    trainer = SimpleNamespace(
-        global_rank=global_rank,
-        checkpoint_callback=SimpleNamespace(best_model_path=str(checkpoint)),
-    )
+    trainer = SimpleNamespace(global_rank=global_rank, checkpoint_callbacks=callbacks)
 
     experiment._cleanup(tp.cast(tp.Any, trainer))
 
-    assert checkpoint.exists() == (global_rank != 0), (
-        "a non-zero rank must leave the checkpoint for rank zero to test with"
-    )
+    for callback in callbacks:
+        assert Path(callback.best_model_path).exists() == (global_rank != 0), (
+            "a non-zero rank must leave the checkpoint for rank zero to test with"
+        )
 
 
 def _make_experiment_with_capturing_build(
