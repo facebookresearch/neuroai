@@ -1,0 +1,14 @@
+﻿.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`
+
+neuralset.segments.list\_segments
+=================================
+
+.. currentmodule:: neuralset.segments
+
+.. autofunction:: list_segments
+
+.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`

@@ -1,0 +1,14 @@
+﻿.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`
+
+neuralset.extractors.neuro.SurfaceProjector
+===========================================
+
+.. currentmodule:: neuralset.extractors.neuro
+
+.. autopydantic_model:: SurfaceProjector
+
+.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`

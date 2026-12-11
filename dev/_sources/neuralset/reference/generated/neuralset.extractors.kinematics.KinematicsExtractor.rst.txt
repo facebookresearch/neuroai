@@ -1,0 +1,14 @@
+﻿.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`
+
+neuralset.extractors.kinematics.KinematicsExtractor
+===================================================
+
+.. currentmodule:: neuralset.extractors.kinematics
+
+.. autopydantic_model:: KinematicsExtractor
+
+.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`

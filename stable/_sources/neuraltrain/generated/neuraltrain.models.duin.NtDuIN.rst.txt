@@ -1,0 +1,14 @@
+﻿.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`
+
+neuraltrain.models.duin.NtDuIN
+==============================
+
+.. currentmodule:: neuraltrain.models.duin
+
+.. autopydantic_model:: NtDuIN
+
+.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`

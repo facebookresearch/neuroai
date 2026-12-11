@@ -1,0 +1,14 @@
+﻿.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`
+
+neuraltrain.models.universal\_brain.UniversalBrain
+==================================================
+
+.. currentmodule:: neuraltrain.models.universal_brain
+
+.. autopydantic_model:: UniversalBrain
+
+.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`

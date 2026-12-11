@@ -1,0 +1,14 @@
+﻿.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`
+
+neuralset.extractors.steps.PipelineExtractor
+============================================
+
+.. currentmodule:: neuralset.extractors.steps
+
+.. autopydantic_model:: PipelineExtractor
+
+.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`

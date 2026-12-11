@@ -1,0 +1,14 @@
+﻿.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`
+
+neuralset.extractors.neuro.BipolarReference
+===========================================
+
+.. currentmodule:: neuralset.extractors.neuro
+
+.. autopydantic_model:: BipolarReference
+
+.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`

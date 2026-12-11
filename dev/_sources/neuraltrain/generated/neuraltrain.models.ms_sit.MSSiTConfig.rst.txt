@@ -1,0 +1,14 @@
+﻿.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`
+
+neuraltrain.models.ms\_sit.MSSiTConfig
+======================================
+
+.. currentmodule:: neuraltrain.models.ms_sit
+
+.. autopydantic_model:: MSSiTConfig
+
+.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`

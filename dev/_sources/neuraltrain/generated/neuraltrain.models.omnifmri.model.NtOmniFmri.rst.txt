@@ -1,0 +1,14 @@
+﻿.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`
+
+neuraltrain.models.omnifmri.model.NtOmniFmri
+============================================
+
+.. currentmodule:: neuraltrain.models.omnifmri.model
+
+.. autopydantic_model:: NtOmniFmri
+
+.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`

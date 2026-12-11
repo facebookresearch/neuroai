@@ -1,0 +1,14 @@
+﻿.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`
+
+neuraltrain.pretrain.losses.BrainOmniLoss
+=========================================
+
+.. currentmodule:: neuraltrain.pretrain.losses
+
+.. autopydantic_model:: BrainOmniLoss
+
+.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`

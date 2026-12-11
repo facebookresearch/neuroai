@@ -1,0 +1,14 @@
+﻿.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`
+
+neuralset.events.study.EventsTransform
+======================================
+
+.. currentmodule:: neuralset.events.study
+
+.. autopydantic_model:: EventsTransform
+
+.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`

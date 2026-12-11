@@ -1,0 +1,14 @@
+﻿.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`
+
+neuralset.events.etypes.AlignedText
+===================================
+
+.. currentmodule:: neuralset.events.etypes
+
+.. autopydantic_model:: AlignedText
+
+.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`

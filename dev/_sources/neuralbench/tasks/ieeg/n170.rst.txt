@@ -1,0 +1,9 @@
+N170 face perception classification
+===================================
+
+.. neuralbench-task:: ieeg n170
+
+Description
+~~~~~~~~~~~
+
+Participants with depth electrodes viewed images of objects in fast succession, every fifth image a face. The task classifies whether an image is a face or an object.

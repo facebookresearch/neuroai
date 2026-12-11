@@ -1,0 +1,14 @@
+﻿.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`
+
+neuraltrain.models.signaljepa.NtSignalJepa
+==========================================
+
+.. currentmodule:: neuraltrain.models.signaljepa
+
+.. autopydantic_model:: NtSignalJepa
+
+.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`

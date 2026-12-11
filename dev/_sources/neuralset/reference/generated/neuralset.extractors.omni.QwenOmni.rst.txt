@@ -1,0 +1,14 @@
+﻿.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`
+
+neuralset.extractors.omni.QwenOmni
+==================================
+
+.. currentmodule:: neuralset.extractors.omni
+
+.. autopydantic_model:: QwenOmni
+
+.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`

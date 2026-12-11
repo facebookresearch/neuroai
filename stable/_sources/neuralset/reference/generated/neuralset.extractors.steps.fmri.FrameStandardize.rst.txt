@@ -1,0 +1,14 @@
+﻿.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`
+
+neuralset.extractors.steps.fmri.FrameStandardize
+================================================
+
+.. currentmodule:: neuralset.extractors.steps.fmri
+
+.. autopydantic_model:: FrameStandardize
+
+.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`

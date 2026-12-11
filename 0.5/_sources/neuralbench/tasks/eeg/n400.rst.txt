@@ -1,0 +1,14 @@
+N400 semantic processing classification
+=======================================
+
+.. neuralbench-task:: eeg n400
+
+Description
+~~~~~~~~~~~
+
+The N400 classification task involves distinguishing brain responses to semantically congruent vs. incongruent words. The N400 is an ERP component peaking around 400 ms after a word presentation, reflecting semantic processing difficulty. Words that are semantically unexpected in context elicit a larger N400. Participants read the word pairs of ERP CORE (Compendium of Open Resources and Experiments), either semantically related or unrelated [#Kappenman2021N400]_.
+
+References
+~~~~~~~~~~
+
+.. [#Kappenman2021N400] Kappenman, E. S., et al. "ERP CORE: An open resource for human event-related potential research." NeuroImage 225 (2021): 117465.

@@ -1,0 +1,14 @@
+﻿.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`
+
+neuralfetch.download.Nemar
+==========================
+
+.. currentmodule:: neuralfetch.download
+
+.. autopydantic_model:: Nemar
+
+.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`

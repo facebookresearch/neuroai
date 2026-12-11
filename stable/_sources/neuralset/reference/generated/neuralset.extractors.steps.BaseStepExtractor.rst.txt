@@ -1,0 +1,14 @@
+﻿.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`
+
+neuralset.extractors.steps.BaseStepExtractor
+============================================
+
+.. currentmodule:: neuralset.extractors.steps
+
+.. autopydantic_model:: BaseStepExtractor
+
+.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`

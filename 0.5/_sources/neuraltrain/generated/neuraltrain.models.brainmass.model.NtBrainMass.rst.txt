@@ -1,0 +1,14 @@
+﻿.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`
+
+neuraltrain.models.brainmass.model.NtBrainMass
+==============================================
+
+.. currentmodule:: neuraltrain.models.brainmass.model
+
+.. autopydantic_model:: NtBrainMass
+
+.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`

@@ -1,0 +1,14 @@
+﻿.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`
+
+neuralset.events.utils.query\_with\_index
+=========================================
+
+.. currentmodule:: neuralset.events.utils
+
+.. autofunction:: query_with_index
+
+.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`

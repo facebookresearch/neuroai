@@ -1,0 +1,1290 @@
+/* landing pages (_landing/header.html): dark, furo's markup hidden; conf.py loads no other stylesheet here */
+
+html:has(.landing-page) {
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+}
+
+body:has(.landing-page) {
+    margin: 0;
+    --color-background-primary: #000;
+    --color-background-border: rgba(255, 255, 255, 0.1);
+    --color-foreground-primary: #fff;
+    --color-foreground-secondary: #94a3b8;
+    --color-foreground-muted: #74839a; /* >= 4.5:1 on black */
+    --color-brand-primary: #0082fb;
+    --color-background-hover: #0b0d11;
+    --landing-soft: #cbd5e1;
+    --landing-blue: linear-gradient(135deg, #0064e0 0%, #0082fb 100%); /* Meta blue */
+    --landing-xl: clamp(1.75rem, 3vw, 2.5rem);
+    --landing-l: clamp(1.125rem, 1.8vw, 1.5rem);
+    --landing-s: 0.9375rem;
+    --landing-strip: 5rem; /* sticky key-paper strip height */
+    background: var(--color-background-primary);
+    color: var(--color-foreground-primary);
+    overflow-x: clip; /* full-bleed rows */
+}
+
+body:has(.landing-page) :is(.sidebar-toggle, .overlay, .skip-to-content, .mobile-header, .sidebar-drawer,
+    .toc-drawer, .content-icon-container, .back-to-top, .content > footer, .toctree-wrapper) {
+    display: none;
+}
+
+.landing-page button {
+    margin: 0;
+}
+
+/* the footer stays at the bottom of short pages */
+.landing-page {
+    display: flex;
+    flex-direction: column;
+    min-height: 100svh;
+    max-width: 1120px;
+    margin: 0 auto;
+    padding: 0 1.5rem;
+    font-family: system-ui, -apple-system, "Segoe UI", Helvetica, Arial, sans-serif;
+    font-size: 1rem;
+    line-height: 1.5;
+    color: var(--color-foreground-primary);
+    -webkit-font-smoothing: antialiased;
+}
+
+.landing-page :focus-visible {
+    outline: 2px solid var(--color-brand-primary);
+    outline-offset: 3px;
+    border-radius: 4px;
+}
+
+.landing-page a {
+    color: inherit;
+    text-decoration: none;
+}
+
+/* :where(): later single-class rules win */
+.landing-page :where(h1, h2, h3) {
+    margin: 0;
+    font-weight: 500;
+    line-height: 1.25;
+}
+
+.landing-page :where(p) {
+    margin: 0;
+}
+
+.project-card-kicker {
+    margin: 0.25rem 0;
+    font-size: var(--landing-s);
+    letter-spacing: 0.2em;
+    text-transform: uppercase;
+    color: var(--color-foreground-secondary);
+}
+
+.landing-subhead {
+    margin: 4rem 0 0.5rem;
+    font-family: inherit;
+    font-size: var(--landing-s);
+    letter-spacing: 0.2em;
+    text-transform: uppercase;
+}
+
+.landing-principle-index,
+.landing-strip-next time,
+#ynext .landing-year-label time,
+.landing-strip a:hover b,
+.landing-strip-current b,
+.project-card-name a:hover {
+    background: var(--landing-blue);
+    -webkit-background-clip: text;
+    background-clip: text;
+    -webkit-text-fill-color: transparent;
+}
+
+/* ---- top bar ---- */
+.landing-topbar {
+    position: sticky;
+    top: 0;
+    z-index: 10;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    height: 5rem;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+    background: rgba(0, 0, 0, 0.6);
+    backdrop-filter: blur(12px);
+}
+
+.landing-topbar > a {
+    flex-shrink: 0;
+}
+
+.landing-topbar img {
+    display: block;
+    height: 28px;
+    width: auto;
+}
+
+.landing-topbar nav {
+    display: flex;
+    align-items: center;
+    gap: 2.25rem;
+    font-size: 1.125rem;
+}
+
+.landing-topbar nav a {
+    color: var(--landing-soft);
+}
+
+.landing-topbar nav a:hover,
+.landing-topbar nav a[aria-current="page"] {
+    color: var(--color-foreground-primary);
+}
+
+.landing-topbar nav svg {
+    display: block;
+}
+
+/* ---- hero: claim and calls to action, the head on the right ---- */
+/* shorter than the screen: the latest releases peek in below */
+.landing-hero {
+    --landing-word: clamp(17rem, 30vw, 26rem);
+    position: relative;
+    display: grid;
+    grid-template-columns: minmax(0, 1.1fr) minmax(0, 0.9fr);
+    align-items: center;
+    column-gap: 3rem;
+    min-height: min(calc(100svh - 13.5rem), 52rem);
+    background: radial-gradient(closest-side at 76% 58%, rgba(0, 100, 224, 0.16), transparent); /* closest-side: no clipped edge; below the brain, the dome stays dark */
+}
+
+.landing-hero-copy {
+    padding: 3rem 0;
+}
+
+/* SVGs cropped to their ink: one width aligns both edges */
+.landing-hero-copy img {
+    display: block;
+    width: var(--landing-word);
+    height: auto;
+}
+
+.landing-tagline {
+    margin-top: calc(var(--landing-word) * 0.083);
+}
+
+.landing-hero .landing-section-lead {
+    max-width: 36rem;
+    margin-top: 2rem;
+    font-size: clamp(1.125rem, 1.8vw, 1.5rem);
+    text-wrap: balance;
+}
+
+/* scroll cue */
+.landing-page .landing-scroll {
+    position: absolute;
+    bottom: 0.25rem;
+    left: 50%;
+    margin-left: -11px;
+    color: var(--color-foreground-muted);
+    animation: landing-bob 2.4s ease-in-out infinite;
+}
+
+.landing-page .landing-scroll:hover {
+    color: var(--color-foreground-primary);
+}
+
+@keyframes landing-bob {
+    50% {
+        transform: translateY(6px);
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .landing-page .landing-scroll {
+        animation: none;
+    }
+}
+
+/* screen: the black render leaves no box on the glow */
+.landing-head {
+    justify-self: end;
+    width: 100%;
+    max-width: 540px;
+    height: auto;
+    mix-blend-mode: screen;
+}
+
+/* ---- sections ---- */
+@media (prefers-reduced-motion: no-preference) {
+    html:has(.landing-page) {
+        scroll-behavior: smooth;
+    }
+}
+
+.landing-section {
+    padding: 2.25rem 0 0;
+    scroll-margin-top: 4.5rem; /* under the sticky top bar */
+}
+
+/* margin, not padding: a jump lands on the title */
+.landing-hero ~ .landing-section {
+    margin-top: clamp(4.5rem, 9vw, 7.5rem);
+    padding: 0;
+}
+
+.landing-hero + .landing-section {
+    margin-top: 2.5rem;
+}
+
+/* secondary sections: tighter gap */
+.landing-hero ~ .landing-section--compact {
+    margin-top: clamp(3.5rem, 7vw, 5.5rem);
+}
+
+.landing-section-title a::after {
+    content: " →";
+    color: var(--color-foreground-muted);
+}
+
+.landing-section-title a[href^="http"]::after {
+    content: " ↗";
+}
+
+.landing-section-head {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: flex-end;
+    gap: 1.5rem 2rem;
+}
+
+.landing-section-title {
+    font-size: var(--landing-xl);
+    line-height: 1.05;
+    letter-spacing: -0.03em;
+    text-wrap: balance;
+}
+
+.landing-section-lead {
+    max-width: 42rem;
+    margin-top: 1.1rem;
+    font-size: clamp(1.05rem, 1.5vw, 1.25rem);
+    line-height: 1.55;
+    color: var(--landing-soft);
+}
+
+.landing-page :is(.landing-arrow, .landing-jump) {
+    font-size: var(--landing-s);
+    color: var(--landing-soft);
+}
+
+.landing-page :is(.landing-arrow, .landing-jump):hover {
+    color: var(--color-foreground-primary);
+}
+
+.landing-arrow::after {
+    content: " ↗";
+    color: var(--color-foreground-muted);
+}
+
+.landing-jump::after {
+    content: " →";
+    color: var(--color-foreground-muted);
+}
+
+.landing-buttons {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.75rem;
+    margin-top: 2.25rem;
+}
+
+.landing-page .landing-button {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5em;
+    height: 2.9rem;
+    padding: 0 1.4rem;
+    border: 1px solid rgba(255, 255, 255, 0.3);
+    border-radius: 999px;
+    font-size: 0.9375rem;
+    color: var(--color-foreground-primary);
+    white-space: nowrap;
+    transition: border-color 0.2s, box-shadow 0.2s;
+}
+
+.landing-page .landing-button:hover {
+    border-color: var(--color-foreground-primary);
+}
+
+.landing-page .landing-button--primary {
+    border-color: transparent;
+    background: var(--landing-blue);
+}
+
+.landing-page .landing-button--primary:hover {
+    border-color: transparent;
+    box-shadow: 0 10px 34px rgba(0, 130, 251, 0.35);
+}
+
+.landing-button--primary::after {
+    color: rgba(255, 255, 255, 0.75);
+}
+
+/* ---- mission: four principles, then the partners ---- */
+.landing-principles {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 2rem;
+    margin: 3rem 0 0;
+    padding: 0;
+    list-style: none;
+}
+
+.landing-principles li {
+    margin: 0;
+    padding-top: 1.25rem;
+    border-top: 1px solid rgba(255, 255, 255, 0.22);
+}
+
+.landing-principle-index,
+.landing-principles h3 {
+    font-size: 1.25rem;
+    line-height: 1.3;
+    font-variant-numeric: tabular-nums;
+}
+
+.landing-principles h3 {
+    margin-top: 0.75rem;
+}
+
+.landing-principles h3 + p {
+    margin-top: 0.5rem;
+    font-size: 0.9375rem;
+    line-height: 1.55;
+    color: var(--color-foreground-secondary);
+}
+
+.landing-partners {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem 1.75rem;
+    margin: 2.5rem 0 0;
+    padding: 0;
+    list-style: none;
+}
+
+.landing-partners li {
+    margin: 0;
+}
+
+.landing-partners a {
+    color: var(--color-foreground-secondary);
+    transition: color 0.2s;
+}
+
+.landing-partners a:hover {
+    color: var(--color-foreground-primary);
+}
+
+.landing-partners abbr {
+    text-decoration: none;
+}
+
+/* ---- key-papers strip: sticky under the top bar ---- */
+.landing-strip {
+    --landing-stop: 7.25rem;
+    --landing-rail: calc(1.35rem + 4px);
+    position: sticky;
+    top: 4.5rem;
+    z-index: 5;
+    box-sizing: border-box;
+    height: var(--landing-strip);
+    margin-top: 3rem;
+    border-bottom: 1px solid var(--color-background-border);
+    background: var(--color-background-primary);
+}
+
+/* newest first in the DOM, reversed: opens on the latest */
+.landing-strip ol {
+    display: flex;
+    flex-direction: row-reverse;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    scrollbar-width: none;
+}
+
+.landing-strip ol::-webkit-scrollbar {
+    display: none;
+}
+
+.landing-strip li {
+    flex: 0 0 var(--landing-stop);
+    margin: 0;
+}
+
+.landing-strip a {
+    position: relative;
+    display: block;
+    padding: 2.2rem 0.75rem 0.25rem 0;
+}
+
+/* dot */
+.landing-strip a::before {
+    content: "";
+    position: absolute;
+    z-index: 1;
+    top: 1.35rem;
+    left: 0;
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
+    background: var(--landing-blue);
+}
+
+/* segment to the next stop */
+.landing-strip li:not(:first-child) a::after {
+    content: "";
+    position: absolute;
+    top: var(--landing-rail);
+    left: 0;
+    right: 0;
+    height: 1px;
+    background: rgba(255, 255, 255, 0.16);
+}
+
+.landing-strip time {
+    position: absolute;
+    top: 0;
+    left: 0;
+    font-size: var(--landing-s);
+    color: var(--color-foreground-muted);
+    font-variant-numeric: tabular-nums;
+}
+
+.landing-strip b {
+    display: block;
+    font-size: 0.875rem;
+    font-weight: 500;
+    line-height: 1.25;
+}
+
+/* minor papers: small dots between the key stops */
+.landing-strip li.landing-strip-minor {
+    flex-basis: 0.8rem;
+}
+
+.landing-strip-minor a::before {
+    top: calc(1.35rem + 2px);
+    width: 5px;
+    height: 5px;
+    background: var(--color-foreground-muted);
+}
+
+.landing-strip-minor a:hover::before {
+    background: var(--color-foreground-primary);
+}
+
+/* the paper at the reading line, set by landing.js */
+.landing-strip-current a::before {
+    box-shadow: 0 0 0 4px rgba(0, 130, 251, 0.35);
+}
+
+.landing-strip-minor.landing-strip-current a::before {
+    background: var(--color-foreground-primary);
+}
+
+/* upcoming: hollow stops */
+.landing-strip-next a::before {
+    box-sizing: border-box;
+    border: 2px solid transparent;
+    background: linear-gradient(var(--color-background-primary), var(--color-background-primary)) padding-box, var(--landing-blue) border-box;
+}
+
+/* Earlier / Later, shown by landing.js */
+.landing-strip-nav {
+    position: absolute;
+    z-index: 3;
+    top: calc(var(--landing-rail) - 14px);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 28px;
+    height: 28px;
+    padding: 0;
+    border: 1px solid rgba(255, 255, 255, 0.18);
+    border-radius: 50%;
+    background: var(--color-background-primary);
+    color: var(--color-foreground-secondary);
+    cursor: pointer;
+    transition: color 0.15s, border-color 0.15s, opacity 0.2s;
+}
+
+.landing-strip-nav:hover,
+.landing-strip-nav:focus-visible {
+    border-color: rgba(255, 255, 255, 0.6);
+    color: var(--color-foreground-primary);
+}
+
+.landing-strip-nav[hidden] {
+    display: none;
+}
+
+.landing-strip-nav--prev {
+    left: -6px;
+}
+
+.landing-strip-nav--next {
+    right: -6px;
+}
+
+/* edge fades */
+.landing-strip::before,
+.landing-strip::after {
+    content: "";
+    position: absolute;
+    z-index: 2;
+    top: 0;
+    bottom: 0;
+    width: 4.5rem;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.2s;
+}
+
+.landing-strip::before {
+    left: 0;
+    background: linear-gradient(90deg, var(--color-background-primary) 35%, transparent);
+}
+
+.landing-strip::after {
+    right: 0;
+    background: linear-gradient(270deg, var(--color-background-primary) 35%, transparent);
+}
+
+.landing-strip.landing-more-earlier::before,
+.landing-strip.landing-more-later::after {
+    opacity: 1;
+}
+
+/* hover peek: fixed, placed by landing.js (the scrolling strip would clip it) */
+.landing-peek {
+    position: fixed;
+    z-index: 20;
+    display: none;
+    width: 18rem;
+    padding: 0.6rem;
+    border: 1px solid var(--color-background-border);
+    border-radius: 14px;
+    background: var(--color-background-hover);
+    box-shadow: 0 18px 48px rgba(0, 0, 0, 0.6);
+    opacity: 0;
+    pointer-events: none;
+    transform: translateY(-6px);
+    transition: opacity 0.18s, transform 0.18s;
+}
+
+.landing-strip.landing-js .landing-peek {
+    display: block;
+}
+
+.landing-strip li.landing-peeking .landing-peek {
+    opacity: 1;
+    transform: none;
+}
+
+@media (hover: none) {
+    .landing-strip.landing-js .landing-peek {
+        display: none;
+    }
+}
+
+.landing-peek > span {
+    display: block;
+    padding: 0 0.2rem 0.1rem;
+    font-size: var(--landing-s);
+    line-height: 1.4;
+    color: var(--landing-soft);
+}
+
+/* ---- timeline: sticky year | papers ---- */
+.landing-year {
+    display: grid;
+    grid-template-columns: 8rem minmax(0, 1fr);
+    scroll-margin-top: calc(5rem + var(--landing-strip));
+}
+
+.landing-year-label {
+    position: sticky;
+    top: calc(5.5rem + var(--landing-strip));
+    align-self: start;
+    font-size: var(--landing-l);
+    letter-spacing: -0.02em;
+    font-variant-numeric: tabular-nums;
+}
+
+.landing-year ol {
+    margin: 0;
+    padding: 1.5rem 0 1.5rem 2rem;
+    list-style: none;
+    border-left: 1px solid var(--color-background-border);
+}
+
+.landing-pub {
+    position: relative;
+    margin: 0;
+    padding: 0.7rem 0;
+    scroll-margin-top: calc(6rem + var(--landing-strip));
+}
+
+/* dot on the timeline */
+.landing-pub::before {
+    content: "";
+    position: absolute;
+    left: calc(-2rem - 2.5px);
+    top: 1.15rem;
+    width: 5px;
+    height: 5px;
+    border-radius: 50%;
+    background: var(--color-foreground-muted);
+}
+
+.landing-pub-title {
+    line-height: 1.4;
+}
+
+:is(.landing-pub-title, .landing-venue):hover {
+    text-decoration: underline;
+    text-decoration-color: var(--color-foreground-muted);
+    text-underline-offset: 3px;
+}
+
+.landing-pub .landing-pub-meta {
+    margin-top: 0.15rem;
+    font-size: var(--landing-s);
+    color: var(--color-foreground-muted);
+}
+
+.landing-pub-meta .landing-venue {
+    color: var(--landing-soft);
+}
+
+.landing-pub-meta .landing-venue--preprint {
+    color: var(--color-foreground-muted);
+}
+
+.landing-venue::before,
+.landing-pub-meta .landing-arrow::before {
+    content: "·";
+    margin: 0 0.45em;
+    color: var(--color-foreground-muted);
+}
+
+/* ---- key papers ---- */
+.project-card {
+    padding: 2.25rem 0 2.75rem;
+}
+
+.project-card::before {
+    left: calc(-2rem - 5.5px);
+    top: 2.7rem;
+    width: 10px;
+    height: 10px;
+    background: var(--landing-blue);
+    box-shadow: 0 0 0 4px var(--color-background-primary);
+}
+
+.project-card-name {
+    margin-top: 0.4rem;
+    font-size: var(--landing-l);
+    line-height: 1.1;
+    letter-spacing: -0.02em;
+}
+
+.landing-pub:target .project-card-name {
+    animation: landing-flash 1.8s ease-out;
+}
+
+@keyframes landing-flash {
+    0%, 40% {
+        text-shadow: 0 0 24px rgba(0, 130, 251, 0.9);
+    }
+    100% {
+        text-shadow: none;
+    }
+}
+
+.project-card-pitch {
+    max-width: 38rem;
+    margin-top: 0.5rem;
+    color: var(--landing-soft);
+}
+
+.project-card-pitch span {
+    color: var(--color-foreground-secondary);
+}
+
+/* key-paper previews; light: white-background clips, inverted onto black */
+.project-card-media {
+    max-width: 780px;
+    margin-top: 1.25rem;
+    overflow: hidden;
+    border: 1px solid var(--color-background-border);
+    border-radius: 14px;
+}
+
+.project-card-media--light {
+    padding: 1.5rem 2rem;
+}
+
+.landing-media {
+    display: block;
+    width: 100%;
+    height: auto;
+}
+
+.landing-media--light {
+    filter: invert(1) hue-rotate(180deg);
+}
+
+.landing-peek .landing-media {
+    margin-bottom: 0.55rem;
+    border-radius: 8px;
+}
+
+.project-card-links {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.6rem 1.4rem;
+    margin-top: 1.25rem;
+}
+
+.project-card .landing-pub-meta {
+    margin-top: 1rem;
+}
+
+.landing-soon {
+    padding: 0.45rem 1.1rem;
+    border: 1px dashed rgba(255, 255, 255, 0.35);
+    border-radius: 999px;
+    font-size: var(--landing-s);
+    color: var(--landing-soft);
+}
+
+/* ---- landing: latest releases ---- */
+.landing-latest {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 2rem;
+    margin: 3rem 0 0;
+    padding: 0;
+    list-style: none;
+}
+
+.landing-latest .project-card {
+    padding: 0;
+}
+
+.landing-latest .project-card::before {
+    content: none;
+}
+
+/* one frame shape: names line up across a row */
+.landing-latest .project-card-media {
+    display: flex;
+    align-items: center;
+    box-sizing: border-box;
+    max-width: none;
+    aspect-ratio: 13 / 6;
+    margin: 0;
+    background: #000;
+}
+
+.landing-latest .project-card-media {
+    margin-bottom: 1.4rem;
+    border-radius: 18px;
+    transition: border-color 0.25s, transform 0.25s;
+}
+
+.landing-latest .project-card:hover .project-card-media {
+    border-color: rgba(0, 130, 251, 0.7);
+    transform: translateY(-3px);
+}
+
+/* the whole card opens the paper, as its name does; the pills stay on top */
+.landing-latest .project-card-name a::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+}
+
+.landing-latest .landing-pills {
+    position: relative;
+}
+
+.landing-latest .project-card-name {
+    margin-top: 0.5rem;
+}
+
+/* ---- landing: models, one lockup per tile ---- */
+/* the tile SVGs share one canvas with Brain's row left empty: the shared wordmark lies there, dim, and lights up
+   left to right on hover, so at rest each model's own words lead */
+.landing-models {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.landing-latest .landing-model-mark {
+    justify-content: center;
+    aspect-ratio: 4 / 3;
+}
+
+.landing-lockup {
+    position: relative;
+    width: 66%;
+}
+
+.landing-lockup img {
+    display: block;
+    width: 100%;
+    height: auto;
+}
+
+.landing-lockup .landing-lockup-brain {
+    position: absolute;
+    top: 24.8%; /* 176.32 / 711, Brain's row in the tile canvas */
+    left: 0;
+    opacity: 0.18;
+    filter: brightness(0) invert(1); /* one grey, "ai" included */
+}
+
+.landing-lockup .landing-lockup-lit {
+    opacity: 1;
+    filter: none;
+    clip-path: inset(0 100% 0 0);
+    transition: clip-path 0.7s cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+
+.landing-models .project-card:is(:hover, :focus-within) .landing-lockup-lit {
+    clip-path: inset(0);
+}
+
+@media (hover: none) {
+    .landing-lockup .landing-lockup-lit {
+        clip-path: none;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .landing-lockup .landing-lockup-lit {
+        transition: none;
+    }
+}
+
+.landing-models .project-card-name {
+    margin-top: 0;
+}
+
+.project-card .landing-pills {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.45rem;
+    margin-top: 1.1rem;
+}
+
+.landing-page .landing-pill {
+    display: inline-flex;
+    align-items: center;
+    height: 1.9rem;
+    padding: 0 0.8rem;
+    border: 1px solid rgba(255, 255, 255, 0.24);
+    border-radius: 999px;
+    font-size: var(--landing-s);
+    color: var(--landing-soft);
+    white-space: nowrap;
+    transition: border-color 0.2s, color 0.2s;
+}
+
+.landing-page .landing-pill:hover {
+    border-color: var(--color-foreground-primary);
+    color: var(--color-foreground-primary);
+}
+
+.landing-page .landing-pill--demo {
+    border-color: transparent;
+    background: var(--landing-blue);
+    color: var(--color-foreground-primary);
+}
+
+/* ---- blog: three posts at a time, the others scroll sideways ---- */
+.landing-section-head .landing-buttons {
+    align-items: center;
+    margin: 0;
+}
+
+.landing-blog {
+    display: grid;
+    grid-auto-flow: column;
+    grid-auto-columns: calc((100% - 2rem) / 3);
+    gap: 1rem;
+    margin: 2.5rem 0 0;
+    padding: 0;
+    list-style: none;
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    scroll-snap-type: x mandatory;
+    scrollbar-width: none;
+}
+
+.landing-blog::-webkit-scrollbar {
+    display: none;
+}
+
+.landing-blog li {
+    margin: 0;
+    scroll-snap-align: start;
+}
+
+.landing-blog a {
+    display: flex;
+    flex-direction: column;
+    gap: 0.6rem;
+    box-sizing: border-box;
+    height: 100%;
+    min-height: 11rem;
+    padding: 1.5rem;
+    border: 1px solid var(--color-background-border);
+    border-radius: 18px;
+    transition: border-color 0.2s, background 0.2s;
+}
+
+.landing-blog a::after {
+    content: "↗";
+    margin-top: auto;
+    color: var(--color-foreground-muted);
+}
+
+.landing-blog a:hover {
+    border-color: rgba(255, 255, 255, 0.4);
+    background: var(--color-background-hover);
+}
+
+.landing-blog span {
+    font-size: var(--landing-s);
+    color: var(--color-foreground-muted);
+}
+
+.landing-blog b {
+    font-size: 1.25rem;
+    font-weight: 500;
+    line-height: 1.3;
+}
+
+/* Newer / Older, shown by landing.js where a pointer can hover */
+.landing-blog-nav {
+    display: inline-flex;
+    gap: 0.5rem;
+}
+
+.landing-blog-nav[hidden] {
+    display: none;
+}
+
+@media (hover: none) {
+    .landing-blog-nav {
+        display: none;
+    }
+}
+
+.landing-blog-nav button {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 2.9rem;
+    height: 2.9rem;
+    padding: 0;
+    border: 1px solid rgba(255, 255, 255, 0.3);
+    border-radius: 50%;
+    background: none;
+    color: var(--color-foreground-primary);
+    cursor: pointer;
+    transition: border-color 0.2s, opacity 0.2s;
+}
+
+.landing-blog-nav button:hover:not(:disabled) {
+    border-color: var(--color-foreground-primary);
+}
+
+.landing-blog-nav button:disabled {
+    opacity: 0.3;
+    cursor: default;
+}
+
+/* ---- packages: the neuroai framework ---- */
+.landing-framework {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: end;
+    gap: 2rem 3rem;
+    margin-top: 3rem;
+    padding: 3rem;
+    border: 1px solid var(--color-background-border);
+    border-radius: 32px;
+    background: radial-gradient(70% 140% at 100% 0%, rgba(0, 100, 224, 0.22), transparent 60%), var(--color-background-hover);
+}
+
+.landing-framework img {
+    display: block;
+    width: auto;
+    height: 3rem;
+}
+
+.landing-framework .landing-section-lead {
+    margin-top: 1.5rem;
+}
+
+.landing-framework .landing-buttons {
+    margin: 0;
+}
+
+.landing-links {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem 1.5rem;
+    margin-top: 1.5rem;
+    font-size: var(--landing-s);
+    color: var(--color-foreground-muted);
+}
+
+/* ---- packages: cards as one hairline grid ---- */
+.landing-section .packages-cards {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr)); /* 6 packages: 3 x 2, 2 x 3 on phones */
+    align-items: stretch;
+    gap: 1px;
+    margin: 2rem 0 0;
+    overflow: hidden;
+    border: 1px solid var(--color-background-border);
+    border-radius: 16px;
+    background: var(--color-background-border);
+}
+
+.landing-section .package-card {
+    display: flex;
+    flex-direction: column;
+    gap: 0.3rem;
+    padding: 1.4rem 1.25rem;
+    background: var(--color-background-primary);
+    transition: background 0.2s;
+}
+
+.landing-section .package-card:hover {
+    background: var(--color-background-hover);
+}
+
+.landing-section .package-card-logo {
+    margin-bottom: 0.6rem;
+}
+
+.landing-section .package-card-logo img {
+    display: block;
+    width: auto;
+    max-width: 100%;
+    height: auto;
+    max-height: 2rem;
+}
+
+.landing-section .package-card-tagline {
+    font-size: var(--landing-s);
+    line-height: 1.5;
+    color: var(--color-foreground-secondary);
+}
+
+.landing-subhead + .packages-cards {
+    margin-top: 1rem;
+}
+
+.landing-framework .packages-cards {
+    grid-column: 1 / -1;
+    margin: 0;
+}
+
+/* ---- footer ---- */
+.landing-page .landing-footer {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: 1rem;
+    margin-top: 2.5rem;
+    padding: 1.25rem 0 1.5rem;
+    border-top: 1px solid rgba(255, 255, 255, 0.05);
+    font-size: var(--landing-s);
+    color: var(--color-foreground-secondary);
+}
+
+.landing-footer nav {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem 1.5rem;
+}
+
+.landing-footer nav a:hover {
+    color: var(--color-foreground-primary);
+}
+
+@media (max-width: 960px) {
+    .landing-principles {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+}
+
+@media (max-width: 720px) {
+    /* two rows: the logo, then the links */
+    .landing-topbar {
+        flex-wrap: wrap;
+        row-gap: 0.6rem;
+        height: auto;
+        margin: 0 -1.5rem; /* full-width line */
+        padding: 0.9rem 1.5rem 0.7rem;
+    }
+
+    .landing-topbar img {
+        height: 22px;
+    }
+
+    .landing-topbar nav {
+        width: 100%;
+        justify-content: space-between;
+        gap: 0.75rem;
+        font-size: 1rem;
+    }
+
+    .landing-topbar nav a[aria-label="Home"] {
+        display: none; /* the logo links home */
+    }
+
+    .landing-hero {
+        --landing-word: 16rem;
+        grid-template-columns: minmax(0, 1fr);
+        row-gap: 1.5rem;
+        min-height: 0;
+        padding-top: 2rem;
+        background-image: radial-gradient(closest-side at 50% 26%, rgba(0, 100, 224, 0.16), transparent);
+    }
+
+    /* centred under the head */
+    .landing-hero-copy {
+        padding: 0 0 3rem;
+        text-align: center;
+    }
+
+    .landing-hero-copy img,
+    .landing-hero .landing-section-lead {
+        margin-inline: auto;
+    }
+
+    .landing-hero .landing-buttons {
+        justify-content: center;
+    }
+
+    .landing-head {
+        order: -1;
+        justify-self: center;
+        width: 62%;
+    }
+
+    .landing-hero .landing-section-lead {
+        display: none; /* the tagline says it on a phone screen */
+    }
+
+    /* one card per screen, sliding like the blog row */
+    .landing-latest {
+        grid-template-columns: none;
+        grid-auto-flow: column;
+        grid-auto-columns: 85%;
+        gap: 1rem;
+        margin-top: 2rem;
+        overflow-x: auto;
+        overscroll-behavior-x: contain;
+        scroll-snap-type: x mandatory;
+        scrollbar-width: none;
+    }
+
+    .landing-latest > li {
+        scroll-snap-align: start;
+    }
+
+    .landing-blog {
+        grid-auto-columns: 85%;
+    }
+
+    .landing-framework {
+        grid-template-columns: 1fr;
+        padding: 1.75rem 1.25rem;
+        border-radius: 24px;
+    }
+
+    .landing-framework img {
+        height: 2.25rem;
+    }
+
+    .landing-section .packages-cards {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    .landing-section .package-card {
+        padding: 1.1rem 0.75rem;
+    }
+
+    .landing-section .package-card:last-child:nth-child(odd) {
+        grid-column: span 2;
+    }
+
+    .landing-principles {
+        grid-template-columns: 1fr;
+        gap: 1.5rem;
+    }
+
+    .landing-strip {
+        --landing-stop: 6.5rem;
+    }
+
+    .landing-year {
+        display: block;
+    }
+
+    .landing-year-label {
+        top: calc(4.5rem + var(--landing-strip));
+        z-index: 1;
+        padding: 0.25rem 0;
+        background: var(--color-background-primary);
+    }
+
+    .landing-year ol {
+        padding: 0.5rem 0 1rem 1.25rem;
+    }
+
+    .landing-pub {
+        padding: 0.5rem 0;
+    }
+
+    .landing-pub-title {
+        line-height: 1.35;
+    }
+
+    .landing-pub::before {
+        left: calc(-1.25rem - 2.5px);
+    }
+
+    .project-card {
+        padding: 1.5rem 0 2rem;
+    }
+
+    .project-card::before {
+        left: calc(-1.25rem - 5.5px);
+        top: 1.95rem;
+    }
+}

@@ -1,0 +1,14 @@
+﻿.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`
+
+neuraltrain.pretrain.projections.ConvStackPatchCnn
+==================================================
+
+.. currentmodule:: neuraltrain.pretrain.projections
+
+.. autopydantic_model:: ConvStackPatchCnn
+
+.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`

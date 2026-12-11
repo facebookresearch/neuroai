@@ -1,0 +1,14 @@
+﻿.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`
+
+neuralset.events.utils.standardize\_events
+==========================================
+
+.. currentmodule:: neuralset.events.utils
+
+.. autofunction:: standardize_events
+
+.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`

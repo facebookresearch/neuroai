@@ -1,0 +1,14 @@
+﻿.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`
+
+neuraltrain.models.brainjepa.model.NtBrainJepaVitB
+==================================================
+
+.. currentmodule:: neuraltrain.models.brainjepa.model
+
+.. autopydantic_model:: NtBrainJepaVitB
+
+.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`

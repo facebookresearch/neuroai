@@ -1,0 +1,14 @@
+﻿.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`
+
+neuraltrain.models.cortexmae.model.NtCortexMaeParcel
+====================================================
+
+.. currentmodule:: neuraltrain.models.cortexmae.model
+
+.. autopydantic_model:: NtCortexMaeParcel
+
+.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`

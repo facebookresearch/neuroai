@@ -1,0 +1,14 @@
+﻿.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`
+
+neuraltrain.pretrain.encoder.is\_release
+========================================
+
+.. currentmodule:: neuraltrain.pretrain.encoder
+
+.. autofunction:: is_release
+
+.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`

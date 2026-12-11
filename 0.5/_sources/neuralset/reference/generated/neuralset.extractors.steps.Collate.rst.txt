@@ -1,0 +1,14 @@
+﻿.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`
+
+neuralset.extractors.steps.Collate
+==================================
+
+.. currentmodule:: neuralset.extractors.steps
+
+.. autopydantic_model:: Collate
+
+.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`

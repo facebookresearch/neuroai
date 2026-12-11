@@ -1,0 +1,14 @@
+﻿.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`
+
+neuraltrain.pretrain.callbacks.EpochCheckpoint
+==============================================
+
+.. currentmodule:: neuraltrain.pretrain.callbacks
+
+.. autopydantic_model:: EpochCheckpoint
+
+.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`

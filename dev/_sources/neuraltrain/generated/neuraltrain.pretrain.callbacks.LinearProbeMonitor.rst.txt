@@ -1,0 +1,14 @@
+﻿.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`
+
+neuraltrain.pretrain.callbacks.LinearProbeMonitor
+=================================================
+
+.. currentmodule:: neuraltrain.pretrain.callbacks
+
+.. autopydantic_model:: LinearProbeMonitor
+
+.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`

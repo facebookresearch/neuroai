@@ -1,0 +1,14 @@
+﻿.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`
+
+neuraltrain.models.brainomni.NtBrainOmni
+========================================
+
+.. currentmodule:: neuraltrain.models.brainomni
+
+.. autopydantic_model:: NtBrainOmni
+
+.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`

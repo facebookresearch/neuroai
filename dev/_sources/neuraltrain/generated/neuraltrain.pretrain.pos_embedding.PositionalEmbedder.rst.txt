@@ -1,0 +1,14 @@
+﻿.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`
+
+neuraltrain.pretrain.pos\_embedding.PositionalEmbedder
+======================================================
+
+.. currentmodule:: neuraltrain.pretrain.pos_embedding
+
+.. autopydantic_model:: PositionalEmbedder
+
+.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`

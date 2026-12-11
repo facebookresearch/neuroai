@@ -1,0 +1,14 @@
+﻿.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`
+
+neuraltrain.models.fnirs.NtFnirs4D
+==================================
+
+.. currentmodule:: neuraltrain.models.fnirs
+
+.. autopydantic_model:: NtFnirs4D
+
+.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`

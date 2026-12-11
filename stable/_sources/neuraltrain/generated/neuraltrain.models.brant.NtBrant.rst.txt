@@ -1,0 +1,14 @@
+﻿.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`
+
+neuraltrain.models.brant.NtBrant
+================================
+
+.. currentmodule:: neuraltrain.models.brant
+
+.. autopydantic_model:: NtBrant
+
+.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`
