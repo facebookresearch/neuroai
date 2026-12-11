@@ -8,7 +8,7 @@
 import logging
 import math
 import platform
-import resource
+import sys
 import time
 import typing as tp
 from pathlib import Path
@@ -544,10 +544,13 @@ class Experiment(BaseExperiment):
             if torch.cuda.is_available():
                 peak_gpu_memory_mb = torch.cuda.max_memory_allocated() / (1024**2)
 
-            rusage = resource.getrusage(resource.RUSAGE_SELF)
-            # macOS reports bytes, Linux reports KB
-            divisor = 1024 if platform.system() != "Darwin" else 1024**2
-            peak_cpu_memory_mb = rusage.ru_maxrss / divisor
+            if sys.platform != "win32":  # resource is Unix-only (mypy reads sys.platform)
+                import resource
+
+                rusage = resource.getrusage(resource.RUSAGE_SELF)
+                # macOS reports bytes, Linux reports KB
+                divisor = 1024 if platform.system() != "Darwin" else 1024**2
+                peak_cpu_memory_mb = rusage.ru_maxrss / divisor
 
             # Only rank zero writes the checkpoint, and it deletes it in
             # ``_cleanup``, so reading it elsewhere races that deletion.
