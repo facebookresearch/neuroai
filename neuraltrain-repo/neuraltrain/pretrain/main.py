@@ -268,8 +268,26 @@ class Data(pydantic.BaseModel):
                     static=data.ndim == 1,
                     shape=tuple(int(s) for s in data.shape[1:]),
                     frequency=frequency,
+                    parts=self._parts(extractor, batch),
                 )
         return specs
+
+    @staticmethod
+    def _parts(extractor: ns.BaseExtractor, batch: tp.Any) -> tuple[int, ...] | None:
+        """Channel widths of the sub-extractors of a concatenating
+        ``AggregatedExtractor``, read on the batch's first segment."""
+        aggregated = ns.extractors.AggregatedExtractor
+        if (
+            not isinstance(extractor, aggregated)
+            or extractor.extractor_aggregation != "cat"
+        ):
+            return None
+        segment = batch.segments[0]
+        window = {"start": segment.start, "duration": segment.duration}
+        return tuple(
+            int(sub(segment.ns_events, trigger=segment.trigger, **window).shape[0])
+            for sub in extractor.extractors
+        )
 
 
 class PretrainingExperiment(BaseExperiment):

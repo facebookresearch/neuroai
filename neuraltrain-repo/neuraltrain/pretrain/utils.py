@@ -41,6 +41,10 @@ class FeatureSpec(pydantic.BaseModel):
         Temporal sampling rate in Hz for dynamic feature streams. Static features
         and native-rate streams whose effective rate is not yet known use
         ``None``.
+    parts : tuple[int, ...] | None
+        Channel widths of the sub-extractors of a concatenating
+        ``AggregatedExtractor`` stream, in order (they sum to ``in_dim``); None
+        otherwise.
     """
 
     model_config = pydantic.ConfigDict(extra="forbid")
@@ -50,3 +54,4 @@ class FeatureSpec(pydantic.BaseModel):
     static: bool = False
     shape: tuple[int, ...] | None = None
     frequency: float | None = None
+    parts: tuple[int, ...] | None = None

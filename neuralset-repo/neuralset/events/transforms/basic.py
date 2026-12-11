@@ -273,7 +273,7 @@ class SelectIdx(EventsTransform):
     """
 
     column: str
-    idx: int | list
+    idx: pydantic.NonNegativeInt | list[pydantic.NonNegativeInt]
 
     def _run(self, events: pd.DataFrame) -> pd.DataFrame:
         codes, _ = pd.factorize(events[self.column])
