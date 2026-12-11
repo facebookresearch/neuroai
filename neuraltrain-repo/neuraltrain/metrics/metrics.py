@@ -469,7 +469,8 @@ class TopkAccFromScores(TopkAcc):
         if self.true_labels == "first":
             true_scores = scores[:, [0]]
         elif self.true_labels == "diagonal":
-            true_scores = torch.diag(scores)
+            # (N, 1), so that row i is compared with its own true score
+            true_scores = torch.diag(scores)[:, None]
         else:
             raise RuntimeError
 
