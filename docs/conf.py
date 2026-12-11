@@ -61,6 +61,7 @@ extensions = [
     "neuralbench_model",
     "neuralbench_landing",
     "docs_redirects",
+    "viewcode_backlinks",
     "publications",
 ]
 
