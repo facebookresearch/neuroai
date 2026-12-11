@@ -241,6 +241,11 @@ def _make_handler(directory: Path, cache_root: Path | None) -> tp.Callable[..., 
         return frozenset(tops)
 
     class _ReportHandler(SimpleHTTPRequestHandler):
+        # host mime.types may lack .parquet (then octet-stream)
+        extensions_map = {
+            **SimpleHTTPRequestHandler.extensions_map,
+            ".parquet": "application/vnd.apache.parquet",
+        }
         _in_cache = False
         _remaining_bytes: int | None = None
 

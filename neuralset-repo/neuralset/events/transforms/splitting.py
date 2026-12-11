@@ -472,6 +472,10 @@ class SimilaritySplitter(base.BaseModel):
         cluster_split = {}
 
         logger.info(f"{len(cluster_count)} clusters found for {total_count} events.")
+        if len(cluster_count) < len(self.ratios):
+            msg = f"{len(cluster_count)} clusters for {len(self.ratios)} splits: try "
+            msg += f"lowering the threshold (currently {self.threshold})."
+            raise ValueError(msg)
 
         remaining_count = total_count
         for split, ratio in sorted_splits[:-1]:
@@ -491,11 +495,6 @@ class SimilaritySplitter(base.BaseModel):
                 msg += f"Assigning it to largest split which is {largest_split}."
                 logger.warning(msg)
                 cluster_split[key] = largest_split
-
-        if len(cluster_split) == 0:
-            msg = "All examples are assigned to the same cluster. "
-            msg += f"Try modifying the threshold value (currently {self.threshold}) to get more clusters."
-            raise ValueError(msg)
 
         if not (set(cluster_split.values()) == set(self.ratios.keys())):
             msg = "Some splits have no clusters. Change the ratios or increase the number of examples."

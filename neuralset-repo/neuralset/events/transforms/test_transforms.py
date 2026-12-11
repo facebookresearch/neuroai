@@ -977,6 +977,8 @@ def test_cluster_assignment():
         clusters = case["clusters"]
         result = splitter._cluster_assignment(clusters)
         assert result == case["expected_splits"].split(), case["ratios"]
+    with pytest.raises(ValueError, match="2 clusters for 3 splits"):
+        splitter._cluster_assignment([0, 0, 0, 1, 1])
 
 
 def test_sentences_dataset():
