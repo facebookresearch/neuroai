@@ -25,11 +25,21 @@ _VARLEN_CAUSAL: dict[str, tp.Any] = (  # torch 2.10 takes is_causal, later windo
 )
 
 
+def _flash_varlen(device: torch.device) -> bool:
+    """Whether ``varlen_attn`` runs on ``device``: an Ampere or newer GPU, with
+    FlashAttention in the torch build (the Windows wheels have none)."""
+    return (
+        device.type == "cuda"
+        and torch.cuda.get_device_capability(device)[0] >= 8
+        and torch.backends.cuda.is_flash_attention_available()
+    )
+
+
 class Attention(llama.Attention):
     """TorchTitan's attention over packed sequences, causal or not, with RoPE only
     given ``freqs_cis`` (flash varlen attention in half precision on Ampere or
-    newer GPUs for heads of at most 256 dimensions in multiples of 8, SDPA per
-    sequence otherwise)."""
+    newer GPUs with FlashAttention, for heads of at most 256 dimensions in
+    multiples of 8, SDPA per sequence otherwise)."""
 
     def __init__(self, args: llama_args.TransformerModelArgs, causal: bool) -> None:
         super().__init__(args)
@@ -50,11 +60,7 @@ class Attention(llama.Attention):
         if freqs_cis is not None:
             q, k = llama.apply_rotary_emb(q, k, freqs_cis, positions)
         q, k, v = (t[0] for t in (q, k, v))  # (tokens, heads, head_dim)
-        if (
-            self.varlen
-            and x.is_cuda
-            and torch.cuda.get_device_capability(x.device)[0] >= 8
-        ):
+        if self.varlen and _flash_varlen(x.device):
             dtype = q.dtype
             half = dtype if dtype in (torch.float16, torch.bfloat16) else torch.bfloat16
             q, k, v = (t.to(half) for t in (q, k, v))
