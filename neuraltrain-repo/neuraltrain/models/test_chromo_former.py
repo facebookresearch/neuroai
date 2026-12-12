@@ -13,7 +13,6 @@ from .chromo_former import ChromoFormer, ChromoFormerNet
 
 _N_CHANS = 20
 _N_TIMES = 150
-_ENCODER_SHAPE = (64,)
 
 
 def _build(n_outputs: int | None) -> torch.nn.Module:
