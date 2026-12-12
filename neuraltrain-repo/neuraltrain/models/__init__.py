@@ -20,6 +20,7 @@ from . import brainof as _brainof  # noqa: F401
 from . import brainomni as _brainomni  # noqa: F401
 from . import brainsemantoks as _brainsemantoks  # noqa: F401
 from . import brant as _brant  # noqa: F401
+from . import chromo_former as _chromo_former  # noqa: F401
 from . import codebrain as _codebrain  # noqa: F401
 from . import common as _common  # noqa: F401
 from . import conformer as _conformer  # noqa: F401
