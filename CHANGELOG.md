@@ -4,6 +4,8 @@ Only what users notice: breaking changes (with what to change), notable features
 
 ## [Unreleased]
 
+- `neuraltrain` / `neuralbench`: added the Nervation-ChromoFormer fNIRS model (`ChromoFormer`, `-m chromoformer`).
+
 ## [0.5.0] - 2026-12-09
 
 ### All packages
