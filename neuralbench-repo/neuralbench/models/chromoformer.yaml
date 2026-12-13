@@ -20,6 +20,8 @@ brain_model_config:
   dropout: 0.3
   n_time_bins: 8
   use_conv_stream: true
-  # Start Stream B from a masked-channel reconstruction checkpoint of the same
-  # width and depth to keep the pretrained variant (absent: trained from scratch).
+  # Optional Stream B initialization from a masked-channel reconstruction
+  # checkpoint.  The MAE-v2 variant reported in the PR uses d_model=128 and
+  # n_layers=4; update both values when enabling this.  The defaults below
+  # train from scratch.
   # pretrained_path: /path/to/nervation_chromoformer_mae_v2.pt
