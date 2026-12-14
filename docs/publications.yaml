@@ -12,10 +12,10 @@
     kicker: Brain decoding · fMRI
     pitch: Decodes video, audio and text from brain activity alone.
     facts: Continuous reconstructions of long-form videos, their sounds and dialogue, from whole-brain fMRI.
-    media: brain-perception-decoder/preview-v2.poster.webp
+    media: logos/brain-perception-decoder-publication-logo.svg
     media_size: [780, 360]
     media_style: dark
-    alt: Original and decoded video frames flanking a visualisation of brain activity.
+    alt: Brain Perception Decoder logo
     links:
       Demo: https://aidemos.atmeta.com/brain-perception-decoder/
       Code: https://github.com/facebookresearch/brain-perception-decoder
