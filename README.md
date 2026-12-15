@@ -26,7 +26,7 @@ See the [full documentation](https://facebookresearch.github.io/neuroai/) for in
 
 ### <a href="https://facebookresearch.github.io/neuroai/neuralset/index.html#gh-light-mode-only"><img src="https://dl.fbaipublicfiles.com/neuroai/site-media/logos/neuralset-on-light.svg#gh-light-mode-only" alt="NeuralSet" height="40"></a><a href="https://facebookresearch.github.io/neuroai/neuralset/index.html#gh-dark-mode-only"><img src="https://dl.fbaipublicfiles.com/neuroai/site-media/logos/neuralset-on-dark.svg#gh-dark-mode-only" alt="NeuralSet" height="40"></a>
 
-Build your efficient NeuroAI data loader.
+Turn neural and stimulus data into AI-ready tensors.
 
 ```bash
 pip install neuralset
@@ -44,7 +44,7 @@ pip install neuralfetch
 
 ### <a href="https://facebookresearch.github.io/neuroai/neuraltrain/index.html#gh-light-mode-only"><img src="https://dl.fbaipublicfiles.com/neuroai/site-media/logos/neuraltrain-on-light.svg#gh-light-mode-only" alt="NeuralTrain" height="40"></a><a href="https://facebookresearch.github.io/neuroai/neuraltrain/index.html#gh-dark-mode-only"><img src="https://dl.fbaipublicfiles.com/neuroai/site-media/logos/neuraltrain-on-dark.svg#gh-dark-mode-only" alt="NeuralTrain" height="40"></a>
 
-Train NeuroAI models at scale.
+Models, objectives and pretraining for brain data.
 
 ```bash
 pip install neuraltrain

@@ -39,7 +39,7 @@ results programmatically.
 #
 #    neuralbench eeg audiovisual_stimulus          # run with the default model (EEGNet)
 #    neuralbench eeg audiovisual_stimulus -m reve   # override the model
-#    neuralbench eeg all                            # run every EEG task
+#    neuralbench eeg all                            # every validated EEG task
 #
 # Useful flags:
 #

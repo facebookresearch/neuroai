@@ -15,28 +15,11 @@ code you can run and modify.
    <style>.sphx-glr-thumbnails { display: none !important; }</style>
 
    <div class="pipeline-vertical">
-     <!-- Study -->
-     <div class="pipeline-vcard">
-       <div class="pipeline-vcard-icon"><i class="fas fa-database"></i></div>
-       <div class="pipeline-vcard-body">
-         <div class="pipeline-vcard-title">Study</div>
-         <div class="pipeline-vcard-desc">Interface to an external dataset. Download, iterate timelines, load events.</div>
-         <div class="pipeline-sub-links">
-           <a class="pipeline-sub-link pipeline-accordion-toggle" href="#" data-target="acc-study">Snippet</a>
-           <a class="pipeline-sub-link" href="02_studies.html">Tutorial</a>
-         </div>
-         <div class="pipeline-accordion-panel" id="acc-study">
-           <pre><code>study = ns.Study(name="Fake2025Meg",&#10;                 path=ns.CACHE_FOLDER)&#10;events = study.run()&#10;print(f"{len(events)} events, "&#10;      f"{events['subject'].nunique()} subjects")</code></pre>
-           <div class="accordion-footer"><a href="02_studies.html">Open full tutorial &#x2192;</a></div>
-         </div>
-       </div>
-     </div>
-     <div class="pipeline-varrow">&#x2193;</div>
      <!-- Events -->
      <div class="pipeline-vcard">
        <div class="pipeline-vcard-icon"><i class="fas fa-table"></i></div>
        <div class="pipeline-vcard-body">
-         <div class="pipeline-vcard-title">Events DataFrame</div>
+         <div class="pipeline-vcard-title">Events</div>
          <div class="pipeline-vcard-desc">Typed DataFrame rows. Neural, stimuli, text &#x2014; everything is an event.</div>
          <div class="pipeline-sub-links">
            <a class="pipeline-sub-link pipeline-accordion-toggle" href="#" data-target="acc-events">Snippet</a>
@@ -49,12 +32,29 @@ code you can run and modify.
        </div>
      </div>
      <div class="pipeline-varrow">&#x2193;</div>
+     <!-- Study -->
+     <div class="pipeline-vcard">
+       <div class="pipeline-vcard-icon"><i class="fas fa-database"></i></div>
+       <div class="pipeline-vcard-body">
+         <div class="pipeline-vcard-title">Studies</div>
+         <div class="pipeline-vcard-desc">Interface to an external dataset. Download, iterate timelines, load events.</div>
+         <div class="pipeline-sub-links">
+           <a class="pipeline-sub-link pipeline-accordion-toggle" href="#" data-target="acc-study">Snippet</a>
+           <a class="pipeline-sub-link" href="02_studies.html">Tutorial</a>
+         </div>
+         <div class="pipeline-accordion-panel" id="acc-study">
+           <pre><code>study = ns.Study(name="Fake2025Meg",&#10;                 path=ns.CACHE_FOLDER)&#10;events = study.run()&#10;print(f"{len(events)} events, "&#10;      f"{events['subject'].nunique()} subjects")</code></pre>
+           <div class="accordion-footer"><a href="02_studies.html">Open full tutorial &#x2192;</a></div>
+         </div>
+       </div>
+     </div>
+     <div class="pipeline-varrow">&#x2193;</div>
      <!-- Transforms -->
      <div class="pipeline-vcard">
        <div class="pipeline-vcard-icon"><i class="fas fa-shuffle"></i></div>
        <div class="pipeline-vcard-body">
          <div class="pipeline-vcard-title">Transforms</div>
-         <div class="pipeline-vcard-desc">Modify the events DataFrame: split, chunk, align, add context.</div>
+         <div class="pipeline-vcard-desc">Modify the events DataFrame: split, chunk, align, group words into texts.</div>
          <div class="pipeline-sub-links">
            <a class="pipeline-sub-link pipeline-accordion-toggle" href="#" data-target="acc-transforms">Snippet</a>
            <a class="pipeline-sub-link" href="03_transforms.html">Tutorial</a>
@@ -94,7 +94,7 @@ code you can run and modify.
           <a class="pipeline-sub-link" href="05_segmenter.html">Tutorial</a>
         </div>
         <div class="pipeline-accordion-panel" id="acc-segmenter">
-          <pre><code>meg = ns.extractors.MegExtractor(frequency=100.0)&#10;segmenter = ns.dataloader.Segmenter(&#10;    start=-0.1, duration=0.5,&#10;    trigger_query='type=="Word"',&#10;    extractors=dict(meg=meg),&#10;    drop_incomplete=True)&#10;dataset = segmenter.apply(events)&#10;loader = DataLoader(dataset, batch_size=8,&#10;                    collate_fn=dataset.collate_fn)</code></pre>
+          <pre><code>meg = ns.extractors.MegExtractor(frequency=100.0)&#10;segmenter = ns.Segmenter(&#10;    start=-0.1, duration=0.5,&#10;    trigger_query='type=="Word"',&#10;    extractors=dict(meg=meg),&#10;    drop_incomplete=True)&#10;dataset = segmenter.apply(events)&#10;loader = DataLoader(dataset, batch_size=8,&#10;                    collate_fn=dataset.collate_fn)</code></pre>
           <div class="accordion-footer"><a href="05_segmenter.html">Open full tutorial &#x2192;</a></div>
         </div>
       </div>
@@ -104,7 +104,7 @@ code you can run and modify.
      <div class="pipeline-vcard">
        <div class="pipeline-vcard-icon"><i class="fas fa-link"></i></div>
        <div class="pipeline-vcard-body">
-         <div class="pipeline-vcard-title">Putting it Together</div>
+         <div class="pipeline-vcard-title">Chains</div>
          <div class="pipeline-vcard-desc">Compose full pipelines: Studies + Transforms + Extractors + Segmenter, all in one config.</div>
          <div class="pipeline-sub-links">
            <a class="pipeline-sub-link pipeline-accordion-toggle" href="#" data-target="acc-chains">Snippet</a>
@@ -116,11 +116,4 @@ code you can run and modify.
          </div>
        </div>
      </div>
-   </div>
-
-.. raw:: html
-
-   <div class="page-nav">
-     <a href="../../install.html" class="page-nav-btn page-nav-btn--outline">&larr; Installation</a>
-     <a href="01_events.html" class="page-nav-btn">Tutorial 1: Events &rarr;</a>
    </div>

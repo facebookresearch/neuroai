@@ -248,7 +248,7 @@ nitpick_ignore_regex = [
     (r"py:(class|func|meth)", r"^torchinfo\..*"),
     (r"py:(class|func|meth)", r"^(braindecode|torchmetrics)\..*"),
     # study classes: listed by the study explorer, no API pages
-    (r"py:class", r"^neuralfetch\.studies\..*"),
+    (r"py:class", r"^(neuralfetch\.studies|neuralset\.events\.testing)\..*"),
     # (e) private helpers referenced in public docstrings
     (r"py:\w+", r"^(.*\.)?_[A-Za-z]\w*$"),
 ]

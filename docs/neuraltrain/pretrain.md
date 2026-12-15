@@ -152,7 +152,7 @@ size.
 | {py:class}`~neuraltrain.pretrain.patching.NonOverlapping` | consecutive chunks of `patch_size`, or `num_patches` chunks (`"all"`: one per index) |
 | {py:class}`~neuraltrain.pretrain.patching.NonOverlappingSpatial` | groups of `patch_size` nearby channels, from each example's channel positions |
 | {py:class}`~neuraltrain.pretrain.device_patching.FsaveragePatches`, {py:class}`~neuraltrain.pretrain.device_patching.FsLRPatches` | patches of the fsaverage or fs_LR cortical surface (fMRI) |
-| {py:class}`~neuraltrain.pretrain.device_patching.SourceDetectorPairs` | fNIRS source-detector pairs with both haemoglobin channels |
+| {py:class}`~neuraltrain.pretrain.device_patching.SourceDetectorPairs` | fNIRS source-detector pairs with both hemoglobin channels |
 
 Every patchifier also has:
 

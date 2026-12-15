@@ -9,9 +9,10 @@ NeuralReport checks data quality and event alignment and evaluates basic linear
 decoding and encoding of stimuli. It produces an interactive HTML report and
 a machine-readable record. It is not a replication of a study's analysis.
 
-## Source preview installation
+## Install
 
-From `neuralreport-repo/` in a fresh Python 3.12+ environment:
+NeuralReport is a source preview: it is not on PyPI. From `neuralreport-repo/`
+in a fresh Python 3.12+ environment:
 
 ```bash
 python -m pip install -r requirements-source.txt .
@@ -19,13 +20,14 @@ python -m pip check
 neuralreport --help
 ```
 
-## Quick example
+## Quickstart
 
-With study data already available locally, generate and serve a report:
+Validate `Fake2025Meg`, a test study built on the MNE sample data (downloaded
+on first run), and serve its report:
 
 ```bash
-neuralreport validate Grootswagers2022Human --study-folder /path/to/studies --output-dir ./reports --tier light --cluster local
-neuralreport serve --output-dir ./reports
+neuralreport validate Fake2025Meg --study-folder data --output-dir reports
+neuralreport serve --output-dir reports
 ```
 
 Open the local address printed by `serve`. The

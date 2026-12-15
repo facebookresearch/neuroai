@@ -31,7 +31,7 @@ what you want handed back.
      - the same, from Python
      - the results, as a ``DataFrame``
    * - Runs on
-     - Slurm, or locally with ``--debug``
+     - Slurm when available, else locally (``CLUSTER``)
      - the same
      - this process, or Slurm with ``cluster="auto"``
 

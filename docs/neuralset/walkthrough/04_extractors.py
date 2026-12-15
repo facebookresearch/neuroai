@@ -304,7 +304,9 @@ print(f"fMRI shape: {fmri_sample.shape}  (x, y, z, time)")
 #
 # ``frequency="native"`` (default) keeps the model's output rate (output
 # frames over event duration); set an explicit frequency to share a time
-# grid with other extractors.
+# grid with other extractors.  HuggingFace audio models embed long events
+# in overlapping 30 s windows (``context``, a
+# :class:`~neuralset.extractors.base.ContextWindow`), so they need no chunking.
 
 # %%
 # Create Your Own

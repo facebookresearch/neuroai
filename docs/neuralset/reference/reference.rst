@@ -29,6 +29,8 @@ Studies
    EventsTransform
    SpecialLoader
    StudyInfo
+   TimelineLoader
+   ConcatStudies
 
 .. currentmodule:: neuralset.events.utils
 
@@ -57,6 +59,7 @@ Events
    BaseSplittableEvent
    BaseText
    CategoricalEvent
+   ChannelAnnotation
    Ecg
    Eeg
    Emg
@@ -64,6 +67,7 @@ Events
    EyeState
    Fmri
    Fnirs
+   Hfo
    Ieeg
    Image
    Keystroke
@@ -76,6 +80,7 @@ Events
    SleepStage
    Spikes
    Stimulus
+   Syllable
    Text
    Video
    Word
@@ -115,6 +120,7 @@ Transforms
 
    AssignKSplits
    AssignSentenceSplit
+   DeterministicSplit
    SklearnSplit
 
 .. currentmodule:: neuralset.events.transforms.audio
@@ -144,6 +150,7 @@ Extractors — Base
 
    BaseExtractor
    BaseStatic
+   ContextWindow
 
 Extractors — Batch transforms
 -----------------------------
@@ -195,6 +202,7 @@ Extractors — fMRI steps
    FmriAtlas
    FmriGlasser
    FmriCifti
+   FmriCiftiParcelAverage
    FrameStandardize
    FmriFlip
    FmriCropOrPad
@@ -246,6 +254,7 @@ Extractors — Neuro
    MneRaw
    SampleTimes
    SpikesExtractor
+   Whitening
 
 Extractors — Channel references
 -------------------------------
@@ -256,6 +265,7 @@ Extractors — Channel references
    :toctree: generated/
    :nosignatures:
 
+   BaseReference
    BipolarReference
    CommonAverageReference
 
@@ -269,11 +279,13 @@ Extractors — fMRI projections and cleaning
    :nosignatures:
 
    FmriCleaner
+   BaseFmriProjector
    SurfaceProjector
    MaskProjector
    AtlasProjector
    GlasserProjector
    CiftiProjector
+   CiftiParcelAverageProjector
 
 Extractors — Channels
 ---------------------
@@ -324,6 +336,7 @@ Extractors — Text
    SonarEmbedding
    SpacyEmbedding
    TfidfEmbedding
+   WordContextWindow
    WordFrequency
    WordLength
 
@@ -382,6 +395,20 @@ Extractors — Meta
    TimeAggregatedExtractor
    ToStatic
 
+Presets
+-------
+
+.. currentmodule:: neuralset.presets
+
+.. autosummary::
+   :toctree: generated/
+   :nosignatures:
+
+   extractor
+   study
+   shared_cache_folder
+   EXTRACTORS
+
 DataLoader
 ----------
 
@@ -392,6 +419,7 @@ DataLoader
    :nosignatures:
 
    Segment
+   SegmentList
    list_segments
    find_incomplete_segments
 

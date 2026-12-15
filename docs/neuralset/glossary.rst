@@ -105,7 +105,7 @@ See the :doc:`tutorials <auto_examples/walkthrough/index>` for how they fit toge
       Method on :term:`extractors <Extractor>` that **precomputes results
       for all events** in one pass, triggering disk caching and optional
       cluster dispatch.  Called on every extractor of a dataset by
-      :meth:`SegmentDataset.prepare() <neuralset.dataloader.SegmentDataset.prepare>`.
+      ``SegmentDataset.prepare()``.
       · :doc:`Caching & Cluster Execution <caching_and_cluster>`
 
    infra
@@ -116,10 +116,3 @@ See the :doc:`tutorials <auto_examples/walkthrough/index>` for how they fit toge
       (per-item caching and batch dispatch), ``TaskInfra`` on
       NeuralTrain experiments (full computation and job arrays).
       · :doc:`Caching & Cluster Execution <caching_and_cluster>`
-
-.. raw:: html
-
-   <div class="page-nav">
-     <a href="caching_and_cluster.html" class="page-nav-btn page-nav-btn--outline">&larr; Caching &amp; Cluster Execution</a>
-     <a href="extending/contributing.html" class="page-nav-btn">Contributing &rarr;</a>
-   </div>

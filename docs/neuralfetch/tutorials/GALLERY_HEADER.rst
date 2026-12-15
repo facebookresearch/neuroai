@@ -45,11 +45,3 @@ curated study to wrapping your own dataset.
      </div>
 
    </div>
-
-.. raw:: html
-
-   <div class="page-nav">
-     <a href="../install.html" class="page-nav-btn page-nav-btn--outline">&larr; Installation</a>
-     <a href="01_plot_fetch_first_study.html" class="page-nav-btn">Tutorial 1: Fetch a curated study &rarr;</a>
-   </div>
-

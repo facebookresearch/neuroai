@@ -226,6 +226,6 @@ fig.tight_layout()
 #    results = experiment.run()
 #
 # :func:`neuraltrain.utils.run_grid` then launches one job per point of a grid over any
-# config key, e.g. ``{"brain_model_config.depth": [2, 4, 8], "seed": [1, 2, 3]}``.
+# config key, e.g. ``{"brain_model_config.kwargs.D": [2, 4, 16], "seed": [33, 87]}``.
 # ``neuraltrain-repo/project_example`` is this tutorial written as such a project; see
 # :doc:`../examples`.

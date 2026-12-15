@@ -30,6 +30,15 @@ class Event(_Module):
     pandas DataFrame for bulk processing; the ``stop`` column
     (``start + duration``) is added by :func:`standardize_events`.
 
+    .. admonition:: Design rationale — ``start``/``duration``, not ``onset``/``offset``
+
+       Events use ``start``/``duration`` rather than ``onset``/``offset``
+       because ``offset`` is ambiguous — it can mean "end time" or
+       "time shift from a reference" (e.g. ``Video.offset``, fMRI HRF
+       delays, MEG ``first_samp``). ``duration`` is unambiguous and is
+       used directly to compute sample counts, rather than
+       ``to_ind(stop) - to_ind(start)`` which can vary with alignment.
+
     Parameters
     ----------
     start : float
@@ -40,15 +49,6 @@ class Event(_Module):
         Duration of the event in seconds (default: 0.0).
     extra : dict, optional
         Dictionary for storing additional arbitrary fields (default: {}).
-
-    .. admonition:: Design rationale — ``start``/``duration``, not ``onset``/``offset``
-
-       Events use ``start``/``duration`` rather than ``onset``/``offset``
-       because ``offset`` is ambiguous — it can mean "end time" or
-       "time shift from a reference" (e.g. ``Video.offset``, fMRI HRF
-       delays, MEG ``first_samp``). ``duration`` is unambiguous and is
-       used directly to compute sample counts, rather than
-       ``to_ind(stop) - to_ind(start)`` which can vary with alignment.
     """
 
     start: float

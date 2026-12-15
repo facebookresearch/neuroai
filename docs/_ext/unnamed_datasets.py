@@ -7,7 +7,8 @@
 
 Read by the ``neuralbench-task`` and ``neuralbench-model`` directives and by the study
 explorer (``docs/scripts/build_study_explorer.py``): tasks, scores and counts stay.
-The list holds hashes (:func:`digest` of the lowercased class name), so it names nothing.
+The lists hold hashes (:func:`digest` of the lowercased class name, author-year form or
+alias), so they name nothing.
 Classes public on facebookresearch/neuroai are never on it.
 """
 
@@ -131,14 +132,71 @@ UNNAMED_AUTHOR_YEAR_DIGESTS = frozenset(
         "fe502b03a1fefbd5",
     }
 )
+# their aliases (a dataset's own name or accession number), for a build without their classes
+UNNAMED_ALIAS_DIGESTS = frozenset(
+    {
+        "0669ba388bf658e8",
+        "0e77bb614dc789a0",
+        "10a2e823abf9a2b2",
+        "1644e934b770f297",
+        "165d59a1a69fdab4",
+        "17b52af21861ce9a",
+        "1a3d3e8654f7059d",
+        "1e66bb3b61bb7351",
+        "240ebc3e876c55ac",
+        "25a8be4e33f47111",
+        "2cf9437a1f31c2b7",
+        "3675fd3ddc1aa6ec",
+        "3a711bd3e14a4758",
+        "429241848a4b9520",
+        "48a96da5de2fa84c",
+        "4c90f90403962f6f",
+        "541a3edfca1019b9",
+        "5d27d55f0d93f9dd",
+        "60006ee355cf66c3",
+        "63e54c41a35880d6",
+        "654ba913b9714cba",
+        "6cd0c362dfaf1c71",
+        "6d5a32a013051b87",
+        "6fb8bff9fac56cd0",
+        "7480c893ced34ea1",
+        "7e3d507a4796a9f6",
+        "7f6a2acad5f1a192",
+        "8627595e404e366c",
+        "870caea608ce7c9b",
+        "8a61162d6ff5e367",
+        "919b06d18d1a194c",
+        "9566a34786090516",
+        "a04821f004a43f0e",
+        "a656df6f82de0cb3",
+        "a7d70bee69c73030",
+        "b043a3ee4e435178",
+        "b5ae0274c1b4efc5",
+        "b99fba64126a4a80",
+        "be562f15413cc4f5",
+        "caab7c8e0961a4a2",
+        "d2461f7d485f4fc8",
+        "d97b5bc69d70a83d",
+        "dddac96806076b74",
+        "df754d515b59e18c",
+        "e6cd5f9d22bb2636",
+        "eafdf3e7c3b759ba",
+        "ebade1c60adb3933",
+        "fa4f6ee4d5e338c5",
+        "fc6a8436a3122239",
+        "ff608c93c36e185c",
+    }
+)
+# words in the longest alias
+_ALIAS_WORDS = 3
 PLACEHOLDER = "a dataset not named here (review pending)"
 
 _WORD = re.compile(r"[A-Za-z0-9]+")
 
 
 def digest(name: str) -> str:
-    """The hash the lists above hold for *name* (case-insensitive)."""
-    return hashlib.sha256(name.lower().encode()).hexdigest()[:16]
+    """The hash the lists above hold for *name* (case-insensitive, runs of whitespace as one space)."""
+    return hashlib.sha256(re.sub(r"\s+", " ", name).lower().encode()).hexdigest()[:16]
 
 
 def is_unnamed(study: str) -> bool:
@@ -153,7 +211,8 @@ def names_unnamed(text: str) -> bool:
 
 def redact(text: str) -> str:
     """*text* with each unnamed study's class name, variant stem or alias replaced by the placeholder."""
-    spans = sorted(set(_spans(text)))
+    # the longest of the spans that start together first
+    spans = sorted(set(_spans(text)), key=lambda span: (span[0], -span[1]))
     out, end = [], 0
     for start, stop in spans:
         if start < end:  # overlaps the previous replacement
@@ -165,10 +224,15 @@ def redact(text: str) -> str:
 
 def _spans(text: str):
     # a whole word (not inside a longer one; an underscore separates, as in a variant's stem)
-    for m in _WORD.finditer(text):
+    words = list(_WORD.finditer(text))
+    for i, m in enumerate(words):
         word = m.group(0)
         if digest(word) in UNNAMED_DIGESTS or digest(word) in UNNAMED_AUTHOR_YEAR_DIGESTS:
             yield m.span()
+        # an alias: one to _ALIAS_WORDS whole words and what separates them
+        for last in words[i : i + _ALIAS_WORDS]:
+            if digest(text[m.start() : last.end()]) in UNNAMED_ALIAS_DIGESTS:
+                yield m.start(), last.end()
     if (aliases := _alias_pattern()) is not None:
         for m in aliases.finditer(text):
             yield m.span()
