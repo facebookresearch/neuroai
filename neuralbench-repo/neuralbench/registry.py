@@ -398,6 +398,20 @@ DOWNSTREAM_WRAPPER_GROUPS: dict[str, list[str]] = {
     ],
 }
 DEBUG_STUDY_QUERIES: dict[str, str | None] = _build_debug_study_queries()
+#: names that stand for several sensitivity axes on the command line (``--sweep``)
+SWEEP_AXIS_GROUPS: dict[str, list[str]] = {
+    "optimization": ["lr", "weight_decay", "batch_size", "epochs"],
+    # task-specific models only: foundation models keep the preprocessing of their
+    # pretraining (shared_preprocessing is the opt-in check)
+    "preprocessing": ["sampling_rate", "band_pass", "scaling"],
+}
+
+
+def available_sweep_axes() -> list[str]:
+    """Names of the shipped sweep axes (``defaults/sweep/*.yaml`` stems)."""
+    return sorted(p.stem for p in (DEFAULTS_DIR / "sweep").glob("*.yaml"))
+
+
 #: ``{device: {task: [study names]}}``, default study first
 ALL_DATASETS = {
     device: {task: _task_study_names(device, task) for task in tasks}

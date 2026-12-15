@@ -107,7 +107,7 @@ def test_event_byte_ranges(
         assert response.headers["Content-Range"] == (
             f"bytes {offset}-{offset + len(expected) - 1}/{len(content)}"
         )
-        assert response.headers["Content-Type"] == "application/octet-stream"
+        assert response.headers["Content-Type"] == "application/vnd.apache.parquet"
         assert response.headers["Last-Modified"] == formatdate(1700000000, usegmt=True)
         assert response.read() == expected
 

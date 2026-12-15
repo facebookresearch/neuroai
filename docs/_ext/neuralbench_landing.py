@@ -29,7 +29,7 @@ DOCS = Path(__file__).resolve().parents[1]
 SITE = DOCS / "scripts" / "landing" / "site"
 DATA = DOCS / "_static" / "landing"
 SCOPE = "#nb-landing"
-PLOTLY = "https://cdn.plot.ly/plotly-3.0.1.min.js"
+PLOTLY = "https://cdn.jsdelivr.net/npm/plotly.js-dist-min@3.0.1/plotly.min.js"
 # its Subresource Integrity hash (= npm plotly.js-dist-min@3.0.1 plotly.min.js); pack.py checks the same
 PLOTLY_SRI = "sha384-8cEu0XVLh4s92OG4Ua4ZS75MN//b+0KqyCrhQqaXgHMVHnKC3DNVhwUyH5spa1J2"
 # the page takes the width of the hidden table of contents, and shows its own title

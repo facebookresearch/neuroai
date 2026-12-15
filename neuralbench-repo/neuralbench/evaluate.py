@@ -74,12 +74,12 @@ def _experiment_configs(
     return configs
 
 
-def _run(configs: list[ConfDict], debug: bool) -> tp.Any:
+def _run(configs: list[ConfDict], debug: bool, device: str) -> tp.Any:
     """Submit *configs* and return the aggregator holding them."""
     from neuralbench.main import BenchmarkAggregator
 
     # ConfDicts, which the pydantic model coerces into Experiment instances.
-    agg = BenchmarkAggregator(experiments=configs, debug=debug)  # type: ignore[arg-type]
+    agg = BenchmarkAggregator(experiments=configs, debug=debug, device=device)  # type: ignore[arg-type]
     agg.prepare()
     return agg
 
@@ -191,7 +191,7 @@ def evaluate_model(
         for cfg in {source_label(c["data.study.source"]): c for c in configs}.values():
             _download_dataset(cfg)
     if prepare:
-        warming = _run(_experiment_configs(overlay, prepare=True, **phase), debug)
+        warming = _run(_experiment_configs(overlay, prepare=True, **phase), debug, device)
         if cluster is not None and any(
             exp.infra.status() != "completed" for exp in warming.experiments
         ):
@@ -200,10 +200,14 @@ def evaluate_model(
             # exists to avoid, and recompute the same caches once per seed.
             return pd.DataFrame()
 
-    agg = _run(configs, debug)
+    agg = _run(configs, debug, device)
     # Debug experiments ran in-process and so never reach a `completed` exca
     # status; their results come straight from the cache instead.
     frame = pd.DataFrame(agg.collect(cached_only=not debug))
+    first = [
+        c for c in ("task_name", "dataset_name", "brain_model_name", "seed") if c in frame
+    ]
+    frame = frame[first + [c for c in frame if c not in first]]
     if not frame.empty and overrides:
         flat = ConfDict(dict(overrides)).flat()
         frame["overrides"] = ";".join(f"{k}={v!r}" for k, v in sorted(flat.items()))

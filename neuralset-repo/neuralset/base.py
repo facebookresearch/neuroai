@@ -122,6 +122,10 @@ CACHE_FOLDER = Path.home() / ".cache/neuralset/"
 CACHE_FOLDER.mkdir(parents=True, exist_ok=True)
 
 
+class MissingRequirementError(ModuleNotFoundError):
+    """Optional packages a class lists in its ``requirements`` are not installed."""
+
+
 class NamedModel(exca.helpers.DiscriminatedModel, discriminator_key="name"):
     @property
     def name(self) -> str:  # for compatibility
@@ -145,8 +149,8 @@ class _Module(BaseModel):
     def _check_requirements(cls) -> None:
         """Verify that all packages listed in ``requirements`` are importable.
 
-        Raises ``ModuleNotFoundError`` with a copy-pasteable ``pip install``
-        command when one or more packages are missing.
+        Raises :class:`MissingRequirementError` (a ``ModuleNotFoundError``) with a
+        copy-pasteable ``pip install`` command when one or more packages are missing.
         """
         # pip name → importable name, for packages where they differ
         import_names = {
@@ -179,7 +183,7 @@ class _Module(BaseModel):
             if not found:
                 missing.append(req)
         if missing:
-            raise ModuleNotFoundError(
+            raise MissingRequirementError(
                 f"{cls.__name__} requires packages that are not installed.\n"
                 f"  pip install {' '.join(shlex.quote(m) for m in missing)}"
             )

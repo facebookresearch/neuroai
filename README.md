@@ -1,5 +1,6 @@
 <p align="center">
-  <img src="docs/_static/logos/neuroai-on-light.svg#gh-light-mode-only" alt="neuroai" height="96"><img src="docs/_static/logos/neuroai-on-dark.svg#gh-dark-mode-only" alt="neuroai" height="96">
+  <a href="https://facebookresearch.github.io/neuroai/#gh-light-mode-only"><img src="https://dl.fbaipublicfiles.com/neuroai/site-media/logos/neuroai-on-light.svg" alt="NeuroAI" height="96"></a>
+  <a href="https://facebookresearch.github.io/neuroai/#gh-dark-mode-only"><img src="https://dl.fbaipublicfiles.com/neuroai/site-media/logos/neuroai-on-dark.svg" alt="NeuroAI" height="96"></a>
 </p>
 
 <p align="center">
@@ -23,7 +24,7 @@ See the [full documentation](https://facebookresearch.github.io/neuroai/) for in
 
 ## Packages
 
-### <a href="https://facebookresearch.github.io/neuroai/neuralset/index.html#gh-light-mode-only"><img src="neuralset-repo/assets/logo-on-light.svg#gh-light-mode-only" alt="NeuralSet" height="40"></a><a href="https://facebookresearch.github.io/neuroai/neuralset/index.html#gh-dark-mode-only"><img src="neuralset-repo/assets/logo-on-dark.svg#gh-dark-mode-only" alt="NeuralSet" height="40"></a>
+### <a href="https://facebookresearch.github.io/neuroai/neuralset/index.html#gh-light-mode-only"><img src="https://dl.fbaipublicfiles.com/neuroai/site-media/logos/neuralset-on-light.svg#gh-light-mode-only" alt="NeuralSet" height="40"></a><a href="https://facebookresearch.github.io/neuroai/neuralset/index.html#gh-dark-mode-only"><img src="https://dl.fbaipublicfiles.com/neuroai/site-media/logos/neuralset-on-dark.svg#gh-dark-mode-only" alt="NeuralSet" height="40"></a>
 
 Turn neural and stimulus data into AI-ready tensors.
 
@@ -32,7 +33,7 @@ pip install neuralset
 ```
 
 
-### <a href="https://facebookresearch.github.io/neuroai/neuralfetch/index.html#gh-light-mode-only"><img src="neuralfetch-repo/assets/logo-on-light.svg#gh-light-mode-only" alt="NeuralFetch" height="40"></a><a href="https://facebookresearch.github.io/neuroai/neuralfetch/index.html#gh-dark-mode-only"><img src="neuralfetch-repo/assets/logo-on-dark.svg#gh-dark-mode-only" alt="NeuralFetch" height="40"></a>
+### <a href="https://facebookresearch.github.io/neuroai/neuralfetch/index.html#gh-light-mode-only"><img src="https://dl.fbaipublicfiles.com/neuroai/site-media/logos/neuralfetch-on-light.svg#gh-light-mode-only" alt="NeuralFetch" height="40"></a><a href="https://facebookresearch.github.io/neuroai/neuralfetch/index.html#gh-dark-mode-only"><img src="https://dl.fbaipublicfiles.com/neuroai/site-media/logos/neuralfetch-on-dark.svg#gh-dark-mode-only" alt="NeuralFetch" height="40"></a>
 
 Fetch curated NeuroAI datasets.
 
@@ -41,7 +42,7 @@ pip install neuralfetch
 ```
 
 
-### <a href="https://facebookresearch.github.io/neuroai/neuraltrain/index.html#gh-light-mode-only"><img src="neuraltrain-repo/assets/logo-on-light.svg#gh-light-mode-only" alt="NeuralTrain" height="40"></a><a href="https://facebookresearch.github.io/neuroai/neuraltrain/index.html#gh-dark-mode-only"><img src="neuraltrain-repo/assets/logo-on-dark.svg#gh-dark-mode-only" alt="NeuralTrain" height="40"></a>
+### <a href="https://facebookresearch.github.io/neuroai/neuraltrain/index.html#gh-light-mode-only"><img src="https://dl.fbaipublicfiles.com/neuroai/site-media/logos/neuraltrain-on-light.svg#gh-light-mode-only" alt="NeuralTrain" height="40"></a><a href="https://facebookresearch.github.io/neuroai/neuraltrain/index.html#gh-dark-mode-only"><img src="https://dl.fbaipublicfiles.com/neuroai/site-media/logos/neuraltrain-on-dark.svg#gh-dark-mode-only" alt="NeuralTrain" height="40"></a>
 
 Models, objectives and pretraining for brain data.
 
@@ -50,7 +51,7 @@ pip install neuraltrain
 ```
 
 
-### <a href="https://facebookresearch.github.io/neuroai/neuralbench/index.html#gh-light-mode-only"><img src="neuralbench-repo/assets/logo-on-light.svg#gh-light-mode-only" alt="NeuralBench" height="40"></a><a href="https://facebookresearch.github.io/neuroai/neuralbench/index.html#gh-dark-mode-only"><img src="neuralbench-repo/assets/logo-on-dark.svg#gh-dark-mode-only" alt="NeuralBench" height="40"></a>
+### <a href="https://facebookresearch.github.io/neuroai/neuralbench/index.html#gh-light-mode-only"><img src="https://dl.fbaipublicfiles.com/neuroai/site-media/logos/neuralbench-on-light.svg#gh-light-mode-only" alt="NeuralBench" height="40"></a><a href="https://facebookresearch.github.io/neuroai/neuralbench/index.html#gh-dark-mode-only"><img src="https://dl.fbaipublicfiles.com/neuroai/site-media/logos/neuralbench-on-dark.svg#gh-dark-mode-only" alt="NeuralBench" height="40"></a>
 
 Unified benchmark for NeuroAI models.
 
@@ -60,7 +61,7 @@ pip install neuralbench
 
 ---
 
-### <a href="https://facebookresearch.github.io/neuroai/neuralreport/index.html#gh-light-mode-only"><img src="neuralreport-repo/assets/logo-on-light.svg#gh-light-mode-only" alt="NeuralReport" height="40"></a><a href="https://facebookresearch.github.io/neuroai/neuralreport/index.html#gh-dark-mode-only"><img src="neuralreport-repo/assets/logo-on-dark.svg#gh-dark-mode-only" alt="NeuralReport" height="40"></a>
+### <a href="https://facebookresearch.github.io/neuroai/neuralreport/index.html#gh-light-mode-only"><img src="https://dl.fbaipublicfiles.com/neuroai/site-media/logos/neuralreport-on-light.svg#gh-light-mode-only" alt="NeuralReport" height="40"></a><a href="https://facebookresearch.github.io/neuroai/neuralreport/index.html#gh-dark-mode-only"><img src="https://dl.fbaipublicfiles.com/neuroai/site-media/logos/neuralreport-on-dark.svg#gh-dark-mode-only" alt="NeuralReport" height="40"></a>
 
 Validate neural studies and generate interactive reports. See the
 [source preview installation](https://facebookresearch.github.io/neuroai/neuralreport/install.html).

@@ -796,6 +796,8 @@ def test_select_idx():
         transform = _transf.SelectIdx(column="timeline", idx=idx)
         events_ = transform(events)
         assert events_.timeline.nunique() == 1
+    with pytest.raises(ValueError, match="greater than or equal to 0"):
+        _transf.SelectIdx(column="timeline", idx=-1)  # code of missing values
 
 
 class FakeChapter(_transf.EventsTransform):
@@ -977,6 +979,8 @@ def test_cluster_assignment():
         clusters = case["clusters"]
         result = splitter._cluster_assignment(clusters)
         assert result == case["expected_splits"].split(), case["ratios"]
+    with pytest.raises(ValueError, match="2 clusters for 3 splits"):
+        splitter._cluster_assignment([0, 0, 0, 1, 1])
 
 
 def test_sentences_dataset():

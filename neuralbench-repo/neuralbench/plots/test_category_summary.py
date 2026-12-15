@@ -284,6 +284,7 @@ def test_category_steps_run_in_the_benchmark_pipeline(tmp_path: Path):
     fm1_row = next(line for line in md.splitlines() if line.startswith(f"| {FM1} "))
     fm2_row = next(line for line in md.splitlines() if line.startswith(f"| {FM2} "))
     assert "**" in fm1_row and "†" in fm2_row and "| Dummy |" not in md
+    assert md.startswith("| Model | NeuralBench score |")  # not the CSVs' "Global"
     assert "\\textbf{" in tex and "\\underline{" in tex and "$^\\dagger$" in tex
     assert "<b>" in html and "†" in html
 

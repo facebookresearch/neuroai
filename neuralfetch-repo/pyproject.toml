@@ -17,6 +17,7 @@ dependencies = [
 ]
 
 [project.urls]
+  Documentation = "https://facebookresearch.github.io/neuroai/stable/neuralfetch/"
   Source = "https://github.com/facebookresearch/neuroai"
   Tracker = "https://github.com/facebookresearch/neuroai/issues"
 

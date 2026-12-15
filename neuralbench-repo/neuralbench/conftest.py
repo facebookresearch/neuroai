@@ -59,6 +59,12 @@ def patch_config(monkeypatch: pytest.MonkeyPatch) -> Callable[..., None]:
 
 
 @pytest.fixture
+def slurm_available(monkeypatch: pytest.MonkeyPatch) -> None:
+    """``srun`` on the PATH, so that ``CLUSTER: "auto"`` stays ``"auto"``."""
+    monkeypatch.setattr(config_manager.shutil, "which", lambda name: f"/usr/bin/{name}")
+
+
+@pytest.fixture
 def public_tasks(monkeypatch: pytest.MonkeyPatch) -> None:
     """Hide plugin task and defaults roots: a plugin may add spaces to a public task,
     and define spaces that a public config lists."""

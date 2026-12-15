@@ -1,0 +1,10 @@
+{% extends "!sidebar/brand.html" %}
+
+{% block brand_content %}
+{%- if not is_landing_page %}
+<div class="sidebar-logo-container">
+  <img class="sidebar-logo only-light" src="https://dl.fbaipublicfiles.com/neuroai/site-media/logos/neuroai-on-light.svg" alt="NeuroAI">
+  <img class="sidebar-logo only-dark" src="https://dl.fbaipublicfiles.com/neuroai/site-media/logos/neuroai-on-dark.svg" alt="NeuroAI">
+</div>
+{%- endif %}
+{% endblock %}

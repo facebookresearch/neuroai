@@ -7,6 +7,7 @@
 import getpass
 import json
 import os
+import shutil
 import sys
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -21,12 +22,25 @@ def get_default_config_path() -> Path:
     return Path.home() / ".neuralbench" / "config.json"
 
 
-def _prompt_for_path(description: str) -> str:
-    response = input(f"{description}: ").strip()
-    while not response:
-        print("This field is required. Please provide a path.")
-        response = input(f"{description}: ").strip()
-    return response
+class ConfigNotFoundError(FileNotFoundError):
+    """No config file, and no terminal to run the setup prompt in."""
+
+
+def _available_cpus() -> int:
+    try:
+        return len(os.sched_getaffinity(0))
+    except AttributeError:  # macOS, Windows
+        return os.cpu_count() or 1
+
+
+def resolve_cluster(cluster: str | None) -> str | None:
+    """``"auto"`` without SLURM (no ``srun``) runs in-process, one run after another."""
+    return None if cluster == "auto" and shutil.which("srun") is None else cluster
+
+
+def _prompt_for_path(description: str, default: Path) -> str:
+    response = input(f"{description} [{default}]: ").strip()
+    return str(Path(response or default).expanduser().absolute())
 
 
 def _make_dirs(config: dict[str, Any]) -> list[Path]:
@@ -86,17 +100,20 @@ def setup_config(config_path: Path | None = None) -> dict[str, Any]:
         # SLURM settings, to edit in config.json
         **{f"SLURM_{key}": "" for key in ("PARTITION", "CONSTRAINT", "ACCOUNT", "QOS")},
         **{f"SLURM_{key}": "" for key in ("EXTRACTOR_QOS", "CPU_PARTITION", "CPU_QOS")},
-        "N_CPUS": 10,
+        "N_CPUS": min(10, _available_cpus()),
         # "auto": SLURM if available, else local; null: local; "slurm"
         "CLUSTER": "auto",
     }
     print("\nPlease provide the following paths:\n")
+    root = Path.home() / "neuralbench"
     config["CACHE_DIR"] = _prompt_for_path(
-        "CACHE_DIR - Where to cache intermediate results from experiments"
+        "CACHE_DIR - Where to cache intermediate results from experiments", root / "cache"
     )
-    config["SAVE_DIR"] = _prompt_for_path("SAVE_DIR - Where to save experiment results")
+    config["SAVE_DIR"] = _prompt_for_path(
+        "SAVE_DIR - Where to save experiment results", root / "results"
+    )
     config["DATA_DIR"] = _prompt_for_path(
-        "DATA_DIR - Where to download and store datasets"
+        "DATA_DIR - Where to download and store datasets", root / "data"
     )
     for path in _make_dirs(config):
         print(f"Created directory: {path}")
@@ -127,7 +144,7 @@ def load_config(config_path: Path | None = None) -> dict[str, Any]:
 
     if not config_path.exists():
         if not _is_interactive():
-            raise FileNotFoundError(
+            raise ConfigNotFoundError(
                 f"No neuralbench config at {config_path}, and stdin is not a "
                 "terminal, so the setup prompt cannot run. Run neuralbench once "
                 "from a terminal, or write a config file and point "
@@ -194,7 +211,7 @@ def _initialize_module_vars() -> None:
         SLURM_CONSTRAINT=config.get("SLURM_CONSTRAINT", ""),
         SLURM_CPU_PARTITION=config.get("SLURM_CPU_PARTITION") or partition,
         N_CPUS=config.get("N_CPUS", 10),
-        CLUSTER=config.get("CLUSTER", "auto"),
+        CLUSTER=resolve_cluster(config.get("CLUSTER", "auto")),
         **{key: config.get(key) or None for key in unset_is_none},
     )
 

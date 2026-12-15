@@ -4,10 +4,14 @@
 pip install neuralbench
 ```
 
-NeuralBench needs Python 3.12 or newer and, for training, a CUDA GPU: there is
-no CPU fallback, `--debug` included. `--download` and `--plot-cached` need no
-GPU, nor does `--prepare` unless the task's targets come from a vision or audio
-model (as `eeg image`).
+NeuralBench needs Python 3.12 or newer, and a CUDA GPU for foundation models and
+whole suites. Without one, training runs on the CPU, which is enough for
+`--debug` and for `evaluate_model` on a small model. `--download` and
+`--plot-cached` need no GPU, nor does `--prepare` unless the task's targets come
+from a vision or audio model (as `eeg image`). The install takes about 6.5 GB,
+mostly the CUDA libraries of `torch`: without a GPU, install the CPU build of
+`torch` first (`--index-url https://download.pytorch.org/whl/cpu`, or
+`--torch-backend=cpu` with uv).
 
 ## GPU drivers
 
@@ -81,8 +85,9 @@ a filesystem the jobs can read.
 (first-run-configuration)=
 ## Configuration
 
-The first run asks for three folders and an optional W&B server, and saves them
-to `~/.neuralbench/config.json`:
+The first run asks for three folders (Enter keeps the default, under
+`~/neuralbench/`) and an optional W&B server, and saves them to
+`~/.neuralbench/config.json`:
 
 - **`CACHE_DIR`**: preprocessed data and targets.
 - **`SAVE_DIR`**: results.
@@ -111,9 +116,9 @@ keys below.
 
 `CLUSTER` decides where `--prepare` and training jobs run:
 
-- **`"auto"`** (default): on SLURM when it is detected, otherwise locally.
-  Training on SLURM goes to `SLURM_PARTITION`, or to the cluster's default
-  partition when it is empty.
+- **`"auto"`** (default): on SLURM when it is detected, otherwise in-process,
+  as `null`. Training on SLURM goes to `SLURM_PARTITION`, or to the cluster's
+  default partition when it is empty.
 - **`null`**: locally, in-process, with the full config (unlike `--debug`,
   which subsamples the data and trains for 2 epochs of 5 batches).
 - **`"slurm"`**: always on SLURM.

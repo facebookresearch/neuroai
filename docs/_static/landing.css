@@ -1092,7 +1092,8 @@ body:has(.landing-page) :is(.sidebar-toggle, .overlay, .skip-to-content, .mobile
     display: block;
     width: auto;
     max-width: 100%;
-    height: 2rem;
+    height: auto;
+    max-height: 2rem;
 }
 
 .landing-section .package-card-tagline {

@@ -16,13 +16,16 @@ import pytest
 import torch
 from exca import ConfDict
 
-from . import cli, experiment_config, registry
+from neuralset.base import MissingRequirementError
+
+from . import cli, config_manager, experiment_config, registry
 
 
 @pytest.mark.parametrize(
     "cluster,account,qos",
     [(None, "lab", "gpu_high"), ("auto", "", ""), ("slurm", "a", "q")],
 )
+@pytest.mark.usefixtures("slurm_available")
 def test_cluster_config_wires_all_infra_clusters(
     patch_config: Callable[..., None], cluster: str | None, account: str, qos: str
 ) -> None:
@@ -71,6 +74,7 @@ def test_task_configs_keep_the_user_infra(patch_config: Callable[..., None]) -> 
                     assert infra.get("slurm_partition") == "cpu", where
 
 
+@pytest.mark.usefixtures("slurm_available")
 def test_debug_prepare_swaps_step_backend_once(patch_config: Callable[..., None]) -> None:
     patch_config(CLUSTER="auto")
     config = ConfDict(registry.load_yaml_config(registry.DEFAULTS_DIR / "config.yaml"))
@@ -91,6 +95,8 @@ def test_run_benchmark_wandb_host(
     captured: dict[str, tp.Any] = {}
 
     class _FakeAggregator:
+        experiments: list[tp.Any] = []  # nothing ran, for the closing summary
+
         def __init__(self, experiments: list[ConfDict], **_: tp.Any) -> None:
             captured["experiments"] = experiments
 
@@ -210,7 +216,9 @@ def test_plot_cached_records_the_suite_version(
         def run(self, cached_only: bool) -> list[dict[str, tp.Any]]:
             return [{"task_name": task}]
 
-    monkeypatch.setattr(cli, "build_experiment_configs", lambda *args, **kwargs: [])
+    monkeypatch.setattr(
+        experiment_config, "build_experiment_configs", lambda *args, **kwargs: []
+    )
     monkeypatch.setattr("neuralbench.main.BenchmarkAggregator", _FakeAggregator)
     monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "")  # --plot-cached sets it
     cli.run_benchmark("eeg", task, dataset=dataset, plot_cached=True)
@@ -221,13 +229,21 @@ def test_plot_cached_records_the_suite_version(
     assert (info["suite"], info["version"]) == selected
 
 
-def test_run_benchmark_cli_reports_an_unreleased_dataset(
-    monkeypatch: pytest.MonkeyPatch,
+@pytest.mark.parametrize(
+    "error",
+    [
+        experiment_config.UnreleasedDatasetError,
+        MissingRequirementError,
+        config_manager.ConfigNotFoundError,
+    ],
+)
+def test_run_benchmark_cli_reports_user_errors(
+    monkeypatch: pytest.MonkeyPatch, error: type[Exception]
 ) -> None:
     def build(*args: tp.Any, **kwargs: tp.Any) -> None:
-        raise experiment_config.UnreleasedDatasetError("its dataset is not released yet")
+        raise error("its dataset is not released yet")
 
-    monkeypatch.setattr(cli, "build_experiment_configs", build)
+    monkeypatch.setattr(experiment_config, "build_experiment_configs", build)
     monkeypatch.setattr("sys.argv", ["neuralbench", "eeg", "n170"])
     with pytest.raises(SystemExit) as exc:  # a message and exit status 1, no traceback
         cli.run_benchmark_cli()
@@ -239,6 +255,28 @@ def test_task_arg_accepts_dataset_tokens() -> None:
         "image:gifford2022,xu2025alljoined"
     )
     assert cli._task_arg("all") == "all"
-    for bad in ("imag:gifford2022", "image:gifford2022,"):
-        with pytest.raises(argparse.ArgumentTypeError):
-            cli._task_arg(bad)
+    with pytest.raises(argparse.ArgumentTypeError):
+        cli._task_arg("image:gifford2022,")
+
+
+@pytest.mark.parametrize(
+    "tasks,models,expected",
+    [
+        (["audiovisual"], None, "Did you mean 'audiovisual_stimulus'?"),
+        (["imag:gifford2022"], None, "Did you mean 'image'"),
+        (["breath_hold"], None, "(a task of fnirs)"),
+        (["p3"], ["reev"], "unknown model 'reev'. Did you mean 'reve'?"),
+        (["audiovisual_stimulus", "lite"], ["reve", "all"], "None"),
+    ],
+)
+def test_check_names_suggests_the_names_meant(
+    tasks: list[str], models: list[str] | None, expected: str
+) -> None:
+    assert expected in str(cli._check_names("eeg", tasks, models))
+
+
+def test_package_api_loads_on_first_use() -> None:
+    import neuralbench
+
+    assert callable(neuralbench.evaluate_model) and callable(neuralbench.run_benchmark)
+    assert neuralbench.__version__

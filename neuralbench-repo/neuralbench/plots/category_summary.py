@@ -36,6 +36,8 @@ from neuralbench.plots.normalized_summary import (
 
 # Column label used for the aggregate-of-categories score.
 GLOBAL_LABEL = "Global"
+#: the leaderboards' header for the :data:`GLOBAL_LABEL` column
+SCORE_LABEL = "NeuralBench score"
 
 # reported as their own column, left out of the global score
 DEFAULT_GLOBAL_EXCLUDE: tuple[str, ...] = ("Signal",)
@@ -276,7 +278,7 @@ def _leaderboard_note(*, runner_up: bool) -> str:
         f"over seeds. {podium} complete cell per column (none where most cells are †). "
         "†: covers only part of the category's tasks "
         "(n_tasks in category_scores_perfect.csv). "
-        f"Global averages every category except {', '.join(DEFAULT_GLOBAL_EXCLUDE)}."
+        f"{SCORE_LABEL} averages every category except {', '.join(DEFAULT_GLOBAL_EXCLUDE)}."
     )
 
 
@@ -301,7 +303,7 @@ def _format_cells(
             if board.partial.at[model, col]:
                 text += dagger
             out.at[model, col] = text
-    return out
+    return out.rename(columns={GLOBAL_LABEL: SCORE_LABEL})
 
 
 def leaderboard_markdown(board: _Leaderboard, note: str) -> str:
@@ -366,9 +368,9 @@ def leaderboard_html(board: _Leaderboard, note: str) -> str:
     # model names are arbitrary text: escape them, while the cells keep their
     # generated <b>/<u>/<small> markup
     styler = cells.style.format_index(escape="html", axis=0)
-    for col in cells.columns:
+    for col, raw in zip(cells.columns, board.mean.columns):
         styler = styler.background_gradient(
-            cmap="Blues", subset=[col], gmap=board.mean[col].fillna(0.0), high=0.35
+            cmap="Blues", subset=[col], gmap=board.mean[raw].fillna(0.0), high=0.35
         )
     styler = styler.set_caption(note).set_table_styles(
         [
@@ -591,14 +593,15 @@ def _style_panel(
     """Row guides, end-only x ticks kept inside the panel, title."""
     for k in range(n_rows):
         ax.axhline(k, color=_GRID, lw=0.5, zorder=0)
-    ax.set_xticks(list(ticks))
-    ax.set_xticklabels([f"{t:.0f}" for t in ticks])
+    unique = sorted(set(ticks))  # one tick when both ends coincide (a lone model)
+    ax.set_xticks(unique)
+    ax.set_xticklabels([f"{t:.0f}" for t in unique])
     ax.tick_params(axis="x", labelsize=6, length=2, color=_GRID, labelcolor=_INK_MUTED)
     # keep each panel's end labels inside it, clear of the neighbors'
-    lo_label, hi_label = ax.get_xticklabels()
-    inverted = ax.xaxis_inverted()
-    lo_label.set_horizontalalignment("right" if inverted else "left")
-    hi_label.set_horizontalalignment("left" if inverted else "right")
+    has: list[tp.Literal["left", "center", "right"]] = ["left", "right"]
+    has = ["center"] if len(unique) == 1 else has[::-1] if ax.xaxis_inverted() else has
+    for label, ha in zip(ax.get_xticklabels(), has):
+        label.set_horizontalalignment(ha)
     ax.tick_params(axis="y", length=0)
     for side in ("top", "right", "left"):
         ax.spines[side].set_visible(False)
@@ -616,7 +619,9 @@ def _style_panel(
 
 def _panel_title(col: str) -> str:
     """A category name on lines of at most 10 characters, broken at spaces and
-    after hyphens (``Executive`` / ``function``); a single long word stays whole."""
+    after hyphens (``Executive`` / ``function``); a single long word stays whole.
+    :data:`GLOBAL_LABEL` reads :data:`SCORE_LABEL`."""
+    col = SCORE_LABEL if col == GLOBAL_LABEL else col
     if len(col) <= 9:
         return col
     return "\n".join(
@@ -669,7 +674,7 @@ def _finish_panels(
         ax.tick_params(axis="y", labelleft=False)
     bottom = 0.8 / height
     fig.subplots_adjust(left=0.15, right=0.99, top=1 - 0.38 / height, bottom=bottom)
-    categories = axes[1:] if axes[0].get_title() == GLOBAL_LABEL else axes
+    categories = axes[1:] if axes[0].get_title() == _panel_title(GLOBAL_LABEL) else axes
     _fit_panel_titles(categories)
     fig.text(
         0.57,
@@ -700,7 +705,7 @@ def _panel_height(n_rows: int) -> float:
 
 
 def _footnote(text: str, cols: list[str], excluded: set[str]) -> str:
-    return text + (".   * not part of Global" if excluded & set(cols) else "")
+    return text + (f".   * not part of the {SCORE_LABEL}" if excluded & set(cols) else "")
 
 
 def plot_category_dotplot(df: pd.DataFrame, output_dir: str | Path) -> plt.Figure:  # type: ignore[name-defined]
@@ -750,7 +755,8 @@ def plot_category_dotplot(df: pd.DataFrame, output_dir: str | Path) -> plt.Figur
     if has_global:
         encodings.append(
             _line_handle(
-                f"Global: {_CI:.0%} interval over task sets", **_TASK_INTERVAL_STYLE
+                f"{SCORE_LABEL}: {_CI:.0%} interval over task sets",
+                **_TASK_INTERVAL_STYLE,
             )
         )
     encodings.append(_line_handle("Categories: ±1 std over seeds", **_SEED_STD_STYLE))
@@ -826,7 +832,9 @@ def plot_rank_intervals(df: pd.DataFrame, output_dir: str | Path) -> plt.Figure:
         ),
     ]
     if has_global:
-        encodings.append(_line_handle("Same rank as Global", color=_DIAGONAL, lw=0.8))
+        encodings.append(
+            _line_handle(f"Same rank as {SCORE_LABEL}", color=_DIAGONAL, lw=0.8)
+        )
     _finish_panels(
         fig,
         axes,

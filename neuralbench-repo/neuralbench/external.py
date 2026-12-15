@@ -82,7 +82,9 @@ def check_forward(model: nn.Module) -> None:
         f"forward() of {type(model).__name__} does not accept 'channel_positions', "
         "so it cannot tell one montage from another. NeuralBench passes it by "
         f"keyword as (batch, channels, 3), so the name must match exactly; got "
-        f"{sorted(params)}."
+        f"{sorted(params)}. A model built for one montage runs as a model config "
+        "of its own instead: https://facebookresearch.github.io/neuroai/stable/"
+        "neuralbench/auto_examples/guides/03_add_model.html"
     )
 
 

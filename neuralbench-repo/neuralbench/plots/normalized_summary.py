@@ -407,13 +407,8 @@ def plot_normalized_lines_summary(
         for label in ax.get_xticklabels():
             label.set_color("black")
 
-        if panel_idx == 0:
-            ylabel = (
-                r"Normalized score $\tilde{s}^{\star}$"
-                if ceiling == "task_max"
-                else r"Normalized score $\tilde{s}$"
-            )
-            ax.set_ylabel(ylabel, fontsize=8)
+        if panel_idx == 0:  # the reference lines name the ceiling (Perfect, Task best)
+            ax.set_ylabel("Normalized score", fontsize=8)
 
     anchor_tr = blended_transform_factory(axes[-1].transAxes, axes[-1].transData)
     for y, text in (

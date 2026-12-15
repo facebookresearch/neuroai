@@ -1,6 +1,6 @@
 .. raw:: html
 
-   <p class="landing-logo-hero"><img class="only-light" src="../_static/logos/neuralreport-on-light.svg" alt="neuralreport"><img class="only-dark" src="../_static/logos/neuralreport-on-dark.svg" alt="neuralreport"></p>
+   <p class="landing-logo-hero"><img class="only-light" src="https://dl.fbaipublicfiles.com/neuroai/site-media/logos/neuralreport-on-light.svg" alt=""><img class="only-dark" src="https://dl.fbaipublicfiles.com/neuroai/site-media/logos/neuralreport-on-dark.svg" alt=""></p>
 
 NeuralReport
 ============
@@ -13,7 +13,7 @@ Quick install
 -------------
 
 NeuralReport is a source preview: it is not on PyPI. From ``neuralreport-repo/``
-in a clone of the repository, in a Python 3.12+ environment:
+in a clone of the repository, in a fresh Python 3.12+ Linux environment:
 
 .. code-block:: bash
 
@@ -24,55 +24,86 @@ See :doc:`Installation <install>` for the details.
 Quickstart
 ----------
 
-With study data already available locally, generate and serve a report:
+Validate the ``Fake2025Meg`` test study and serve its report:
 
 .. code-block:: bash
 
-   neuralreport validate Grootswagers2022Human --study-folder /path/to/studies --output-dir ./reports --tier light --cluster local
-   neuralreport serve --output-dir ./reports
+   neuralreport validate Fake2025Meg --study-folder data --output-dir reports
+   neuralreport serve --output-dir reports
 
 Open the local address that ``serve`` prints.
 
-.. grid:: 1 2 3 3
-   :gutter: 2
+----
 
-   .. grid-item-card:: :fas:`play` Using NeuralReport
-      :link: usage
-      :link-type: doc
-      :class-card: sd-shadow-sm
+What a report shows
+-------------------
 
-      Environment variables, the ``validate`` and ``serve`` commands, the
-      Python API, the report and its exports.
+One HTML page per study: an automated verdict, the recordings and events, the
+evoked responses, and basic linear decoding and encoding of the stimuli.
+Example on the synthetic ``Fake2025Meg`` study:
 
-   .. grid-item-card:: :fas:`route` Auto-routing
-      :link: auto-routing
-      :link-type: doc
-      :class-card: sd-shadow-sm
+.. grid:: 1 1 2 2
+   :gutter: 3
 
-      How a study's events become a runnable validation config, with no hand
-      authoring.
+   .. grid-item-card:: Events
+      :img-top: ../_static/neuralreport/events.webp
 
-   .. grid-item-card:: :fas:`layer-group` Cached multi-task reports
-      :link: multitask-reports
-      :link-type: doc
-      :class-card: sd-shadow-sm
+      Every recording, stimulus and annotation on one timeline, per participant.
 
-      The tabbed study report built from a study's individual task reports.
+   .. grid-item-card:: Evoked responses
+      :img-top: ../_static/neuralreport/evoked.webp
 
-   .. grid-item-card:: :fas:`sitemap` Architecture
-      :link: architecture
-      :link-type: doc
-      :class-card: sd-shadow-sm
+      Sensor responses locked to the stimulus, averaged over participants.
 
-      The validation pipeline, module responsibilities, and the cache and report
-      contracts.
+   .. grid-item-card:: Decoding
+      :img-top: ../_static/neuralreport/decoding.webp
 
-   .. grid-item-card:: :fas:`code-branch` Contributing
-      :link: contributing
-      :link-type: doc
-      :class-card: sd-shadow-sm
+      Stimulus features predicted from the brain signal over time, per
+      participant and on average.
 
-      Set up a development checkout and verify a change.
+   .. grid-item-card:: Encoding
+      :img-top: ../_static/neuralreport/encoding.webp
+
+      The brain signal predicted from the stimulus features, on the sensors.
+
+----
+
+How it works
+------------
+
+.. raw:: html
+
+   <div class="pipeline-vertical">
+     <div class="pipeline-vcard">
+       <div class="pipeline-vcard-icon"><i class="fas fa-route"></i></div>
+       <div class="pipeline-vcard-body">
+         <div class="pipeline-vcard-title">Auto-routing</div>
+         <div class="pipeline-vcard-desc">A study's events become a runnable validation config, without hand authoring.</div>
+         <div class="pipeline-sub-links"><a class="pipeline-sub-link" href="auto-routing.html">Guide</a></div>
+       </div>
+     </div>
+     <div class="pipeline-varrow">&#x2193;</div>
+     <div class="pipeline-vcard">
+       <div class="pipeline-vcard-icon"><i class="fas fa-stethoscope"></i></div>
+       <div class="pipeline-vcard-body">
+         <div class="pipeline-vcard-title">Validation</div>
+         <div class="pipeline-vcard-desc">Data quality, event alignment, and linear decoding and encoding of the stimuli.</div>
+         <div class="pipeline-sub-links"><a class="pipeline-sub-link" href="usage.html">Guide</a></div>
+       </div>
+     </div>
+     <div class="pipeline-varrow">&#x2193;</div>
+     <div class="pipeline-vcard">
+       <div class="pipeline-vcard-icon"><i class="fas fa-file-lines"></i></div>
+       <div class="pipeline-vcard-body">
+         <div class="pipeline-vcard-title">Report</div>
+         <div class="pipeline-vcard-desc">Interactive HTML and a machine-readable verdict; one tabbed report across all of a study's event types.</div>
+         <div class="pipeline-sub-links"><a class="pipeline-sub-link" href="usage.html#what-s-in-a-report">Guide</a><a class="pipeline-sub-link" href="multitask-reports.html">Multi-task</a></div>
+       </div>
+     </div>
+   </div>
+
+See also the :doc:`architecture <architecture>` and how to
+:doc:`contribute <contributing>`.
 
 .. toctree::
    :maxdepth: 2

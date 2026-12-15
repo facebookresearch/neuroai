@@ -21,6 +21,21 @@ def test_load_config_without_a_file_fails_when_not_interactive(
         config_manager.load_config(tmp_path / "config.json")
 
 
+def test_setup_config_keeps_the_defaults_on_enter(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("HOME", str(tmp_path))
+    answers = iter(["~/elsewhere", "", "", ""])  # CACHE, SAVE, DATA, W&B
+    monkeypatch.setattr("builtins.input", lambda prompt: next(answers))
+    config = config_manager.setup_config(tmp_path / "config.json")
+    root = tmp_path / "neuralbench"
+    assert config["DATA_DIR"] == str(root / "data")
+    assert config["CACHE_DIR"] == str(tmp_path / "elsewhere")
+    assert config["SAVE_DIR"] == str(root / "results")
+    assert 1 <= config["N_CPUS"] <= 10
+    assert (root / "data").is_dir()
+
+
 def test_load_config_creates_the_configured_dirs(tmp_path: Path) -> None:
     names = ("cache", "save", "data")
     config_path = tmp_path / "config.json"
@@ -79,3 +94,13 @@ def test_slurm_cpu_partition_falls_back_to_slurm_partition(
 ) -> None:
     patch_config(SLURM_PARTITION="gpu", SLURM_CPU_PARTITION=cpu_partition)
     assert config_manager.SLURM_CPU_PARTITION == expected
+
+
+def test_auto_cluster_runs_in_process_without_slurm(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(config_manager.shutil, "which", lambda name: None)
+    assert [config_manager.resolve_cluster(c) for c in ("auto", "slurm")] == [
+        None,
+        "slurm",
+    ]

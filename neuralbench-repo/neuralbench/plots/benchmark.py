@@ -18,7 +18,11 @@ from tqdm import tqdm
 
 from neuralbench import registry
 from neuralbench.plots import tables
-from neuralbench.plots._constants import DEFAULT_EVAL_MODE, DEVICE_TASK_METRICS
+from neuralbench.plots._constants import (
+    DEFAULT_EVAL_MODE,
+    DEVICE_TASK_METRICS,
+    eval_mode_label,
+)
 from neuralbench.plots._filters import filter_core_dataset
 from neuralbench.plots.adaptation import plot_adaptation_comparison
 from neuralbench.plots.bar_charts import plot_bar_chart, plot_full_bar_chart
@@ -170,4 +174,17 @@ def plot_all_results(
         scaling.plot_data_scaling(full_df, other_dir)
         scaling.make_data_scaling_table(full_df, other_dir)
 
-    print(f"\nOutputs saved under {out_dir.resolve()} in subfolders {OUTPUT_SUBFOLDERS}")
+    first = f"core/{fm_modes[0]}"
+    modes = ", ".join(f"`{m}/` ({eval_mode_label(m)})" for m in fm_modes)
+    (out_dir / "README.md").write_text(
+        f"""# NeuralBench outputs
+
+Open first `{first}/category_leaderboard_perfect.md` (NeuralBench and category scores), then `{first}/core_bar_chart.png` (each task's score per model).
+
+`core/` holds NeuralBench (one dataset per task), `full/` NeuralBench-Extended (every dataset), `lite/` the Lite suite, `other/` compute and data scaling; inside `core/` and `full/`, one folder per foundation-model adaptation strategy: {modes}.
+
+`_perfect` scores run from Dummy (0) to the metric's perfect score, `_task_max` ones to the task's best model: 0-100 in the leaderboards, 0-1 in the CSV files and figures. The results tables keep each task's own metric.
+""",
+        encoding="utf8",
+    )
+    print(f"\nOutputs (README.md first) under {out_dir.resolve()}: {OUTPUT_SUBFOLDERS}")
