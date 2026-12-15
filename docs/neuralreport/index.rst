@@ -24,7 +24,8 @@ See :doc:`Installation <install>` for the details.
 Quickstart
 ----------
 
-Validate the ``Fake2025Meg`` test study and serve its report:
+Validate ``Fake2025Meg``, a test study built on the MNE sample data (downloaded
+on first run), and serve its report:
 
 .. code-block:: bash
 

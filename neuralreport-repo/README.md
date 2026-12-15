@@ -22,11 +22,12 @@ neuralreport --help
 
 ## Quickstart
 
-With study data already available locally, generate and serve a report:
+Validate `Fake2025Meg`, a test study built on the MNE sample data (downloaded
+on first run), and serve its report:
 
 ```bash
-neuralreport validate Grootswagers2022Human --study-folder /path/to/studies --output-dir ./reports --tier light --cluster local
-neuralreport serve --output-dir ./reports
+neuralreport validate Fake2025Meg --study-folder data --output-dir reports
+neuralreport serve --output-dir reports
 ```
 
 Open the local address printed by `serve`. The
