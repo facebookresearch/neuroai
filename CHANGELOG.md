@@ -6,8 +6,7 @@ Only what users notice: breaking changes (with what to change), notable features
 
 ### neuralset
 
-- **Breaking:** One time-to-sample convention for every signal: sample `k` at frequency `f` covers the half-open interval `[start + k/f, start + (k+1)/f)`, events and windows land on the samples nearest their midpoint, and reading a window returns exactly the samples writing it would fill. Outputs can move by one sample at window edges; `Frequency.to_ind(..., mode="bin")` gives the sample containing a time (#470).
-- **Breaking:** Extractors read only the events overlapping the segment; with none, the segment is missing (an error, or zeros with `allow_missing`) instead of reading every event passed (#470).
+- **Breaking:** Sample `k` is the half-open bin `[start + k/f, start + (k+1)/f)`, filled by midpoint, and extractors read only events overlapping the segment: outputs can move by one sample at window edges (#470).
 
 ## [0.5.0] - 2026-12-09
 
