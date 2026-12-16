@@ -6,7 +6,8 @@ Only what users notice: breaking changes (with what to change), notable features
 
 ### neuralset
 
-- `TimedArray` places data by midpoint into half-open bins `[start + k/f, start + (k+1)/f)`, so off-grid static events can move by one sample (#470).
+- **Breaking:** One time-to-sample convention for every signal: sample `k` at frequency `f` covers the half-open interval `[start + k/f, start + (k+1)/f)`, events and windows land on the samples nearest their midpoint, and reading a window returns exactly the samples writing it would fill. Outputs can move by one sample at window edges; `Frequency.to_ind(..., mode="bin")` gives the sample containing a time (#470).
+- **Breaking:** Extractors read only the events overlapping the segment; with none, the segment is missing (an error, or zeros with `allow_missing`) instead of reading every event passed (#470).
 
 ## [0.5.0] - 2026-12-09
 
