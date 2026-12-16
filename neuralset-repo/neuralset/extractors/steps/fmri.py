@@ -324,7 +324,7 @@ class FmriClean(base.Step):
 
 
 class FmriResample(base.Step):
-    """Resample along time, by linear interpolation at the new sample times.
+    """Resample along time, by linear interpolation between bin centers.
 
     Parameters
     ----------
@@ -345,11 +345,7 @@ class FmriResample(base.Step):
             target = float(self.frequency)
             if self.antialias and target < frequency:
                 data = neuro.FmriExtractor._antialias(data, 0.8 * target / frequency)
-            data, _ = neuro.FmriExtractor._resample_trs(
-                data,
-                orig_tr=1 / value.frequency,
-                new_tr=1 / target,
-            )
+            data = base._linear_resample(data, value.frequency, target)
             frequency = target
         return value.copy(
             data=data.astype(np.float32),

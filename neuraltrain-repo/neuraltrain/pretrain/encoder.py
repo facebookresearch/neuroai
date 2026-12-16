@@ -407,7 +407,7 @@ class PretrainedFmriEncoder(PretrainedEncoder):
             rate = self.model.feature_specs[self.modality].frequency
             if rate is None:
                 raise ValueError("sample_times required: the features have no rate")
-            times = torch.arange(x.shape[-1], device=x.device) / rate
+            times = (torch.arange(x.shape[-1], device=x.device) + 0.5) / rate
             sample_times = torch.stack([times, torch.ones_like(times)], dim=-1)
             sample_times = sample_times.expand(x.shape[0], -1, -1)
         elif sample_times.shape != (x.shape[0], x.shape[-1], 2):

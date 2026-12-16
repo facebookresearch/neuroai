@@ -298,6 +298,25 @@ class Frequency(float):
         return dumper.represent_scalar("tag:yaml.org,2002:float", str(float(data)))
 
 
+def _linear_resample(
+    data: np.ndarray, frequency: float, new_frequency: float
+) -> np.ndarray:
+    """``data`` resampled along its last (time) axis to one sample per bin of
+    ``new_frequency`` over the same duration, interpolated linearly between bin
+    centers; the edge samples extend to the edges."""
+    n_samples = data.shape[-1]
+    n_new = Frequency(new_frequency).to_ind(n_samples / frequency)
+    # new bin centers, in samples of the input
+    positions = (np.arange(n_new) + 0.5) * frequency / new_frequency - 0.5
+    positions = np.clip(positions, 0, n_samples - 1)
+    left = positions.astype(int)
+    right = left + (positions > left)  # exact hits ignore a NaN right neighbour
+    weights = (positions - left).astype(np.float32)
+    out = data[..., left] * (1 - weights)
+    out += data[..., right] * weights
+    return out
+
+
 _UNSET_START = float("inf")
 
 _TA = tp.TypeVar("_TA", bound="TimedArray")

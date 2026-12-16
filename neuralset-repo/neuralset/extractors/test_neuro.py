@@ -282,34 +282,6 @@ def test_extractor_cached_start(test_data_path: Path, tmp_path: Path, kind: str)
     np.testing.assert_array_equal(first, shifted)
 
 
-@pytest.mark.parametrize("frequency", [0.25, 0.33, 0.5, 1.0, 1.33, 10.01])
-def test_fmri_resample(test_data_path: Path, frequency: float) -> None:
-    study = ns.Study(
-        name="Test2023Fmri",
-        path=test_data_path,
-        query="timeline_index<1",
-    ).run()
-    event = study.query('type=="Fmri"').iloc[:1]
-    orig_frequency = event.frequency.item()
-
-    duration = 20.0
-
-    # no resampling
-    extractor = ns.extractors.FmriExtractor(frequency="native")
-    data = extractor(event, start=0.0, duration=duration).numpy()
-    assert extractor.frequency == "native"
-    assert data.shape[3] == int(duration * orig_frequency)
-
-    # with resampling
-    resamp_extractor = ns.extractors.FmriExtractor(frequency=frequency)
-    resamp_data = resamp_extractor(event, start=0.0, duration=duration).numpy()
-    assert resamp_extractor.frequency == frequency
-    assert resamp_data.shape[:3] == data.shape[:3]
-    assert resamp_data.shape[3] == np.round(duration * frequency)
-    msg = f"no NaN past the last TR with {frequency=}"
-    assert not np.isnan(resamp_data).any(), msg
-
-
 def test_meg(test_data_path: Path, tmp_path: Path) -> None:
     cache_path = tmp_path / "cache"
     meg_data = test_data_path / "Test2023Meg"
@@ -2240,29 +2212,34 @@ def test_fmri_space_selection(tmp_path: Path) -> None:
         feat.prepare(events)
 
 
+@pytest.mark.parametrize("frequency", ["native", 0.33, 1.33, 10.01])
 @pytest.mark.parametrize(
     "start,duration",
-    # 7 s at TR 2 s (BOLD5000 onsets), then starts on a half-TR tie
-    [(26.0037, 7.0), (25.9978, 7.0), (28.717, 7.0), (7.0, 6.0), (9.0, 6.0)],
+    # 7 s at TR 2 s (BOLD5000 onsets), then starts on a half-TR tie, then the whole run
+    [(26.0037, 7.0), (25.9978, 7.0), (28.717, 7.0), (7.0, 6.0), (9.0, 6.0), (0.0, 120.0)],
 )
-def test_fmri_window_keeps_last_volume(
-    tmp_path: Path, start: float, duration: float
+def test_fmri_window_holds_bin_centers(
+    tmp_path: Path, start: float, duration: float, frequency: tp.Literal["native"] | float
 ) -> None:
     tr, n_vols = 2.0, 60
-    data = np.broadcast_to(
-        np.arange(n_vols, dtype=np.float32) * tr + 1000.0, (2, 2, 2, n_vols)
-    ).copy()
+    centers = (np.arange(n_vols, dtype=np.float32) + 0.5) * tr
     fp = tmp_path / "bold.nii.gz"
-    nib.save(nib.Nifti1Image(data, np.eye(4)), fp)
+    nib.save(
+        nib.Nifti1Image(np.broadcast_to(centers, (2, 2, 2, n_vols)).copy(), np.eye(4)), fp
+    )
     fmri = etypes.Fmri(
         start=0.0, timeline="tl", filepath=str(fp), frequency=1 / tr, subject="s1"
     )
-    feat = ns.extractors.FmriExtractor(cleaning=None)
-    feat.prepare([fmri])
+    feat = ns.extractors.FmriExtractor(cleaning=None, frequency=frequency)
+    times = ns.extractors.SampleTimes().build(feat)(
+        [fmri], start=start, duration=duration
+    )
     out = feat([fmri], start=start, duration=duration).numpy()[0, 0, 0]
-    assert out.shape == (round(duration / tr),)
-    assert (out > 0).all(), f"zero-filled last slot: {out}"
-    np.testing.assert_array_equal(np.diff(out), tr)
+    rate = 1 / tr if frequency == "native" else frequency
+    assert out.shape == (round(duration * rate),)
+    expected = np.clip(start + times[:, 0].numpy(), centers[0], centers[-1])
+    msg = "a sample off its bin center (edge volumes held), or a zero-filled slot"
+    np.testing.assert_allclose(out, expected, rtol=1e-5, err_msg=msg)
 
 
 def _fake_fmri(folder: Path, tr: float, timeline: str) -> etypes.Fmri:
@@ -2282,10 +2259,10 @@ def _fake_fmri(folder: Path, tr: float, timeline: str) -> etypes.Fmri:
 @pytest.mark.parametrize(
     "frequency, lebel_times, lebel_valid",
     [
-        # resampled to one grid: every 5 s window holds 5 samples, at k / rate
-        (1.0, [0.0, 1.0, 2.0, 3.0, 4.0], [1.0] * 5),
-        # native: 2 samples at a 2 s TR (half-sample tie goes right -> -1 s, +1 s)
-        ("native", [-1.0, 1.0, 0.0, 0.0, 0.0], [1.0, 1.0, 0.0, 0.0, 0.0]),
+        # resampled to one grid: every 5 s window holds 5 samples, at (k + 0.5) / rate
+        (1.0, [0.5, 1.5, 2.5, 3.5, 4.5], [1.0] * 5),
+        # native: 2 samples at a 2 s TR (half-sample tie goes right -> bins [-1, 3) s)
+        ("native", [0.0, 2.0, 0.0, 0.0, 0.0], [1.0, 1.0, 0.0, 0.0, 0.0]),
     ],
 )
 def test_sample_times_of_pooled_rates(
@@ -2309,8 +2286,8 @@ def test_sample_times_without_neuro_cover_each_segment() -> None:
     samples = [extractor([], start=3.0, duration=duration) for duration in (1.0, 2.0)]
     batch = extractor.collate({"": samples})[""]
 
-    assert batch[0].T.tolist() == [[0.0, 0.5, 0.0, 0.0], [1.0, 1.0, 0.0, 0.0]]
-    assert batch[1].T.tolist() == [[0.0, 0.5, 1.0, 1.5], [1.0] * 4]
+    assert batch[0].T.tolist() == [[0.25, 0.75, 0.0, 0.0], [1.0, 1.0, 0.0, 0.0]]
+    assert batch[1].T.tolist() == [[0.25, 0.75, 1.25, 1.75], [1.0] * 4]
 
 
 def test_mask_projector_subcortical_excludes_ventricles(monkeypatch: tp.Any) -> None:

@@ -222,11 +222,7 @@ def _verify_fmri_audio_support(dset: ns.dataloader.SegmentDataset) -> None:
                     event.frequency,
                 ):
                     native_count = round(event.duration * event.frequency)
-                    count = len(
-                        np.arange(
-                            0, native_count / event.frequency - 1 / rate, step=1 / rate
-                        )
-                    )
+                    count = round(native_count / event.frequency * rate)
                 arrays = list(extractor._get_data([event]))
                 if (
                     len(arrays) != 1
