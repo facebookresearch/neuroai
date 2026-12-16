@@ -36,22 +36,27 @@ class HuggingFaceConfig(base.BaseModel):
     processor_kwargs : dict | None, default=None
         Extra keyword arguments forwarded to processor construction for
         non-standard HuggingFace processors.
+    trust_remote_code : bool, default=False
+        Run the code of the model's Hub repository, for models ``transformers``
+        does not implement (pin it with a ``revision``).
 
     Notes
     -----
     Modality-specific configs may define ``HF_CLASS_DEFAULTS``, mapping lowercase
-    model-name substrings to defaults of the class-name fields not set explicitly.
+    model-name substrings to defaults of the fields not set explicitly, and of the
+    ``revision`` of the model and processor.
     """
 
     model_cls_name: str = "AutoModel"
     processor_cls_name: str = "AutoProcessor"
     model_kwargs: dict[str, tp.Any] | None = None
     processor_kwargs: dict[str, tp.Any] | None = None
-    HF_CLASS_DEFAULTS: tp.ClassVar[dict[str, dict[str, str]]] = {}
+    trust_remote_code: bool = False
+    HF_CLASS_DEFAULTS: tp.ClassVar[dict[str, dict[str, tp.Any]]] = {}
 
     @classmethod
     def _exclude_from_cls_uid(cls) -> list[str]:
-        return []
+        return ["trust_remote_code"]
 
     def model_post_init(self, log__: tp.Any) -> None:
         super().model_post_init(log__)
@@ -73,26 +78,35 @@ class HuggingFaceConfig(base.BaseModel):
             msg = f"transformers has no {kind} class {cls_name!r}"
             raise ValueError(msg) from e
 
-    def _resolved_cls_name(self, field: str, model_name: str) -> str:
-        configured_cls_name: str = getattr(self, field)
+    def _resolved(self, field: str, model_name: str) -> tp.Any:
+        configured = getattr(self, field, None)
         if field in self.model_fields_set:
-            return configured_cls_name
+            return configured
         lower_model_name = model_name.lower()
         for pattern, defaults_for_pattern in self.HF_CLASS_DEFAULTS.items():
             if pattern not in lower_model_name:
                 continue
-            default_cls_name = defaults_for_pattern.get(field)
-            if default_cls_name is None:
+            default = defaults_for_pattern.get(field)
+            if default is None:
                 continue
-            return default_cls_name
-        return configured_cls_name
+            return default
+        return configured
+
+    def _pretrained_kwargs(self, kind: str, model_name: str) -> dict[str, tp.Any]:
+        """``from_pretrained`` kwargs of the model or processor (``kind``)."""
+        kwargs = self._resolved(f"{kind}_kwargs", model_name) or {}
+        kwargs = dict(kwargs, local_files_only=True)
+        kwargs.setdefault("revision", self._resolved("revision", model_name))
+        if self._resolved("trust_remote_code", model_name):
+            kwargs["trust_remote_code"] = True
+        return kwargs
 
     def model_cls(self, model_name: str) -> tp.Any:
-        cls_name = self._resolved_cls_name("model_cls_name", model_name)
+        cls_name = self._resolved("model_cls_name", model_name)
         return self._transformers_cls(cls_name, "model")
 
     def processor_cls(self, model_name: str) -> tp.Any:
-        cls_name = self._resolved_cls_name("processor_cls_name", model_name)
+        cls_name = self._resolved("processor_cls_name", model_name)
         return self._transformers_cls(
             cls_name,
             "processor",
@@ -212,13 +226,10 @@ class HuggingFaceMixin(base.BaseModel):
         from huggingface_hub.errors import LocalEntryNotFoundError
 
         revisions: list[tp.Any] = []
-        for load_kwargs in (
-            self.hf_config.model_kwargs,
-            self.hf_config.processor_kwargs,
-        ):
-            revision = None if load_kwargs is None else load_kwargs.get("revision")
-            if revision not in revisions:
-                revisions.append(revision)
+        for kind in ("model", "processor"):
+            load_kwargs = self.hf_config._pretrained_kwargs(kind, self.model_name)
+            if load_kwargs["revision"] not in revisions:
+                revisions.append(load_kwargs["revision"])
         # TF, Flax, Rust, TFLite and ONNX weights: never loaded, often most of a repo
         ignore = [
             "*.h5",
@@ -228,7 +239,7 @@ class HuggingFaceMixin(base.BaseModel):
             "*.onnx",
             "*.onnx_data",
         ]
-        model_kwargs = self.hf_config.model_kwargs or {}
+        model_kwargs = self.hf_config._pretrained_kwargs("model", self.model_name)
         if model_kwargs.get("from_tf"):
             ignore.remove("*.h5")
         if model_kwargs.get("from_flax"):
@@ -293,8 +304,7 @@ class HuggingFaceMixin(base.BaseModel):
         hf_config = self.hf_config
         Model = hf_config.model_cls(self.model_name)
         if self.pretrained:
-            kwargs = (hf_config.model_kwargs or {}).copy()
-            kwargs["local_files_only"] = True
+            kwargs = hf_config._pretrained_kwargs("model", self.model_name)
             if self.device == "accelerate":
                 kwargs["device_map"] = "auto"
             if self.dtype is not None and "torch_dtype" not in kwargs:
@@ -343,8 +353,7 @@ class HuggingFaceMixin(base.BaseModel):
 
     def load_processor(self) -> tp.Any:
         Processor = self.hf_config.processor_cls(self.model_name)
-        kwargs = (self.hf_config.processor_kwargs or {}).copy()
-        kwargs["local_files_only"] = True
+        kwargs = self.hf_config._pretrained_kwargs("processor", self.model_name)
         return Processor.from_pretrained(
             self.model_name,
             **kwargs,

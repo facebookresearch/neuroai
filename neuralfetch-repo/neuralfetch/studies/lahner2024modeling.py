@@ -213,7 +213,19 @@ class Lahner2024Modeling(study.Study):
 
     def model_post_init(self, __context: tp.Any) -> None:
         super().model_post_init(__context)
-        self.version = "v1"
+        self.version = "v2"  # v2: Fmri bins centered at the first slice
+
+    def _add_fmri_derivatives(
+        self, timeline: dict[str, tp.Any], events: pd.DataFrame
+    ) -> pd.DataFrame:
+        """The authors' fMRIPrep tree is slice-time corrected to the first slice
+        (``--slice-time-ref 0``): its events start half a TR early, so each bin is
+        centered at its volume."""
+        events = super()._add_fmri_derivatives(timeline, events)
+        if "derivatives_folder" in events:
+            authors = events.derivatives_folder == self.DERIVATIVES_FOLDER
+            events.loc[authors, "start"] -= self.TR_FMRI_S / 2
+        return events
 
     def _load_timeline_events(self, timeline: dict[str, tp.Any]) -> pd.DataFrame:
         tl = dict(timeline)  # copy to avoid side effects

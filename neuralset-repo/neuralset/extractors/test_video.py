@@ -189,6 +189,7 @@ def _make_video(config: tp.Any, **kwargs: tp.Any) -> vid.HuggingFaceVideo:
     [
         ("videomae", 2, False, False),
         ("vjepa2", 2, False, False),
+        ("vjepa21", 2, False, False),
         ("vivit", [2, 16, 16], True, False),
         ("timesformer", None, True, True),
     ],
@@ -259,6 +260,13 @@ def test_huggingface_video_skip_predictor() -> None:
     assert vjepa.calls == expected, "V-JEPA models run their encoder only"
     extractor._model = _VideoMAE()  # no predictor
     assert extractor._predict_hidden_states(frames).shape == (1, 3, 4, 2, 2, 3)
+
+
+def test_huggingface_video_pinned_revision() -> None:
+    name = "apiantonio/vjepa2.1-vit-large-384"
+    kwargs = vid.HuggingFaceVideoConfig()._pretrained_kwargs("processor", name)
+    assert kwargs["trust_remote_code"] and len(kwargs["revision"]) == 40
+    assert kwargs["crop_size"] == {"height": 256, "width": 256}
 
 
 def test_huggingface_video_windows(

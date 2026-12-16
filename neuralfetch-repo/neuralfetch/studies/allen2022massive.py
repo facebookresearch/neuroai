@@ -209,6 +209,11 @@ class Allen2022Massive(study.Study):
         "https://docs.google.com/forms/d/e/"
         "1FAIpQLSduTPeZo54uEMKD-ihXmRhx0hBDdLHNsVyeo_kCb8qbyAkXuQ/viewform"
     )
+
+    def model_post_init(self, log__: tp.Any) -> None:
+        super().model_post_init(log__)
+        self.version = "v1"  # v1: Fmri bins centered at the first slice
+
     # ---- path helpers ----
 
     def _ts_path(self, subject: int, session: int, run: int) -> Path:
@@ -400,7 +405,7 @@ class Allen2022Massive(study.Study):
                 method=self._load_raw, timeline=timeline
             ).to_json(),
             "type": "Fmri",
-            "start": 0.0,
+            "start": -self.TR_FMRI_S / 2,  # volumes sampled at the first slice
             "frequency": 1.0 / self.TR_FMRI_S,
         }
 

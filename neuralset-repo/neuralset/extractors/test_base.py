@@ -388,21 +388,15 @@ def test_huggingface_config_resolves_class_defaults() -> None:
         }
 
     config = DummyConfig()
+    assert config._resolved("model_cls_name", "org/custom-model-small") == "PatternModel"
     assert (
-        config._resolved_cls_name("model_cls_name", "org/custom-model-small")
-        == "PatternModel"
-    )
-    assert (
-        config._resolved_cls_name("processor_cls_name", "org/custom-model-small")
+        config._resolved("processor_cls_name", "org/custom-model-small")
         == "PatternProcessor"
     )
-    assert config._resolved_cls_name("model_cls_name", "org/other") == "AutoModel"
+    assert config._resolved("model_cls_name", "org/other") == "AutoModel"
 
     config = DummyConfig(model_cls_name="ExplicitModel")
-    assert (
-        config._resolved_cls_name("model_cls_name", "org/custom-model-small")
-        == "ExplicitModel"
-    )
+    assert config._resolved("model_cls_name", "org/custom-model-small") == "ExplicitModel"
 
 
 @pytest.mark.parametrize(

@@ -39,11 +39,38 @@ def _huggingface_video_event_uid(event: evts.Image | evts.Video) -> str:
 
 class HuggingFaceVideoConfig(hf.HuggingFaceConfig):
     processor_kwargs: dict[str, tp.Any] | None = {"do_rescale": True}
-    HF_CLASS_DEFAULTS: tp.ClassVar[dict[str, dict[str, str]]] = {
+    HF_CLASS_DEFAULTS: tp.ClassVar[dict[str, dict[str, tp.Any]]] = {
         "vjepa2": {"processor_cls_name": "AutoVideoProcessor"},
         "google/vivit": {
             "model_cls_name": "VivitModel",
             "processor_cls_name": "VivitImageProcessor",
+        },
+        # V-JEPA 2.1 Hub ports, at 256 px as V-JEPA 2 (2.25x fewer tokens than their
+        # 384 px; their rotary positions are rescaled to the 256 px grid anyway)
+        "apiantonio/vjepa2.1-": {
+            "processor_kwargs": {
+                "do_rescale": True,
+                "crop_size": {"height": 256, "width": 256},
+                "size": {"shortest_edge": 256},
+            },
+        },
+        # they run their own code (not in transformers yet,
+        # huggingface/transformers#45497), pinned to reviewed commits
+        "apiantonio/vjepa2.1-vit-base-384": {
+            "trust_remote_code": True,
+            "revision": "ea7765861aa689985c593727725afa378fc87492",
+        },
+        "apiantonio/vjepa2.1-vit-large-384": {
+            "trust_remote_code": True,
+            "revision": "d6cfdbdd818754f22eaa72e5320d97724765f099",
+        },
+        "apiantonio/vjepa2.1-vit-giant-384": {
+            "trust_remote_code": True,
+            "revision": "e04928c9b796b43f3797ad484de71ea33c031233",
+        },
+        "apiantonio/vjepa2.1-vit-gigantic-384": {
+            "trust_remote_code": True,
+            "revision": "ddfda36e2253b111f3a254060f5de35696d24c5e",
         },
     }
 
@@ -52,7 +79,7 @@ class HuggingFaceVideo(
     extractor_base.BaseExtractor, hf.HuggingFaceMixin, extractor_base._ContextMixin
 ):
     """Temporally resolved embeddings from native HuggingFace video transformers
-    (VideoMAE, V-JEPA 2, ViViT, TimeSformer).
+    (VideoMAE, V-JEPA 2, V-JEPA 2.1, ViViT, TimeSformer).
 
     Videos are encoded in windows of ``num_frames`` frames spanning
     ``context.duration`` seconds. The tokens are aggregated over space only
@@ -100,6 +127,7 @@ class HuggingFaceVideo(
     SUPPORTED_MODELS: tp.ClassVar[tuple[str, ...]] = (
         "videomae",
         "vjepa2",
+        "vjepa21",
         "vivit",
         "timesformer",
     )
@@ -339,7 +367,7 @@ class HuggingFaceVideo(
         any), without loading the model; empty if not available locally."""
         from huggingface_hub import hf_hub_download
 
-        revision = (self.hf_config.model_kwargs or {}).get("revision")
+        revision = self.hf_config._pretrained_kwargs("model", self.model_name)["revision"]
         try:
             path = hf_hub_download(
                 self.model_name, "config.json", revision=revision, local_files_only=True

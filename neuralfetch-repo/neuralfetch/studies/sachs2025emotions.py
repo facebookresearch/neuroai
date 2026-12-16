@@ -123,6 +123,10 @@ class Sachs2025Emotions(download.OpenneuroMixin, bids.BidsFmri):
         ),
     }
 
+    def model_post_init(self, log__: tp.Any) -> None:
+        super().model_post_init(log__)
+        self.version = "v1"  # v1: registered Fmri start at the acquisition onset
+
     def _download(self, overwrite: bool = False) -> None:
         """Music runs from OpenNeuro, then the scan order and the four WAVs."""
         # OpenNeuro first: its backend skips a download folder that already holds files
@@ -169,7 +173,7 @@ class Sachs2025Emotions(download.OpenneuroMixin, bids.BidsFmri):
     def _add_fmri_derivatives(
         self, timeline: dict[str, tp.Any], events: pd.DataFrame
     ) -> pd.DataFrame:
-        """Attach available registered products with their actual time reference."""
+        """Attach available registered products, checking their time reference."""
         events = super()._add_fmri_derivatives(timeline, events)
         for index, row in events[events["type"] == "Fmri"].iterrows():
             if row.get("space", "custom") == "custom":
@@ -193,9 +197,7 @@ class Sachs2025Emotions(download.OpenneuroMixin, bids.BidsFmri):
                 raise ValueError(
                     f"Invalid registered time reference: {path}, {start}, {tr}"
                 )
-            events.at[index, "start"] = start
             events.at[index, "frequency"] = 1.0 / tr
-            events.at[index, "onset_provenance"] = "derivative-json"
         return events
 
     def _load_timeline_events(self, timeline: dict[str, tp.Any]) -> pd.DataFrame:
