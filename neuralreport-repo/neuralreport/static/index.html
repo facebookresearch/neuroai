@@ -42,11 +42,14 @@
           </template>
         </div>
         {% if explorer_html %}
-        <select id="study-report-filter" class="study-report-filter" aria-label="Report availability" x-show="pageView === 'studies' && studyFilter === null" x-model="studyReportFilter">
-          <option value="all">All studies</option>
-          <option value="with">With a NeuralReport</option>
-          <option value="without">Without a NeuralReport</option>
-        </select>
+        <div class="study-report-filter-wrap" x-show="pageView === 'studies' && studyFilter === null">
+          <select id="study-report-filter" class="study-report-filter" aria-label="Report availability" x-model="studyReportFilter">
+            <option value="all">All studies</option>
+            <option value="with">With a NeuralReport</option>
+            <option value="without">Without a NeuralReport</option>
+          </select>
+          <svg aria-hidden="true" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="m2 4 4 4 4-4"/></svg>
+        </div>
         <div class="page-view-switch" role="tablist" aria-label="Page view" @keydown="tabKeydown($event)">
           <button id="tab-reports" type="button" role="tab" aria-controls="report-view" :aria-selected="pageView === 'reports'" :tabindex="pageView === 'reports' ? 0 : -1" :class="{'is-active': pageView === 'reports'}" @click="setPageView('reports')">Reports</button>
           <button id="tab-studies" type="button" role="tab" aria-controls="study-view" :aria-selected="pageView === 'studies'" :tabindex="pageView === 'studies' ? 0 : -1" :class="{'is-active': pageView === 'studies'}" @click="setPageView('studies')">Studies</button>

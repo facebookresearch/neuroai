@@ -142,7 +142,7 @@ takes:
 | `--task` | Run only the named `[tasks.<name>]` task (single-study runs only). When omitted, all tasks run sequentially. |
 | `--tier` | Apply a `[tier.<name>]` overlay (e.g. `light`, `full`) from the config. Changes only scope (query) + compute (infra, decoding `time_decimation`), never the science. Omit to use the config's `default_tier` (routed configs: `light`), else the base config. |
 | `--query` | Pandas query to pre-filter timelines, e.g. `'subject_index < 1'`. |
-| `--cluster` | exca execution backend (`auto`, `slurm`, `local`). Defaults to `NEURALREPORT_DEFAULT_CLUSTER`, else local in-process. Propagates to the neuro/feature extractors and `SlidingWindow`. |
+| `--cluster` | exca execution backend (`auto`, `slurm`, `local`). Defaults to `NEURALREPORT_DEFAULT_CLUSTER`; with neither, the config's own `cluster` applies (routed tiers: `auto`, see the note above; a config without one runs in-process). Propagates to the neuro/feature extractors and `SlidingWindow`. |
 | `--slurm-partition` | SLURM partition (only used with `--cluster slurm`). |
 | `--slurm-qos`, `--slurm-account`, `--slurm-gpu-partition`, `--slurm-gpu-qos` | SLURM placement overrides; see [Setup: environment variables](#setup-environment-variables). |
 | `--slurm-time-min` | SLURM wall-time in minutes (maps to exca `timeout_min`; only with `--cluster slurm`). |

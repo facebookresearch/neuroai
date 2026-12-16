@@ -19,6 +19,13 @@ all_studies = ns.Study.catalog()
 print(f"{len(all_studies)} studies available")
 ```
 
+To download studies, install the repositories' clients (OpenNeuro, OSF, Synapse,
+S3, ...) with the `quickstart` extra:
+
+```bash
+pip install 'neuralfetch[quickstart]'
+```
+
 To run the example tutorials, also install `neuralset` with the `tutorials` extra:
 
 ```bash
