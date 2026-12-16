@@ -217,7 +217,7 @@ class _ContinuousEstimator(Estimator):
                 )
             if fmri_audio and "sample_times" in batch.data:
                 times = batch.data["sample_times"][0].numpy()
-                expected = np.arange(nx) / float(fx)
+                expected = (np.arange(nx) + 0.5) / float(fx)
                 roundoff = np.spacing(expected.astype(times.dtype)).astype(np.float64)
                 if (
                     times.shape != (nx, 2)

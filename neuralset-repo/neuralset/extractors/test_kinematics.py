@@ -70,7 +70,7 @@ def test_kinematics_extractor_frequency(
     assert out.frequency == expected
     assert out.data.dtype == np.float32, "float64 targets break MSELoss backward"
     assert out.data.shape[0] == 2, "xy, time-last for TimedArray"
-    assert out.data.shape[1] == pytest.approx(_SAMPLES * expected / _NATIVE, abs=1)
+    assert out.data.shape[1] == _SAMPLES * expected / _NATIVE
     if expected == _NATIVE:
         np.testing.assert_array_equal(out.data, hand.T)
 

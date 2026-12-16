@@ -158,7 +158,7 @@ class _TimeInSecondsEmbeddingModule(_FixedSinusoidalEmbeddingModule):
             raise ValueError(f"frequency must be positive, got {frequency}")
         self.frequency = frequency
         self.start_seconds = start_seconds
-        # offset to the token's mean sample time (the per-sample path averages already)
+        # from k / rate to the token's time (the per-sample path holds it already)
         self.token_offset = token_offset
         self.get_buffer("omega").mul_(2 * math.pi * max_frequency)
 
@@ -377,7 +377,7 @@ class TimeInSeconds(PositionalEmbedder):
     """Fixed sinusoidal positional embeddings keyed by real time in seconds.
 
     The tokenizer infers the token rate in Hz from the feature stream's
-    :class:`FeatureSpec` and the patchifier, and token ``k`` sits at ``k / rate``.
+    :class:`FeatureSpec` and the patchifier, and samples sit at their bin centers.
     When the patchifier has a ``position_extractor`` giving each sample's time
     (e.g. :class:`~neuralset.extractors.SampleTimes`), every token sits at its
     own time instead, so one tokenizer can mix recordings sampled at different
@@ -385,10 +385,11 @@ class TimeInSeconds(PositionalEmbedder):
     ``max_frequency`` receive identical embeddings for tokens that occur at the same
     real-valued second, even if their token frequencies differ.
 
-    ``token_time`` sets which second a token occurs at: ``"start"``, its first sample
-    (``k / rate``); ``"center"``, the mean time of its samples, ``(patch_size - 1) /
-    (2 * source_frequency)`` later, which is where the per-sample path puts it too, so
-    that tokens of different patch lengths covering the same span share a time.
+    ``token_time`` sets which second token ``k`` occurs at: ``"start"``, its first
+    sample's (``k / rate + 1 / (2 * source_frequency)``); ``"center"``, the mean time
+    of its samples (``(k + 0.5) / rate``), which is where the per-sample path puts it
+    too, so that tokens of different patch lengths covering the same span share a
+    time.
 
     Frequencies are geometrically spaced from ``max_frequency`` (Hz) down to about
     ``max_frequency / base``. The default fastest frequency is 1 rad/s
@@ -415,18 +416,14 @@ class TimeInSeconds(PositionalEmbedder):
         token_frequency: float | None = None,
         source_frequency: float | None = None,
     ) -> _TimeInSecondsEmbeddingModule:
-        if token_frequency is None:
+        if token_frequency is None or source_frequency is None:
             raise ValueError(
-                "TimeInSeconds requires token_frequency inferred by the tokenizer"
+                "TimeInSeconds requires the token and source frequencies inferred by "
+                "the tokenizer"
             )
-        token_offset = 0.0
+        token_offset = 0.5 / source_frequency
         if self.token_time == "center":
-            if source_frequency is None:
-                raise ValueError(
-                    'TimeInSeconds(token_time="center") requires the source frequency '
-                    "of the tokens' samples"
-                )
-            token_offset = (1 / token_frequency - 1 / source_frequency) / 2
+            token_offset = 0.5 / token_frequency
         return _TimeInSecondsEmbeddingModule(
             hidden=hidden,
             frequency=token_frequency,
