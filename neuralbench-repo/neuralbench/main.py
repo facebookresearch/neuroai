@@ -59,6 +59,7 @@ from .callbacks import (
 )
 from .cli import setup_logging
 from .data import Data as Data  # noqa: F401
+from .ema import EMAConfig, merge_ema_test_results
 from .model_factory import build_brain_model
 from .modules import DownstreamWrapper
 from .pl_module import BrainModule
@@ -126,6 +127,7 @@ class Experiment(BaseExperiment):
     max_neuro_hours_per_epoch: float | None = None
     loss: BaseLoss
     lightning_optimizer_config: LightningOptimizer
+    ema: EMAConfig | None = None
 
     # Evaluation
     eval_only: bool = False
@@ -148,6 +150,15 @@ class Experiment(BaseExperiment):
     _wandb_logger: WandbLogger | None = None
     _n_total_params: int | None = None
     _n_trainable_params: int | None = None
+
+    # ``ModelCheckpoint`` filenames of the best live and the best EMA model, and
+    # the metric each one's best epoch is logged under.
+    _BEST_CKPT: tp.ClassVar[str] = "best"
+    _BEST_EMA_CKPT: tp.ClassVar[str] = "best_ema"
+    _BEST_EPOCH_METRICS: tp.ClassVar[dict[str, str]] = {
+        _BEST_CKPT: "best_epoch",
+        _BEST_EMA_CKPT: "best_epoch_ema",
+    }
 
     # Others
     seed: int = 0
@@ -271,6 +282,7 @@ class Experiment(BaseExperiment):
         self._brain_module = BrainModule(
             model=brain_model,
             ch_names=ch_names,
+            ema=self.ema,
             target_scaler=self.target_scaler,
             loss=self.loss.build(**loss_kwargs),
             lightning_optimizer_config=self.lightning_optimizer_config,
@@ -328,7 +340,10 @@ class Experiment(BaseExperiment):
             self._csv_logger = self.csv_config.build(save_dir=savedir)
 
     def setup_trainer(
-        self, is_test: bool = False, limit_train_batches: int | None = None
+        self,
+        is_test: bool = False,
+        limit_train_batches: int | None = None,
+        ema_test: bool = False,
     ) -> pl.Trainer:
         """Create callbacks and setup Trainer, overriding ``limit_train_batches`` if given."""
         callbacks: list[Callback] = []
@@ -355,7 +370,7 @@ class Experiment(BaseExperiment):
                 labels = [ind_to_label[i] for i in sorted(ind_to_label)]
             callbacks.append(PlotConfusionMatrix(labels=labels))
         if is_test:
-            if self.save_test_predictions:
+            if self.save_test_predictions and not ema_test:
                 uid_folder = self.infra.uid_folder()
                 if uid_folder is None:
                     raise RuntimeError(
@@ -387,24 +402,28 @@ class Experiment(BaseExperiment):
                     verbose=True,
                 )
             )
-            callbacks.append(
-                ModelCheckpoint(
-                    dirpath=self.infra.uid_folder(),
-                    filename="best",
-                    monitor=self.trainer_config.monitor,
-                    save_last=False,
-                    mode=self.trainer_config.mode,
-                    save_weights_only=True,
-                    save_on_train_epoch_end=None,
-                    save_top_k=1,
-                    enable_version_counter=False,
+            monitors = {self._BEST_CKPT: self.trainer_config.monitor}
+            if self.ema is not None:
+                monitors[self._BEST_EMA_CKPT] = self._ema_monitor()
+            for filename, monitor in monitors.items():
+                callbacks.append(
+                    ModelCheckpoint(
+                        dirpath=self.infra.uid_folder(),
+                        filename=filename,
+                        monitor=monitor,
+                        save_last=False,
+                        mode=self.trainer_config.mode,
+                        save_weights_only=True,
+                        save_on_train_epoch_end=None,
+                        save_top_k=1,
+                        enable_version_counter=False,
+                    )
                 )
-            )
 
         loggers: list[Logger] = []
-        if self._wandb_logger is not None:
+        if self._wandb_logger is not None and not ema_test:
             loggers.append(self._wandb_logger)
-        if self._csv_logger is not None:
+        if self._csv_logger is not None and not ema_test:
             loggers.append(self._csv_logger)
         if not loggers:
             loggers.append(DummyLogger())
@@ -453,18 +472,66 @@ class Experiment(BaseExperiment):
         )
         return limit if configured is None else min(limit, configured)
 
+    def _test(
+        self,
+        loaders: dict[str, DataLoader],
+        best_model_path: str | None,
+        best_ema: ModelCheckpoint | None = None,
+        best_regular: ModelCheckpoint | None = None,
+    ) -> dict[str, tp.Any]:
+        """Run the test phase on rank 0 with a dedicated trainer.
+
+        With ``best_ema`` (the checkpoint of the best ``val_ema/`` score), its EMA
+        weights are also tested as the model and reported under ``test_ema/``, and
+        whichever of ``best_regular`` and ``best_ema`` validated better is copied
+        to ``test_total/``.
+        """
+        tester = self.setup_trainer(is_test=True)
+        results = dict(
+            tester.test(
+                self._brain_module,
+                dataloaders=loaders["test"],
+                ckpt_path=best_model_path,
+            )[0]
+        )
+        if best_ema is None or not best_ema.best_model_path:
+            return results
+
+        assert isinstance(self._brain_module, BrainModule)
+        self._brain_module.load_ema_as_model(best_ema.best_model_path)
+        ema_tester = self.setup_trainer(is_test=True, ema_test=True)
+        ema_results = dict(
+            ema_tester.test(self._brain_module, dataloaders=loaders["test"])[0]
+        )
+        extra = merge_ema_test_results(
+            results,
+            ema_results,
+            regular_score=best_regular.best_model_score if best_regular else None,
+            ema_score=best_ema.best_model_score,
+            mode=self.trainer_config.mode,
+        )
+        LOGGER.info(
+            "Best total checkpoint: %s",
+            "ema" if extra["best_total_is_ema"] else "regular",
+        )
+        for logger in [self._wandb_logger, self._csv_logger]:
+            if logger is not None:
+                logger.log_metrics(extra)
+                logger.save()
+        return results | extra
+
     def _cleanup(self, trainer: pl.Trainer) -> None:
-        """Delete the checkpoint and finish the W&B run."""
-        best_model_path = getattr(trainer.checkpoint_callback, "best_model_path", None)
+        """Delete the best checkpoints and finish the W&B run."""
         # rank zero only: another rank could delete it before rank zero tests with it
         if (
             trainer.global_rank == 0
             and self.delete_checkpoints_on_exit
             and not self.eval_only
-            and best_model_path is not None
         ):
-            Path(best_model_path).unlink(missing_ok=True)
-            LOGGER.info("Deleted checkpoint: %s", best_model_path)
+            for callback in self._best_checkpoints(trainer).values():
+                if callback.best_model_path:
+                    Path(callback.best_model_path).unlink(missing_ok=True)
+                    LOGGER.info("Deleted checkpoint: %s", callback.best_model_path)
 
         if self._wandb_logger is not None:
             import wandb
@@ -551,33 +618,36 @@ class Experiment(BaseExperiment):
 
             # Only rank zero writes the checkpoint, and it deletes it in
             # ``_cleanup``, so reading it elsewhere races that deletion.
-            if trainer.global_rank == 0 and isinstance(
-                trainer.checkpoint_callback, ModelCheckpoint
-            ):
-                best_model_path = trainer.checkpoint_callback.best_model_path
+            best = self._best_checkpoints(trainer)
+            if trainer.global_rank == 0 and self._BEST_CKPT in best:
+                best_model_path = best[self._BEST_CKPT].best_model_path
                 assert best_model_path is not None
-                best_ckpt = torch.load(
-                    best_model_path,
-                    map_location=torch.device("cpu"),
-                    weights_only=True,
-                )
-                best_epoch = best_ckpt["epoch"]
-                LOGGER.info("Best epoch: %i", best_epoch)
-                for logger in [self._wandb_logger, self._csv_logger]:
-                    if logger is not None:
-                        logger.log_metrics({"best_epoch": best_epoch})
+                for filename, callback in best.items():
+                    if not callback.best_model_path:
+                        continue
+                    best_ckpt = torch.load(
+                        callback.best_model_path,
+                        map_location=torch.device("cpu"),
+                        weights_only=True,
+                    )
+                    key = self._BEST_EPOCH_METRICS[filename]
+                    LOGGER.info("%s: %i", key, best_ckpt["epoch"])
+                    for logger in [self._wandb_logger, self._csv_logger]:
+                        if logger is not None:
+                            logger.log_metrics({key: best_ckpt["epoch"]})
 
         if (self.infra.gpus_per_node or 1) > 1 and torch.distributed.is_initialized():
             torch.distributed.destroy_process_group()
 
         if trainer.global_rank == 0:  # with a single-device trainer
-            tester = self.setup_trainer(is_test=True)
+            best = self._best_checkpoints(trainer)
             test_results.update(
-                tester.test(
-                    self._brain_module,
-                    dataloaders=loaders["test"],
-                    ckpt_path=best_model_path,
-                )[0]
+                self._test(
+                    loaders,
+                    best_model_path,
+                    best_ema=best.get(self._BEST_EMA_CKPT),
+                    best_regular=best.get(self._BEST_CKPT),
+                )
             )
 
         self._cleanup(trainer)
@@ -593,6 +663,23 @@ class Experiment(BaseExperiment):
             }
         )
         return test_results
+
+    def _ema_monitor(self) -> str:
+        """The ``val_ema/`` counterpart of ``trainer_config.monitor``."""
+        monitor = self.trainer_config.monitor
+        if not monitor.startswith("val/"):
+            raise ValueError(
+                f"ema needs a val/ monitor to select its checkpoint, got {monitor!r}"
+            )
+        return "val_ema/" + monitor.removeprefix("val/")
+
+    def _best_checkpoints(self, trainer: pl.Trainer) -> dict[str, ModelCheckpoint]:
+        """The trainer's ``ModelCheckpoint`` callbacks, by filename."""
+        return {
+            callback.filename: callback
+            for callback in trainer.checkpoint_callbacks
+            if isinstance(callback, ModelCheckpoint) and callback.filename
+        }
 
     # uid-folder subfolder where WindowPredictionCollector streams the test predictions
     _TEST_PREDICTIONS_DIR: tp.ClassVar[str] = "test_predictions"

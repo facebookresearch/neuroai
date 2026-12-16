@@ -4,9 +4,11 @@
 # This source code is licensed under the license found in the
 # LICENSE file in the root directory of this source tree.
 
+import copy
 import inspect
 import logging
 import typing as tp
+from pathlib import Path
 
 import lightning.pytorch as pl
 import torch
@@ -20,6 +22,7 @@ from neuraltrain.utils import StandardScaler
 
 from . import data
 from .callbacks import UnfreezeAtEpoch
+from .ema import EMAConfig, update_ema
 from .modules import DownstreamWrapperModel
 
 LOGGER = logging.getLogger(__name__)
@@ -50,6 +53,10 @@ class BrainModule(pl.LightningModule):
         Names of the channels the model receives, passed to every forward call
         of a model that names ``ch_names`` -- models keyed by electrode name
         (e.g. LaBraM) cannot get that from ``channel_positions``.
+    ema : EMAConfig | None, optional
+        Keep an exponential moving average of ``model`` as ``ema_model``, validated
+        alongside it under the ``val_ema/`` prefix. To test it, load a checkpoint's
+        EMA weights into ``model`` with :meth:`load_ema_as_model`.
     """
 
     def __init__(
@@ -60,11 +67,19 @@ class BrainModule(pl.LightningModule):
         lightning_optimizer_config: LightningOptimizer,
         target_scaler: StandardScaler | None = None,
         ch_names: list[str] | None = None,
+        ema: EMAConfig | None = None,
     ):
         super().__init__()
         self._infer_forward_params(model)
         self.model = model
         self._ch_names = ch_names
+
+        self.ema = ema
+        self.ema_model: nn.Module | None = None
+        self._ema_steps = 0  # optimizer steps seen
+        self._ema_updates = 0  # EMA updates done
+        if ema is not None:
+            self.ema_model = copy.deepcopy(model).requires_grad_(False)
 
         self.loss = loss
         self.target_scaler = target_scaler
@@ -80,6 +95,12 @@ class BrainModule(pl.LightningModule):
                 f"Metric names must start with their split, one of {_SPLITS}, "
                 f"then a name (e.g. 'val/acc'), got {unsplit}"
             )
+        if ema is not None:  # the EMA model is validated on copies of the val/ metrics
+            metrics = metrics | {
+                f"val_ema/{name.removeprefix('val/')}": copy.deepcopy(metric)
+                for name, metric in metrics.items()
+                if name.startswith("val/")
+            }
         self.metrics = nn.ModuleDict(metrics)
         self._group_fields = {"subject_id"} | {
             metric.group_by
@@ -135,11 +156,15 @@ class BrainModule(pl.LightningModule):
             inputs["neuro_variants"] = variants
         return inputs
 
-    def model_forward(self, batch: Batch) -> torch.Tensor:
-        return self.model(**self._forward_inputs(batch))
+    def model_forward(self, batch: Batch, model: nn.Module | None = None) -> torch.Tensor:
+        return (self.model if model is None else model)(**self._forward_inputs(batch))
 
     def _run_step(
-        self, batch: Batch, step_name: str, batch_idx: int
+        self,
+        batch: Batch,
+        step_name: str,
+        batch_idx: int,
+        model: nn.Module | None = None,
     ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
         y_true = batch.data["target"]
 
@@ -164,7 +189,7 @@ class BrainModule(pl.LightningModule):
             "sync_dist": self.trainer.world_size > 1,
         }
 
-        y_pred = self.model_forward(batch)
+        y_pred = self.model_forward(batch, model=model)
 
         metric_pred, metric_true = y_pred, y_true
         loss_pred, loss_true = y_pred, y_true
@@ -265,6 +290,7 @@ class BrainModule(pl.LightningModule):
 
     def on_validation_epoch_end(self) -> None:
         self._log_metrics("val")
+        self._log_metrics("val_ema")
 
     def on_test_epoch_end(self) -> None:
         self._log_metrics("test")
@@ -281,11 +307,45 @@ class BrainModule(pl.LightningModule):
 
     def validation_step(self, batch, batch_idx: int):
         _, y_pred, y_true = self._run_step(batch, step_name="val", batch_idx=batch_idx)
+        if self._ema_is_trained():
+            self._run_step(batch, "val_ema", batch_idx, model=self.ema_model)
         return y_pred, y_true
 
     def test_step(self, batch, batch_idx: int):
         _, y_pred, y_true = self._run_step(batch, step_name="test", batch_idx=batch_idx)
         return y_pred, y_true
+
+    def _ema_is_trained(self) -> bool:
+        # Before the first update (e.g. eval_only, validation before training) the
+        # EMA model is a copy of the initial model, so evaluating it is redundant.
+        return self.ema_model is not None and self._ema_updates > 0
+
+    def optimizer_step(self, *args, **kwargs) -> None:
+        # Called once per optimizer step (not per batch under gradient accumulation).
+        super().optimizer_step(*args, **kwargs)
+        if self.ema is None or self.ema_model is None:
+            return
+        self._ema_steps += 1
+        if self._ema_steps % self.ema.update_every_n_steps == 0:
+            self._ema_updates += 1
+            update_ema(
+                self.ema_model,
+                self.model,
+                decay=self.ema.decay_at(self._ema_updates),
+                use_buffers=self.ema.use_buffers,
+            )
+
+    def load_ema_as_model(self, ckpt_path: str | Path) -> None:
+        """Put a checkpoint's EMA weights in ``model``.
+
+        Testing afterwards evaluates the EMA model as the model, so every test
+        hook and callback (e.g. full-retrieval metrics) sees the EMA predictions.
+        """
+        if self.ema_model is None:
+            raise RuntimeError("load_ema_as_model needs a BrainModule built with ema")
+        checkpoint = torch.load(ckpt_path, map_location="cpu", weights_only=True)
+        self.load_state_dict(checkpoint["state_dict"])
+        self.model.load_state_dict(self.ema_model.state_dict())
 
     def configure_callbacks(self) -> list[pl.Callback]:
         if (
