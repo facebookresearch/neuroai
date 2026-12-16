@@ -6,6 +6,7 @@ Only what users notice: breaking changes (with what to change), notable features
 
 ### neuralset
 
+- **Breaking:** Resampled fMRI and kinematics sit at bin centers (they were `0.5 * (1/f_old - 1/f_new)` s early) and keep the run's last bin (#473).
 - **Breaking:** Samples are half-open bins `[start + k/f, start + (k+1)/f)` filled by midpoint: outputs can move by one sample at window edges (#470).
 
 ## [0.5.0] - 2026-12-09
