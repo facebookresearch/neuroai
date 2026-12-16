@@ -1028,12 +1028,14 @@ def test_patch_layers_project_each_patch_with_its_own_weights(
 
 
 @pytest.mark.parametrize(
-    "output_proj",
-    [PatchLayers(dim="space"), PatchLayers(dim="space", rank=3, shared_stage="second")],
+    "proj",
+    [
+        PatchLayers(dim="space"),
+        PatchLayers(dim="space", rank=3, shared_stage="second"),
+        PatchLayers(dim="space", n_subjects=2),
+    ],
 )
-def test_patch_layers_project_sampled_patches_with_their_own_weights(
-    output_proj,
-) -> None:
+def test_patch_layers_project_sampled_patches_with_their_own_weights(proj) -> None:
     space: dict[str, tp.Any] = {"dim": 1, "num_patches": "all", "pos_embed": None}
     module = Tokenizer(
         extractor=Pulse(),
@@ -1041,16 +1043,33 @@ def test_patch_layers_project_sampled_patches_with_their_own_weights(
             "space": NonOverlapping(**space, num_sampled_patches=2),
             "time": NonOverlapping(dim=-1, patch_size=1),
         },
-        output_proj=output_proj,
+        input_proj=proj,
+        output_proj=proj,
     ).build(
         FeatureSpec(kind="continuous", in_dim=24, shape=(6, 4)),
         modality="neuro",
         encoder_dim=8,
     )
-    patches = module.train().patchify({"neuro": torch.randn(3, 6, 4)}, subsample=True)
+    data, subject_ids = {"neuro": torch.randn(3, 6, 4)}, torch.tensor([0, 1, 1])
+    patches = module.train().patchify(data, subsample=True)
     rows = patches.dim_indices["space"]
     assert rows.shape == (3, 2)
-    hidden = torch.randn(3, 6, 4, 8)  # (batch, space, time, hidden): every patch
     batch = torch.arange(3)[:, None]
-    out = module.unembed(hidden[batch, rows], dim_indices=patches.dim_indices)
-    torch.testing.assert_close(out, module.unembed(hidden)[batch, rows])
+    skip = torch.rand(3, 2, 4) < 0.5  # (batch, sampled space, time)
+    skip_nt = NamedTensor(skip, ("batch", "space", "time"))
+    tokens = module.embed(patches, subject_ids, mask=skip_nt).tensor
+    dense = module.embed(module.patchify(data), subject_ids).tensor[batch, :, rows]
+    torch.testing.assert_close(tokens, dense.transpose(1, 2) * ~skip[:, None])
+    hidden = torch.randn(3, 6, 4, 8)  # (batch, space, time, hidden): every patch
+    kwargs: dict[str, tp.Any] = {"subject_ids": subject_ids}
+    out = module.unembed(
+        hidden[batch, rows], mask=skip, dim_indices=patches.dim_indices, **kwargs
+    )
+    expected = module.unembed(hidden, **kwargs)[batch, rows][skip]
+    torch.testing.assert_close(out, expected)
+    params = list(module.output_proj.parameters())
+    for grad, grad_expected in zip(
+        torch.autograd.grad(out.sum(), params),
+        torch.autograd.grad(expected.sum(), params),
+    ):
+        torch.testing.assert_close(grad, grad_expected)
