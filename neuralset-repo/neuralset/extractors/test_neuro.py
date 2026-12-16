@@ -2284,8 +2284,8 @@ def _fake_fmri(folder: Path, tr: float, timeline: str) -> etypes.Fmri:
     [
         # resampled to one grid: every 5 s window holds 5 samples, at k / rate
         (1.0, [0.0, 1.0, 2.0, 3.0, 4.0], [1.0] * 5),
-        # native: 2 samples at a 2 s TR, 1 s into the window, then padding
-        ("native", [1.0, 3.0, 0.0, 0.0, 0.0], [1.0, 1.0, 0.0, 0.0, 0.0]),
+        # native: 2 samples at a 2 s TR (half-sample tie goes right -> -1 s, +1 s)
+        ("native", [-1.0, 1.0, 0.0, 0.0, 0.0], [1.0, 1.0, 0.0, 0.0, 0.0]),
     ],
 )
 def test_sample_times_of_pooled_rates(

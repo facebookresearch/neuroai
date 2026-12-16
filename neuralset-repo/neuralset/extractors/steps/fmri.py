@@ -652,9 +652,9 @@ class FmriPipeline(steps.PipelineExtractor):
     - ``"read"``: :class:`FmriRead` ``()``, the recording as stored;
     - ``"clean"``: :class:`FmriClean` ``()``, detrend then z-score each feature;
     - ``"resample"``: :class:`FmriResample` ``()``, at the native frequency;
-    - ``"crop"``: :class:`~neuralset.extractors.steps.Crop` ``(margin=1)``, the
-      segment window (the margin avoids a zero-filled edge volume); steps from here
-      run per segment;
+    - ``"crop"``: :class:`~neuralset.extractors.steps.Crop` ``(margin=1)``
+      (``margin`` deprecated, ignored), the segment window; steps from here run
+      per segment;
     - ``"pad"``: :class:`FmriPad` ``()``, no padding.
 
     Any step can be inserted, e.g. a projection to ``[n_features, time]`` after
@@ -701,7 +701,7 @@ class FmriPipeline(steps.PipelineExtractor):
         "read": FmriRead(),
         "clean": FmriClean(),
         "resample": FmriResample(),
-        "crop": steps.Crop(margin=1),
+        "crop": steps.Crop(margin=1),  # deprecated margin, kept for the uid
         "pad": FmriPad(),
     }
 

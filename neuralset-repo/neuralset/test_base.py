@@ -61,9 +61,19 @@ def test_check_requirements(reqs: tuple[str, ...], installed: bool) -> None:
             cls._check_requirements()
 
 
-def test_frequency_yaml() -> None:
-    freq = yaml.safe_dump({"data": base.Frequency(10)})
-    assert freq == "data: 10.0\n"
+def test_frequency() -> None:
+    assert yaml.safe_dump({"data": base.Frequency(10)}) == "data: 10.0\n"
+    f = base.Frequency(1.0)
+    vals = np.array([0.4, 1.6])
+    np.testing.assert_array_equal(f.to_ind(vals), [0, 2])
+    np.testing.assert_array_equal(f.to_ind(vals, mode="bin"), [0, 1])
+    assert f.to_ind(1.4 - 0.4, mode="bin") == 1, "float shortfall at 1 Hz"
+    f48 = base.Frequency(48_000.0)
+    msg = "float shortfall at 48 kHz / 10_000 s (~1e-8 sample)"
+    assert f48.to_ind(10_000.0 - (480_000_000 - 1) / 48_000, mode="bin") == 1, msg
+    bad: tp.Any = "bad"
+    with pytest.raises(ValueError, match="Unknown mode"):
+        f.to_ind(1.0, mode=bad)
 
 
 class MyCfg(ns.BaseModel):
@@ -176,8 +186,13 @@ def test_timed_array_single_raises(frequency: float, match: str) -> None:
         (5, 10, 10, 5, 5),  # left edge
         (12, 6, 12, 6, 6),  # inside
         (8, 15, 10, 10, 10),  # around
-        (19.9, 10, 19, 1, 1),  # right edge
-        (9.1, 1, 10, 1, 1),  # left edge
+        (19.4, 10, 19, 1, 1),  # right edge, nearest sample
+        (19.9, 10, 10, 0, 0),  # right edge, nearest sample past the end: none
+        (9.6, 1, 10, 1, 1),  # left edge, nearest sample
+        (9.1, 1, 9.1, 0, 0),  # left edge, nearest sample before the start: none
+        (9.5, 2, 10, 1, 1),  # half-sample tie at left edge
+        (10.5, 1, 10, 1, 1),  # half-sample tie (even shift)
+        (11.5, 1, 11, 1, 1),  # half-sample tie (odd shift: catches banker's round)
         (12, 0.1, 12, 1, 1),  # mini middle
     ],
 )
@@ -189,6 +204,11 @@ def test_timed_array_overlap(
     assert o is not None
     assert (o.start, o.duration, o.data.shape[-1]) == (ostart, oduration, num)
     np.testing.assert_equal(o.data, np.arange(o.start, o.start + o.duration)[None, :])
+    win = base.TimedArray(start=start, duration=duration, frequency=1)
+    win += d
+    crop = base.TimedArray(start=start, duration=duration, frequency=1)
+    crop += o
+    np.testing.assert_array_equal(crop.data, win.data, err_msg="crop parity")
 
 
 def test_timed_array_load_testing() -> None:
@@ -196,10 +216,10 @@ def test_timed_array_load_testing() -> None:
     for k in range(100):
         print(f"Seeding with {seed + k} for reproducibility")
         rng = np.random.default_rng(seed + k)
-        freq = rng.uniform(0, 50)
+        freq = rng.uniform(0.01, 50)
         if freq > 1 and rng.integers(2):
             freq = int(freq)
-        content = np.ones((3, 1 + rng.integers(4)))
+        content = np.arange(1.0, 2 + rng.integers(4)) * np.ones((3, 1))
         f = base.TimedArray(data=content, start=rng.uniform(0, 1), frequency=freq)
         start = f.start + rng.uniform(-0.1, 0.1)
         end = f.start + f.duration + rng.uniform(-0.1, 0.1)
@@ -208,18 +228,38 @@ def test_timed_array_load_testing() -> None:
             duration = rng.uniform(0.1, 0.2)
         s = base.TimedArray(duration=duration, start=start, frequency=freq)
         s += f
-        if f.start + f.duration < s.start or s.start + s.duration < f.start:
-            assert s._overlap_slice(f.start, f.duration) is None
-            assert not np.any(s.data)
-        else:
-            assert np.any(s.data)
+        cropped = base.TimedArray(duration=duration, start=start, frequency=freq)
+        cropped += f.overlap(start, duration)
+        msg = "adding a crop to its window must keep every sample of the window"
+        np.testing.assert_array_equal(cropped.data, s.data, err_msg=msg)
+        times = s.start + np.arange(s.data.shape[-1]) / freq
+        gaps = np.abs(times[:, None] - f.start - np.arange(f.data.shape[-1]) / freq)
+        expected = np.where(gaps.min(axis=1) * freq < 0.5, gaps.argmin(axis=1) + 1, 0)
+        msg = "each window sample must get the array sample within half a sample of it"
+        np.testing.assert_array_equal(s.data[0], expected, err_msg=msg)
 
 
-def test_timed_array_case() -> None:
-    out = base.TimedArray(frequency=3, start=0, duration=1.0)
-    d = np.array([[0.5, 1.0, 1.5]])
-    content = base.TimedArray(frequency=3.0, start=0.5, duration=1.0, data=d)
-    out += content
+@pytest.mark.parametrize(
+    "start,duration,expected",
+    [
+        (-0.4, 0.3, [0, 0, 0, 0]),  # disjoint before start
+        (-0.1, 1.0, [1, 0, 0, 0]),  # crossing start, 90% in slot 0
+        (0.8, 1.0, [0, 1, 0, 0]),  # extended: matches sampled placement
+        (1.8, 0.0, [0, 1, 0, 0]),  # point in last half-sample
+        (1.8, 0.4, [0, 0, 1, 0]),  # crossing end, midpoint at 2.0
+        (2.0, 0.0, [0, 0, 1, 0]),  # point on window boundary
+    ],
+)
+def test_timed_array_static_placement(
+    start: float, duration: float, expected: list[int]
+) -> None:
+    ev = base.TimedArray(frequency=0, start=start, duration=duration, data=np.ones(1))
+    got = []
+    for win_start in (0.0, 2.0):
+        out = base.TimedArray(frequency=1, start=win_start, duration=2.0)
+        out += ev
+        got.extend(out.data[0].tolist())
+    np.testing.assert_array_equal(got, expected)
 
 
 def test_timed_array_no_freq_no_overlap() -> None:
@@ -244,7 +284,7 @@ def test_no_freq(aggreg: str, expected: list[float]) -> None:
     content = base.TimedArray(frequency=0, start=0.5, duration=1.0, data=d)
     out += content
     assert out.data.shape == (2, 3)
-    np.testing.assert_array_equal(out.data, [[0.0, 0.5, 0.5], [0.0, 1.0, 1.0]])
+    np.testing.assert_array_equal(out.data, [[0.0, 0.0, 0.5], [0.0, 0.0, 1.0]])
     with pytest.raises(ValueError):
         content += out
     with pytest.raises(ValueError, match="feature and time dimensions"):
@@ -281,17 +321,18 @@ def test_no_duration(in_freq: float, out_freq: float) -> None:
 #     tarrays[1] += tarrays[0]
 
 
-def test_approx_freq_brainvision() -> None:
-    tarrays = []
+@pytest.mark.parametrize("start", [0.0, 0.2045])
+def test_approx_freq_brainvision(start: float) -> None:
     d = np.random.rand(4, 100)
-    for freq in [120, 119.5]:
-        tarrays.append(base.TimedArray(frequency=freq, start=0, data=d))
-    tarrays[0] += tarrays[1]
-    tarrays[1] += tarrays[0]
+    a = base.TimedArray(frequency=120, start=0, data=d.copy())
+    b = base.TimedArray(frequency=119.5, start=start, data=d.copy())
+    a += b
+    b += a
 
 
-def test_overlap_no_duration() -> None:
-    d = np.random.rand(4, 100)
+@pytest.mark.parametrize("size", [0, 100])
+def test_overlap_no_duration(size: int) -> None:
+    d = np.arange(4 * size).reshape(4, size)
     ta = base.TimedArray(frequency=100, start=0, data=d)
     sub = ta.overlap(0, 0)
     np.testing.assert_array_equal(sub.data, d[:, :1])

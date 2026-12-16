@@ -4,6 +4,10 @@ Only what users notice: breaking changes (with what to change), notable features
 
 ## [Unreleased]
 
+### neuralset
+
+- `TimedArray` places data by midpoint into half-open bins `[start + k/f, start + (k+1)/f)`, so off-grid static events can move by one sample.
+
 ## [0.5.0] - 2026-12-09
 
 ### All packages

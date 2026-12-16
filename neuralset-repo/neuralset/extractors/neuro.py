@@ -807,39 +807,37 @@ class MneRaw(_ChannelSlots, BaseExtractor):
     ) -> TimedArray:
         start += self.offset
 
-        # extend window to a disjoint baseline
-        window_start, window_stop = start, start + duration
-        if self.baseline is not None:
-            if self.baseline[0] >= self.baseline[1]:
-                msg = f"unexpected baseline:{self.baseline}"
-                raise RuntimeError(msg)
-            window_start = min(window_start, start + self.baseline[0])
-            window_stop = max(window_stop, start + self.baseline[1])
+        if self.baseline is not None and self.baseline[0] >= self.baseline[1]:
+            msg = f"unexpected baseline:{self.baseline}"
+            raise RuntimeError(msg)
 
         ta = next(self._get_data([event]))
         ch_names = ta.ch_names
 
         ta = ta.copy(start=event.start)
-        tdata = ta.overlap(start=window_start, duration=window_stop - window_start)
+        tdata = ta.overlap(start=start, duration=duration)
         # exca caches return a ContiguousMemmap: materialize
         tdata.data = np.asarray(tdata.data)
         if self.scale_factor is not None:
             tdata.data = tdata.data * self.scale_factor
 
         if self.baseline is not None:
-            baseline_duration = self.baseline[1] - self.baseline[0]
-            base = tdata._overlap_slice(start + self.baseline[0], baseline_duration)
-            if base is not None and base[2] is not None:
-                sl = base[2]
-                # sample-index times make MNE's inclusive mask match the overlap slice
+            low, high = self.baseline
+            base = np.asarray(ta.overlap(start + low, high - low).data)
+            if base.size and tdata.data.size:
+                if self.scale_factor is not None:
+                    base = base * self.scale_factor
+                # rescale reads baseline from the same array
+                buf = np.concatenate([base, tdata.data], axis=-1)
+                n = base.shape[-1]
                 tdata.data = mne.baseline.rescale(
-                    tdata.data,
-                    np.arange(tdata.data.shape[-1], dtype=float),
-                    (sl.start, sl.stop - 1),
+                    buf,
+                    np.arange(buf.shape[-1], dtype=float),
+                    (0, n - 1),  # inclusive mask
                     mode=self.baseline_mode,
+                    copy=False,
                     verbose=False,
-                )
-        tdata = tdata.overlap(start=start, duration=duration)
+                )[..., n:]
         if self.clamp is not None:
             tdata.data = np.clip(tdata.data, a_min=-self.clamp, a_max=self.clamp)
         timed_out = self._slot_channels(tdata, ch_names)
@@ -1388,29 +1386,26 @@ class SpikesExtractor(_ChannelSlots, BaseExtractor):
     ) -> TimedArray:
         start += self.offset
 
-        window_start, window_stop = start, start + duration
-        if self.baseline is not None:
-            if self.baseline[0] >= self.baseline[1]:
-                raise RuntimeError(f"unexpected baseline:{self.baseline}")
-            window_start = min(window_start, start + self.baseline[0])
-            window_stop = max(window_stop, start + self.baseline[1])
+        if self.baseline is not None and self.baseline[0] >= self.baseline[1]:
+            raise RuntimeError(f"unexpected baseline:{self.baseline}")
 
         ta = next(self._get_data([event]))
         assert ta.header is not None
         ch_names = ta.header["ch_names"].split(",")
 
         ta = ta.copy(start=event.start)
-        tdata = ta.overlap(start=window_start, duration=window_stop - window_start)
+        tdata = ta.overlap(start=start, duration=duration)
         tdata.data = np.asarray(tdata.data)
         if self.scale_factor is not None:
             tdata.data = tdata.data * self.scale_factor
 
         if self.baseline is not None:
-            baseline_duration = self.baseline[1] - self.baseline[0]
-            base = tdata.overlap(start + self.baseline[0], baseline_duration).data
+            low, high = self.baseline
+            base = np.asarray(ta.overlap(start + low, high - low).data)
             if base.size:
+                if self.scale_factor is not None:
+                    base = base * self.scale_factor
                 tdata.data = tdata.data - base.mean(1, keepdims=True)
-        tdata = tdata.overlap(start=start, duration=duration)
         if self.clamp is not None:
             tdata.data = np.clip(tdata.data, a_min=-self.clamp, a_max=self.clamp)
         timed_out = self._slot_channels(tdata, ch_names)
@@ -3114,9 +3109,8 @@ class FmriExtractor(BaseExtractor):
             raise RuntimeError("Fmri.prepare needs to be called to compute auto padding")
         for event, ta in zip(events, self._get_data(events)):
             out = ta.copy(start=event.start - self.offset)
-            # crop first (memmap I/O); margin: double rounding can drop the last volume
-            margin = 1 / out.frequency
-            out = out.overlap(start - margin, duration + 2 * margin)
+            # crop first (memmap I/O)
+            out = out.overlap(start, duration)
             if self.projection is not None:
                 out.data = self.projection.apply_after_cache(out.data)
             if self._padding is not None:

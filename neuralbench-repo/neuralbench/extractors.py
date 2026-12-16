@@ -366,29 +366,26 @@ class SpectrogramMixin(ns.base.BaseModel):
         frames)``, flattened channel-major to ``(channels * frequencies, frames)``."""
         host: tp.Any = self  # the MneRaw extractor the mixin precedes
         start += host.offset
-        window_start, window_stop = start, start + duration
-        if host.baseline is not None:
-            window_start = min(window_start, start + host.baseline[0])
-            window_stop = max(window_stop, start + host.baseline[1])
         ta = next(host._get_data([event]))
         ch_names = ta.ch_names
-        tdata = ta.copy(start=event.start).overlap(
-            start=window_start, duration=window_stop - window_start
-        )
+        ta = ta.copy(start=event.start)
+        tdata = ta.overlap(start=start, duration=duration)
         tdata.data = np.asarray(tdata.data)
         if host.baseline is not None:
             low, high = host.baseline
-            base = tdata._overlap_slice(start + low, high - low)
-            if base is not None and base[2] is not None:
-                sl = base[2]
+            base = np.asarray(ta.overlap(start + low, high - low).data)
+            if base.size and tdata.data.size:
+                # rescale reads baseline from the same array
+                buf = np.concatenate([base, tdata.data], axis=-1)
+                n = base.shape[-1]
                 tdata.data = mne.baseline.rescale(
-                    tdata.data,
-                    np.arange(tdata.data.shape[-1], dtype=float),
-                    (sl.start, sl.stop - 1),
+                    buf,
+                    np.arange(buf.shape[-1], dtype=float),
+                    (0, n - 1),  # inclusive mask
                     mode=host.baseline_mode,
+                    copy=False,
                     verbose=False,
-                )
-        tdata = tdata.overlap(start=start, duration=duration)
+                )[..., n:]
         timed_out = host._slot_channels(tdata, ch_names)
         timed_out.start -= host.offset
         # explicit rows: a window past the part leaves it no frames to infer them from

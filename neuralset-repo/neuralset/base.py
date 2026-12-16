@@ -10,6 +10,7 @@ import importlib.util
 import inspect
 import io
 import logging
+import math
 import pprint
 import shlex
 import tokenize
@@ -223,36 +224,62 @@ class _Module(BaseModel):
 
 
 class Frequency(float):
-    """Sampling rate in Hz (a ``float``), with helpers for second/sample conversion.
+    """Sampling rate in Hz (a ``float``), with second/sample conversions.
+
+    Samples partition time into half-open bins ``[k / f, (k + 1) / f)``.
+    See :meth:`to_ind` for ``"count"`` vs ``"bin"`` modes.
 
     Examples
     --------
-    >>> freq = Frequency(100.0)
-    >>> freq.to_ind(0.5)   # 0.5 s at 100 Hz → sample 50
-    50
-    >>> freq.to_sec(50)    # sample 50 at 100 Hz → 0.5 s
-    0.5
-
-    .. admonition:: Design rationale — ``to_ind`` uses ``round()``
-
-       ``to_ind`` uses a single rule — ``round(seconds * freq)`` — for
-       both start times and durations, rather than mixing floor/ceil
-       depending on context. This minimizes worst-case alignment error
-       to ±0.5 samples and keeps the conversion trivially predictable.
+    >>> freq = Frequency(1.0)
+    >>> freq.to_ind(1.6)              # count -> nearest sample count
+    2
+    >>> freq.to_ind(1.6, mode="bin")  # bin -> [1, 2)
+    1
+    >>> freq.to_sec(2)
+    2.0
     """
 
     @tp.overload
-    def to_ind(self, seconds: float) -> int: ...
+    def to_ind(
+        self, seconds: float, *, mode: tp.Literal["count", "bin"] = "count"
+    ) -> int: ...
 
-    @tp.overload  # noqa
-    def to_ind(self, seconds: np.ndarray) -> np.ndarray:  # noqa
-        ...
+    @tp.overload
+    def to_ind(
+        self,
+        seconds: np.ndarray,
+        *,
+        mode: tp.Literal["count", "bin"] = "count",
+    ) -> np.ndarray: ...
 
-    def to_ind(self, seconds: tp.Any) -> tp.Any:  # noqa
-        """Convert time in seconds to the nearest sample index."""
-        if isinstance(seconds, np.ndarray):
-            return np.round(seconds * self).astype(int)
-        return int(round(seconds * self))
+    def to_ind(
+        self,
+        seconds: tp.Any,
+        *,
+        mode: tp.Literal["count", "bin"] = "count",
+    ) -> tp.Any:
+        """Convert seconds to a sample count or bin index.
+
+        Parameters
+        ----------
+        seconds : float or np.ndarray
+            Time in seconds.
+        mode : {"count", "bin"}, default "count"
+            - ``"count"``: nearest integer (``round``), for durations and
+              own-grid offsets.
+            - ``"bin"``: half-open bin containing a continuous offset (``floor``).
+        """
+        if mode == "count":
+            if isinstance(seconds, np.ndarray):
+                return np.round(seconds * self).astype(int)
+            return int(round(seconds * self))
+        if mode == "bin":
+            scaled = seconds * self + 1e-6  # float noise at high f / long runs
+            if isinstance(seconds, np.ndarray):
+                return np.floor(scaled).astype(int)
+            return math.floor(scaled)
+        raise ValueError(f"Unknown mode={mode!r}, expected 'count' or 'bin'")
 
     @tp.overload
     def to_sec(self, index: int) -> float: ...
@@ -283,7 +310,17 @@ class TimedArray:
     Carries ``frequency``, ``start``, ``duration``, and an optional
     ``header`` dict for domain-specific attributes (channel names,
     electrode positions, space info). Time is always the last dimension
-    (when ``frequency > 0``).
+    (when ``frequency > 0``): slot ``k`` is the bin
+    ``[start + k / frequency, start + (k + 1) / frequency)``.
+
+    ``+=`` places added data on the contiguous bins closest to its
+    midpoint (ties go right), and ``overlap`` returns the slice a
+    window ``+=`` reads::
+
+        # 1 Hz window [0, 2) -> bins [0, 1) and [1, 2)
+        #   point at 1.8                    -> data [0, 1]  (inside [1, 2))
+        #   span [0.8, 1.8)                 -> data [0, 1]  (midpoint 1.3 -> [1, 2))
+        #   1-sample array at start=0.8     -> data [0, 1]  (matches span)
 
     .. admonition:: Design rationale
 
@@ -400,14 +437,20 @@ class TimedArray:
                 shape += (self.data.shape[-1],)
             self.data = np.zeros(shape, dtype=other.data.dtype)
         if self.frequency:
-            slices = [
-                sa1._overlap_slice(sa2.start, sa2.duration)
-                for sa1, sa2 in [(self, other), (other, self)]
-            ]
-            if slices[0] is None or slices[1] is None:
-                return self  # no overlap
-            self_slice = slices[0][-1]
-            other_slice = slices[1][-1]
+            if other.frequency:
+                self._check_time(other.start)
+                shift = self._shift(other.start, self.start)
+                lo = max(shift, 0)
+                hi = min(shift + other.data.shape[-1], self.data.shape[-1])
+                if hi <= lo:
+                    return self  # no overlap
+                self_slice: slice | None = slice(lo, hi)
+                other_slice: slice | None = slice(lo - shift, hi - shift)
+            else:
+                self_slice = self._overlap_slice(other.start, other.duration)
+                if self_slice is None:
+                    return self  # no overlap
+                other_slice = None
         else:
             if self._overlap_slice(other.start, other.duration) is None:
                 return self  # no overlap
@@ -445,9 +488,12 @@ class TimedArray:
             counts += 1
         return self
 
-    def _overlap_slice(
-        self, start: float, duration: float
-    ) -> tuple[float, float, slice | None] | None:
+    def _shift(self, src_start: float, dst_start: float) -> int:
+        """Destination slot holding sample 0 of a sampled array at ``src_start``."""
+        f = self.frequency
+        return f.to_ind(src_start - dst_start + 0.5 / f, mode="bin")
+
+    def _check_time(self, start: float, duration: float = 0.0) -> None:
         if _UNSET_START in (self.start, start):
             raise RuntimeError(
                 "Cannot compute overlap on a TimedArray with unset start time. "
@@ -455,32 +501,26 @@ class TimedArray:
             )
         if duration < 0:
             raise ValueError(f"duration should be >=0, got {duration=}")
+
+    def _overlap_slice(self, start: float, duration: float) -> slice | None:
+        """Samples filled by ``[start, start + duration)``, None without overlap;
+        ``slice(None)`` for static arrays."""
+        self._check_time(start, duration)
+        if self.frequency:
+            f = self.frequency
+            count = max(f.to_ind(duration), 1)
+            first = f.to_ind(
+                start - self.start + 0.5 * (duration - (count - 1) / f), mode="bin"
+            )
+            lo, hi = max(first, 0), min(first + count, self.data.shape[-1])
+            return slice(lo, hi) if hi > lo else None
         overlap_start = max(start, self.start)
         overlap_stop = min(start + duration, self.start + self.duration)
         if overlap_stop < overlap_start:
             return None  # no overlap
         if overlap_stop == overlap_start and self.duration and duration:
             return None  # nonzero durations, one starting when the other ends
-        if not self.frequency:
-            return overlap_start, overlap_stop - overlap_start, None
-        if not self.duration:
-            return None  # frequency but no duration -> empty
-        start_ind = self.frequency.to_ind(overlap_start - self.start)
-        duration_ind = self.frequency.to_ind(overlap_stop - overlap_start)
-        # # # right edge border case # # #
-        if duration_ind <= 0:  # faster than max
-            duration_ind = 1
-        # shift start back to fit duration_ind samples
-        tps = self.data.shape[-1]
-        if start_ind > tps - duration_ind:
-            start_ind = tps - duration_ind
-        if start_ind < 0:
-            raise RuntimeError(f"Fail for {start=} {duration=} on {self}")
-        start = self.frequency.to_sec(start_ind) + self.start
-        duration = self.frequency.to_sec(duration_ind)
-        # # # build # # #
-        out = start, duration, slice(start_ind, start_ind + duration_ind)
-        return out
+        return slice(None)
 
     def copy(self: _TA, **changes: tp.Any) -> _TA:
         """Shallow copy, overriding the given fields and carrying the rest over."""
@@ -500,7 +540,7 @@ class TimedArray:
         return cls(**kw)
 
     def overlap(self: _TA, start: float, duration: float) -> _TA:
-        """Return the sub TimedArray overlapping ``[start, start + duration)``.
+        """Return the samples used to fill the requested window with ``+=``.
 
         Without overlap, return a TimedArray of 0 duration with an empty time
         dimension.
@@ -508,9 +548,15 @@ class TimedArray:
         if not self.frequency:
             msg = "Cannot call overlap with no time dimension (TimedArray.frequency = 0)"
             raise RuntimeError(msg)
-        out = self._overlap_slice(start, duration)
-        if out is not None:
-            ostart, oduration, sl = out
+        self._check_time(start, duration)
+        f = self.frequency
+        first = -self._shift(self.start, start)
+        count = max(f.to_ind(duration), 1)
+        lo, hi = max(first, 0), min(first + count, self.data.shape[-1])
+        if hi > lo:
+            ostart = self.start + f.to_sec(lo)
+            oduration = f.to_sec(hi - lo)
+            sl = slice(lo, hi)
         else:
             ostart, oduration, sl = min(start, self.start), 0, slice(0, 0)
         cls = type(self)
