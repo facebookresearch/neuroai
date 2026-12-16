@@ -75,3 +75,18 @@ def test_neuraltrain_imports_without_torchtitan() -> None:
     result = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
     msg = "torchtitan imports triton (no macOS wheels): only build() may import it"
     assert not result.returncode, f"{msg}\n{result.stderr[-2000:]}"
+
+
+@pytest.mark.parametrize("flash", [True, False])
+def test_varlen_only_with_flash_attention(
+    monkeypatch: pytest.MonkeyPatch, flash: bool
+) -> None:
+    """On an Ampere GPU, varlen_attn only if the torch build has FlashAttention
+    (the Windows wheels have none: varlen_attn raises), SDPA otherwise."""
+    _titan = pytest.importorskip("neuraltrain.models._titan")  # needs torchtitan
+    monkeypatch.setattr(torch.cuda, "get_device_capability", lambda device=None: (8, 6))
+    monkeypatch.setattr(
+        torch.backends.cuda, "is_flash_attention_available", lambda: flash
+    )
+    assert _titan._flash_varlen(torch.device("cuda")) is flash
+    assert not _titan._flash_varlen(torch.device("cpu"))
