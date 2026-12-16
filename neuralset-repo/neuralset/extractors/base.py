@@ -280,7 +280,7 @@ class BaseExtractor(base.NamedModel, base._Module):
         Parameters
         ----------
         events : Event, dict, list of Event or pd.DataFrame
-            The event(s) of the segment, each with a start and a duration.
+            Candidate events: those of ``event_types`` overlapping the segment are read.
         start : float
             Start of the segment, in the timeline of the events.
         duration : float
@@ -318,8 +318,8 @@ class BaseExtractor(base.NamedModel, base._Module):
                 return out
             event_types = self._event_types_helper.classes
             found_types = {type(e) for e in extract_events(events)}
-            msg = f"No {event_types} found in segment for extractor {self.name} "
-            msg += f"(types found: {found_types} in {events!r}) "
+            msg = f"No {event_types} overlapping [{start}, {start + duration}) for "
+            msg += f"extractor {self.name} (types found: {found_types} in {events!r}) "
             if not self.allow_missing:
                 msg += (
                     f"(filter invalid segments or set allow_missing=True to {self.name})"
@@ -424,11 +424,9 @@ class BaseExtractor(base.NamedModel, base._Module):
 
         if self.aggregation != "trigger":
             lo, hi = start + _OVERLAP_TOL, start + duration - _OVERLAP_TOL
-            in_window = [
+            ns_events = [
                 e for e in ns_events if e.start < hi and e.start + e.duration > lo
             ]
-            # none in window: keep all, for the zero-fill of raw data (Meg, Audio...)
-            ns_events = in_window or ns_events
 
         if self.aggregation in ("first", "trigger"):
             ns_events = ns_events[:1]
@@ -762,38 +760,25 @@ class EventDetector(BaseExtractor):
     aggregation: tp.Literal["sum"] = "sum"
 
     def _get_timed_arrays(self, events, start: float, duration: float):
-        freq = Frequency(self.frequency)
-        n_samples = max(1, freq.to_ind(duration))
+        n_samples = max(1, Frequency(self.frequency).to_ind(duration))
         data = np.zeros((1, n_samples), dtype=np.float32)
-
+        out = ns.base.TimedArray(data=data, start=start, frequency=self.frequency)
         for event in events:
-            idx_start = freq.to_ind(event.start - start)
-            idx_end = freq.to_ind(event.start + event.duration - start)
-            idx_center = freq.to_ind(event.start + event.duration / 2 - start)
-
             value = 1.0
             if self.mode == "dense":
-                data[0, max(0, idx_start) : min(n_samples, idx_end)] = value
-                continue
+                span = (event.start, event.duration)
             elif self.mode == "start":
-                idx = idx_start
-            elif self.mode == "center":
-                idx = idx_center
-            elif self.mode == "duration":
-                idx = idx_center
-                value = min(event.duration / duration, 1.0)
+                span = (event.start, 0.0)
+            elif self.mode in ("center", "duration"):
+                span = (event.start + event.duration / 2, 0.0)
+                if self.mode == "duration":
+                    value = min(event.duration / duration, 1.0)
             else:
                 raise NotImplementedError(f"Mode {self.mode} is not implemented")
-
-            if 0 <= idx < n_samples:
-                data[0, idx] = value
-
-        yield ns.base.TimedArray(
-            data=data,
-            start=start,
-            duration=duration,
-            frequency=self.frequency,
-        )
+            sl = out._overlap_slice(*span)
+            if sl is not None:
+                out.data[0, sl] = value
+        yield out
 
 
 _FLOAT, _BOOL = pydantic.TypeAdapter(float), pydantic.TypeAdapter(bool)
