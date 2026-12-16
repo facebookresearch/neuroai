@@ -14,6 +14,7 @@ import pydantic
 import torch
 from exca import MapInfra
 
+import neuralbench.transforms  # noqa: F401  # registers SleepOnsetMarker
 import neuralset as ns
 from neuralset import quantize
 from neuralset.base import Frequency, TimedArray

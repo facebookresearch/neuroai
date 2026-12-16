@@ -20,13 +20,18 @@ pip install neuralfetch
 
 ## Quickstart
 
-Installing NeuralFetch registers its curated studies in NeuralSet's catalog:
+Installing NeuralFetch registers its curated studies in NeuralSet's catalog.
+Downloading needs the repositories' clients, which the `quickstart` extra installs:
+
+```bash
+pip install 'neuralfetch[quickstart]'
+```
 
 ```python
 import neuralset as ns
 
 # MEG + speech, one subject, from OpenNeuro
-study = ns.Study(name="Bel2026PetitListenSample", path="/data")
+study = ns.Study(name="Bel2026PetitListenSample", path="data")
 study.download()
 events = study.run()
 ```

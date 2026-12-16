@@ -851,7 +851,7 @@
     const isOpen = (d) => (state.tOpen[d] !== undefined ? state.tOpen[d] : one);
     const isFeat = (m) => state.tFeatured.includes(m);
     const tSort = state.tSort || null;
-    const cols = sortedCols(state.tCols.filter(inTable), S, T.capability, tSort);
+    const cols = sortedCols(state.tCols.filter((m) => inTable(m) && famOK(m)), S, T.capability, tSort);  // the filter bar's families too
     const isSort = (d, kind, key) => !!tSort && tSort.d === d && tSort.kind === kind && tSort.key === key;
     const sortAttr = (d, kind, key) => ` data-sd="${d}" data-skind="${kind}" data-skey="${esc(key)}"`;
     const sortMark = (d, kind, key) => (isSort(d, kind, key) ? ' <span class="rt-sortmark">▼</span>' : "");
@@ -897,6 +897,11 @@
       state.tCols = c.checked ? [...state.tCols, m] : state.tCols.filter((x) => x !== m);
       rerenderTable();
     }));
+    if (!cols.length) {  // every column's family is off in the filter bar
+      $("rt-table").innerHTML = `<tbody><tr><td class="empty">No model to show: the filter bar hides the families of every model in this table. Turn a family back on above, or add models with Models.</td></tr></tbody>`;
+      $("rt-take").innerHTML = "";
+      return;
+    }
     // header
     const headTip = (m) => { const ds = headDevs(m, devsOf(m)); return `${m}${oursTag(m)}: ${FAMILY[m] === "foundation" ? `Foundation model evaluated on ${ds.map((d) => DEVLBL[d]).join(" + ")}` : FAMLBL[FAMILY[m]] === "Task-specific" ? "Task-specific model (trained from scratch on each task)" : "Baseline"}. Click to highlight this column`; };
     let html = `<thead><tr><th class="rt-corner">Benchmark</th>${cols.map((m) => `<th class="rt-model${isFeat(m) ? " rt-feat" : ""}" data-m="${esc(m)}" title="${esc(headTip(m))}"><div class="rt-mhead"><div class="rt-mname">${gradHtml(m)}</div><div class="rt-mmarks">${headDots(headDevs(m, devsOf(m)))}</div></div></th>`).join("")}</tr></thead><tbody>`;

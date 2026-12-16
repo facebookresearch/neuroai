@@ -33,7 +33,8 @@ events = study.run()
 
 meg = ns.extractors.MegExtractor(frequency=100.0)
 
-sample = meg(events, start=0.0, duration=1.0)
+meg_start = events.loc[events.type == "Meg", "start"].iloc[0]
+sample = meg(events, start=meg_start, duration=1.0)
 print(f"MEG shape: {sample.shape}  (channels x time)")
 
 # %%

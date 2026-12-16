@@ -4,13 +4,24 @@
 #study-view #study-explorer { max-width: none; margin: 0; padding: 0; }
 #study-view .study-view-nav { display: none; }
 
-.study-report-filter {
-  font: inherit; font-size: var(--control-font-size); color: var(--color-foreground-primary);
-  inline-size: 8rem; min-inline-size: 0; text-overflow: ellipsis;
-  background: var(--color-background-secondary); border: 1px solid var(--color-background-border);
-  border-radius: var(--control-radius); padding: var(--control-padding-block) var(--control-padding-inline);
+.study-report-filter-wrap {
+  --study-filter-inset: var(--control-padding-inline);
+  position: relative; display: flex; align-items: center;
+  inline-size: 8rem; min-inline-size: 0; color: var(--color-foreground-primary);
 }
-.index-wrap:not(:has(#study-view #panel-plot:not([hidden]) .study-point)) .study-report-filter { display: none; }
+.study-report-filter-wrap > svg {
+  position: absolute; inset-inline-end: calc(1px + var(--study-filter-inset));
+  inline-size: 0.75rem; block-size: 0.75rem; pointer-events: none;
+}
+.study-report-filter {
+  appearance: none; box-sizing: border-box;
+  font: inherit; font-size: var(--control-font-size); color: inherit;
+  inline-size: 100%; min-inline-size: 0; text-overflow: ellipsis;
+  background: var(--color-background-secondary); border: 1px solid var(--color-background-border);
+  border-radius: var(--control-radius); padding-block: var(--control-padding-block);
+  padding-inline: var(--study-filter-inset) calc(var(--study-filter-inset) + 1rem);
+}
+.index-wrap:not(:has(#study-view #panel-plot:not([hidden]) .study-point)) .study-report-filter-wrap { display: none; }
 .study-report-filter:focus-visible { outline: 2px solid var(--control-focus); }
 .index-wrap:has(#study-view #panel-plot:not([hidden]) .study-point) .study-plot-controls { flex-wrap: nowrap; }
 .study-plot-controls > .page-view-switch, .study-plot-controls > .theme-toggle { flex-shrink: 0; }
@@ -23,7 +34,12 @@
   .study-report-filter { min-height: 44px; font-size: 1rem; }
 }
 @media (max-width: 360px) {
-  .study-report-filter { padding-inline: 0.35rem; font-size: 0.875rem; }
+  .study-report-filter-wrap { --study-filter-inset: 0.35rem; }
+  .study-report-filter { font-size: 0.875rem; }
+}
+@media (forced-colors: active) {
+  .study-report-filter-wrap > svg { display: none; }
+  .study-report-filter { appearance: auto; padding-inline: var(--study-filter-inset); }
 }
 
 /* The same control inside a modal study card, one segment per tier the study

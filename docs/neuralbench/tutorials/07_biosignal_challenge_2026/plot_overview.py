@@ -345,7 +345,7 @@ re-ran the top three submissions of each track.
 # (``full_table.csv`` and ``full_bar_chart_letter.png``).
 #
 # For programmatic access to the same data, instantiate
-# :class:`~neuralbench.main.BenchmarkAggregator` directly. The
+# :class:`~neuralbench.aggregator.BenchmarkAggregator` directly. The
 # :doc:`/neuralbench/auto_examples/guides/01_visualize_results`
 # tutorial walks through the full Python API, including how to
 # customize the loss-to-metric mapping and the output directory.

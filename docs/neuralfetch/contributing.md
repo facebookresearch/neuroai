@@ -99,7 +99,8 @@ class AuthorYearKeyword(study.Study):
 
     def _download(self, overwrite: bool = False) -> None:
         # Each repository has a matching download class (Openneuro, Osf,
-        # Physionet, Huggingface, …) — see the API reference.
+        # Physionet, Huggingface, …) — see the API reference. Files land in
+        # self.path / "download" (the class's default `folder`).
         dl = download.Openneuro(study="dsXXXXXX", dset_dir=self.path)
         dl.download(overwrite=overwrite)
 
