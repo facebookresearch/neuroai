@@ -297,6 +297,18 @@ def _build_pos_embeds(
     )
 
 
+class BadTokenRule(pydantic.BaseModel):
+    """Patches left out of the pretraining objective, as input and as target: flat
+    ones (std below ``min_std``, or more than ``max_zero_frac`` of their members
+    exactly zero) and clipped ones (a member at or beyond ``clip``, e.g. 0.999 times the
+    extractor's clamp)."""
+
+    model_config = pydantic.ConfigDict(extra="forbid")
+    min_std: float | None = pydantic.Field(default=None, gt=0.0)
+    max_zero_frac: float | None = pydantic.Field(default=None, gt=0.0, le=1.0)
+    clip: float | None = pydantic.Field(default=None, gt=0.0)
+
+
 class Tokenizer(pydantic.BaseModel):
     """Config for a patchifier-plus-projection tokenizer.
 
@@ -318,6 +330,9 @@ class Tokenizer(pydantic.BaseModel):
       ``CodeCrossEntropyLoss``); metrics compare the decoded codewords to the target.
     - ``noise_tolerance``: weights each token's loss by how clean its patch looks
       (:meth:`TokenizerModule.target_weights`); requires ``quantizer``.
+    - ``bad_tokens``: patches out of the pretraining objective
+      (:meth:`TokenizerModule.bad_token_mask`); the encoder outputs of
+      :meth:`~neuraltrain.pretrain.model.PretrainedModule.encode` keep every patch.
     """
 
     model_config = pydantic.ConfigDict(extra="forbid")
@@ -328,6 +343,7 @@ class Tokenizer(pydantic.BaseModel):
     regressed_target_stats: tuple[tp.Literal["mean", "log_std"], ...] = ()
     regressed_target_stats_weight: float = pydantic.Field(default=1.0, gt=0.0)
     noise_tolerance: float | None = pydantic.Field(default=None, gt=1.0)
+    bad_tokens: BadTokenRule | None = None
     feature_encoder: model_base.BaseBrainModelConfig | None = None
     input_proj: model_base.BaseModelConfig = pydantic.Field(default_factory=Mlp)
     output_proj: model_base.BaseModelConfig = pydantic.Field(default_factory=Mlp)
@@ -386,6 +402,7 @@ class Tokenizer(pydantic.BaseModel):
             regressed_target_stats=self.regressed_target_stats,
             regressed_target_stats_weight=self.regressed_target_stats_weight,
             noise_tolerance=self.noise_tolerance,
+            bad_tokens=self.bad_tokens,
             feature_encoder=self.feature_encoder,
             input_proj=self.input_proj,
             output_proj=self.output_proj,
@@ -421,6 +438,7 @@ class TokenizerModule(nn.Module):
         regressed_target_stats: tp.Sequence[str] = (),
         regressed_target_stats_weight: float = 1.0,
         noise_tolerance: float | None = None,
+        bad_tokens: BadTokenRule | None = None,
         allow_channel_merger_adapter: bool = False,
         mask_zero_targets: bool = False,
     ) -> None:
@@ -433,6 +451,7 @@ class TokenizerModule(nn.Module):
         self.regressed_target_stats = tuple(regressed_target_stats)
         self.regressed_target_stats_weight = regressed_target_stats_weight
         self.noise_tolerance = noise_tolerance
+        self.bad_tokens = bad_tokens
         self.modality_embedding = modality_embedding
         source_shape = feature_spec.shape
         if source_shape is None:
@@ -584,6 +603,22 @@ class TokenizerModule(nn.Module):
                 rows=None if rows is None else rows.get(dim_name),
             )
         return patches
+
+    def bad_token_mask(self, patches: NamedTensor) -> torch.Tensor | None:
+        """``(batch, *positions)`` mask of the patches :attr:`bad_tokens` drops, or
+        ``None`` without a rule."""
+        rule = self.bad_tokens
+        if rule is None:
+            return None
+        x = patches.align_to(BATCH, *patches.positions, HIDDEN).tensor.detach().float()
+        bad = torch.zeros(x.shape[:-1], dtype=torch.bool, device=x.device)
+        if rule.min_std is not None:
+            bad |= x.std(dim=-1, unbiased=False) < rule.min_std
+        if rule.max_zero_frac is not None:
+            bad |= x.eq(0).float().mean(dim=-1) > rule.max_zero_frac
+        if rule.clip is not None:
+            bad |= x.abs().ge(rule.clip).any(dim=-1)
+        return bad
 
     def token_validity(
         self,

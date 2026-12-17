@@ -28,7 +28,7 @@ from .named import NamedTensor
 from .patching import NonOverlapping, NonOverlappingSpatial
 from .projections import ConvStackPatchCnn
 from .quantization import ResidualQuantizer
-from .tokenizer import Tokenizer
+from .tokenizer import BadTokenRule, Tokenizer
 from .utils import FeatureSpec
 
 
@@ -289,6 +289,30 @@ def test_noise_weights_downweight_artifact_and_flat_patches() -> None:
     torch.testing.assert_close(weights, torch.tensor([[1.0, 1.0, 0.04, 0.0]]))
     with pytest.raises(ValueError, match="requires a quantizer"):
         Tokenizer(extractor=Pulse(), noise_tolerance=2.0)
+
+
+def test_bad_tokens_leave_the_pretraining_objective_only() -> None:
+    tokenizer = Tokenizer(
+        extractor=Pulse(),
+        patchifiers={"time": NonOverlapping(dim=-1, patch_size=4)},
+        bad_tokens=BadTokenRule(min_std=1e-3, max_zero_frac=0.5, clip=19.98),
+    )
+    model = PretrainedModel(
+        encoder_dim=8,
+        encoder=TitanTransformer(depth=1, heads=2, pos_embed="none"),
+        tokenizers={"neuro": tokenizer},
+    ).build(
+        feature_specs={"neuro": FeatureSpec(kind="continuous", in_dim=1, shape=(1, 16))}
+    )
+    clean, flat = [1.0, -1.0, 1.0, -1.0], [3.0] * 4
+    zeros, clipped = [0.0, 0.0, 0.0, 1.0], [1.0, -1.0, 20.0, -1.0]
+    batch = {"neuro": torch.tensor(clean + flat + zeros + clipped).reshape(1, 1, 16)}
+
+    objective = model._patchify_batch(batch, subsample=True).valid["neuro"]
+    encoded = model._patchify_batch(batch).valid["neuro"]
+
+    assert objective.tensor.tolist() == [[True, False, False, False]]
+    assert encoded.tensor.all()
 
 
 def test_brain_model_feature_encoder_builds_from_context() -> None:
