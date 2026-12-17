@@ -796,6 +796,8 @@ def test_select_idx():
         transform = _transf.SelectIdx(column="timeline", idx=idx)
         events_ = transform(events)
         assert events_.timeline.nunique() == 1
+    with pytest.raises(ValueError, match="greater than or equal to 0"):
+        _transf.SelectIdx(column="timeline", idx=-1)  # code of missing values
 
 
 class FakeChapter(_transf.EventsTransform):

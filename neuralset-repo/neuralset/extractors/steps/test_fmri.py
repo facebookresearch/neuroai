@@ -52,6 +52,10 @@ def fmri_events(test_data_path: Path) -> tp.Any:
             {"clean.cleaning": None, "resample.frequency": 1.0},
             {"cleaning": None, "frequency": 1.0},
         ),
+        (
+            {"clean.cleaning": None, "resample.frequency": 0.5},
+            {"cleaning": None, "frequency": 0.5},
+        ),
     ],
 )
 def test_fmri_pipeline_matches_extractor(
@@ -60,11 +64,12 @@ def test_fmri_pipeline_matches_extractor(
     events = fmri_events.query('type=="Fmri"').iloc[:1]
     expected = ns.extractors.FmriExtractor(**reference)
     pipeline = fmri.FmriPipeline(pipeline=patch)
-    for start in (0.0, 5.0):
-        got = pipeline(events, start=start, duration=10.0)
-        ref = expected(events, start=start, duration=10.0)
+    for start in (0.0, 1.036, 5.0):
+        got = pipeline(events, start=start, duration=3.0)
+        ref = expected(events, start=start, duration=3.0)
         assert ref.any(), f"all-zero reference at {start=}"
-        assert torch.allclose(got, ref, rtol=1e-4, atol=0)
+        msg = f"{start=}: off-grid crop must keep the edge sample"
+        assert torch.allclose(got, ref, rtol=1e-4, atol=0), msg
 
 
 @pytest.mark.parametrize(

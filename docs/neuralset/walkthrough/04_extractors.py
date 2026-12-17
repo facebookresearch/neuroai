@@ -33,7 +33,8 @@ events = study.run()
 
 meg = ns.extractors.MegExtractor(frequency=100.0)
 
-sample = meg(events, start=0.0, duration=1.0)
+meg_start = events.loc[events.type == "Meg", "start"].iloc[0]
+sample = meg(events, start=meg_start, duration=1.0)
 print(f"MEG shape: {sample.shape}  (channels x time)")
 
 # %%
@@ -304,7 +305,9 @@ print(f"fMRI shape: {fmri_sample.shape}  (x, y, z, time)")
 #
 # ``frequency="native"`` (default) keeps the model's output rate (output
 # frames over event duration); set an explicit frequency to share a time
-# grid with other extractors.
+# grid with other extractors.  HuggingFace audio models embed long events
+# in overlapping 30 s windows (``context``, a
+# :class:`~neuralset.extractors.base.ContextWindow`), so they need no chunking.
 
 # %%
 # Create Your Own

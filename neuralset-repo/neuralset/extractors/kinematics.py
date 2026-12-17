@@ -5,7 +5,6 @@
 # LICENSE file in the root directory of this source tree.
 
 import hashlib
-import logging
 import typing as tp
 
 import numpy as np
@@ -18,8 +17,6 @@ from neuralset.events import etypes, eventquery
 from neuralset.events.etypes import Kinematics
 
 from .base import BaseExtractor
-
-logger = logging.getLogger(__name__)
 
 
 class KinematicsExtractor(BaseExtractor):
@@ -61,7 +58,7 @@ class KinematicsExtractor(BaseExtractor):
     fill_non_finite: float | None = None
     degrees: tp.Sequence[str] = ()
     query: base.Query | None = None
-    infra: MapInfra = MapInfra(timeout_min=5, cpus_per_task=2, version="v1")
+    infra: MapInfra = MapInfra(timeout_min=5, cpus_per_task=2, version="v2")
     _query_predicate: tp.Callable[[etypes.Event], bool] | None = pydantic.PrivateAttr(
         default=None
     )
@@ -134,31 +131,9 @@ class KinematicsExtractor(BaseExtractor):
         resamp_data, new_freq = preprocessed_data, orig_freq
         if self.frequency not in ("native", orig_freq):
             new_freq = float(self.frequency)
-            n_timestamps = preprocessed_data.shape[-1]
-            timestamps = np.arange(n_timestamps) / orig_freq
-            new_timestamps = np.arange(
-                0, timestamps[-1] + (1 / orig_freq) - (1 / new_freq), 1 / new_freq
-            )
-            resamp_data = np.stack(
-                [
-                    np.interp(new_timestamps, timestamps, value, right=value[-1])
-                    for value in preprocessed_data
-                ],
-                axis=0,
-            )
-            n_new_timestamps_without_extrapolation = int(timestamps[-1] * new_freq) + 1
-            dropped_timestamps = (
-                len(new_timestamps) - n_new_timestamps_without_extrapolation
-            )
-            if dropped_timestamps > 0:
-                msg = (
-                    f"{dropped_timestamps} timestamps past the last sample, from "
-                    f"resampling {orig_freq:0.2f}Hz to {new_freq:0.2f}Hz without "
-                    "extrapolation, hold the last value."
-                )
-                logger.warning(msg)
+            resamp_data = base._linear_resample(preprocessed_data, orig_freq, new_freq)
         return TimedArray(
-            data=resamp_data.astype(np.float32, copy=False),  # np.interp gives float64
+            data=resamp_data.astype(np.float32, copy=False),
             frequency=new_freq,
             start=base._UNSET_START,
             duration=event.duration,

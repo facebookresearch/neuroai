@@ -552,21 +552,24 @@ def test_pretrained_model_passes_positions_to_channel_projections() -> None:
 
 def test_time_in_seconds_aligns_different_token_rates() -> None:
     hidden = 8
-    one_hz = pos_embedding.TimeInSeconds().build(hidden, token_frequency=1)
-    two_hz = pos_embedding.TimeInSeconds().build(hidden, token_frequency=2)
+    one_hz, three_hz = (
+        pos_embedding.TimeInSeconds().build(hidden, token_frequency=f, source_frequency=f)
+        for f in (1, 3)
+    )
     slow = NamedTensor(torch.zeros(1, 3, hidden), ("batch", "time", "hidden"))
-    fast = NamedTensor(torch.zeros(1, 5, hidden), ("batch", "time", "hidden"))
+    fast = NamedTensor(torch.zeros(1, 6, hidden), ("batch", "time", "hidden"))
 
     slow_embedded = one_hz.add(slow, "time").tensor
-    fast_embedded = two_hz.add(fast, "time").tensor
+    fast_embedded = three_hz.add(fast, "time").tensor
 
-    torch.testing.assert_close(slow_embedded[:, 1], fast_embedded[:, 2])
+    msg = "bins [1, 2) s at 1 Hz and [4/3, 5/3) s at 3 Hz share their center"
+    torch.testing.assert_close(slow_embedded[:, 1], fast_embedded[:, 4], msg=msg)
 
 
 def test_time_in_seconds_max_frequency_is_in_hertz() -> None:
     hidden = 8
     embedder = pos_embedding.TimeInSeconds(max_frequency=5.0, base=40.0).build(
-        hidden, token_frequency=20
+        hidden, token_frequency=20, source_frequency=20
     )
     tokens = NamedTensor(torch.zeros(1, 5, hidden), ("batch", "time", "hidden"))
     pe = embedder.add(tokens, "time").tensor[0]
@@ -580,22 +583,24 @@ def test_time_in_seconds_max_frequency_is_in_hertz() -> None:
 
 def test_time_in_seconds_reads_per_sample_times() -> None:
     hidden = 8
-    embedder = pos_embedding.TimeInSeconds().build(hidden, token_frequency=1)
+    embedder = pos_embedding.TimeInSeconds().build(
+        hidden, token_frequency=1, source_frequency=1
+    )
     tokens = NamedTensor(
         torch.zeros(2, 3, 5, hidden), ("batch", "space", "time", "hidden")
     )
-    # a window at a 1 s TR, and one at a 2 s TR padded to the same length
-    times = torch.tensor([[0.0, 1, 2, 3, 4], [0.0, 2, 0, 0, 0]])
+    # a window at a 1 s TR, and one at a 3 s TR padded to the same length
+    times = torch.tensor([[0.5, 1.5, 2.5, 3.5, 4.5], [1.5, 4.5, 0, 0, 0]])
     positions = torch.stack([times, torch.ones_like(times)], dim=-1)
     at_rate = embedder.add(tokens, "time").tensor
     pooled = embedder.add(
         tokens.like(tokens.tensor, dim_positions={"time": positions}), "time"
     ).tensor
 
-    # at a 1 s TR, the sample times are k / rate, as without positions
+    # at a 1 s TR, the sample times are the bin centers, as without positions
     torch.testing.assert_close(pooled[0], at_rate[0])
-    # the second sample at a 2 s TR sits with the third at a 1 s TR
-    torch.testing.assert_close(pooled[1, :, 1], at_rate[0, :, 2])
+    # the second sample at a 3 s TR sits with the fifth at a 1 s TR
+    torch.testing.assert_close(pooled[1, :, 1], at_rate[0, :, 4])
 
 
 def test_time_in_seconds_center_is_the_mean_sample_time() -> None:
@@ -605,25 +610,27 @@ def test_time_in_seconds_center_is_the_mean_sample_time() -> None:
     )
     tokens = NamedTensor(torch.zeros(1, 6, hidden), ("batch", "time", "hidden"))
     embedded = center.add(tokens, "time").tensor[0]
-    # token k at k * 0.5 s + 99 / 400 s, its samples' mean time
-    expected = center.embedding(torch.arange(6) * 0.5 + (patch - 1) / (2 * rate))
+    # token k at (k + 0.5) * 0.5 s, its samples' mean time
+    expected = center.embedding((torch.arange(6) + 0.5) * 0.5)
     torch.testing.assert_close(embedded, expected)
     # the per-sample path (e.g. SampleTimes) averages the same times
-    means = (torch.arange(6 * patch) / rate).reshape(6, patch).mean(-1)
+    means = ((torch.arange(6 * patch) + 0.5) / rate).reshape(6, patch).mean(-1)
     positions = torch.stack([means, torch.ones_like(means)], dim=-1)[None]
     pooled = center.add(
         tokens.like(tokens.tensor, dim_positions={"time": positions}), "time"
     )
     torch.testing.assert_close(pooled.tensor[0], embedded)
     # one sample per token: start and center agree
-    start = pos_embedding.TimeInSeconds().build(hidden, token_frequency=rate)
+    start = pos_embedding.TimeInSeconds().build(
+        hidden, token_frequency=rate, source_frequency=rate
+    )
     single = pos_embedding.TimeInSeconds(token_time="center").build(
         hidden, token_frequency=rate, source_frequency=rate
     )
     torch.testing.assert_close(
         single.add(tokens, "time").tensor, start.add(tokens, "time").tensor
     )
-    with pytest.raises(ValueError, match="source frequency"):
+    with pytest.raises(ValueError, match="source frequencies"):
         pos_embedding.TimeInSeconds(token_time="center").build(hidden, token_frequency=2)
 
 
@@ -1028,12 +1035,14 @@ def test_patch_layers_project_each_patch_with_its_own_weights(
 
 
 @pytest.mark.parametrize(
-    "output_proj",
-    [PatchLayers(dim="space"), PatchLayers(dim="space", rank=3, shared_stage="second")],
+    "proj",
+    [
+        PatchLayers(dim="space"),
+        PatchLayers(dim="space", rank=3, shared_stage="second"),
+        PatchLayers(dim="space", n_subjects=2),
+    ],
 )
-def test_patch_layers_project_sampled_patches_with_their_own_weights(
-    output_proj,
-) -> None:
+def test_patch_layers_project_sampled_patches_with_their_own_weights(proj) -> None:
     space: dict[str, tp.Any] = {"dim": 1, "num_patches": "all", "pos_embed": None}
     module = Tokenizer(
         extractor=Pulse(),
@@ -1041,16 +1050,33 @@ def test_patch_layers_project_sampled_patches_with_their_own_weights(
             "space": NonOverlapping(**space, num_sampled_patches=2),
             "time": NonOverlapping(dim=-1, patch_size=1),
         },
-        output_proj=output_proj,
+        input_proj=proj,
+        output_proj=proj,
     ).build(
         FeatureSpec(kind="continuous", in_dim=24, shape=(6, 4)),
         modality="neuro",
         encoder_dim=8,
     )
-    patches = module.train().patchify({"neuro": torch.randn(3, 6, 4)}, subsample=True)
+    data, subject_ids = {"neuro": torch.randn(3, 6, 4)}, torch.tensor([0, 1, 1])
+    patches = module.train().patchify(data, subsample=True)
     rows = patches.dim_indices["space"]
     assert rows.shape == (3, 2)
-    hidden = torch.randn(3, 6, 4, 8)  # (batch, space, time, hidden): every patch
     batch = torch.arange(3)[:, None]
-    out = module.unembed(hidden[batch, rows], dim_indices=patches.dim_indices)
-    torch.testing.assert_close(out, module.unembed(hidden)[batch, rows])
+    skip = torch.rand(3, 2, 4) < 0.5  # (batch, sampled space, time)
+    skip_nt = NamedTensor(skip, ("batch", "space", "time"))
+    tokens = module.embed(patches, subject_ids, mask=skip_nt).tensor
+    dense = module.embed(module.patchify(data), subject_ids).tensor[batch, :, rows]
+    torch.testing.assert_close(tokens, dense.transpose(1, 2) * ~skip[:, None])
+    hidden = torch.randn(3, 6, 4, 8)  # (batch, space, time, hidden): every patch
+    kwargs: dict[str, tp.Any] = {"subject_ids": subject_ids}
+    out = module.unembed(
+        hidden[batch, rows], mask=skip, dim_indices=patches.dim_indices, **kwargs
+    )
+    expected = module.unembed(hidden, **kwargs)[batch, rows][skip]
+    torch.testing.assert_close(out, expected)
+    params = list(module.output_proj.parameters())
+    for grad, grad_expected in zip(
+        torch.autograd.grad(out.sum(), params),
+        torch.autograd.grad(expected.sum(), params),
+    ):
+        torch.testing.assert_close(grad, grad_expected)

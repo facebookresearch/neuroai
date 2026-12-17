@@ -1,7 +1,7 @@
 # `neuraltrain` self-supervised example
 
 A self-supervised project: it pretrains an encoder by masked prediction on
-unlabelled EEG, then hands it to NeuralBench for evaluation.
+unlabeled EEG, then hands it to NeuralBench for evaluation.
 
 ## What it does
 

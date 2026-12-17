@@ -74,6 +74,8 @@ def test_dynamic_feature() -> None:
     assert np.array_equal(out, [[1, 1, 0, 0]]), "single event, sliced"
     out = extractor(event, start=-4.0, duration=4.0)
     assert np.array_equal(out, [[0, 0, 0, 0]]), "segment not overlapping the event"
+    with pytest.raises(ValueError, match=r"No .*Word.* overlapping \[-4.0, 0.0\)"):
+        base.Pulse(frequency=1.0, event_types="Word")(event, start=-4.0, duration=4.0)
     event2 = dict(event)
     event2["duration"] = 1.0
     out = extractor(event2, start=0.0, duration=4.0)
@@ -386,21 +388,15 @@ def test_huggingface_config_resolves_class_defaults() -> None:
         }
 
     config = DummyConfig()
+    assert config._resolved("model_cls_name", "org/custom-model-small") == "PatternModel"
     assert (
-        config._resolved_cls_name("model_cls_name", "org/custom-model-small")
-        == "PatternModel"
-    )
-    assert (
-        config._resolved_cls_name("processor_cls_name", "org/custom-model-small")
+        config._resolved("processor_cls_name", "org/custom-model-small")
         == "PatternProcessor"
     )
-    assert config._resolved_cls_name("model_cls_name", "org/other") == "AutoModel"
+    assert config._resolved("model_cls_name", "org/other") == "AutoModel"
 
     config = DummyConfig(model_cls_name="ExplicitModel")
-    assert (
-        config._resolved_cls_name("model_cls_name", "org/custom-model-small")
-        == "ExplicitModel"
-    )
+    assert config._resolved("model_cls_name", "org/custom-model-small") == "ExplicitModel"
 
 
 @pytest.mark.parametrize(
@@ -680,10 +676,18 @@ def test_label_encoder_predefined_mapping(allow_missing: bool) -> None:
         )
 
 
-def test_event_detector():
-    freq = 10
-    duration = 0.7
-    n_samples = nsbase.Frequency(freq).to_ind(duration)
+@pytest.mark.parametrize(
+    "mode,expected",
+    [
+        ("dense", [0, 1, 1, 1, 1, 1, 1]),
+        ("start", [0, 1, 1, 0, 0, 0, 0]),
+        ("center", [0, 0, 1, 0, 1, 0, 0]),
+        ("duration", [0, 0, 0.3 / 0.7, 0, 0.36 / 0.7, 0, 0]),
+    ],
+)
+def test_event_detector(
+    mode: tp.Literal["dense", "start", "center", "duration"], expected: list[float]
+) -> None:
     events = pd.DataFrame(
         [
             {
@@ -703,44 +707,17 @@ def test_event_detector():
             {
                 "type": "Word",
                 "text": "bar",
-                "start": 0.2,
-                "duration": 0.4,
+                "start": 0.28,
+                "duration": 0.36,
                 "timeline": "",
             },
         ]
     )
-
-    f = base.EventDetector(mode="dense", event_types="Word", frequency=freq)
+    f = base.EventDetector(mode=mode, event_types="Word", frequency=10)
     f.prepare(events)
-    out = f(events, start=0.0, duration=duration).data[0]
-    expected = np.zeros(n_samples)
-    expected[int(0.1 * freq) : int((0.1 + 0.3) * freq)] = 1
-    expected[int(0.2 * freq) : int((0.2 + 0.4) * freq)] = 1
-    assert np.allclose(out, expected)
-
-    f = base.EventDetector(mode="start", event_types="Word", frequency=freq)
-    f.prepare(events)
-    out = f(events, start=0.0, duration=duration).data[0]
-    expected = np.zeros(n_samples)
-    expected[int(0.1 * freq)] = 1
-    expected[int(0.2 * freq)] = 1
-    assert np.allclose(out, expected)
-
-    f = base.EventDetector(mode="center", event_types="Word", frequency=freq)
-    f.prepare(events)
-    out = f(events, start=0.0, duration=duration).data[0]
-    expected = np.zeros(n_samples)
-    expected[int((0.1 + 0.15) * freq)] = 1
-    expected[int((0.2 + 0.2) * freq)] = 1
-    assert np.allclose(out, expected)
-
-    f = base.EventDetector(mode="duration", event_types="Word", frequency=freq)
-    f.prepare(events)
-    out = f(events, start=0.0, duration=duration).data[0]
-    expected = np.zeros(n_samples)
-    expected[int((0.1 + 0.15) * freq)] = 0.3 / duration
-    expected[int((0.2 + 0.2) * freq)] = 0.4 / duration
-    assert np.allclose(out, expected)
+    out = f(events, start=0.0, duration=0.7).data[0]
+    msg = f"{mode=}: must match TimedArray's midpoint bin placement"
+    np.testing.assert_allclose(out, expected, err_msg=msg)
 
 
 def test_mixed_timelines() -> None:

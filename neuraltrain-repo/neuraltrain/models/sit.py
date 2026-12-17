@@ -89,11 +89,12 @@ FSLR_FILES = {
     "tpl-fsLR_hemi-L_den-32k_sphere.surf.gii": (
         "1846b053f870405466776d004d714cc1da0cec7361761c65a864782dd09f30a8"
     ),
+    # re-released 2026-12-11: named labels and int32 data, the same mask
     "tpl-fsLR_hemi-L_den-32k_desc-nomedialwall_dparc.label.gii": (
-        "4ac9199dab151ccdc2a35bdddb5bac4f4907da7dfebd90807c09b82e2eb9d512"
+        "34fd152d654402a36b48fb3f1fa26d53722447f9b8817a86b616a53ff1b01b87"
     ),
     "tpl-fsLR_hemi-R_den-32k_desc-nomedialwall_dparc.label.gii": (
-        "698f46b399f5a89829f83cc697e32dc8841031fbf31ffef75aaaa0c4a16c3015"
+        "fe644de10a84f1f2e693aa51c394610a389db452cf51035550c6dfcb434710b8"
     ),
     "tpl-fsLR_den-32k_hemi-L_midthickness.surf.gii": (
         "036a8b6c84fa4b581b7ad7b36d99190b57ad6755c9d7ef7adc3e9ffc6448f1af"

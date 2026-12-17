@@ -612,6 +612,11 @@ class ChannelMerger(model_base.BaseBrainModelConfig):
         If True, examples whose valid channels all have the same position (e.g. all filled with 0
         by `ns.extractors.ChannelPositions(zero_unknown=True)`) skip the attention and select their
         first `n_virtual_channels` valid channels instead.
+    n_extra_features :
+        Number of per-channel features after the coordinates in ``positions``, appended
+        to their Fourier embedding, e.g. the direction and coil class of
+        ``ns.extractors.MegChannelPositions``, which tell apart the co-located channels
+        of a Neuromag triplet.
     subject_layer :
         Optional per-subject projection of Fourier embeddings to attention scores. Its
         configuration controls subject count, bias, initialization, execution mode, subject
@@ -627,6 +632,7 @@ class ChannelMerger(model_base.BaseBrainModelConfig):
     dropout: float = 0
     dropout_around_channel: bool = False
     usage_penalty: float = 0.0
+    n_extra_features: int = 0
     subject_layer: SubjectLayers | None = None
     embed_ref: bool = False
     unmerge: bool = False
@@ -652,7 +658,10 @@ class ChannelMergerModel(nn.Module):
 
         self.n_virtual_channels = config.n_virtual_channels
         self.embed_ref = config.embed_ref
-        n_params_pos_dim = pos_dim * 2 if self.embed_ref else pos_dim
+        self.n_extra_features = config.n_extra_features
+        n_params_pos_dim = (
+            pos_dim * 2 if self.embed_ref else pos_dim
+        ) + self.n_extra_features
         self.subject_layer = (
             config.subject_layer.build(n_params_pos_dim, config.n_virtual_channels)
             if config.subject_layer is not None
@@ -684,31 +693,38 @@ class ChannelMergerModel(nn.Module):
         device: torch.device,
     ) -> torch.Tensor:
         B, C, _ = positions.shape
+        n_coords = positions.shape[2] - self.n_extra_features
+        coords, extra = positions.split([n_coords, self.n_extra_features], dim=2)
         if self.embed_ref:
-            if positions.shape[2] == self.n_dims:
+            if n_coords == self.n_dims:
                 ref_pad = torch.full(
                     (B, C, self.n_dims),
                     self.invalid_value,
                     dtype=positions.dtype,
                     device=positions.device,
                 )
-                positions = torch.cat([positions, ref_pad], dim=2)
-            if positions.shape[2] != self.n_dims * 2:  # type: ignore
-                got = positions.shape[2]
-                raise ValueError(f"embed_ref needs {self.n_dims * 2} dims, got {got}")
+                coords = torch.cat([coords, ref_pad], dim=2)
+            if coords.shape[2] != self.n_dims * 2:  # type: ignore
+                got = coords.shape[2]
+                raise ValueError(
+                    f"embed_ref needs {self.n_dims * 2} dims (+ {self.n_extra_features} "
+                    f"extra features), got {got}"
+                )
             embedding = torch.cat(
                 [
-                    self.embedding(positions[..., : self.n_dims]),  # type: ignore
-                    self.embedding(positions[..., self.n_dims :]),  # type: ignore
+                    self.embedding(coords[..., : self.n_dims]),  # type: ignore
+                    self.embedding(coords[..., self.n_dims :]),  # type: ignore
                 ],
                 dim=2,
             )
         else:
-            if positions.shape[2] != self.n_dims:
+            if n_coords != self.n_dims:
                 raise ValueError(
-                    f"Expected {self.n_dims} spatial dimensions, got {positions.shape[2]}"
+                    f"Expected {self.n_dims} spatial dimensions (+ {self.n_extra_features} "
+                    f"extra features), got {positions.shape[2]}"
                 )
-            embedding = self.embedding(positions)
+            embedding = self.embedding(coords)
+        embedding = torch.cat([embedding, extra.to(embedding)], dim=2)
 
         score_offset = torch.zeros(B, C, device=device)
         invalid_mask = (positions == self.invalid_value).all(dim=-1)
@@ -782,6 +798,8 @@ class ChannelMergerModel(nn.Module):
             Normalized (x, y) coordinates for each channel in `meg`, of shape (B, C, 2).
             If shape is (B, C, 4), the additional two coordinates per channel indicate the
             position of the reference electrode. See `ns.extractors.ChannelPositions`.
+            ``n_extra_features`` more columns follow, e.g. the sensor direction and coil
+            class of `ns.extractors.MegChannelPositions`.
         """
         weights = self._get_weights(subject_ids, positions, meg.device)
         out = weights @ meg
@@ -1079,24 +1097,32 @@ class PatchLayersModel(nn.Module):
         x: torch.Tensor,  # (batch, channels, patches, *rest)
         subject_ids: torch.Tensor | None = None,
         rows: torch.Tensor | None = None,
+        skip: torch.Tensor | None = None,  # (batch, patches, *rest)
     ) -> torch.Tensor:
         """``rows``: ``(batch, patches)`` rows of sampled patches in the patch table
         (:attr:`~neuraltrain.pretrain.named.NamedTensor.dim_indices`); None for the
-        whole table."""
+        whole table. ``skip``: the tokens left out, zeros in the output."""
         if self.down is not None:
             x = self.down(x.movedim(1, -1)).movedim(-1, 1)
-        if rows is None:
+        if rows is None and skip is None:
             out = self._project(x, subject_ids)
         else:
-            index = rows.to(x.device).reshape(
-                x.shape[0], 1, x.shape[2], *[1] * (x.ndim - 3)
-            )
-            table = x.new_zeros(*x.shape[:2], self.weight.shape[-3], *x.shape[3:])
-            out = self._project(table.scatter(2, index.expand_as(x), x), subject_ids)
-            out = out.gather(2, index.expand(-1, out.shape[1], -1, *x.shape[3:]))
+            out = self._project_tokens(x, subject_ids, rows, skip)
         if self.up is not None:
             out = self.up(out.movedim(1, -1)).movedim(-1, 1)
         return out
+
+    def _subjects(
+        self, subject_ids: torch.Tensor | None, device: torch.device
+    ) -> torch.Tensor:
+        n_subjects = self.config.n_subjects
+        if subject_ids is None or n_subjects is None:
+            raise ValueError("subject_ids is required by PatchLayers per subject")
+        subjects = subject_ids.reshape(-1).long().to(device)
+        if self.training and self.config.subject_dropout:
+            drop = torch.rand(subjects.shape, device=device) < self.config.subject_dropout
+            subjects = subjects.masked_fill(drop, n_subjects)
+        return subjects
 
     def _project(self, x: torch.Tensor, subject_ids: torch.Tensor | None) -> torch.Tensor:
         rest = "".join("xyzw"[: x.ndim - 3])
@@ -1106,20 +1132,56 @@ class PatchLayersModel(nn.Module):
             if bias is not None:
                 out = out + bias.T.reshape(1, *bias.T.shape, *[1] * len(rest))
             return out
-        if subject_ids is None:
-            raise ValueError("subject_ids is required by PatchLayers per subject")
-        subjects = subject_ids.reshape(-1).long().to(x.device)
-        if self.training and self.config.subject_dropout:
-            drop = (
-                torch.rand(subjects.shape, device=x.device) < self.config.subject_dropout
-            )
-            subjects = subjects.masked_fill(drop, self.config.n_subjects)
+        subjects = self._subjects(subject_ids, x.device)
         out = torch.einsum(f"bcp{rest},bpcd->bdp{rest}", x, weight[subjects])
         if bias is not None:
             out = out + bias[subjects].transpose(1, 2).reshape(
                 *out.shape[:3], *[1] * len(rest)
             )
         return out
+
+    def _project_tokens(
+        self,
+        x: torch.Tensor,
+        subject_ids: torch.Tensor | None,
+        rows: torch.Tensor | None,
+        skip: torch.Tensor | None,
+    ) -> torch.Tensor:
+        """Project the tokens not in ``skip``, as one matmul per patch (and subject)."""
+        tokens = x.movedim(1, -1)  # (batch, patches, *rest, channels)
+        batch, n_patches = tokens.shape[:2]
+        if rows is None:
+            rows = torch.arange(n_patches, device=x.device).expand(batch, -1)
+        lead = [1] * (tokens.ndim - 3)
+        group = rows.to(x.device).reshape(batch, n_patches, *lead)
+        weight: torch.Tensor = self.weight
+        bias: torch.Tensor | None = self.bias
+        if self.config.n_subjects is not None:
+            subjects = self._subjects(subject_ids, x.device).reshape(batch, 1, *lead)
+            group = group + subjects * weight.shape[-3]
+            used, group = torch.unique(group, return_inverse=True)
+            weight = weight.flatten(0, 1)[used]
+            bias = None if bias is None else bias.flatten(0, 1)[used]
+        group = group.expand(tokens.shape[:-1])
+        keep = torch.ones_like(group, dtype=torch.bool) if skip is None else ~skip
+        kept = keep.to(x.device).nonzero(as_tuple=True)  # syncs, once for all three uses
+        group = group[kept]
+        # slot: rank of each token among its group's tokens
+        order = group.argsort(stable=True)
+        counts = torch.bincount(group, minlength=weight.shape[0])
+        slot = torch.empty_like(group)
+        slot[order] = (
+            torch.arange(len(group), device=x.device)
+            - (counts.cumsum(0) - counts)[group[order]]
+        )
+        buckets = tokens.new_zeros(weight.shape[0], int(counts.max()), tokens.shape[-1])
+        buckets = buckets.index_put((group, slot), tokens[kept])
+        projected = torch.bmm(buckets, weight)  # (groups, tokens, out)
+        if bias is not None:
+            projected = projected + bias[:, None]
+        out = projected.new_zeros(*keep.shape, weight.shape[-1])
+        out = out.index_put(kept, projected[group, slot])
+        return out.movedim(-1, 1)
 
 
 class FourierResample(nn.Module):

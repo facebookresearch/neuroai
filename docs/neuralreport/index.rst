@@ -12,15 +12,27 @@ machine-readable summary. These checks are not a replication of a study.
 Quick install
 -------------
 
-NeuralReport is a source preview: from ``neuralreport-repo/`` in the NeuroAI
-checkout, in a fresh Python 3.12 Linux environment:
+NeuralReport is a source preview: it is not on PyPI. From ``neuralreport-repo/``
+in a clone of the repository, in a fresh Python 3.12+ Linux environment:
 
 .. code-block:: bash
 
    python -m pip install -r requirements-source.txt .
-   neuralreport validate Fake2025Meg --study-folder data --output-dir reports
 
-See :doc:`Installation <install>` for details.
+See :doc:`Installation <install>` for the details.
+
+Quickstart
+----------
+
+Validate ``Fake2025Meg``, a test study built on the MNE sample data (downloaded
+on first run), and serve its report:
+
+.. code-block:: bash
+
+   neuralreport validate Fake2025Meg --study-folder data --output-dir reports
+   neuralreport serve --output-dir reports
+
+Open the local address that ``serve`` prints.
 
 ----
 
@@ -95,11 +107,19 @@ See also the :doc:`architecture <architecture>` and how to
 :doc:`contribute <contributing>`.
 
 .. toctree::
+   :maxdepth: 2
    :hidden:
+   :caption: NeuralReport
 
-   install
-   usage
-   auto-routing
-   multitask-reports
-   architecture
-   contributing
+   Installation <install>
+   Using NeuralReport <usage>
+   Auto-routing <auto-routing>
+   Cached multi-task reports <multitask-reports>
+
+.. toctree::
+   :maxdepth: 1
+   :hidden:
+   :caption: Reference
+
+   Architecture <architecture>
+   Contributing <contributing>

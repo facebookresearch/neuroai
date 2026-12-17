@@ -59,16 +59,12 @@ class Crop(base.Step):
         Declares that the incoming data has no time axis, so there is
         nothing to slice: the value is positioned at the event instead.
     margin : int
-        Temporary workaround, to be removed. Samples kept on each side of the
-        window. The crop snaps to the sample grid and the segment tensor rounds
-        the window again, so an exact crop can leave the tensor one sample short,
-        zero-filling its last slot; with a margin, only the segment tensor
-        decides which samples are kept.
+        Deprecated, ignored.
     """
 
     offset: float = 0.0
     static: bool = False
-    margin: int = 0
+    margin: int = 0  # deprecated
 
     def item_uid(self, request: Request) -> str:
         return str(id(request.event))  # never cached -> batch-local uniqueness suffices
@@ -87,8 +83,7 @@ class Crop(base.Step):
         if self.static:
             return _to_static(request.recording, request.event, self.offset)
         recording = request.recording.copy(start=request.event.start - self.offset)
-        margin = self.margin / recording.frequency if self.margin else 0.0
-        return recording.overlap(request.start - margin, request.duration + 2 * margin)
+        return recording.overlap(request.start, request.duration)
 
 
 class Collate(base.Step):

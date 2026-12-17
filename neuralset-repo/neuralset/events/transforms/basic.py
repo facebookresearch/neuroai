@@ -65,14 +65,14 @@ class AlignEvents(EventsTransform):
     types_to_align : str or tuple of str
         Event types aligned to each trigger occurrence.
 
-    .. note::
-
-        - columns ``origin_index`` and ``origin_timeline`` are added to the dataframe
-        - each created timeline has 1 trigger, at ``start=0``; other events are
-          shifted to match this timing
-        - the first occurrence (by timeline name) also keeps its overlapping
-          non-trigger events of any type
-        - this transform can be used to perform average experiments, for example with a MEG extractor using ``aggregation="mean"``
+    Notes
+    -----
+    - columns ``origin_index`` and ``origin_timeline`` are added to the dataframe
+    - each created timeline has 1 trigger, at ``start=0``; other events are
+      shifted to match this timing
+    - the first occurrence (by timeline name) also keeps its overlapping
+      non-trigger events of any type
+    - this transform can be used to perform average experiments, for example with a MEG extractor using ``aggregation="mean"``
 
     Example::
 
@@ -273,7 +273,7 @@ class SelectIdx(EventsTransform):
     """
 
     column: str
-    idx: int | list
+    idx: pydantic.NonNegativeInt | list[pydantic.NonNegativeInt]
 
     def _run(self, events: pd.DataFrame) -> pd.DataFrame:
         codes, _ = pd.factorize(events[self.column])

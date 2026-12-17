@@ -2,7 +2,7 @@
 Visualizing benchmark results
 =============================
 
-Use :class:`~neuralbench.main.BenchmarkAggregator` to collect test
+Use :class:`~neuralbench.aggregator.BenchmarkAggregator` to collect test
 metrics from completed experiments and produce comparison plots and
 summary tables.
 """

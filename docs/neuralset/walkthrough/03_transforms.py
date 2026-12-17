@@ -101,6 +101,8 @@ print(f"Chain: {len(events)} events, types: {events.type.unique().tolist()}")
 #    * - :class:`~neuralset.events.transforms.SklearnSplit`
 #      - Train/val/test splitting by a column (e.g. ``subject``), with
 #        scikit-learn
+#    * - :class:`~neuralset.events.transforms.DeterministicSplit`
+#      - Train/val/test splitting by a column, from a seeded hash of each value
 #    * - :class:`~neuralset.events.transforms.ChunkEvents`
 #      - Split long recordings into chunks, e.g. at train/val/test boundaries
 #    * - :class:`~neuralset.events.transforms.ConfigureEventLoader`

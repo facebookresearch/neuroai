@@ -29,7 +29,21 @@ Experiments and results
    :nosignatures:
 
    Experiment
+
+.. currentmodule:: neuralbench.data
+
+.. autosummary::
+   :toctree: generated/
+   :nosignatures:
+
    Data
+
+.. currentmodule:: neuralbench.aggregator
+
+.. autosummary::
+   :toctree: generated/
+   :nosignatures:
+
    BenchmarkAggregator
 
 .. currentmodule:: neuralbench.pl_module

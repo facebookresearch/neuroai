@@ -807,39 +807,37 @@ class MneRaw(_ChannelSlots, BaseExtractor):
     ) -> TimedArray:
         start += self.offset
 
-        # extend window to a disjoint baseline
-        window_start, window_stop = start, start + duration
-        if self.baseline is not None:
-            if self.baseline[0] >= self.baseline[1]:
-                msg = f"unexpected baseline:{self.baseline}"
-                raise RuntimeError(msg)
-            window_start = min(window_start, start + self.baseline[0])
-            window_stop = max(window_stop, start + self.baseline[1])
+        if self.baseline is not None and self.baseline[0] >= self.baseline[1]:
+            msg = f"unexpected baseline:{self.baseline}"
+            raise RuntimeError(msg)
 
         ta = next(self._get_data([event]))
         ch_names = ta.ch_names
 
         ta = ta.copy(start=event.start)
-        tdata = ta.overlap(start=window_start, duration=window_stop - window_start)
+        tdata = ta.overlap(start=start, duration=duration)
         # exca caches return a ContiguousMemmap: materialize
         tdata.data = np.asarray(tdata.data)
         if self.scale_factor is not None:
             tdata.data = tdata.data * self.scale_factor
 
         if self.baseline is not None:
-            baseline_duration = self.baseline[1] - self.baseline[0]
-            base = tdata._overlap_slice(start + self.baseline[0], baseline_duration)
-            if base is not None and base[2] is not None:
-                sl = base[2]
-                # sample-index times make MNE's inclusive mask match the overlap slice
+            low, high = self.baseline
+            base = np.asarray(ta.overlap(start + low, high - low).data)
+            if base.size and tdata.data.size:
+                if self.scale_factor is not None:
+                    base = base * self.scale_factor
+                # rescale reads baseline from the same array
+                buf = np.concatenate([base, tdata.data], axis=-1)
+                n = base.shape[-1]
                 tdata.data = mne.baseline.rescale(
-                    tdata.data,
-                    np.arange(tdata.data.shape[-1], dtype=float),
-                    (sl.start, sl.stop - 1),
+                    buf,
+                    np.arange(buf.shape[-1], dtype=float),
+                    (0, n - 1),  # inclusive mask
                     mode=self.baseline_mode,
+                    copy=False,
                     verbose=False,
-                )
-        tdata = tdata.overlap(start=start, duration=duration)
+                )[..., n:]
         if self.clamp is not None:
             tdata.data = np.clip(tdata.data, a_min=-self.clamp, a_max=self.clamp)
         timed_out = self._slot_channels(tdata, ch_names)
@@ -1388,29 +1386,26 @@ class SpikesExtractor(_ChannelSlots, BaseExtractor):
     ) -> TimedArray:
         start += self.offset
 
-        window_start, window_stop = start, start + duration
-        if self.baseline is not None:
-            if self.baseline[0] >= self.baseline[1]:
-                raise RuntimeError(f"unexpected baseline:{self.baseline}")
-            window_start = min(window_start, start + self.baseline[0])
-            window_stop = max(window_stop, start + self.baseline[1])
+        if self.baseline is not None and self.baseline[0] >= self.baseline[1]:
+            raise RuntimeError(f"unexpected baseline:{self.baseline}")
 
         ta = next(self._get_data([event]))
         assert ta.header is not None
         ch_names = ta.header["ch_names"].split(",")
 
         ta = ta.copy(start=event.start)
-        tdata = ta.overlap(start=window_start, duration=window_stop - window_start)
+        tdata = ta.overlap(start=start, duration=duration)
         tdata.data = np.asarray(tdata.data)
         if self.scale_factor is not None:
             tdata.data = tdata.data * self.scale_factor
 
         if self.baseline is not None:
-            baseline_duration = self.baseline[1] - self.baseline[0]
-            base = tdata.overlap(start + self.baseline[0], baseline_duration).data
+            low, high = self.baseline
+            base = np.asarray(ta.overlap(start + low, high - low).data)
             if base.size:
+                if self.scale_factor is not None:
+                    base = base * self.scale_factor
                 tdata.data = tdata.data - base.mean(1, keepdims=True)
-        tdata = tdata.overlap(start=start, duration=duration)
         if self.clamp is not None:
             tdata.data = np.clip(tdata.data, a_min=-self.clamp, a_max=self.clamp)
         timed_out = self._slot_channels(tdata, ch_names)
@@ -2773,8 +2768,8 @@ class FmriExtractor(BaseExtractor):
     1. **Spatial smoothing** (``fwhm``): isotropic Gaussian kernel.
     2. **Spatial projection** (``projection``): to an array [n_features, time].
     3. **Signal cleaning** (``cleaning``): ``nilearn.signal.clean``.
-    4. **Temporal resampling** (``frequency``): ``np.interp`` (after a low-pass
-       when downsampling, with ``antialias``).
+    4. **Temporal resampling** (``frequency``): linear interpolation between bin
+       centers (after a low-pass when downsampling, with ``antialias``).
 
     Parameters
     ----------
@@ -2841,7 +2836,7 @@ class FmriExtractor(BaseExtractor):
     infra: MapInfra = MapInfra(
         timeout_min=120,
         cpus_per_task=10,
-        version="2",
+        version="3",
     )
     _padding: int | None = None
     _query_predicate: tp.Callable[[etypes.Event], bool] | None = pydantic.PrivateAttr(
@@ -3005,40 +3000,6 @@ class FmriExtractor(BaseExtractor):
         sos = scipy.signal.cheby1(8, 0.05, cutoff, output="sos")
         return scipy.signal.sosfiltfilt(sos, data, axis=-1, padtype="even")
 
-    @staticmethod
-    def _resample_trs(
-        data: np.ndarray, orig_tr: float, new_tr: float
-    ) -> tuple[np.ndarray, np.ndarray]:
-        """Resample the last (time) axis with ``np.interp``.
-
-        Without extrapolation, new TRs past the last original one repeat it (with a
-        warning), so the output spans the original duration.
-        """
-        voxel_dims, n_trs = data.shape[:-1], data.shape[-1]
-
-        trs = np.arange(n_trs) * orig_tr
-        new_trs = np.arange(0, trs[-1] + orig_tr - new_tr, step=new_tr)
-
-        flat_data = data.reshape(-1, n_trs)
-        resamp_data = np.stack(
-            [np.interp(new_trs, trs, voxel, right=voxel[-1]) for voxel in flat_data],
-            axis=0,
-        )
-        resamp_data = resamp_data.reshape(*voxel_dims, -1)
-
-        # TRs past the last original one (no extrapolation)
-        n_new_trs_without_extrapolation = int(trs[-1] / new_tr) + 1
-        dropped_trs = len(new_trs) - n_new_trs_without_extrapolation
-        if dropped_trs > 0:
-            msg = (
-                f"{dropped_trs} invalid TR(s) at the end of the timeline due to resampling without"
-                f" extrapolation from T={orig_tr:0.2f}s to T={new_tr:0.2f}s. These invalid TRs "
-                "repeat the last original TR."
-            )
-            logger.warning(msg)
-
-        return resamp_data, new_trs
-
     def _filter_events(self, events: list[etypes.Event]) -> list[etypes.Event]:
         return self._filter_fmri_events(events)  # type: ignore[arg-type,return-value]
 
@@ -3081,11 +3042,10 @@ class FmriExtractor(BaseExtractor):
 
         # --- temporal resampling ---
         if self.frequency not in ("native", event.frequency):
-            orig_tr = 1 / event.frequency
-            new_tr = 1 / float(self.frequency)
-            if self.antialias and new_tr > orig_tr:
-                data = self._antialias(data, 0.8 * orig_tr / new_tr)
-            data, _ = self._resample_trs(data, orig_tr, new_tr)
+            new_frequency = float(self.frequency)
+            if self.antialias and new_frequency < event.frequency:
+                data = self._antialias(data, 0.8 * new_frequency / event.frequency)
+            data = base._linear_resample(data, event.frequency, new_frequency)
 
         freq = event.frequency if self.frequency == "native" else self.frequency
         return FmriTimedArray(
@@ -3114,9 +3074,8 @@ class FmriExtractor(BaseExtractor):
             raise RuntimeError("Fmri.prepare needs to be called to compute auto padding")
         for event, ta in zip(events, self._get_data(events)):
             out = ta.copy(start=event.start - self.offset)
-            # crop first (memmap I/O); margin: double rounding can drop the last volume
-            margin = 1 / out.frequency
-            out = out.overlap(start - margin, duration + 2 * margin)
+            # crop first (memmap I/O)
+            out = out.overlap(start, duration)
             if self.projection is not None:
                 out.data = self.projection.apply_after_cache(out.data)
             if self._padding is not None:
@@ -3144,10 +3103,10 @@ class SampleTimes(BaseExtractor):
     of several durations at that rate (e.g. stimuli), padded at collation.
 
     A segment gives a ``(time, 2)`` tensor, one row per sample of ``neuro``'s output:
-    the sample's time relative to the segment start, in the segment's clock
-    (``neuro.offset`` included, with the same nearest-sample rounding as ``neuro``),
-    and ``1`` for a sample of the recording, ``0`` otherwise. Collation pads
-    shorter segments with zero rows, flagged as padding.
+    the center of the sample's bin relative to the segment start, in the segment's
+    clock (``neuro.offset`` included, with the same nearest-sample rounding as
+    ``neuro``), and ``1`` for a sample of the recording, ``0`` otherwise. Collation
+    pads shorter segments with zero rows, flagged as padding.
     """
 
     event_types: tp.Literal["Fmri"] = "Fmri"
@@ -3209,19 +3168,15 @@ class SampleTimes(BaseExtractor):
     ) -> tp.Iterable[TimedArray]:
         offset = self._neuro().offset
         for event in events:
-            rate = event.frequency
-            orig_tr = 1 / event.frequency
-            # assumes the event's duration spans its volumes, as Fmri fills it in
-            times = np.arange(base.Frequency(rate).to_ind(event.duration)) * orig_tr
-            valid = np.ones_like(times)
-            if self.frequency not in ("native", event.frequency):
-                # FmriExtractor._resample_trs's grid, so both have one length
-                rate = float(self.frequency)
-                resampled = np.arange(0, times[-1] + orig_tr - 1 / rate, step=1 / rate)
-                valid = (resampled <= times[-1]).astype(float)
-                times = resampled
+            rate = (
+                event.frequency if self.frequency == "native" else float(self.frequency)
+            )
+            # volumes first: FmriExtractor resamples them, not the declared duration
+            n_volumes = base.Frequency(event.frequency).to_ind(event.duration)
+            n_samples = base.Frequency(rate).to_ind(n_volumes / event.frequency)
             recording_start = event.start - offset
-            data = np.stack([recording_start + times - start, valid]).astype(np.float32)
+            centers = recording_start + (np.arange(n_samples) + 0.5) / rate - start
+            data = np.stack([centers, np.ones(n_samples)]).astype(np.float32)
             timed = TimedArray(data=data, frequency=rate, start=recording_start)
             yield timed.overlap(start, duration)
 
@@ -3236,7 +3191,7 @@ class SampleTimes(BaseExtractor):
             if self.frequency == "native":
                 raise ValueError("SampleTimes without neuro needs a float frequency")
             samples = base.Frequency(self.frequency).to_ind(duration)
-            times = torch.arange(samples, dtype=torch.float32) / self.frequency
+            times = (torch.arange(samples, dtype=torch.float32) + 0.5) / self.frequency
             return {"": torch.stack([times, torch.ones_like(times)], dim=1)}
         # samples first
         return {"": super().extract(events, start, duration, trigger)[""].T}

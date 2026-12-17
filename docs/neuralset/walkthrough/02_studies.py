@@ -198,9 +198,9 @@ custom_events = custom_study.run()
 print(custom_events[["type", "start", "identity", "expression", "timeline"]].to_string())
 
 # %%
-# For a full worked example with real MEG data, channel positions, and
-# NeuralFetch integration, see the
-# :doc:`NeuralFetch extending tutorial </neuralfetch/auto_examples/03_create_new_study>`.
+# For a study with a download step, ``StudyInfo`` metadata and lazily
+# loaded recordings, see the
+# :doc:`NeuralFetch tutorial </neuralfetch/auto_examples/03_create_new_study>`.
 
 # %%
 # Next Steps

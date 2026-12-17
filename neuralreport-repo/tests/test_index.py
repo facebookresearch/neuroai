@@ -298,6 +298,13 @@ def test_build_index_writes_html(tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     assert [group.get("class") for group in groups] == ["tier-switch", "page-view-switch"]
     (theme_button,) = controls.xpath('./button[@id="theme-toggle"]')
     assert theme_button.get("x-show") is None
+    (report_filter,) = controls.xpath('.//select[@id="study-report-filter"]')
+    wrapper = report_filter.getparent()
+    assert wrapper.get("class") == "study-report-filter-wrap"
+    assert wrapper.get("x-show") == "pageView === 'studies' && studyFilter === null"
+    assert report_filter.get("aria-label") == "Report availability"
+    assert report_filter.get("x-model") == "studyReportFilter"
+    assert wrapper.xpath('./svg[@aria-hidden="true"]/path')
     assert not (output_dir / "_static/alpine-3.14.1.min.js").exists()
 
 

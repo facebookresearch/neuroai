@@ -102,9 +102,3 @@ See [Code of Conduct](https://github.com/facebookresearch/neuroai/blob/main/.git
 
 By contributing, you agree that your contributions will be licensed under
 the LICENSE file in the root directory of this source tree.
-
-```{raw} html
-<div class="page-nav">
-  <a href="../glossary.html" class="page-nav-btn page-nav-btn--outline">&larr; Glossary</a>
-</div>
-```

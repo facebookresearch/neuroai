@@ -157,7 +157,7 @@ def make_regression_bin_sampler(
     regression targets with the same mass: each target weighs ``1 / count`` of
     its bin.
 
-    Bins are those of :class:`~neuralbench.metrics.BinnedMAE`: ``[lo, hi)``, the
+    Bins are those of ``neuralbench.metrics.BinnedMAE``: ``[lo, hi)``, the
     upper edge closing the last bin (e.g. the cap of ``AddSleepOnsetTargets``),
     and targets outside ``[bin_edges[0], bin_edges[-1]]`` weigh zero.
     """

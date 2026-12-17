@@ -324,7 +324,7 @@ class FmriClean(base.Step):
 
 
 class FmriResample(base.Step):
-    """Resample along time, by linear interpolation at the new sample times.
+    """Resample along time, by linear interpolation between bin centers.
 
     Parameters
     ----------
@@ -345,11 +345,7 @@ class FmriResample(base.Step):
             target = float(self.frequency)
             if self.antialias and target < frequency:
                 data = neuro.FmriExtractor._antialias(data, 0.8 * target / frequency)
-            data, _ = neuro.FmriExtractor._resample_trs(
-                data,
-                orig_tr=1 / value.frequency,
-                new_tr=1 / target,
-            )
+            data = base._linear_resample(data, value.frequency, target)
             frequency = target
         return value.copy(
             data=data.astype(np.float32),
@@ -652,9 +648,9 @@ class FmriPipeline(steps.PipelineExtractor):
     - ``"read"``: :class:`FmriRead` ``()``, the recording as stored;
     - ``"clean"``: :class:`FmriClean` ``()``, detrend then z-score each feature;
     - ``"resample"``: :class:`FmriResample` ``()``, at the native frequency;
-    - ``"crop"``: :class:`~neuralset.extractors.steps.Crop` ``(margin=1)``, the
-      segment window (the margin avoids a zero-filled edge volume); steps from here
-      run per segment;
+    - ``"crop"``: :class:`~neuralset.extractors.steps.Crop` ``(margin=1)``
+      (``margin`` deprecated, ignored), the segment window; steps from here run
+      per segment;
     - ``"pad"``: :class:`FmriPad` ``()``, no padding.
 
     Any step can be inserted, e.g. a projection to ``[n_features, time]`` after
@@ -701,7 +697,7 @@ class FmriPipeline(steps.PipelineExtractor):
         "read": FmriRead(),
         "clean": FmriClean(),
         "resample": FmriResample(),
-        "crop": steps.Crop(margin=1),
+        "crop": steps.Crop(margin=1),  # deprecated margin, kept for the uid
         "pad": FmriPad(),
     }
 
