@@ -11,6 +11,7 @@ import typing as tp
 import torch
 import torch.nn.functional as F
 from torch import nn
+from torch.nn import attention
 from torch.nn.attention.varlen import varlen_attn
 from torchtitan.models.attention import VarlenMetadata
 from torchtitan.models.llama3.model import args as llama_args
@@ -29,7 +30,9 @@ class Attention(llama.Attention):
     """TorchTitan's attention over packed sequences, causal or not, with RoPE only
     given ``freqs_cis`` (flash varlen attention in half precision on Ampere or
     newer GPUs for heads of at most 256 dimensions in multiples of 8, SDPA per
-    sequence otherwise)."""
+    sequence otherwise). Flash explicitly: ``varlen_attn`` prefers cuDNN where
+    eligible, which builds and keeps a graph for every new packed shape (host
+    memory growing without bound, and a rebuild at each new batch composition)."""
 
     def __init__(self, args: llama_args.TransformerModelArgs, causal: bool) -> None:
         super().__init__(args)
@@ -60,7 +63,8 @@ class Attention(llama.Attention):
             q, k, v = (t.to(half) for t in (q, k, v))
             cu_q, cu_k, max_q, max_k = meta
             causal = _VARLEN_CAUSAL if self.causal else {}
-            out = varlen_attn(q, k, v, cu_q, cu_k, max_q, max_k, **causal)
+            with attention.sdpa_kernel(attention.SDPBackend.FLASH_ATTENTION):
+                out = varlen_attn(q, k, v, cu_q, cu_k, max_q, max_k, **causal)
             out = tp.cast(torch.Tensor, out).to(dtype)
         else:
             lengths = meta.cu_seq_q.diff().tolist()

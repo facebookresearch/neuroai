@@ -160,7 +160,8 @@ class _Projection(nn.Module):
             return y.movedim(-1, 1)
         if self.kind == "patch_layers":
             rows = None if dim_indices is None else dim_indices.get(self.dim)
-            y = self.module(x.movedim(self.axis, 2), subject_ids, rows)
+            skip = None if mask is None else mask.movedim(self.axis - 1, 1)
+            y = self.module(x.movedim(self.axis, 2), subject_ids, rows, skip)
             return y.movedim(2, self.axis)
         if x.ndim != 3:
             raise ValueError(
@@ -645,8 +646,8 @@ class TokenizerModule(nn.Module):
     ) -> NamedTensor:
         """Project shared patches to encoder tokens.
 
-        A per-patch ``input_proj`` (patch CNN, or Mlp without batch norm) skips the
-        ``mask`` positions, whose tokens are zeros.
+        A per-patch ``input_proj`` (patch CNN, Mlp without batch norm, or PatchLayers)
+        skips the ``mask`` positions, whose tokens are zeros.
         """
         positions = patches.positions
         x = patches.align_to(BATCH, HIDDEN, *positions).tensor
@@ -842,7 +843,7 @@ class TokenizerModule(nn.Module):
         patches' (:attr:`NamedTensor.dim_indices`).
 
         With a boolean ``mask``, return only the masked tokens, ``(n_masked, out_dim)``;
-        a token-wise ``output_proj`` then projects only those.
+        a token-wise or PatchLayers ``output_proj`` then projects only those.
         """
         if mask is not None and self.output_proj.tokenwise:
             masked = mask.flatten().nonzero().squeeze(1)
@@ -851,6 +852,7 @@ class TokenizerModule(nn.Module):
             hidden.movedim(-1, 1),
             subject_ids=subject_ids,
             channel_positions=channel_positions,
+            mask=None if mask is None else ~mask,
             dim_indices=dim_indices,
         ).movedim(1, -1)
         return projected if mask is None else projected[mask]

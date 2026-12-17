@@ -582,3 +582,25 @@ def test_weights_cache_keeps_an_earlier_download(
     assert common.weights_cache("swift") == tmp_path / ".cache" / "neuraltrain" / "swift"
     (tmp_path / ".cache" / "brainai" / "swift").mkdir(parents=True)
     assert common.weights_cache("swift") == tmp_path / ".cache" / "brainai" / "swift"
+
+
+@pytest.mark.parametrize("unmerge", [False, True])
+def test_channel_merger_extra_features_split_colocated_channels(unmerge: bool) -> None:
+    positions = torch.rand(2, 1, 3).expand(2, 3, 3)  # one location, as a Neuromag triplet
+    features = torch.eye(3).expand(2, 3, 3)
+    padded = torch.full((2, 1, 6), common.INVALID_POS_VALUE)
+    positions = torch.cat([torch.cat([positions, features], dim=2), padded], dim=1)
+    merger = common.ChannelMerger(
+        n_virtual_channels=4,
+        fourier_emb_config=common.FourierEmb(n_freqs=None, total_dim=128, n_dims=3),
+        n_extra_features=3,
+        unmerge=unmerge,
+    ).build()
+    x = torch.randn(2, 4, 5)
+    out = merger(x, torch.zeros(2, dtype=torch.long), positions)
+    assert out.shape == (2, 4, 5) and out.isfinite().all()
+    if unmerge:
+        assert not torch.allclose(out[:, 0], out[:, 1])
+        assert not out[:, -1].any(), "padded channels must output 0"
+    with pytest.raises(ValueError, match="3 extra features"):
+        merger(x, torch.zeros(2, dtype=torch.long), positions[..., :5])
