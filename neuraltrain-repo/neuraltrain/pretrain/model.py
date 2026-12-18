@@ -341,7 +341,11 @@ class PretrainedModule(nn.Module):
             rows = drawn[0].dim_indices if drawn else None  # the group's draw
             patches = tokenizer.patchify(data, subsample=subsample, rows=rows)
             patches_by_modality[modality] = patches
-            valid_by_modality[modality] = tokenizer.token_validity(patches)
+            valid = tokenizer.token_validity(patches)
+            bad = tokenizer.bad_token_mask(patches) if subsample else None
+            if bad is not None:
+                valid = valid.like(valid.tensor & ~bad.to(valid.tensor.device))
+            valid_by_modality[modality] = valid
         return _PreparedBatch(
             tokens={},
             patches=patches_by_modality,
