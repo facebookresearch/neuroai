@@ -1,0 +1,54 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
+# Spikes-specific defaults applied on top of ``neuralbench/defaults/config.yaml`` when
+# the device is ``spikes``: sorted units, their spike times
+# binned into counts.
+
+data:
+  neuro:
+    name: SpikesExtractor
+    # 5 ms bins, the Neural Latents Benchmark's
+    frequency: 200.0
+    # raw counts, exact in the float16 cache
+    scaler: null
+    baseline: null
+    clamp: null
+    store_dtype: float16
+    # slot i holds each recording's i-th unit: recordings hold different units, in
+    # different numbers
+    channel_order: per_recording
+  # as iEEG's; units without a position (all, in the current studies) get zero
+  channel_positions:
+    n_spatial_dims: 3
+    # ``normalize`` min-maxes per recording and per axis; ``factor`` instead
+    # maps a fixed anatomical span onto the [0, 1] ``FourierEmb`` expects
+    normalize: null
+    # 1 / 0.230 m, MNI152NLin2009's widest field-of-view axis (y: -132..96 mm),
+    # which bounds both the MNI and ACPC mm montages
+    factor: 4.348
+    include_ref_eeg: false
+    zero_unknown: true
+# as iEEG's: slot i holds each recording's i-th unit, so the adapter keys on
+# position; with none known (all zero), it keeps each recording's first
+# n_virtual_channels units: 200 keeps every unit of the NLB datasets (at most 182),
+# Churchland2012Neural (192) and Chowdhury2020Area (167)
+downstream_model_wrapper:
+  channel_adapter_config:
+    n_virtual_channels: 200
+    fourier_emb_config:
+      n_freqs: null
+      total_dim: 1024
+      n_dims: 3
+    subject_layer: null
+    select_first_if_positions_equal: true
+  # probe-less: the brain model keeps its own head and the task's output size.
+  # Models with their own head override these; models carrying an internal
+  # merger set ``downstream_model_wrapper: null``.
+  aggregation: null
+  probe_config: null
+brain_model_config:
+  name: EEGNet

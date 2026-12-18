@@ -55,6 +55,17 @@ def test_dummy_predictor_reg():
     assert torch.allclose(y_pred, expected)
 
 
+def test_dummy_predictor_log_rates():
+    # spike counts, a loss reading log rates: the log of the mean count, at least
+    # half a spike over the training windows
+    y_train = torch.tensor([[0.0, 1.0], [0.0, 3.0]])
+    predictor = DummyPredictor().build(
+        load_targets=lambda: y_train, log_rate_targets=True
+    )
+    y_pred = predictor(torch.randn(4, 3, 20))
+    assert torch.allclose(y_pred, torch.tensor([0.25, 2.0]).log().expand(4, 2))
+
+
 def test_dummy_predictor_stratified_multilabel():
     # Per-class prevalences: [4/5, 2/5, 3/5, 1/5] = [0.8, 0.4, 0.6, 0.2]
     y_train = torch.tensor(

@@ -1195,6 +1195,23 @@ class IeegExtractor(MneRaw):
         return super()._preprocess_raw(raw, event)
 
 
+def _nwb_unit_names(nwb_file: tp.Any) -> list[str]:
+    """The channel name of each unit of an open NWB file, ``unit_<id>``, with its
+    electrode's id (``unit_<id>_<electrode id>``) where the file names one."""
+    units_id = nwb_file["units/id"][:]
+    if (
+        "units/electrodes" in nwb_file
+        and "general/extracellular_ephys/electrodes" in nwb_file
+    ):
+        unit_electrodes = nwb_file["units/electrodes"][:]
+        electrode_ids = nwb_file["general/extracellular_ephys/electrodes/id"][:]
+        return [
+            f"unit_{uid}_{electrode_ids[unit_electrodes[i]]}"
+            for i, uid in enumerate(units_id)
+        ]
+    return [f"unit_{uid}" for uid in units_id]
+
+
 class SpikesExtractor(_ChannelSlots, BaseExtractor):
     """Feature extractor for spike data in HDF5/NWB or pre-binned MNE format.
 
@@ -1207,14 +1224,19 @@ class SpikesExtractor(_ChannelSlots, BaseExtractor):
 
     Preprocessing steps, if specified, run in this order:
 
-    1. Spike binning or resampling to target frequency
-    2. Scaling
-    3. Scale factor (applied on segments)
-    4. Baseline correction (applied on segments)
-    5. Clamp (applied on segments)
+    1. Unit selection (``picks``, NWB only)
+    2. Spike binning or resampling to target frequency
+    3. Scaling
+    4. Scale factor (applied on segments)
+    5. Baseline correction (applied on segments)
+    6. Clamp (applied on segments)
 
     Parameters
     ----------
+    picks : str, optional
+        Units kept: a query on the columns of the NWB ``units`` table, as
+        :meth:`pandas.DataFrame.eval` reads it, e.g. ``"~heldout"`` for the units
+        the Neural Latents Benchmark holds in. All units if None.
     frequency : "native" or float, default="native"
         Target sampling frequency (Hz). If ``"native"``, uses the Spikes event's
         ``frequency``, for both formats.
@@ -1236,6 +1258,7 @@ class SpikesExtractor(_ChannelSlots, BaseExtractor):
     """
 
     event_types: tp.Literal["Spikes"] = "Spikes"
+    picks: str | None = None
     frequency: tp.Literal["native"] | float = "native"
     offset: float = 0.0
     baseline: tuple[float, float] | None = None
@@ -1258,7 +1281,8 @@ class SpikesExtractor(_ChannelSlots, BaseExtractor):
 
     def _exclude_from_cache_uid(self) -> list[str]:
         prev = super()._exclude_from_cache_uid()
-        return prev + ["baseline", "offset", "scale_factor", "clamp"]
+        # channel_order lays the cached recordings out at call time, as for MneRaw
+        return prev + ["baseline", "offset", "scale_factor", "clamp", "channel_order"]
 
     def model_post_init(self, log__: tp.Any) -> None:
         super().model_post_init(log__)
@@ -1316,20 +1340,27 @@ class SpikesExtractor(_ChannelSlots, BaseExtractor):
             bin_indices = np.clip(bin_indices, 0, n_bins - 1)
             np.add.at(data[row_idx, :], bin_indices, 1)
 
-        if (
-            "units/electrodes" in nwb_file
-            and "general/extracellular_ephys/electrodes" in nwb_file
-        ):
-            unit_electrodes = nwb_file["units/electrodes"][:]
-            electrode_ids = nwb_file["general/extracellular_ephys/electrodes/id"][:]
-            ch_names = [
-                f"unit_{uid}_{electrode_ids[unit_electrodes[i]]}"
-                for i, uid in enumerate(units_id)
-            ]
-        else:
-            ch_names = [f"unit_{uid}" for uid in units_id]
+        return data, _nwb_unit_names(nwb_file)
 
-        return data, [str(n) for n in ch_names]
+    @staticmethod
+    def _pick_units(nwb_file: tp.Any, picks: str) -> np.ndarray:
+        """Mask of the units of an NWB file that the query *picks* selects, on the
+        columns of its ``units`` table holding one value per unit."""
+        units = nwb_file["units"]
+        n_units = len(units["id"])
+        columns = {}
+        for name, values in units.items():
+            # ragged columns (spike_times, obs_intervals...) come with an index
+            if name.endswith("_index") or f"{name}_index" in units:
+                continue
+            if values.ndim != 1 or len(values) != n_units:
+                continue
+            column = values[:]
+            columns[name] = column.astype(str) if column.dtype.kind in "SO" else column
+        keep = np.asarray(pd.DataFrame(columns).eval(picks), dtype=bool)
+        if keep.shape != (n_units,):
+            raise ValueError(f"picks={picks!r} gives no boolean per unit: {keep.shape}")
+        return keep
 
     def _preprocess_spikes(self, event: etypes.Spikes) -> TimedArray:
         import h5py  # type: ignore[import-untyped]
@@ -1343,7 +1374,12 @@ class SpikesExtractor(_ChannelSlots, BaseExtractor):
         h5py_or_raw = event.read()
         if isinstance(h5py_or_raw, h5py.File):
             data, ch_names = self._bin_spikes(h5py_or_raw, sfreq)
+            if self.picks is not None:
+                keep = self._pick_units(h5py_or_raw, self.picks)
+                data, ch_names = data[keep], list(compress(ch_names, keep))
             h5py_or_raw.close()
+        elif self.picks is not None:
+            raise ValueError("picks selects units of an NWB file, not of a Raw")
         elif isinstance(h5py_or_raw, mne.io.RawArray):
             raw = h5py_or_raw
             loaded_sfreq = float(raw.info["sfreq"])

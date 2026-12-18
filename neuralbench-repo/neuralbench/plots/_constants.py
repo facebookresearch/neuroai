@@ -71,6 +71,7 @@ METRIC_HIGHER_IS_BETTER: dict[str, bool] = {
     "test/mae": False,
     "test/bmae": False,
     "test/CER": False,
+    "test/bits_per_spike": True,
     "test/full_retrieval/inv_norm_rank_median": True,
     "test/full_retrieval/inv_norm_rank_mean": True,
     "test/full_retrieval/inv_norm_rank_median_subject-agg": True,
@@ -90,6 +91,8 @@ METRIC_PERFECT_SCORE: dict[str, float] = {
     "test/mae": 0.0,
     "test/bmae": 0.0,
     "test/CER": 0.0,
+    # unbounded above; NLB'21's baselines score 0.12-0.37 (5 ms bins)
+    "test/bits_per_spike": 1.0,
     # inv_norm_rank: [0, 1], 1.0 = true item always first
     "test/full_retrieval/inv_norm_rank_median": 1.0,
     "test/full_retrieval/inv_norm_rank_mean": 1.0,

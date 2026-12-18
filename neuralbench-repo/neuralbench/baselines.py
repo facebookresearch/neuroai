@@ -33,6 +33,8 @@ from neuraltrain.models.base import BaseBrainModelConfig, BrainModelBuildContext
 from neuraltrain.models.common import INVALID_POS_VALUE
 from neuraltrain.models.utils import inject_from_context
 
+from .utils import log_mean_count
+
 LOGGER = logging.getLogger(__name__)
 
 ChannelReduction: tp.TypeAlias = tp.Callable[[torch.Tensor, torch.Tensor], torch.Tensor]
@@ -49,6 +51,9 @@ class FitOnceBuildContext(BrainModelBuildContext):
     ctc_blank_idx : int or None
         Blank-token index of a CTC loss (``None`` for other tasks), for
         :class:`DummyPredictor`'s most-frequent-character baseline.
+    log_rate_targets : bool
+        Whether the loss reads the predictions as log rates of count targets
+        (``PoissonNLLLoss(log_input=True)``), for :class:`DummyPredictor`'s mean.
     load_targets : callable or None
         Loads the (train, optionally train+val) targets on demand.
     load_neuro_targets : callable or None
@@ -60,6 +65,7 @@ class FitOnceBuildContext(BrainModelBuildContext):
     """
 
     ctc_blank_idx: int | None = None
+    log_rate_targets: bool = False
     load_targets: tp.Callable[[], torch.Tensor] | None = None
     load_neuro_targets: tp.Callable[[], tuple[torch.Tensor, torch.Tensor]] | None = None
     load_reduced_neuro_targets: (
@@ -1168,7 +1174,8 @@ class DummyPredictor(BaseFitOnceModelConfig):
           prevalence in the training set (multilabel classification,
           stochastic output).  Produces macro-F1 scores that reflect the
           class prior rather than collapsing to 0 on rare-class tasks.
-        - ``"mean"``: predict the mean of the targets (regression).
+        - ``"mean"``: predict the mean of the targets (regression), or its log
+          when the loss reads log rates (Poisson counts).
         - ``"auto"``: automatically pick a mode based on the dtype and shape
           of the targets.  Multilabel integer targets resolve to
           ``"stratified_multilabel"``.
@@ -1187,6 +1194,7 @@ class DummyPredictor(BaseFitOnceModelConfig):
         load_targets: tp.Callable[[], torch.Tensor] | None = None,
         ctc_blank_idx: int | None = None,
         n_outputs: int | None = None,
+        log_rate_targets: bool = False,
     ) -> "DummyPredictorModel | DummyCtcSequenceModel":
         """Fit the dummy predictor on the (train, optionally train+val) targets.
 
@@ -1199,13 +1207,16 @@ class DummyPredictor(BaseFitOnceModelConfig):
             "DummyPredictor requires `load_targets` in the build context."
         )
         y_train = load_targets()
-        return self._build_from_targets(y_train, ctc_blank_idx, n_outputs)
+        return self._build_from_targets(
+            y_train, ctc_blank_idx, n_outputs, log_rate_targets
+        )
 
     def _build_from_targets(
         self,
         y_train: torch.Tensor,
         blank_idx: int | None = None,
         n_classes: int | None = None,
+        log_rate_targets: bool = False,
     ) -> "DummyPredictorModel | DummyCtcSequenceModel":
         # CTC: blank-padded (n_samples, max_length) label sequences, whatever mode
         if blank_idx is not None:
@@ -1247,6 +1258,8 @@ class DummyPredictor(BaseFitOnceModelConfig):
             return DummyPredictorModel(probs=probs, random_state=self.random_state)
         if mode == "mean":
             out = y_train.mean(dim=0)
+            if log_rate_targets:
+                out = log_mean_count(out, len(y_train))
             return DummyPredictorModel(out=out.float())
         raise ValueError(f"Unsupported mode: {mode}")
 

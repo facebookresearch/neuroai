@@ -2385,6 +2385,64 @@ def test_spikes_extractor(tmp_path: Path) -> None:
     data_cl = extractor(event, start=0.0, duration=5.0)
     assert data_cl.abs().max() <= 0.5
 
+    with h5py.File(fp, "a") as f:
+        f["units/heldout"] = np.arange(n_units) % 2 == 1
+        f["units/location"] = np.array([b"M1", b"PMd"])[np.arange(n_units) % 2]
+    every = ns.extractors.SpikesExtractor()(event, start=0.0, duration=5.0)
+    for picks, kept in [("~heldout", 0), ("heldout", 1), ("location == 'PMd'", 1)]:
+        extractor = ns.extractors.SpikesExtractor(picks=picks)
+        data = extractor(event, start=0.0, duration=5.0)
+        assert torch.equal(data, every[kept::2]), picks
+
+    # no electrode position: 0 with zero_unknown, INVALID_VALUE otherwise
+    invalid = ns.extractors.ChannelPositions.INVALID_VALUE
+    for zero_unknown, value in [(True, 0.0), (False, invalid)]:
+        positions = ns.extractors.ChannelPositions(
+            n_spatial_dims=3, zero_unknown=zero_unknown
+        ).build(ns.extractors.SpikesExtractor())
+        positions.prepare(pd.DataFrame([event]))
+        out = positions(event, start=0.0, duration=5.0)
+        assert out.shape == (n_units, 3) and bool((out == value).all())
+    # units at their electrodes' positions; the last one unknown
+    xyz = rng.uniform(-0.05, 0.05, size=(n_units, 3))
+    xyz[-1] = np.nan
+    with h5py.File(fp, "a") as f:
+        for k, column in zip("xyz", xyz.T):
+            f[f"general/extracellular_ephys/electrodes/{k}"] = column
+    positions = ns.extractors.ChannelPositions(
+        n_spatial_dims=3, normalize=None, zero_unknown=True
+    ).build(ns.extractors.SpikesExtractor(picks="~heldout"))
+    positions.prepare(pd.DataFrame([event]))
+    out = positions(event, start=0.0, duration=5.0)
+    expected = np.nan_to_num(xyz[::2], nan=0.0)  # held-in: the even units
+    np.testing.assert_allclose(out.numpy(), expected, rtol=1e-5)
+    # regions: each unit's electrode location, as DKT codes; unlabeled units invalid
+    labels = ["ctx-lh-precentral", "ctx-lh-postcentral", "", "ctx-precentral", ""]
+    with h5py.File(fp, "a") as f:
+        f["general/extracellular_ephys/electrodes/location"] = np.array(
+            labels, dtype=h5py.string_dtype()
+        )
+    regions = ns.extractors.ChannelRegions().build(ns.extractors.SpikesExtractor())
+    regions.prepare(pd.DataFrame([event]))
+    codes = regions(event, start=0.0, duration=5.0)
+    atlas = list(ns.extractors.channels.DKT_ATLAS)
+    lh, rh = atlas.index("ctx-lh-precentral"), atlas.index("ctx-rh-precentral")
+    assert codes[0].tolist() == [lh, -1]
+    assert codes[1].tolist() == [atlas.index("ctx-lh-postcentral"), -1]
+    assert codes[3].tolist() == [lh, rh]  # no hemisphere: both
+    assert codes[2].tolist() == codes[4].tolist() == [-1, -1]
+    # units naming no electrode take the location all electrodes share
+    with h5py.File(fp, "a") as f:
+        del f["units/electrodes"]
+        del f["general/extracellular_ephys/electrodes/location"]
+        f["general/extracellular_ephys/electrodes/location"] = np.array(
+            ["ctx-lh-precentral"] * n_units, dtype=h5py.string_dtype()
+        )
+    regions = ns.extractors.ChannelRegions().build(ns.extractors.SpikesExtractor())
+    regions.prepare(pd.DataFrame([event]))
+    codes = regions(event, start=0.0, duration=5.0)
+    assert codes[:, 0].tolist() == [lh] * n_units
+
 
 @pytest.mark.parametrize("fill_non_finite", [None, 0.0, -999.0])
 def test_fill_non_finite(tmp_path: Path, fill_non_finite: float | None) -> None:
