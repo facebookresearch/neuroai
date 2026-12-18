@@ -131,6 +131,24 @@ def test_sound_keeps_provided_duration(
     assert "capping it to the end of the file" in caplog.text
 
 
+def test_audio_channel(tmp_path: Path) -> None:
+    fp = tmp_path / "stereo.wav"
+    Fs = 100
+    stereo = np.stack([np.linspace(-0.5, 0.5, 2 * Fs), np.zeros(2 * Fs)], axis=1)
+    stereo[::50, 1] = 0.9  # a trigger pulse on the second channel
+    scipy.io.wavfile.write(fp, Fs, stereo.astype(np.float32))
+    base = dict(type="Audio", start=0.0, timeline="t", filepath=fp)
+    whole = etypes.Audio.from_dict(base)
+    first = etypes.Audio.from_dict(dict(base, channel=0))
+    assert whole.read().shape == (2 * Fs, 2)
+    np.testing.assert_allclose(first.read().numpy()[:, 0], stereo[:, 0], atol=1e-6)
+    assert first.read().shape == (2 * Fs, 1)
+    assert first._splittable_event_uid() == whole._splittable_event_uid() + "_ch0"
+    assert "channel" not in whole.to_dict(), "events without a channel keep their columns"
+    df = ns.events.standardize_events(pd.DataFrame([base, dict(base, start=3.0)]))
+    assert "channel" not in df.columns
+
+
 def test_meg(tmp_path: Path) -> None:
     fp = tmp_path / "test_raw.fif"
     n_channels, sfreq, duration = 4, 64, 60

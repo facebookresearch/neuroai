@@ -636,6 +636,33 @@ def test_similarity_split_cluster_cache(sentence_events, tmp_path: Path) -> None
     assert len(list(stored.keys())) == 1, "the clusters must be stored"
 
 
+def test_similarity_split_keystrokes(sentence_events) -> None:
+    # Levy2026Noninvasive: each keystroke takes its sentence's split
+    sentences = sentence_events.loc[sentence_events.type == "Sentence", "text"].tolist()
+    keys = pd.DataFrame(
+        [
+            dict(
+                type="Keystroke",
+                start=float(i),
+                duration=0.1,
+                timeline="tl",
+                sentence=text,
+            )
+            for i, text in enumerate(sentences * 2)
+        ]
+    )
+    transform = transforms.SimilaritySplit(
+        stim_event_type="Keystroke",
+        valid_split_ratio=0.33,
+        test_split_ratio=0.33,
+        threshold=0.2,
+        use_sklearn_split=True,
+    )
+    output = transform(keys)
+    assert set(output["split"]) == {"train", "val", "test"}
+    assert (output.groupby("sentence").split.nunique() == 1).all()
+
+
 def test_add_onset_events():
     eeg = dict(type="Eeg", start=0.0, duration=60.0, frequency=100.0, filepath=":.fif")
     labels = [

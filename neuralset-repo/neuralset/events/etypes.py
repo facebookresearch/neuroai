@@ -84,6 +84,9 @@ class Audio(BaseSplittableEvent):
     modality : Literal["heard", "spoken"], optional
         Whether the participant heard the sound, or produced it (e.g. a
         recording of their own voice). Default: None
+    channel : int, optional
+        Read only this channel of the file (e.g. a stereo wav whose other channel
+        carries triggers); ``None`` reads every channel. Default: None
 
     Returns
     -------
@@ -107,6 +110,7 @@ class Audio(BaseSplittableEvent):
 
     requirements: tp.ClassVar[tuple[str, ...]] = ("soundfile",)
     modality: tp.Literal["heard", "spoken"] | None = None
+    channel: int | None = None
 
     def model_post_init(self, log__: tp.Any) -> None:
         if self._missing_duration_or_frequency():
@@ -116,6 +120,17 @@ class Audio(BaseSplittableEvent):
             info = soundfile.info(str(self.filepath))
             self._fill_from_file(info.samplerate, info.duration)
         super().model_post_init(log__)
+
+    def to_dict(self) -> dict[str, tp.Any]:
+        out = super().to_dict()
+        if self.channel is None:  # events without a channel keep their columns
+            del out["channel"]
+        return out
+
+    def _splittable_event_uid(self) -> str:
+        uid = super()._splittable_event_uid()
+        # one channel's features apart from the whole file's
+        return uid if self.channel is None else f"{uid}_ch{self.channel}"
 
     def _read(self) -> tp.Any:
         import soundfile
@@ -127,6 +142,8 @@ class Audio(BaseSplittableEvent):
         num = sr.to_ind(self.duration)
         fp = str(self.filepath)
         wav = soundfile.read(fp, start=offset, frames=num)[0]
+        if self.channel is not None:
+            wav = wav.reshape(len(wav), -1)[:, self.channel]
         if len(wav) < num:
             utils.warn_once(
                 f"Audio event reads past the end of {fp} (offset={self.offset}s, "

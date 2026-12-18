@@ -22,6 +22,29 @@ from .common import (
 
 logger = logging.getLogger(__name__)
 
+#: LaBraM electrode of KIT sensors MEG 001-MEG 208 (Gwilliams2022Neural's helmet, nearest
+#: standard_1005 position), as in NeuralBench-MEG v0.1's channel_mappings/labram.json
+_KIT_208 = (
+    "C2 CCP2 CPZ CPZ CP1 CP1 FCZ C2 FCZ CPZ CCP2 CCP1 C1 P2 CP1 PZ F7 FCZ CZ FCZ CZ "
+    "CZ CP2 FC2 AF3 AF1 AFZ AF4 F4 F2 FC1 AF2 CP5 CCP1 C1 FC1 F9 FC5 FC3 F3 AF1 AF2 "
+    "F1 FC2 FZ FZ AF1 F1 F5 CCP5 F3 FC5 P5 FC5 FT9 FC3 FC4 M2 FT10 F10 FT10 F6 F4 "
+    "IZ TTP7h P7 T7 C3 CP3 AF7 C5 AF9 F4 F6 FC6 FC6 FC4 F8 C6 TPP8h FC2 F1 FC5 F7 "
+    "FT7 AF7 F9 FT9 AF4 AF4 F4 F6 AF1 AF2 FC1 F2 F9 TP7 C3 CP5 C5 F5 F3 FT9 FC4 F10 "
+    "FZ AFZ F3 AFZ AF3 AF3 TP9 FC6 P9 A1 M1 TTP7h P7 T7 AF8 FT8 FT8 FC6 FC4 M2 FT10 "
+    "FC6 PO10 F10 CP6 C6 C4 FC5 FC3 P9 TP8 T8 P10 TP10 A2 TPP8h TP8 FT10 P9 C3 PO10 "
+    "TP9 PO9 M1 PO9 CP3 P8 PO10 CP6 P10 PO10 F10 T10 TP10 IZ P3 PO7 PO3 PO3 P5 T9 "
+    "FT9 PO8 O2 OZ PO6 CP4 C4 CP2 P6 O1 O1 PO7 IZ PO9 PO9 PO9 PO1 P2 P2 PZ P4 CCP6 "
+    "P4 C6 CCP4 IZ IZ PO4 PO2 POZ P3 P1 P3 PO2 PO4 PO6 P5 IZ PO8 IZ PO10"
+).split()
+
+
+def _kit_electrode(name: str) -> str | None:
+    """``_KIT_208``'s electrode for a KIT sensor name (``MEG 001``), else None."""
+    digits = name[4:] if name.startswith("MEG ") else ""
+    if len(digits) == 3 and digits.isdigit() and 1 <= int(digits) <= len(_KIT_208):
+        return _KIT_208[int(digits) - 1]
+    return None
+
 
 def _build_channel_remapping(
     ch_names: list[str],
@@ -31,7 +54,8 @@ def _build_channel_remapping(
 
     Mapping priority (per channel):
 
-    1. ``channel_mapping`` (explicit user override)
+    1. ``channel_mapping`` (explicit user override); a KIT sensor name
+       (``MEG 001`` ... ``MEG 208``) absent from it takes ``_KIT_208``'s electrode
     2. Direct case-insensitive name match against ``LABRAM_CHANNEL_ORDER`` --
        the dataset name maps to the canonical LABRAM-cased version.
     3. Bipolar fallback -- for names like ``"Fp1-F3"``, try matching the anode
@@ -60,10 +84,16 @@ def _build_channel_remapping(
     result: dict[str, str] = {}
     n_bipolar_fallback = 0
     for name in ch_names:
-        if channel_mapping and name in channel_mapping:
-            override = canonicalise(channel_mapping[name])
+        key = name
+        if channel_mapping and key not in channel_mapping and key.startswith("MEG "):
+            key = key.replace(" ", "")  # Neuromag files write MEG 0111 or MEG0111
+        if channel_mapping and key in channel_mapping:
+            override = canonicalise(channel_mapping[key])
             if override is not None:
                 result[name] = override
+            continue
+        if (kit := _kit_electrode(name)) is not None:  # KIT names: not in the mapping
+            result[name] = labram_upper[kit.upper()]
             continue
         canonical, used_anode = resolve_with_anode_fallback(name, canonicalise)
         if canonical is None:
