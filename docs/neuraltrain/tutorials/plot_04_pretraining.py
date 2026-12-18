@@ -79,7 +79,8 @@ fig.tight_layout()
 # ``brain_model_config`` is a :class:`~neuraltrain.pretrain.model.PretrainedModel`,
 # with one :class:`~neuraltrain.pretrain.tokenizer.Tokenizer` per modality. A
 # tokenizer owns its ``neuralset`` extractor (the experiment adds it to the
-# segmenter), its patchifiers, its loss and its metrics:
+# segmenter), its patchifiers, and its targets: here the patch itself
+# (``Reconstruction``), with its loss and its metrics:
 #
 # - ``neuro``: the MEG of each window, cut into time patches of 5 samples, each
 #   patch of all 306 channels a token, reconstructed with an MSE;
@@ -132,10 +133,15 @@ experiment = pretrain.PretrainingExperiment(
                 "patchifiers": {
                     "time": {"name": "NonOverlapping", "dim": -1, "patch_size": 5}
                 },
-                "loss": {"name": "MSELoss"},
-                "metrics": [
-                    {"name": "OnlinePearsonCorr", "log_name": "pearson", "dim": 1}
-                ],
+                "targets": {
+                    "patch": {
+                        "name": "Reconstruction",
+                        "loss": {"name": "MSELoss"},
+                        "metrics": [
+                            {"name": "OnlinePearsonCorr", "log_name": "pearson", "dim": 1}
+                        ],
+                    }
+                },
             },
             "labels": {
                 "extractor": {
@@ -144,14 +150,19 @@ experiment = pretrain.PretrainingExperiment(
                     "event_field": "code",
                     "return_one_hot": True,
                 },
-                "loss": {"name": "CrossEntropyLoss"},
-                "metrics": [
-                    {
-                        "name": "Accuracy",
-                        "log_name": "acc",
-                        "kwargs": {"task": "multiclass"},
+                "targets": {
+                    "patch": {
+                        "name": "Classes",
+                        "loss": {"name": "CrossEntropyLoss"},
+                        "metrics": [
+                            {
+                                "name": "Accuracy",
+                                "log_name": "acc",
+                                "kwargs": {"task": "multiclass"},
+                            }
+                        ],
                     }
-                ],
+                },
             },
         },
         "train_masking": {
@@ -210,7 +221,7 @@ with torch.no_grad():
             unpacked(batch),
             masking={"decoding": pretrain.ModalityMask(modality="labels")},
         )
-        decoded = outputs["labels"]["decoding"]
+        decoded = outputs["labels"]["decoding"]["patch"]
         predicted.append(decoded["pred"].argmax(dim=-1))
         true.append(decoded["target"][decoded["mask"]])
 predicted, true = torch.cat(predicted), torch.cat(true)

@@ -19,7 +19,6 @@ not patchified is folded into the patch hidden dimension.
 """
 
 import inspect
-import math
 import typing as tp
 
 import pydantic
@@ -27,18 +26,15 @@ import torch
 from torch import nn
 
 import neuralset as ns
-from neuraltrain.losses import BaseLoss
-from neuraltrain.metrics import BaseMetric
 from neuraltrain.models import base as model_base
 from neuraltrain.models.common import ChannelMerger, Mlp, PatchLayers, SubjectLayers
 
 from . import losses  # noqa: F401  (registers SpectralLoss)
-from .losses import weighted_mean
+from . import targets as targets_
 from .named import BATCH, HIDDEN, NamedTensor
 from .patching import Patchifier
 from .pos_embedding import _PositionalEmbeddingModule
 from .projections import ConvStackPatchCnn, StridedPatchCnn
-from .quantization import ResidualQuantizer, ResidualQuantizerModule
 from .utils import FeatureSpec
 
 
@@ -73,7 +69,6 @@ class _Projection(nn.Module):
         in_dim: int,
         out_dim: int,
         *,
-        allow_channel_merger_adapter: bool = False,
         patch_counts: tp.Mapping[str, int] | None = None,
         samples_per_channel: int = 1,
     ) -> None:
@@ -107,7 +102,7 @@ class _Projection(nn.Module):
             required_dim = in_dim if config.unmerge else out_dim
             if virtual_width == required_dim:
                 self.virtual_proj = nn.Identity()
-            elif allow_channel_merger_adapter:
+            elif config.adapter:
                 self.virtual_proj = (
                     nn.Linear(in_dim, virtual_width)
                     if config.unmerge
@@ -116,16 +111,16 @@ class _Projection(nn.Module):
             else:
                 matching_channels, remainder = divmod(required_dim, samples_per_channel)
                 fix = (
-                    f"Set n_virtual_channels={matching_channels} or enable "
+                    f"Set n_virtual_channels={matching_channels} or "
                     if remainder == 0
-                    else "No virtual-channel count matches this width; enable "
+                    else "No virtual-channel count matches this width; set "
                 )
                 raise ValueError(
                     f"ChannelMerger(unmerge={config.unmerge}) has "
                     f"n_virtual_channels={config.n_virtual_channels} and "
                     f"samples_per_channel={samples_per_channel} (width {virtual_width}), "
                     f"but this tokenizer projection requires {required_dim}. "
-                    f"{fix}Tokenizer.allow_channel_merger_adapter."
+                    f"{fix}adapter=True."
                 )
             self.module = config.build()
             self.unmerge = config.unmerge
@@ -313,23 +308,11 @@ class Tokenizer(pydantic.BaseModel):
     """Config for a patchifier-plus-projection tokenizer.
 
     - ``feature_encoder``: optional transform of the extractor tensor before
-      patchification, shared by the encoder input and the reconstruction target.
-    - ``loss``, ``metrics``: reconstruction loss and logged metrics; ``loss_weight``
-      scales this modality's term.
-    - ``target_normalization``: per-patch (MAE-style) normalization of continuous
-      targets.
-    - ``mask_zero_targets``: exactly-zero patch members (padding, the fMRI medial
-      wall, missing structures) stay out of the normalization, the loss, the metrics
-      and the patch stats.
-    - ``regressed_target_stats``: patch stats (``mean``, ``log_std``) predicted in a
-      term of their own, out of the codebooks: ``regressed_target_stats_weight``
-      times their MSE, each stat standardized by its batch variance (1 when
-      predicting the batch mean, as the normalized patch). Requires
-      ``target_normalization``.
-    - ``quantizer``: residual-VQ codes replace continuous targets (train with
-      ``CodeCrossEntropyLoss``); metrics compare the decoded codewords to the target.
-    - ``noise_tolerance``: weights each token's loss by how clean its patch looks
-      (:meth:`TokenizerModule.target_weights`); requires ``quantizer``.
+      patchification, shared by the encoder input and the targets.
+    - ``targets``: what is predicted of the patches, by name, each through its own
+      head and with its loss (:class:`~neuraltrain.pretrain.targets.Target`, e.g. the
+      patch itself, :class:`~neuraltrain.pretrain.targets.Reconstruction`); none for a
+      modality that is only an input.
     - ``bad_tokens``: patches out of the pretraining objective
       (:meth:`TokenizerModule.bad_token_mask`); the encoder outputs of
       :meth:`~neuraltrain.pretrain.model.PretrainedModule.encode` keep every patch.
@@ -338,52 +321,10 @@ class Tokenizer(pydantic.BaseModel):
     model_config = pydantic.ConfigDict(extra="forbid")
     extractor: ns.BaseExtractor
     patchifiers: dict[str, Patchifier] = pydantic.Field(default_factory=dict)
-    target_normalization: bool = False
-    mask_zero_targets: bool = False
-    regressed_target_stats: tuple[tp.Literal["mean", "log_std"], ...] = ()
-    regressed_target_stats_weight: float = pydantic.Field(default=1.0, gt=0.0)
-    noise_tolerance: float | None = pydantic.Field(default=None, gt=1.0)
+    targets: dict[str, targets_.Target] = pydantic.Field(default_factory=dict)
     bad_tokens: BadTokenRule | None = None
     feature_encoder: model_base.BaseBrainModelConfig | None = None
     input_proj: model_base.BaseModelConfig = pydantic.Field(default_factory=Mlp)
-    output_proj: model_base.BaseModelConfig = pydantic.Field(default_factory=Mlp)
-    allow_channel_merger_adapter: bool = pydantic.Field(
-        default=False,
-        description=(
-            "Allow an extra learned linear adapter when a ChannelMerger's "
-            "virtual-channel count differs from the encoder/decoder width. "
-            "Over patches of several samples (channel axis unpatched), a "
-            "ChannelMerger has n_virtual_channels per sample, merged or unmerged "
-            "with the same spatial weights. "
-            "Applies to input and output projections; matching widths need "
-            "no adapter. Has no effect on Mlp or SubjectLayers."
-        ),
-    )
-    quantizer: ResidualQuantizer | None = None
-    loss: BaseLoss | None = None
-    loss_weight: float = 1.0
-    metrics: list[BaseMetric] = pydantic.Field(default_factory=list)
-
-    @pydantic.model_validator(mode="after")
-    def _stats_need_normalization(self) -> "Tokenizer":
-        stats = self.regressed_target_stats
-        if stats:
-            if len(set(stats)) != len(stats):
-                raise ValueError(f"regressed_target_stats={stats} has duplicates")
-            if not self.target_normalization:
-                raise ValueError(
-                    f"regressed_target_stats={stats} requires target_normalization=True"
-                )
-        if self.noise_tolerance is not None and self.quantizer is None:
-            raise ValueError(
-                f"noise_tolerance={self.noise_tolerance} requires a quantizer"
-            )
-        if self.mask_zero_targets and self.quantizer is not None:
-            raise ValueError(
-                "mask_zero_targets masks patch members: it needs continuous targets, "
-                "without quantizer"
-            )
-        return self
 
     def build(
         self,
@@ -397,17 +338,10 @@ class Tokenizer(pydantic.BaseModel):
             feature_spec=feature_spec,
             modality=modality,
             patchifiers=self.patchifiers,
-            target_normalization=self.target_normalization,
-            mask_zero_targets=self.mask_zero_targets,
-            regressed_target_stats=self.regressed_target_stats,
-            regressed_target_stats_weight=self.regressed_target_stats_weight,
-            noise_tolerance=self.noise_tolerance,
+            targets=self.targets,
             bad_tokens=self.bad_tokens,
             feature_encoder=self.feature_encoder,
             input_proj=self.input_proj,
-            output_proj=self.output_proj,
-            allow_channel_merger_adapter=self.allow_channel_merger_adapter,
-            quantizer=self.quantizer,
             encoder_dim=encoder_dim,
             decoder_dim=encoder_dim if decoder_dim is None else decoder_dim,
             modality_embedding=modality_embedding,
@@ -417,9 +351,8 @@ class Tokenizer(pydantic.BaseModel):
 class TokenizerModule(nn.Module):
     """Runtime tokenizer module with patchify/embed/unembed operations.
 
-    ``input_proj`` maps patch vectors to encoder width. ``output_proj`` maps
-    encoder/decoder outputs back to the patch hidden size used by the configured
-    reconstruction loss.
+    ``input_proj`` maps patch vectors to encoder width; each target's head (:attr:`heads`)
+    maps decoder outputs to that target's outputs.
     """
 
     def __init__(
@@ -427,30 +360,18 @@ class TokenizerModule(nn.Module):
         feature_spec: FeatureSpec,
         modality: str,
         patchifiers: dict[str, Patchifier],
-        target_normalization: bool,
+        targets: dict[str, targets_.Target],
         feature_encoder: model_base.BaseBrainModelConfig | None,
         input_proj: model_base.BaseModelConfig,
-        output_proj: model_base.BaseModelConfig,
         encoder_dim: int,
         decoder_dim: int,
         modality_embedding: bool,
-        quantizer: ResidualQuantizer | None = None,
-        regressed_target_stats: tp.Sequence[str] = (),
-        regressed_target_stats_weight: float = 1.0,
-        noise_tolerance: float | None = None,
         bad_tokens: BadTokenRule | None = None,
-        allow_channel_merger_adapter: bool = False,
-        mask_zero_targets: bool = False,
     ) -> None:
         super().__init__()
         self.feature_spec = feature_spec
         self.modality = modality
         self.patchifiers = patchifiers
-        self.target_normalization = target_normalization
-        self.mask_zero_targets = mask_zero_targets
-        self.regressed_target_stats = tuple(regressed_target_stats)
-        self.regressed_target_stats_weight = regressed_target_stats_weight
-        self.noise_tolerance = noise_tolerance
         self.bad_tokens = bad_tokens
         self.modality_embedding = modality_embedding
         source_shape = feature_spec.shape
@@ -474,39 +395,30 @@ class TokenizerModule(nn.Module):
             patchifiers, decoder_dim, feature_frequency, shape
         )
         patch_dim = self._compute_patch_dim(shape)
-        self.patch_dim = patch_dim
         patch_counts = self._patch_counts(shape)
-        samples_per_channel = 1
-        if len(shape) == 2 and (
-            isinstance(input_proj, ChannelMerger)
-            or isinstance(output_proj, ChannelMerger)
-        ):
-            by_axis = self._patchifiers_by_axis(3)
-            if 1 not in by_axis and 2 in by_axis:
-                _, samples_per_channel = by_axis[2][1].patch_shape(shape[1])
-        self.input_proj = _Projection(
-            input_proj,
-            patch_dim,
-            encoder_dim,
-            allow_channel_merger_adapter=allow_channel_merger_adapter,
-            patch_counts=patch_counts,
-            samples_per_channel=samples_per_channel,
+        by_axis = self._patchifiers_by_axis(len(shape) + 1)
+        channels = len(shape) == 2 and 1 not in by_axis and 2 in by_axis
+
+        def projection(
+            config: model_base.BaseModelConfig, in_dim: int, out_dim: int, width: int
+        ) -> _Projection:
+            """``width``: of the per-patch side, ``channels`` members by channel."""
+            return _Projection(
+                config,
+                in_dim,
+                out_dim,
+                patch_counts=patch_counts,
+                samples_per_channel=width // shape[0] if channels else 1,
+            )
+
+        self.input_proj = projection(input_proj, patch_dim, encoder_dim, patch_dim)
+        self.targets: dict[str, targets_.TargetModule] = nn.ModuleDict(  # type: ignore[assignment]
+            {name: t.build(feature_spec, patch_dim) for name, t in targets.items()}
         )
-        target_dim = patch_dim
-        self.quantizer: ResidualQuantizerModule | None = None
-        if quantizer is not None:
-            self.quantizer = quantizer.build(patch_dim)
-            target_dim = self.quantizer.output_dim
-        target_dim += len(self.regressed_target_stats)
-        self.target_dim = target_dim
-        self.output_proj = _Projection(
-            output_proj,
-            decoder_dim,
-            target_dim,
-            allow_channel_merger_adapter=allow_channel_merger_adapter,
-            patch_counts=patch_counts,
-            samples_per_channel=samples_per_channel,
-        )
+        self.heads: dict[str, _Projection] = nn.ModuleDict()  # type: ignore[assignment]
+        for name, target in targets.items():
+            n_outputs = self.targets[name].n_outputs
+            self.heads[name] = projection(target.head, decoder_dim, n_outputs, n_outputs)
         if modality_embedding:
             self.encoder_modality_embed = nn.Parameter(torch.randn(encoder_dim) * 0.02)
             self.decoder_modality_embed = nn.Parameter(torch.randn(decoder_dim) * 0.02)
@@ -740,131 +652,21 @@ class TokenizerModule(nn.Module):
             modality_embed,
         )
 
-    def reconstruction_target(
-        self,
-        patches: NamedTensor,
-    ) -> NamedTensor:
-        """Return a detached reconstruction target from shared patches.
-
-        Continuous targets are patch vectors, optionally normalized per patch.
-        Categorical targets expect one-hot patch vectors with hidden size equal
-        to the number of classes and are converted to class indices.
-        """
-        patches = patches.like(patches.tensor.detach())
-        patches = patches.align_to(BATCH, *patches.positions, HIDDEN)
-        if self.feature_spec.kind == "categorical":
-            if patches.size(HIDDEN) != self.feature_spec.in_dim:
-                raise ValueError(
-                    "categorical patch targets require the patch hidden dimension "
-                    f"({patches.size(HIDDEN)}) to match n_classes "
-                    f"({self.feature_spec.in_dim})"
-                )
-            return NamedTensor(
-                patches.tensor.argmax(dim=-1).long(),
-                patches.dims[:-1],
-                patches.dim_positions,
-            )
-        if self.target_normalization:
-            tensor = patches.tensor
-            if self.mask_zero_targets:
-                present = tensor.ne(0)
-                count = present.sum(dim=-1, keepdim=True).clamp(min=1)
-                mean = tensor.sum(dim=-1, keepdim=True) / count
-                var = ((tensor - mean) * present).pow(2).sum(dim=-1, keepdim=True) / count
-            else:
-                mean = tensor.mean(dim=-1, keepdim=True)
-                var = tensor.var(dim=-1, keepdim=True, unbiased=False)
-            tensor = (tensor - mean) / (var + 1e-6).sqrt()
-            if self.mask_zero_targets:
-                tensor = tensor * present
-            log_std = 0.5 * (var + 1e-6).log()
-            if self.regressed_target_stats:
-                by_name = {"mean": mean, "log_std": log_std}
-                regressed = [by_name[name] for name in self.regressed_target_stats]
-                tensor = torch.cat([tensor, *regressed], dim=-1)
-            patches = patches.like(tensor)
-        return patches
-
-    def target_mask(self, patches: NamedTensor) -> torch.Tensor | None:
-        """Return the ``(batch, *positions, hidden)`` members of the shared patches
-        that the loss reads: the nonzero ones with ``mask_zero_targets`` (and the
-        patch stats of a patch with some), else None."""
-        if not self.mask_zero_targets or self.feature_spec.kind == "categorical":
-            return None
-        present = (
-            patches.align_to(BATCH, *patches.positions, HIDDEN).tensor.detach().ne(0)
-        )
-        n_stats = len(self.regressed_target_stats)
-        if not n_stats:
-            return present
-        stats = present.any(dim=-1, keepdim=True).expand(*present.shape[:-1], n_stats)
-        return torch.cat([present, stats], dim=-1)
-
-    def split_regressed(
-        self, out: dict[str, tp.Any]
-    ) -> tuple[dict[str, tp.Any], tuple[torch.Tensor, torch.Tensor, torch.Tensor | None]]:
-        """Split a :meth:`PretrainedModule.forward` output with ``regressed_target_stats``
-        into the reconstruction output and the ``(n_tokens, n_stats)`` stat
-        predictions, targets and token weights of its masked tokens (with
-        ``mask_zero_targets``: those with nonzero members)."""
-        n = len(self.regressed_target_stats)
-        mask, target_mask = out["mask"], out.get("target_mask")
-        pred, target = out["pred"][..., -n:], out["target"][mask][..., -n:]
-        weights = out.get("weight")
-        weights = None if weights is None else weights[mask]
-        if target_mask is not None:
-            kept = target_mask[mask][..., -1]
-            pred, target = pred[kept], target[kept]
-            weights = None if weights is None else weights[kept]
-            target_mask = target_mask[..., :-n]
-        reconstruction = {
-            **out,
-            "pred": out["pred"][..., :-n],
-            "target": out["target"][..., :-n],
-            "target_mask": target_mask,
-        }
-        return reconstruction, (pred, target, weights)
-
-    def regressed_loss(
-        self,
-        pred: torch.Tensor,
-        target: torch.Tensor,
-        weights: torch.Tensor | None = None,
-    ) -> torch.Tensor:
-        """``regressed_target_stats_weight`` times the MSE of the regressed stats,
-        each standardized by its batch variance (1 when predicting the batch mean)."""
-        if not target.numel():
-            return pred.sum() * 0.0
-        pred, target = pred.float(), target.float()
-        var = target.var(dim=0, unbiased=False).detach()
-        var = var.maximum(1e-2 * target.pow(2).mean(dim=0).detach()) + 1e-6  # few tokens
-        error = ((pred - target).pow(2) / var).mean(dim=-1)
-        return self.regressed_target_stats_weight * weighted_mean(error, weights)
-
-    def target_weights(
-        self,
-        patches: NamedTensor,
-        valid: NamedTensor,
-    ) -> torch.Tensor | None:
-        """Return ``(batch, *positions)`` reconstruction weights in ``[0, 1]``.
-
-        ``r`` is a patch's standard deviation over the median one among the valid
-        tokens of its example. Tokens with ``1 / k <= r <= k``, where ``k`` is
-        ``noise_tolerance``, get weight 1; others (artifacts, flat or clamped
-        signal) get ``min(k / r, k * r) ** 2``. Returns ``None`` without
-        ``noise_tolerance``.
-        """
-        if self.noise_tolerance is None:
-            return None
-        patches = patches.align_to(BATCH, *patches.positions, HIDDEN)
+    def target_outputs(
+        self, patches: NamedTensor, valid: NamedTensor
+    ) -> dict[str, dict[str, tp.Any]]:
+        """For each target, the ``target``, token ``weight`` and ``target_mask`` of the
+        shared patches (:class:`~neuraltrain.pretrain.targets.TargetOutput`)."""
+        tensor = patches.align_to(BATCH, *patches.positions, HIDDEN).tensor.detach()
         valid_tensor = valid.align_to(BATCH, *patches.positions).tensor
-        patch_var = patches.tensor.detach().float().var(dim=-1, unbiased=False)
-        log_var = (patch_var + 1e-12).log()
-        median = log_var.masked_fill(~valid_tensor, float("nan"))
-        median = median.flatten(1).nanmedian(dim=1).values
-        log_ratio = 0.5 * (log_var - median.reshape(-1, *[1] * (log_var.ndim - 1)))
-        excess = (log_ratio.abs() - math.log(self.noise_tolerance)).clamp(min=0)
-        return torch.exp(-2 * excess).masked_fill(~valid_tensor, 0.0)
+        return {
+            name: {
+                "target": module.target(tensor),
+                "weight": module.token_weights(tensor, valid_tensor),
+                "target_mask": module.target_mask(tensor),
+            }
+            for name, module in self.targets.items()
+        }
 
     def unembed(
         self,
@@ -873,21 +675,28 @@ class TokenizerModule(nn.Module):
         channel_positions: torch.Tensor | None = None,
         mask: torch.Tensor | None = None,
         dim_indices: tp.Mapping[str, torch.Tensor] | None = None,
-    ) -> torch.Tensor:
-        """Project model outputs back to patch hidden size; ``dim_indices`` are the
+    ) -> dict[str, torch.Tensor]:
+        """Project model outputs through each target's head; ``dim_indices`` are the
         patches' (:attr:`NamedTensor.dim_indices`).
 
-        With a boolean ``mask``, return only the masked tokens, ``(n_masked, out_dim)``;
-        a token-wise or PatchLayers ``output_proj`` then projects only those.
+        With a boolean ``mask``, return only the masked tokens, ``(n_masked, n_outputs)``;
+        a token-wise or PatchLayers head then projects only those.
         """
-        if mask is not None and self.output_proj.tokenwise:
-            masked = mask.flatten().nonzero().squeeze(1)
-            return self.output_proj.module(hidden.flatten(0, -2).index_select(0, masked))
-        projected = self.output_proj(
-            hidden.movedim(-1, 1),
-            subject_ids=subject_ids,
-            channel_positions=channel_positions,
-            mask=None if mask is None else ~mask,
-            dim_indices=dim_indices,
-        ).movedim(1, -1)
-        return projected if mask is None else projected[mask]
+        preds = {}
+        masked: torch.Tensor | None = None
+        for name, head in self.heads.items():
+            if mask is not None and head.tokenwise:
+                if masked is None:
+                    index = mask.flatten().nonzero().squeeze(1)
+                    masked = hidden.flatten(0, -2).index_select(0, index)
+                preds[name] = head.module(masked)
+                continue
+            projected = head(
+                hidden.movedim(-1, 1),
+                subject_ids=subject_ids,
+                channel_positions=channel_positions,
+                mask=None if mask is None else ~mask,
+                dim_indices=dim_indices,
+            ).movedim(1, -1)
+            preds[name] = projected if mask is None else projected[mask]
+        return preds

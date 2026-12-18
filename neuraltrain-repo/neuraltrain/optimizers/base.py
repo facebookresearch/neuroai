@@ -6,6 +6,7 @@
 
 """Pydantic configurations for optimizers."""
 
+import inspect
 import math
 import typing as tp
 
@@ -74,9 +75,13 @@ class BaseTorchLRScheduler(BaseLRScheduler):
     kwargs: dict[str, tp.Any] = {}
 
     def build(self, optimizer: Optimizer, **build_kwargs: tp.Any) -> LRScheduler:
+        """``build_kwargs`` (e.g. the run's ``total_steps``) override ``kwargs``; those
+        the scheduler does not take are dropped."""
         exca.helpers.validate_kwargs(
             self._SCHEDULER_CLASS, self.kwargs | {"optimizer": None}
         )
+        accepted = inspect.signature(self._SCHEDULER_CLASS).parameters
+        build_kwargs = {k: v for k, v in build_kwargs.items() if k in accepted}
         return self._SCHEDULER_CLASS(optimizer, **(self.kwargs | build_kwargs))
 
 
@@ -174,19 +179,51 @@ class WarmupStableDecay(BaseLRScheduler):
 
 
 class LightningOptimizer(BaseOptimizer):
-    """Pydantic configuration for Lightning optimizer."""
+    """Pydantic configuration for Lightning optimizer.
+
+    ``warmup_steps``: a linear warm-up from ``warmup_start`` times the optimizer's lr
+    over the first steps, as a step-wise scheduler before ``scheduler``.
+    """
 
     optimizer: BaseOptimizer
     scheduler: BaseLRScheduler | None = None
     interval: tp.Literal["step", "epoch"] = "step"
+    warmup_steps: pydantic.NonNegativeInt = 0
+    warmup_start: float = pydantic.Field(1 / 25, gt=0, le=1)
 
     def build(  # type: ignore[override]
         self,
         params: tp.Iterable[torch.Tensor],
+        monitor: str | None = None,
         **scheduler_build_kwargs: tp.Any,
-    ) -> dict[str, tp.Any]:
-        out: dict[str, tp.Any] = {"optimizer": self.optimizer.build(params)}
+    ) -> dict[str, tp.Any] | tuple[list[Optimizer], list[dict[str, tp.Any]]]:
+        """Lightning's ``{"optimizer", "lr_scheduler"}``, or ``([optimizer],
+        [warm-up, scheduler])`` with both. ``monitor``: the logged metric that a
+        ``ReduceLROnPlateau`` scheduler steps on, once per epoch."""
+        optimizer = self.optimizer.build(params)
+        schedulers: list[dict[str, tp.Any]] = []
+        if self.warmup_steps:
+            warmup = torch.optim.lr_scheduler.LinearLR(
+                optimizer, start_factor=self.warmup_start, total_iters=self.warmup_steps
+            )
+            schedulers.append({"scheduler": warmup, "interval": "step"})
         if self.scheduler is not None:
-            scheduler = self.scheduler.build(out["optimizer"], **scheduler_build_kwargs)
-            out["lr_scheduler"] = {"scheduler": scheduler, "interval": self.interval}
-        return out
+            scheduler = self.scheduler.build(optimizer, **scheduler_build_kwargs)
+            config: dict[str, tp.Any] = {
+                "scheduler": scheduler,
+                "interval": self.interval,
+            }
+            if isinstance(scheduler, torch.optim.lr_scheduler.ReduceLROnPlateau):
+                if monitor is None or self.interval != "epoch":
+                    raise ValueError(
+                        "ReduceLROnPlateau steps on a logged metric once per epoch: set "
+                        f"interval='epoch' (got {self.interval!r}) and pass monitor "
+                        f"(got {monitor!r})"
+                    )
+                config["monitor"] = monitor
+            schedulers.append(config)
+        if len(schedulers) > 1:
+            return [optimizer], schedulers
+        return {"optimizer": optimizer} | (
+            {"lr_scheduler": schedulers[0]} if schedulers else {}
+        )

@@ -21,7 +21,8 @@ from neuraltrain.models.simpleconv import SimpleConv
 from neuraltrain.models.simplerconv import SimplerConv
 from neuraltrain.models.transformer import TitanTransformer
 
-from . import pos_embedding
+from . import pos_embedding, targets
+from .losses import CodeCrossEntropyLoss
 from .masking import RandomMask
 from .model import PretrainedModel
 from .named import NamedTensor
@@ -32,6 +33,11 @@ from .tokenizer import BadTokenRule, Tokenizer
 from .utils import FeatureSpec
 
 
+def _patch(**fields: tp.Any) -> dict[str, targets.Target]:
+    loss = {"name": "MSELoss"}
+    return {"patch": targets.Reconstruction.model_validate({"loss": loss, **fields})}
+
+
 def _tokenizer(input_proj, patch_size: int = 1) -> Tokenizer:
     return Tokenizer(
         extractor=Pulse(),
@@ -39,6 +45,7 @@ def _tokenizer(input_proj, patch_size: int = 1) -> Tokenizer:
             "time": NonOverlapping(dim=-1, patch_size=patch_size, pos_embed=None),
         },
         input_proj=input_proj,
+        targets=_patch(),
     )
 
 
@@ -104,11 +111,9 @@ def test_embed_projects_only_unmasked_patches(input_proj, skips_masked) -> None:
     torch.testing.assert_close(masked, expected)
 
 
-@pytest.mark.parametrize(
-    "output_proj", [Mlp(), Mlp(hidden_sizes=[4], norm_layer="batch")]
-)
-def test_unembed_masked_tokens_match_dense(output_proj) -> None:
-    module = Tokenizer(extractor=Pulse(), output_proj=output_proj).build(
+@pytest.mark.parametrize("head", [Mlp(), Mlp(hidden_sizes=[4], norm_layer="batch")])
+def test_unembed_masked_tokens_match_dense(head) -> None:
+    module = Tokenizer(extractor=Pulse(), targets=_patch(head=head)).build(
         FeatureSpec(kind="continuous", in_dim=5, shape=(5,)),
         modality="neuro",
         encoder_dim=8,
@@ -118,12 +123,12 @@ def test_unembed_masked_tokens_match_dense(output_proj) -> None:
     mask = torch.zeros(6, dtype=torch.bool)
     mask[2] = True
     torch.testing.assert_close(
-        module.unembed(hidden, mask=mask), module.unembed(hidden)[mask]
+        module.unembed(hidden, mask=mask)["patch"], module.unembed(hidden)["patch"][mask]
     )
 
 
 def test_scalar_continuous_tokenizer() -> None:
-    module = Tokenizer(extractor=Pulse()).build(
+    module = Tokenizer(extractor=Pulse(), targets=_patch()).build(
         FeatureSpec(kind="continuous", in_dim=1, static=True, shape=()),
         modality="scalar",
         encoder_dim=8,
@@ -132,10 +137,9 @@ def test_scalar_continuous_tokenizer() -> None:
     patches = module.patchify({"scalar": signal})
     tokens = module.embed(patches).tensor
     assert tokens.shape == (3, 8)
-    assert module.unembed(tokens).shape == (3, 1)
-    torch.testing.assert_close(
-        module.reconstruction_target(patches).tensor, signal[:, None]
-    )
+    assert module.unembed(tokens)["patch"].shape == (3, 1)
+    outputs = module.target_outputs(patches, module.token_validity(patches))
+    torch.testing.assert_close(outputs["patch"]["target"], signal[:, None])
 
 
 def test_feature_encoder_runs_before_patching_and_on_detached_target() -> None:
@@ -150,6 +154,7 @@ def test_feature_encoder_runs_before_patching_and_on_detached_target() -> None:
             "space": NonOverlapping(dim=1, patch_size=1),
             "time": NonOverlapping(dim=-1, patch_size=2),
         },
+        targets=_patch(),
     ).build(
         FeatureSpec(kind="continuous", in_dim=n_channels, shape=(n_channels, n_times)),
         modality="neuro",
@@ -173,97 +178,134 @@ def test_feature_encoder_runs_before_patching_and_on_detached_target() -> None:
         patches,
         subject_ids=subject_ids,
     )
-    target = module.reconstruction_target(patches)
+    target = module.target_outputs(patches, module.token_validity(patches))["patch"][
+        "target"
+    ]
 
     assert tokens.dims == ("batch", "hidden", "space", "time")
     assert tokens.tensor.shape == (batch_size, 6, 4, 4)
-    assert target.dims == ("batch", "space", "time", "hidden")
-    assert target.tensor.shape == (batch_size, 4, 4, 2)
-    assert not target.tensor.requires_grad
+    assert target.shape == (batch_size, 4, 4, 2)  # (batch, space, time, hidden)
+    assert not target.requires_grad
     assert len(encoder_calls) == 1
 
 
-def test_regressed_target_stats_stay_out_of_the_codebook() -> None:
+def test_patch_stats_stay_out_of_the_codebook() -> None:
+    codes = targets.Codes(
+        normalization=True,
+        quantizer=ResidualQuantizer(),
+        loss=CodeCrossEntropyLoss(),
+    )
     config = Tokenizer(
         extractor=Pulse(),
-        patchifiers={
-            "time": NonOverlapping(dim=-1, patch_size=4),
-        },
-        target_normalization=True,
-        quantizer=ResidualQuantizer(),
-        regressed_target_stats=("log_std",),
+        patchifiers={"time": NonOverlapping(dim=-1, patch_size=4)},
+        targets={"patch": codes, "stats": targets.PatchStats(stats=("log_std",))},
     )
     spec = FeatureSpec(kind="continuous", in_dim=1, shape=(1, 8))
     module = config.build(spec, modality="neuro", encoder_dim=8)
     signal = torch.randn(1, 1, 8, generator=torch.Generator().manual_seed(0))
-    target = module.reconstruction_target(module.patchify({"neuro": signal}))
+    patched = module.patchify({"neuro": signal})
+    outputs = module.target_outputs(patched, module.token_validity(patched))
     patches = signal.reshape(2, 4)
 
-    assert module.quantizer is not None and module.quantizer.dim == 4
-    assert module.target_dim == module.quantizer.output_dim + 1
-    assert target.tensor.shape == (1, 2, 4 + 1)
+    codes_module = module.targets["patch"]
+    assert isinstance(codes_module, targets.CodesModule)
+    assert codes_module.n_outputs == codes_module.quantizer.output_dim
+    assert module.targets["stats"].n_outputs == 1
+    target, stats = outputs["patch"]["target"], outputs["stats"]["target"]
+    assert target.shape == (1, 2, 4) and stats.shape == (1, 2, 1)
     torch.testing.assert_close(
-        target.tensor[0, :, -1],
-        0.5 * (patches.var(dim=-1, unbiased=False) + 1e-6).log(),
+        stats[0, :, 0], 0.5 * (patches.var(dim=-1, unbiased=False) + 1e-6).log()
     )
 
-    both = config.model_copy(
-        update={
-            "regressed_target_stats": ("mean", "log_std"),
-            "regressed_target_stats_weight": 2.0,
-        }
-    ).build(spec, modality="neuro", encoder_dim=8)
-    target = both.reconstruction_target(both.patchify({"neuro": signal}))
-    assert both.quantizer is not None and both.quantizer.dim == 4
-    torch.testing.assert_close(target.tensor[0, :, -2], patches.mean(dim=-1))
-
-    cases: list[tuple[dict[str, tp.Any], str]] = [
-        ({"target_normalization": False}, "requires target_normalization"),
-        ({"regressed_target_stats": ("mean", "mean")}, "duplicates"),
-    ]
-    for invalid, match in cases:
-        with pytest.raises(ValueError, match=match):
-            Tokenizer(**{**config.model_dump(), **invalid})
+    with pytest.raises(ValueError, match="distinct"):
+        targets.PatchStats(stats=("mean", "mean"))
 
 
-def test_mask_zero_targets() -> None:
+def test_classes_predict_categorical_patches() -> None:
+    spec = FeatureSpec(kind="categorical", in_dim=3, shape=(3,))
+    accuracy = {"name": "Accuracy", "log_name": "acc", "kwargs": {"task": "multiclass"}}
+    classes = targets.Classes.model_validate(
+        {"loss": {"name": "CrossEntropyLoss"}, "metrics": [accuracy]}
+    )
+    module = classes.build(spec, patch_dim=3)
+    target = module.target(torch.eye(3)[[2, 0]][None])  # (batch, time, classes)
+    assert target.tolist() == [[2, 0]]
+    out = tp.cast(
+        targets.TargetOutput,
+        {
+            "pred": torch.randn(2, 3),
+            "target": target,
+            "mask": torch.ones(1, 2, dtype=torch.bool),
+            "weight": None,
+            "target_mask": None,
+            "dim_indices": {},
+        },
+    )
+    term = module.loss(out, {"patch": out})
+    assert term is not None and term.coverage == 1.0 and term.target.tolist() == [2, 0]
+    (metric,) = classes.metric_configs(spec)
+    assert metric.kwargs == {"task": "multiclass", "num_classes": 3}  # type: ignore[attr-defined]
+    with pytest.raises(ValueError, match="predicts categorical modalities"):
+        classes.build(FeatureSpec(kind="continuous", in_dim=3, shape=(3,)), patch_dim=3)
+    with pytest.raises(ValueError, match="predicts continuous modalities"):
+        _patch()["patch"].build(spec, patch_dim=3)
+
+
+def test_band_scale_weighs_bands() -> None:
+    time = torch.arange(500) / 100.0
+    slow, fast = (
+        torch.sin(2 * torch.pi * 0.4 * time),
+        torch.sin(2 * torch.pi * 10.0 * time),
+    )
+    x = torch.stack([slow + fast, torch.zeros(500)])[None]  # second channel: padding
+    gains = torch.tensor([0.5, 2.0])
+    y = targets.band_scale(x, torch.tensor([1.0]), gains, frequency=100.0)
+    torch.testing.assert_close(y[0, 0], 0.5 * slow + 2.0 * fast, atol=1e-4, rtol=0)
+    assert not y[0, 1].any()
+
+
+def test_ignore_zeros() -> None:
     config = Tokenizer(
         extractor=Pulse(),
         patchifiers={"time": NonOverlapping(dim=-1, patch_size=4)},
-        target_normalization=True,
-        mask_zero_targets=True,
+        targets=_patch(normalization=True, ignore_zeros=True),
     )
     spec = FeatureSpec(kind="continuous", in_dim=1, shape=(1, 8))
     module = config.build(spec, modality="neuro", encoder_dim=8)
     signal = torch.randn(1, 1, 8, generator=torch.Generator().manual_seed(0))
     signal[..., 2:4] = 0  # the first patch's padding
     patches = module.patchify({"neuro": signal})
-    target = module.reconstruction_target(patches).tensor
+    valid = module.token_validity(patches)
+    patch = module.target_outputs(patches, valid)["patch"]
     # padding out of the target and of its normalization (2 real members: +-1)
-    target_mask = module.target_mask(patches)
-    assert target_mask is not None
+    target_mask, target = patch["target_mask"], patch["target"]
     assert target_mask.tolist() == [[[True, True, False, False], [True] * 4]]
     torch.testing.assert_close(target[0, 0].abs(), torch.tensor([1.0, 1.0, 0.0, 0.0]))
-    regressed = config.model_copy(
+    stats = config.model_copy(
         update={
-            "regressed_target_stats": ("mean", "log_std"),
-            "regressed_target_stats_weight": 2.0,
+            "targets": {**config.targets, "stats": targets.PatchStats(ignore_zeros=True)}
         }
     ).build(spec, modality="neuro", encoder_dim=8)
-    out = {
-        "pred": torch.zeros(2, 6),
-        "target": regressed.reconstruction_target(patches).tensor,
-        "mask": torch.ones(1, 2, dtype=torch.bool),
-        "target_mask": regressed.target_mask(patches),
-    }
-    reconstruction, (pred, stats, _) = regressed.split_regressed(out)
-    assert reconstruction["target"].shape == (1, 2, 4) and stats.shape == (2, 2)
-    torch.testing.assert_close(stats[0, 0], signal[0, 0, :2].mean())
-    # predicting the batch mean: the weight, as for the normalized members (1)
-    at_mean = stats.mean(dim=0).expand_as(stats)
-    torch.testing.assert_close(
-        regressed.regressed_loss(at_mean, stats), torch.tensor(2.0), rtol=1e-2, atol=0
+    parts = stats.target_outputs(patches, valid)["stats"]
+    stat_targets = parts["target"]
+    torch.testing.assert_close(stat_targets[0, 0, 0], signal[0, 0, :2].mean())
+    # predicting the batch mean: 1, as for the normalized members
+    out = tp.cast(
+        targets.TargetOutput,
+        {
+            **parts,
+            "pred": stat_targets[0].mean(dim=0).expand(2, 2),
+            "mask": torch.ones(1, 2, dtype=torch.bool),
+            "dim_indices": {},
+        },
     )
+    term = stats.targets["stats"].loss(out, {"stats": out})
+    assert term is not None
+    torch.testing.assert_close(term.loss, torch.tensor(1.0), rtol=1e-2, atol=0)
+    with pytest.raises(ValueError, match="ignore_zeros"):
+        targets.Codes(
+            quantizer=ResidualQuantizer(), loss=CodeCrossEntropyLoss(), ignore_zeros=True
+        )
 
 
 def test_noise_weights_downweight_artifact_and_flat_patches() -> None:
@@ -272,8 +314,13 @@ def test_noise_weights_downweight_artifact_and_flat_patches() -> None:
         patchifiers={
             "time": NonOverlapping(dim=-1, patch_size=4),
         },
-        quantizer=ResidualQuantizer(),
-        noise_tolerance=2.0,
+        targets={
+            "patch": targets.Codes(
+                quantizer=ResidualQuantizer(),
+                noise_tolerance=2.0,
+                loss=CodeCrossEntropyLoss(),
+            )
+        },
     ).build(
         FeatureSpec(kind="continuous", in_dim=1, shape=(1, 16)),
         modality="neuro",
@@ -283,12 +330,12 @@ def test_noise_weights_downweight_artifact_and_flat_patches() -> None:
     signal = (scales[:, None] * torch.tensor([1.0, -1.0, 1.0, -1.0])).reshape(1, 1, 16)
     patches = module.patchify({"neuro": signal})
 
-    weights = module.target_weights(patches, module.token_validity(patches))
+    weights = module.target_outputs(patches, module.token_validity(patches))["patch"][
+        "weight"
+    ]
 
     assert weights is not None
     torch.testing.assert_close(weights, torch.tensor([[1.0, 1.0, 0.04, 0.0]]))
-    with pytest.raises(ValueError, match="requires a quantizer"):
-        Tokenizer(extractor=Pulse(), noise_tolerance=2.0)
 
 
 def test_bad_tokens_leave_the_pretraining_objective_only() -> None:
@@ -402,7 +449,7 @@ def test_tokenizer_unembed_subject_layers_projection() -> None:
 
     module = Tokenizer(
         extractor=Pulse(),
-        output_proj=SubjectLayers(n_subjects=4),
+        targets=_patch(head=SubjectLayers(n_subjects=4)),
     ).build(
         FeatureSpec(kind="continuous", in_dim=patch_dim, shape=(patch_dim,)),
         modality="neuro",
@@ -410,7 +457,7 @@ def test_tokenizer_unembed_subject_layers_projection() -> None:
         decoder_dim=decoder_dim,
     )
 
-    out = module.unembed(hidden, subject_ids=subject_ids)
+    out = module.unembed(hidden, subject_ids=subject_ids)["patch"]
 
     assert out.shape == (batch_size, n_times, patch_dim)
 
@@ -421,8 +468,8 @@ def test_channel_merger_adapter_configuration(unmerge: bool, patch_size: int) ->
     merger = ChannelMerger(n_virtual_channels=3, unmerge=unmerge)
     tokenizer = _tokenizer(Mlp() if unmerge else merger, patch_size=patch_size)
     if unmerge:
-        tokenizer.output_proj = merger
-    assert not tokenizer.allow_channel_merger_adapter
+        tokenizer.targets = _patch(head=merger)
+    assert not merger.adapter
     feature_spec = FeatureSpec(kind="continuous", in_dim=5, shape=(5, 7 * patch_size))
     required_dim = 6 if unmerge else 8
     matching_channels, remainder = divmod(required_dim, patch_size)
@@ -434,17 +481,17 @@ def test_channel_merger_adapter_configuration(unmerge: bool, patch_size: int) ->
 
     with pytest.raises(ValueError, match=advice) as error:
         tokenizer.build(feature_spec, modality="neuro", encoder_dim=8, decoder_dim=6)
-    assert "Tokenizer.allow_channel_merger_adapter" in str(error.value)
+    assert "adapter=True" in str(error.value)
 
     if remainder:
         return
     merger.n_virtual_channels = matching_channels
-    for allow_adapter in (False, True):
-        tokenizer.allow_channel_merger_adapter = allow_adapter
+    for adapter in (False, True):
+        merger.adapter = adapter
         module = tokenizer.build(
             feature_spec, modality="neuro", encoder_dim=8, decoder_dim=6
         )
-        projection = module.output_proj if unmerge else module.input_proj
+        projection = module.heads["patch"] if unmerge else module.input_proj
         assert isinstance(projection.virtual_proj, torch.nn.Identity)
         assert not list(projection.virtual_proj.parameters())
 
@@ -461,10 +508,10 @@ def test_tokenizer_embed_channel_merger_projection(
             else None,
             n_virtual_channels=3,
             fourier_emb_config=FourierEmb(n_freqs=2, n_dims=3),
+            adapter=True,
         ),
         patch_size=samples,
     )
-    tokenizer.allow_channel_merger_adapter = True
     module = tokenizer.build(
         FeatureSpec(
             kind="continuous",
@@ -498,12 +545,14 @@ def test_tokenizer_unembed_channel_unmerger_projection(samples: int) -> None:
     module = Tokenizer(
         extractor=Pulse(),
         patchifiers={"time": NonOverlapping(dim=-1, patch_size=samples)},
-        allow_channel_merger_adapter=True,
-        output_proj=ChannelMerger(
-            unmerge=True,
-            subject_layer=SubjectLayers(n_subjects=4, bias=False),
-            n_virtual_channels=3,
-            fourier_emb_config=FourierEmb(n_freqs=2, n_dims=3),
+        targets=_patch(
+            head=ChannelMerger(
+                unmerge=True,
+                subject_layer=SubjectLayers(n_subjects=4, bias=False),
+                n_virtual_channels=3,
+                fourier_emb_config=FourierEmb(n_freqs=2, n_dims=3),
+                adapter=True,
+            )
         ),
     ).build(
         FeatureSpec(
@@ -518,7 +567,7 @@ def test_tokenizer_unembed_channel_unmerger_projection(samples: int) -> None:
     positions = torch.rand(batch_size, n_channels, 3)
     positions[1, -2:] = ChannelPositions.INVALID_VALUE
     hidden = torch.randn(batch_size, n_times, decoder_dim)
-    proj = module.output_proj.virtual_proj
+    proj = module.heads["patch"].virtual_proj
     assert isinstance(proj, torch.nn.Linear)
     with torch.no_grad():  # virtual vector of sample p: (p + 1) times that of sample 0
         weight = proj.weight.unflatten(0, (3, samples))
@@ -527,7 +576,7 @@ def test_tokenizer_unembed_channel_unmerger_projection(samples: int) -> None:
 
     out = module.unembed(
         hidden, subject_ids=torch.tensor([0, 1]), channel_positions=positions
-    )
+    )["patch"]
 
     assert out.shape == (batch_size, n_times, n_channels * samples)
     out = out.unflatten(-1, (n_channels, samples))  # channel-major, as the patches
@@ -545,7 +594,7 @@ def test_pretrained_model_passes_positions_to_channel_projections() -> None:
         fourier_emb_config=FourierEmb(n_freqs=2, n_dims=3),
     )
     tokenizer = _tokenizer(merger)
-    tokenizer.output_proj = merger.model_copy(update={"unmerge": True})
+    tokenizer.targets = _patch(head=merger.model_copy(update={"unmerge": True}))
     model = PretrainedModel(
         encoder_dim=8,
         encoder=TitanTransformer(depth=1, heads=2, pos_embed="none"),
@@ -566,7 +615,8 @@ def test_pretrained_model_passes_positions_to_channel_projections() -> None:
     }
 
     outputs = model(batch, masking={"joint": RandomMask()})
-    pred, mask = outputs["neuro"]["joint"]["pred"], outputs["neuro"]["joint"]["mask"]
+    out = outputs["neuro"]["joint"]["patch"]
+    pred, mask = out["pred"], out["mask"]
     assert pred.shape == (int(mask.sum()), n_channels)
     assert torch.isfinite(pred).all()
     assert pred[mask.nonzero()[:, 0] == 1, -2:].eq(0).all()
@@ -869,7 +919,7 @@ def test_all_zero_samples_are_invalid_and_never_reconstructed() -> None:
         {"neuro": torch.randn(3, 2, 4), "stim": stim},
         masking={"all": RandomMask(mask_ratio=1.0)},
     )
-    mask = outputs["stim"]["all"]["mask"]
+    mask = outputs["stim"]["all"]["patch"]["mask"]
     assert not mask[1].any()
     assert mask[0].all()
 
@@ -893,7 +943,8 @@ def test_forward_embeds_only_visible_tokens() -> None:
         outputs = model(
             {"neuro": torch.randn(4, 2, 4), "stim": x}, masking={"m": RandomMask()}
         )
-        assert n_projected.pop() == n_valid - int(outputs["stim"]["m"]["mask"].sum())
+        mask = outputs["stim"]["m"]["patch"]["mask"]
+        assert n_projected.pop() == n_valid - int(mask.sum())
 
 
 def test_tied_modalities_share_patches_and_masks() -> None:
@@ -902,7 +953,11 @@ def test_tied_modalities_share_patches_and_masks() -> None:
             dim=1, num_patches="all", num_sampled_patches=3, pos_embed=None
         )
         time = NonOverlapping(dim=-1, patch_size=patch_size)
-        return Tokenizer(extractor=Pulse(), patchifiers={"space": space, "time": time})
+        return Tokenizer(
+            extractor=Pulse(),
+            patchifiers={"space": space, "time": time},
+            targets=_patch(),
+        )
 
     # two preprocessings of 6 channels, at 2 time patches each
     specs = {
@@ -921,7 +976,7 @@ def test_tied_modalities_share_patches_and_masks() -> None:
         ).build(specs)
         torch.manual_seed(0)
         outputs = model(batch, masking={"m": RandomMask(exact_ratio=True)})
-        fast, slow = outputs["fast"]["m"], outputs["slow"]["m"]
+        fast, slow = outputs["fast"]["m"]["patch"], outputs["slow"]["m"]["patch"]
         rows = [out["dim_indices"]["space"] for out in (fast, slow)]
         assert torch.equal(*rows) == bool(ties)
         assert torch.equal(fast["mask"][1:], slow["mask"][1:]) == bool(ties)
@@ -1039,8 +1094,10 @@ def test_patch_layers_project_each_patch_with_its_own_weights(
             "space": NonOverlapping(dim=1, patch_size=2),
             "time": NonOverlapping(dim=-1, patch_size=1),
         },
-        output_proj=PatchLayers(
-            dim="space", n_subjects=2, rank=rank, shared_stage=shared_stage
+        targets=_patch(
+            head=PatchLayers(
+                dim="space", n_subjects=2, rank=rank, shared_stage=shared_stage
+            )
         ),
     ).build(
         FeatureSpec(kind="continuous", in_dim=6, shape=(6, 4)),
@@ -1049,10 +1106,10 @@ def test_patch_layers_project_each_patch_with_its_own_weights(
     )
     hidden = torch.randn(1, 3, 4, 8)  # (batch, space, time, hidden)
     hidden[:, 1] = hidden[:, 0]  # the same token in the first two patches
-    out = module.unembed(hidden, subject_ids=torch.tensor([1]))
+    out = module.unembed(hidden, subject_ids=torch.tensor([1]))["patch"]
     assert out.shape == (1, 3, 4, 2)  # (batch, space, time, patch_size)
     assert not torch.allclose(out[:, 0], out[:, 1])  # one projection per patch
-    head = module.output_proj.module
+    head = module.heads["patch"].module
     assert sum(p.numel() for p in head.parameters()) == n_params
     with pytest.raises(ValueError, match="rank"):
         PatchLayers(shared_stage="second")
@@ -1075,7 +1132,7 @@ def test_patch_layers_project_sampled_patches_with_their_own_weights(proj) -> No
             "time": NonOverlapping(dim=-1, patch_size=1),
         },
         input_proj=proj,
-        output_proj=proj,
+        targets=_patch(head=proj),
     ).build(
         FeatureSpec(kind="continuous", in_dim=24, shape=(6, 4)),
         modality="neuro",
@@ -1095,10 +1152,10 @@ def test_patch_layers_project_sampled_patches_with_their_own_weights(proj) -> No
     kwargs: dict[str, tp.Any] = {"subject_ids": subject_ids}
     out = module.unembed(
         hidden[batch, rows], mask=skip, dim_indices=patches.dim_indices, **kwargs
-    )
-    expected = module.unembed(hidden, **kwargs)[batch, rows][skip]
+    )["patch"]
+    expected = module.unembed(hidden, **kwargs)["patch"][batch, rows][skip]
     torch.testing.assert_close(out, expected)
-    params = list(module.output_proj.parameters())
+    params = list(module.heads["patch"].parameters())
     for grad, grad_expected in zip(
         torch.autograd.grad(out.sum(), params),
         torch.autograd.grad(expected.sum(), params),

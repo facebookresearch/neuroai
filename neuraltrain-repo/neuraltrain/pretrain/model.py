@@ -40,26 +40,11 @@ from neuraltrain.models.transformer import TitanTransformer
 
 from .masking import MaskingPlan, MaskingStrategy, RandomMask
 from .named import BATCH, HIDDEN, NamedTensor
+from .targets import TargetOutput
 from .tokenizer import Tokenizer, TokenizerModule
 from .utils import FeatureSpec
 
 logger = logging.getLogger(__name__)
-
-
-class ReconstructionOutput(tp.TypedDict):
-    """One modality's reconstruction for one masking strategy.
-
-    ``pred`` holds the masked tokens only, ``(n_masked, D)``; the others are dense.
-    ``dim_indices`` are the patches' (:attr:`NamedTensor.dim_indices`).
-    """
-
-    pred: torch.Tensor
-    target: torch.Tensor
-    mask: torch.Tensor
-    kind: str
-    weight: torch.Tensor | None
-    target_mask: torch.Tensor | None
-    dim_indices: dict[str, torch.Tensor]
 
 
 @dataclasses.dataclass
@@ -374,7 +359,7 @@ class PretrainedModule(nn.Module):
         self,
         batch: tp.Any,
         masking: dict[str, MaskingStrategy],
-    ) -> dict[str, dict[str, ReconstructionOutput]]:
+    ) -> dict[str, dict[str, dict[str, TargetOutput]]]:
         """Run the model and return per-modality, per-masking reconstructions.
 
         Parameters
@@ -386,11 +371,9 @@ class PretrainedModule(nn.Module):
 
         Returns
         -------
-        dict[modality, dict[masking_label, dict]] where the innermost dict has
-        keys ``pred``, ``target``, ``mask``, ``kind``, ``weight`` (per-token
-        loss weights, see :meth:`TokenizerModule.target_weights`) and
-        ``target_mask`` (the target members the loss reads, see
-        :meth:`TokenizerModule.target_mask`).
+        dict[modality, dict[masking_label, dict[target, TargetOutput]]]: each target's
+        predictions of the masked tokens and its target
+        (:class:`~neuraltrain.pretrain.targets.TargetOutput`).
         """
         if self.training and len(masking) != 1:
             raise ValueError(
@@ -399,25 +382,15 @@ class PretrainedModule(nn.Module):
             )
 
         prepared = self._drop_modalities(self._patchify_batch(batch, subsample=True))
-        target_by_modality = {
-            modality: self.tokenizers[modality].reconstruction_target(
-                prepared.patches[modality]
-            )
-            for modality in prepared.patches
-        }
-        weight_by_modality = {
-            modality: self.tokenizers[modality].target_weights(
+        targets_by_modality = {
+            modality: self.tokenizers[modality].target_outputs(
                 prepared.patches[modality], prepared.valid[modality]
             )
             for modality in prepared.patches
         }
-        target_mask_by_modality = {
-            modality: self.tokenizers[modality].target_mask(prepared.patches[modality])
-            for modality in prepared.patches
-        }
 
         # One encoder pass per masking strategy (masks change the encoder input).
-        outputs: dict[str, dict[str, ReconstructionOutput]] = {
+        outputs: dict[str, dict[str, dict[str, TargetOutput]]] = {
             modality: {} for modality in prepared.patches
         }
         invalid = {m: valid.like(~valid.tensor) for m, valid in prepared.valid.items()}
@@ -451,20 +424,25 @@ class PretrainedModule(nn.Module):
                 # ``masks`` are already restricted to real channels by
                 # ``MaskingStrategy.apply``, so padded positions are not targets.
                 mask = plan.masks[modality].align_to(BATCH, *hidden.positions).tensor
+                dim_indices = prepared.patches[modality].dim_indices
+                preds = self.tokenizers[modality].unembed(
+                    hidden.tensor,
+                    subject_ids=prepared.subject_ids,
+                    channel_positions=prepared.channel_positions,
+                    mask=mask,
+                    dim_indices=dim_indices,
+                )
                 outputs[modality][mask_label] = {
-                    "pred": self.tokenizers[modality].unembed(
-                        hidden.tensor,
-                        subject_ids=prepared.subject_ids,
-                        channel_positions=prepared.channel_positions,
-                        mask=mask,
-                        dim_indices=prepared.patches[modality].dim_indices,
-                    ),
-                    "target": target_by_modality[modality].tensor,
-                    "mask": mask,
-                    "kind": self.feature_specs[modality].kind,
-                    "weight": weight_by_modality[modality],
-                    "target_mask": target_mask_by_modality[modality],
-                    "dim_indices": prepared.patches[modality].dim_indices,
+                    name: tp.cast(
+                        TargetOutput,
+                        {
+                            **parts,
+                            "pred": preds[name],
+                            "mask": mask,
+                            "dim_indices": dim_indices,
+                        },
+                    )
+                    for name, parts in targets_by_modality[modality].items()
                 }
         return outputs
 

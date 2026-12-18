@@ -40,6 +40,7 @@ def _tiny_module() -> PretrainedModule:
             },
             "time": {"name": "NonOverlapping", "dim": -1, "patch_size": _PATCH},
         },
+        "targets": {"patch": {"name": "Reconstruction", "loss": {"name": "MSELoss"}}},
     }
     transformer = {"depth": 1, "heads": 2, "pos_embed": "none"}
     bmc = {

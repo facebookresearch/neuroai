@@ -37,6 +37,7 @@ from lightning.pytorch import Callback, LightningModule, Trainer
 from lightning.pytorch.callbacks import ModelCheckpoint
 from lightning.pytorch.utilities import rank_zero_only
 
+from .named import BATCH, HIDDEN
 from .pl_module import PretrainingModule
 from .tokenizer import channel_position_dims, position_extractor_key
 
@@ -151,13 +152,15 @@ class ReconstructionMonitor(CallbackConfig):
     overlay (masked patches shaded), an MNE Welch PSD (ground truth vs
     reconstruction), a per-channel Pearson plot (channel vs r), and a per-channel
     error scalp topomap. Applies to a continuous
-    modality whose reconstruction target is a ``(B, C, n_time_patches, patch)``
-    grid; other modalities (e.g. single-position fMRI parcels) are skipped.
+    modality whose ``target`` is a ``(B, C, n_time_patches, patch)`` grid; other
+    modalities (e.g. single-position fMRI parcels) are skipped.
 
     Parameters
     ----------
     modality : str | None
         Preferred modality to probe; falls back to the first continuous one.
+    target : str
+        The modality's target drawn (its tokenizer's ``targets``), a reconstruction.
     n_channels : int
         Number of channels drawn in the overlay figure.
     every_n_epochs : int
@@ -165,6 +168,7 @@ class ReconstructionMonitor(CallbackConfig):
     """
 
     modality: str | None = "neuro"
+    target: str = "patch"
     n_channels: int = 16
     seed: int = 0
     every_n_epochs: int = 1
@@ -188,7 +192,7 @@ class TrainMaskingMonitor(CallbackConfig):
     loss) in blue. This makes it easy to eyeball that masking hides what it is
     supposed to hide, and which channels are padding.
 
-    Applies to a continuous modality whose reconstruction target is a
+    Applies to a continuous modality with a target, patched into a
     ``(B, C, n_time_patches, patch)`` grid (e.g. per-channel EEG time patches);
     other modalities are skipped.
 
@@ -429,8 +433,9 @@ class _ReconstructionMonitor(Callback):
             if was_training:
                 model.train()
 
-        by_mask = outputs[modality]
-        out = by_mask[next(iter(by_mask))]
+        out = next(iter(outputs[modality].values())).get(self.cfg.target)
+        if out is None:
+            return None
         pred, target, mask = out["pred"], out["target"], out["mask"]
         carriers = mask.flatten(1).any(1).nonzero()
         if not len(carriers):
@@ -438,18 +443,14 @@ class _ReconstructionMonitor(Callback):
         index = int(carriers[0])
         if positions is not None:
             positions = positions[index].float().cpu().numpy()
-        quantizer = model.tokenizers[modality].quantizer
-        if quantizer is not None:
-            pred = quantizer.reconstruct(pred[..., : quantizer.output_dim])
+        pred = model.tokenizers[modality].targets[self.cfg.target].decode(pred)
         if target.ndim != 4:
             raise ValueError(
                 f"reconstruction monitor expects (B, C, Tp, patch) targets for "
                 f"modality {modality!r}, got shape {tuple(target.shape)}"
             )
-        patch_dim = model.tokenizers[modality].patch_dim
-        target = target[..., :patch_dim]  # drops the patch stats, if any
         recon = target.clone()
-        recon[mask] = pred[..., :patch_dim].to(recon.dtype)
+        recon[mask] = pred.to(recon.dtype)
         _, c, n_tp, patch = target.shape
         gt = target[index].reshape(c, n_tp * patch).float().cpu().numpy()
         rc = recon[index].reshape(c, n_tp * patch).float().cpu().numpy()
@@ -683,7 +684,7 @@ class _TrainMaskingMonitor(Callback):
     ) -> tuple[np.ndarray, np.ndarray, np.ndarray, int, str] | None:
         """Return ``(eeg (C, T), mask (C, n_tp), valid (C,), patch, mask_label)``.
 
-        Runs one fresh ``train_masking`` forward and un-patchifies the target of a
+        Runs one fresh ``train_masking`` forward and un-patchifies the patches of a
         randomly chosen batch element to signal space. ``valid`` marks real
         channels (``True``); zero-padded "no channel" rows (``False``) are excluded
         from masking and the loss. The mask sampling (and the example pick) run
@@ -706,17 +707,22 @@ class _TrainMaskingMonitor(Callback):
                 if not by_mask:
                     return None
                 label = type(model.config.train_masking).__name__
-                out = next(iter(by_mask.values()))
-                target, mask = out["target"], out["mask"]
-                if target.ndim != 4:  # need (B, C, n_time_patches, patch)
+                out = next(iter(next(iter(by_mask.values())).values()), None)
+                if out is None:  # no target: nothing reports the mask
                     return None
-                b, c, n_tp, patch = target.shape
+                data = batch.data if hasattr(batch, "data") else batch
+                patches = model.tokenizers[modality].patchify(data, subsample=True)
+                signal = patches.align_to(BATCH, *patches.positions, HIDDEN).tensor
+                if signal.ndim != 4:  # need (B, C, n_time_patches, patch)
+                    return None
+                mask = out["mask"]
+                b, c, n_tp, patch = signal.shape
                 idx = (
                     self.cfg.seed % b
                     if self.cfg.seed is not None
                     else int(torch.randint(0, b, (1,)).item())
                 )
-                eeg = target[idx].reshape(c, n_tp * patch).float().cpu().numpy()
+                eeg = signal[idx].reshape(c, n_tp * patch).float().cpu().numpy()
                 mk = mask[idx].bool().cpu().numpy()  # (C, n_time_patches)
                 valid = _channel_validity(
                     batch, _spatial_position_key(model, modality), idx, c
@@ -902,8 +908,6 @@ class _LinearProbeMonitor(Callback):
         average over in an unmerged neuro tokenizer, no window with a channel).
         """
         from neuralset.extractors import ChannelPositions
-
-        from .named import BATCH, HIDDEN
 
         model: tp.Any = pl_module.model
         neuro = self.cfg.neuro_modality
