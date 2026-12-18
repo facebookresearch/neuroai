@@ -1,0 +1,14 @@
+﻿.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`
+
+neuralset.extractors.steps.fmri.FmriGlasser
+===========================================
+
+.. currentmodule:: neuralset.extractors.steps.fmri
+
+.. autopydantic_model:: FmriGlasser
+
+.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`

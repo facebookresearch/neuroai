@@ -1,0 +1,14 @@
+﻿.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`
+
+neuralfetch.bids.BidsMeg
+========================
+
+.. currentmodule:: neuralfetch.bids
+
+.. autopydantic_model:: BidsMeg
+
+.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`

@@ -1,0 +1,14 @@
+﻿.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`
+
+neuraltrain.pretrain.device\_patching.FsaveragePatches
+======================================================
+
+.. currentmodule:: neuraltrain.pretrain.device_patching
+
+.. autopydantic_model:: FsaveragePatches
+
+.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`

@@ -1,0 +1,14 @@
+﻿.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference </neuralbench/api>`
+
+neuralbench.data.Data
+=====================
+
+.. currentmodule:: neuralbench.data
+
+.. autopydantic_model:: Data
+
+.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference </neuralbench/api>`

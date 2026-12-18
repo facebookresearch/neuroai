@@ -1,0 +1,14 @@
+﻿.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`
+
+neuraltrain.models.neurostorm.model.NtNeuroStorm
+================================================
+
+.. currentmodule:: neuraltrain.models.neurostorm.model
+
+.. autopydantic_model:: NtNeuroStorm
+
+.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`

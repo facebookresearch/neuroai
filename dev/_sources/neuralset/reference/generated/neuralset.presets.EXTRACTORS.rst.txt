@@ -1,0 +1,14 @@
+﻿.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`
+
+neuralset.presets.EXTRACTORS
+============================
+
+.. currentmodule:: neuralset.presets
+
+.. autodata:: EXTRACTORS
+
+.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`

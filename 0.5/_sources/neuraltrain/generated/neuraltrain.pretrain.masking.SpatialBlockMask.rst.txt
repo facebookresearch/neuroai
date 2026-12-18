@@ -1,0 +1,14 @@
+﻿.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`
+
+neuraltrain.pretrain.masking.SpatialBlockMask
+=============================================
+
+.. currentmodule:: neuraltrain.pretrain.masking
+
+.. autopydantic_model:: SpatialBlockMask
+
+.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`

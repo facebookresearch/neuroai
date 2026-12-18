@@ -1,0 +1,14 @@
+﻿.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`
+
+neuraltrain.models.mae.MaeEncoder
+=================================
+
+.. currentmodule:: neuraltrain.models.mae
+
+.. autopydantic_model:: MaeEncoder
+
+.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`

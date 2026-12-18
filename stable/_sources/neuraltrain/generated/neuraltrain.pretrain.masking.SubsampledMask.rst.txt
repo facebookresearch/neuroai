@@ -1,0 +1,14 @@
+﻿.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`
+
+neuraltrain.pretrain.masking.SubsampledMask
+===========================================
+
+.. currentmodule:: neuraltrain.pretrain.masking
+
+.. autopydantic_model:: SubsampledMask
+
+.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`

@@ -1,0 +1,1094 @@
+<!doctype html>
+<html class="no-js" lang="en" data-content_root="../../../">
+  <head><meta charset="utf-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1">
+    <meta name="color-scheme" content="light dark"><meta name="viewport" content="width=device-width, initial-scale=1" />
+<link rel="index" title="Index" href="../../../genindex.html"><link rel="search" title="Search" href="../../../search.html"><link rel="next" title="neuralset.extractors.steps.fmri.FmriFlatUnmask" href="neuralset.extractors.steps.fmri.FmriFlatUnmask.html"><link rel="prev" title="neuralset.extractors.steps.fmri.FmriCropOrPad" href="neuralset.extractors.steps.fmri.FmriCropOrPad.html">
+
+    <link rel="shortcut icon" href="https://dl.fbaipublicfiles.com/neuroai/site-media/logos/neuroai-favicon-v1.ico"><!-- Generated with Sphinx 8.2.3 and Furo 2025.12.19 -->
+        <title>neuralset.extractors.steps.fmri.FmriFlatMap - neuroai</title>
+      <link rel="stylesheet" type="text/css" href="../../../_static/pygments.css?v=2da93098" />
+    <link rel="stylesheet" type="text/css" href="../../../_static/styles/furo.css?v=7bdb33bb" />
+    <link rel="stylesheet" type="text/css" href="../../../_static/copybutton.css?v=76b2166b" />
+    <link rel="stylesheet" type="text/css" href="../../../_static/autodoc_pydantic.css" />
+    <link rel="stylesheet" type="text/css" href="../../../_static/sg_gallery.css?v=c83e6b79" />
+    <link rel="stylesheet" type="text/css" href="../../../_static/sg_gallery-binder.css?v=f4aeca0c" />
+    <link rel="stylesheet" type="text/css" href="../../../_static/sg_gallery-dataframe.css?v=2082cf3c" />
+    <link rel="stylesheet" type="text/css" href="../../../_static/sg_gallery-rendered-html.css?v=1277b6f3" />
+    <link rel="stylesheet" type="text/css" href="../../../_static/sphinx-design.min.css?v=6a604523" />
+    <link rel="stylesheet" type="text/css" href="../../../_static/styles/furo-extensions.css?v=8dab3a3b" />
+    <link rel="stylesheet" type="text/css" href="../../../_static/custom.css?v=f7cbb2da" />
+    <link rel="stylesheet" type="text/css" href="../../../_static/conf.css?v=bfe2f9b1" />
+    <link rel="stylesheet" type="text/css" href="../../../_static/landing.css?v=ab060f7d" />
+    <link rel="stylesheet" type="text/css" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css" />
+    <link rel="stylesheet" type="text/css" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/fontawesome.min.css" />
+    <link rel="stylesheet" type="text/css" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/solid.min.css" />
+    <link rel="stylesheet" type="text/css" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/brands.min.css" />
+    
+    
+
+
+<style>
+  body {
+    --color-code-background: #ffffff;
+  --color-code-foreground: black;
+  --admonition-font-size: 100%;
+  --admonition-title-font-size: 100%;
+  --color-brand-primary: #448aff;
+  --color-brand-content: #448aff;
+  --color-admonition-title--note: #448aff;
+  --color-admonition-title-background--note: #448aff10;
+  
+  }
+  @media not print {
+    body[data-theme="dark"] {
+      --color-code-background: #272822;
+  --color-code-foreground: #f8f8f2;
+  --color-brand-primary: #448aff;
+  --color-brand-content: #448aff;
+  --color-announcement-background: #935610;
+  --color-announcement-text: #FFFFFF;
+  
+    }
+    @media (prefers-color-scheme: dark) {
+      body:not([data-theme="light"]) {
+        --color-code-background: #272822;
+  --color-code-foreground: #f8f8f2;
+  --color-brand-primary: #448aff;
+  --color-brand-content: #448aff;
+  --color-announcement-background: #935610;
+  --color-announcement-text: #FFFFFF;
+  
+      }
+    }
+  }
+</style><script defer src="../../../../version_switcher.js" data-version="stable" data-root="../../../../"></script></head>
+  <body>
+    
+    <script>
+      document.body.dataset.theme = localStorage.getItem("theme") || "auto";
+    </script>
+    
+
+<svg xmlns="http://www.w3.org/2000/svg" style="display: none;">
+  <symbol id="svg-toc" viewBox="0 0 24 24">
+    <title>Contents</title>
+    <svg stroke="currentColor" fill="currentColor" stroke-width="0" viewBox="0 0 1024 1024">
+      <path d="M408 442h480c4.4 0 8-3.6 8-8v-56c0-4.4-3.6-8-8-8H408c-4.4 0-8 3.6-8 8v56c0 4.4 3.6 8 8 8zm-8 204c0 4.4 3.6 8 8 8h480c4.4 0 8-3.6 8-8v-56c0-4.4-3.6-8-8-8H408c-4.4 0-8 3.6-8 8v56zm504-486H120c-4.4 0-8 3.6-8 8v56c0 4.4 3.6 8 8 8h784c4.4 0 8-3.6 8-8v-56c0-4.4-3.6-8-8-8zm0 632H120c-4.4 0-8 3.6-8 8v56c0 4.4 3.6 8 8 8h784c4.4 0 8-3.6 8-8v-56c0-4.4-3.6-8-8-8zM115.4 518.9L271.7 642c5.8 4.6 14.4.5 14.4-6.9V388.9c0-7.4-8.5-11.5-14.4-6.9L115.4 505.1a8.74 8.74 0 0 0 0 13.8z"/>
+    </svg>
+  </symbol>
+  <symbol id="svg-menu" viewBox="0 0 24 24">
+    <title>Menu</title>
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="feather-menu">
+      <line x1="3" y1="12" x2="21" y2="12"></line>
+      <line x1="3" y1="6" x2="21" y2="6"></line>
+      <line x1="3" y1="18" x2="21" y2="18"></line>
+    </svg>
+  </symbol>
+  <symbol id="svg-arrow-right" viewBox="0 0 24 24">
+    <title>Expand</title>
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="feather-chevron-right">
+      <polyline points="9 18 15 12 9 6"></polyline>
+    </svg>
+  </symbol>
+  <symbol id="svg-sun" viewBox="0 0 24 24">
+    <title>Light mode</title>
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="1" stroke-linecap="round" stroke-linejoin="round" class="feather-sun">
+      <circle cx="12" cy="12" r="5"></circle>
+      <line x1="12" y1="1" x2="12" y2="3"></line>
+      <line x1="12" y1="21" x2="12" y2="23"></line>
+      <line x1="4.22" y1="4.22" x2="5.64" y2="5.64"></line>
+      <line x1="18.36" y1="18.36" x2="19.78" y2="19.78"></line>
+      <line x1="1" y1="12" x2="3" y2="12"></line>
+      <line x1="21" y1="12" x2="23" y2="12"></line>
+      <line x1="4.22" y1="19.78" x2="5.64" y2="18.36"></line>
+      <line x1="18.36" y1="5.64" x2="19.78" y2="4.22"></line>
+    </svg>
+  </symbol>
+  <symbol id="svg-moon" viewBox="0 0 24 24">
+    <title>Dark mode</title>
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="1" stroke-linecap="round" stroke-linejoin="round" class="icon-tabler-moon">
+      <path stroke="none" d="M0 0h24v24H0z" fill="none" />
+      <path d="M12 3c.132 0 .263 0 .393 0a7.5 7.5 0 0 0 7.92 12.446a9 9 0 1 1 -8.313 -12.454z" />
+    </svg>
+  </symbol>
+  <symbol id="svg-sun-with-moon" viewBox="0 0 24 24">
+    <title>Auto light/dark, in light mode</title>
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="1" stroke-linecap="round" stroke-linejoin="round"
+      class="icon-custom-derived-from-feather-sun-and-tabler-moon">
+      <path style="opacity: 50%" d="M 5.411 14.504 C 5.471 14.504 5.532 14.504 5.591 14.504 C 3.639 16.319 4.383 19.569 6.931 20.352 C 7.693 20.586 8.512 20.551 9.25 20.252 C 8.023 23.207 4.056 23.725 2.11 21.184 C 0.166 18.642 1.702 14.949 4.874 14.536 C 5.051 14.512 5.231 14.5 5.411 14.5 L 5.411 14.504 Z"/>
+      <line x1="14.5" y1="3.25" x2="14.5" y2="1.25"/>
+      <line x1="14.5" y1="15.85" x2="14.5" y2="17.85"/>
+      <line x1="10.044" y1="5.094" x2="8.63" y2="3.68"/>
+      <line x1="19" y1="14.05" x2="20.414" y2="15.464"/>
+      <line x1="8.2" y1="9.55" x2="6.2" y2="9.55"/>
+      <line x1="20.8" y1="9.55" x2="22.8" y2="9.55"/>
+      <line x1="10.044" y1="14.006" x2="8.63" y2="15.42"/>
+      <line x1="19" y1="5.05" x2="20.414" y2="3.636"/>
+      <circle cx="14.5" cy="9.55" r="3.6"/>
+    </svg>
+  </symbol>
+  <symbol id="svg-moon-with-sun" viewBox="0 0 24 24">
+    <title>Auto light/dark, in dark mode</title>
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="1" stroke-linecap="round" stroke-linejoin="round"
+      class="icon-custom-derived-from-feather-sun-and-tabler-moon">
+      <path d="M 8.282 7.007 C 8.385 7.007 8.494 7.007 8.595 7.007 C 5.18 10.184 6.481 15.869 10.942 17.24 C 12.275 17.648 13.706 17.589 15 17.066 C 12.851 22.236 5.91 23.143 2.505 18.696 C -0.897 14.249 1.791 7.786 7.342 7.063 C 7.652 7.021 7.965 7 8.282 7 L 8.282 7.007 Z"/>
+      <line style="opacity: 50%" x1="18" y1="3.705" x2="18" y2="2.5"/>
+      <line style="opacity: 50%" x1="18" y1="11.295" x2="18" y2="12.5"/>
+      <line style="opacity: 50%" x1="15.316" y1="4.816" x2="14.464" y2="3.964"/>
+      <line style="opacity: 50%" x1="20.711" y1="10.212" x2="21.563" y2="11.063"/>
+      <line style="opacity: 50%" x1="14.205" y1="7.5" x2="13.001" y2="7.5"/>
+      <line style="opacity: 50%" x1="21.795" y1="7.5" x2="23" y2="7.5"/>
+      <line style="opacity: 50%" x1="15.316" y1="10.184" x2="14.464" y2="11.036"/>
+      <line style="opacity: 50%" x1="20.711" y1="4.789" x2="21.563" y2="3.937"/>
+      <circle style="opacity: 50%" cx="18" cy="7.5" r="2.169"/>
+    </svg>
+  </symbol>
+  <symbol id="svg-pencil" viewBox="0 0 24 24">
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="1" stroke-linecap="round" stroke-linejoin="round" class="icon-tabler-pencil-code">
+      <path d="M4 20h4l10.5 -10.5a2.828 2.828 0 1 0 -4 -4l-10.5 10.5v4" />
+      <path d="M13.5 6.5l4 4" />
+      <path d="M20 21l2 -2l-2 -2" />
+      <path d="M17 17l-2 2l2 2" />
+    </svg>
+  </symbol>
+  <symbol id="svg-eye" viewBox="0 0 24 24">
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="1" stroke-linecap="round" stroke-linejoin="round" class="icon-tabler-eye-code">
+      <path stroke="none" d="M0 0h24v24H0z" fill="none" />
+      <path d="M10 12a2 2 0 1 0 4 0a2 2 0 0 0 -4 0" />
+      <path
+        d="M11.11 17.958c-3.209 -.307 -5.91 -2.293 -8.11 -5.958c2.4 -4 5.4 -6 9 -6c3.6 0 6.6 2 9 6c-.21 .352 -.427 .688 -.647 1.008" />
+      <path d="M20 21l2 -2l-2 -2" />
+      <path d="M17 17l-2 2l2 2" />
+    </svg>
+  </symbol>
+</svg>
+
+<input type="checkbox" class="sidebar-toggle" name="__navigation" id="__navigation" aria-label="Toggle site navigation sidebar">
+<input type="checkbox" class="sidebar-toggle" name="__toc" id="__toc" aria-label="Toggle table of contents sidebar">
+<label class="overlay sidebar-overlay" for="__navigation"></label>
+<label class="overlay toc-overlay" for="__toc"></label>
+
+<a class="skip-to-content muted-link" href="#furo-main-content">Skip to content</a>
+
+
+
+<div class="page">
+  <header class="mobile-header">
+    <div class="header-left">
+      <label class="nav-overlay-icon" for="__navigation">
+        <span class="icon"><svg><use href="#svg-menu"></use></svg></span>
+      </label>
+    </div>
+    <div class="header-center">
+      <a href="../../../index.html"><div class="brand">neuroai</div></a>
+    </div>
+    <div class="header-right">
+      <div class="theme-toggle-container theme-toggle-header">
+        <button class="theme-toggle" aria-label="Toggle Light / Dark / Auto color theme">
+          <svg class="theme-icon-when-auto-light"><use href="#svg-sun-with-moon"></use></svg>
+          <svg class="theme-icon-when-auto-dark"><use href="#svg-moon-with-sun"></use></svg>
+          <svg class="theme-icon-when-dark"><use href="#svg-moon"></use></svg>
+          <svg class="theme-icon-when-light"><use href="#svg-sun"></use></svg>
+        </button>
+      </div>
+      <label class="toc-overlay-icon toc-header-icon" for="__toc">
+        <span class="icon"><svg><use href="#svg-toc"></use></svg></span>
+      </label>
+    </div>
+  </header>
+  <aside class="sidebar-drawer">
+    <div class="sidebar-container">
+      
+      <div class="sidebar-sticky"><a class="sidebar-brand" href="../../../index.html">
+  
+  <span class="sidebar-brand-text">neuroai</span>
+  
+</a><form class="sidebar-search-container" method="get" action="../../../search.html" role="search">
+  <input class="sidebar-search" placeholder="Search" name="q" aria-label="Search">
+  <input type="hidden" name="check_keywords" value="yes">
+  <input type="hidden" name="area" value="default">
+</form>
+<div id="searchbox"></div><div class="sidebar-scroll"><div class="sidebar-tree">
+  <ul class="current">
+<li class="toctree-l1 current has-children"><a class="reference internal" href="../../index.html">NeuralSet</a><input aria-label="Toggle navigation of NeuralSet" checked="" class="toctree-checkbox" id="toctree-checkbox-1" name="toctree-checkbox-1" role="switch" type="checkbox"/><label for="toctree-checkbox-1"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul class="current">
+<li class="toctree-l2"><a class="reference internal" href="../../install.html">Installation</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../code_builder.html">Examples</a></li>
+<li class="toctree-l2 has-children"><a class="reference internal" href="../../auto_examples/walkthrough/index.html">Tutorials</a><input aria-label="Toggle navigation of Tutorials" class="toctree-checkbox" id="toctree-checkbox-2" name="toctree-checkbox-2" role="switch" type="checkbox"/><label for="toctree-checkbox-2"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l3"><a class="reference internal" href="../../auto_examples/walkthrough/01_events.html">Events</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../auto_examples/walkthrough/02_studies.html">Studies</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../auto_examples/walkthrough/03_transforms.html">Transforms</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../auto_examples/walkthrough/04_extractors.html">Extractors</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../auto_examples/walkthrough/05_segmenter.html">Segmenter &amp; Dataset</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../auto_examples/walkthrough/06_chains.html">Chains</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../../caching_and_cluster.html">Caching &amp; Cluster Execution</a></li>
+<li class="toctree-l2 current has-children"><a class="reference internal" href="../reference.html">API</a><input aria-label="Toggle navigation of API" checked="" class="toctree-checkbox" id="toctree-checkbox-3" name="toctree-checkbox-3" role="switch" type="checkbox"/><label for="toctree-checkbox-3"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul class="current">
+<li class="toctree-l3"><a class="reference internal" href="neuralset.base.BaseModel.html">neuralset.base.BaseModel</a></li>
+<li class="toctree-l3"><a class="reference internal" href="neuralset.base.Step.html">neuralset.base.Step</a></li>
+<li class="toctree-l3"><a class="reference internal" href="neuralset.base.Chain.html">neuralset.base.Chain</a></li>
+<li class="toctree-l3"><a class="reference internal" href="neuralset.base.Frequency.html">neuralset.base.Frequency</a></li>
+<li class="toctree-l3"><a class="reference internal" href="neuralset.base.TimedArray.html">neuralset.base.TimedArray</a></li>
+<li class="toctree-l3"><a class="reference internal" href="neuralset.events.study.Study.html">neuralset.events.study.Study</a></li>
+<li class="toctree-l3"><a class="reference internal" href="neuralset.events.study.EventsTransform.html">neuralset.events.study.EventsTransform</a></li>
+<li class="toctree-l3"><a class="reference internal" href="neuralset.events.study.SpecialLoader.html">neuralset.events.study.SpecialLoader</a></li>
+<li class="toctree-l3"><a class="reference internal" href="neuralset.events.study.StudyInfo.html">neuralset.events.study.StudyInfo</a></li>
+<li class="toctree-l3"><a class="reference internal" href="neuralset.events.utils.standardize_events.html">neuralset.events.utils.standardize_events</a></li>
+<li class="toctree-l3"><a class="reference internal" href="neuralset.events.utils.query_with_index.html">neuralset.events.utils.query_with_index</a></li>
+<li class="toctree-l3"><a class="reference internal" href="neuralset.events.etypes.Action.html">neuralset.events.etypes.Action</a></li>
+<li class="toctree-l3"><a class="reference internal" href="neuralset.events.etypes.AlignedText.html">neuralset.events.etypes.AlignedText</a></li>
+<li class="toctree-l3"><a class="reference internal" href="neuralset.events.etypes.Artifact.html">neuralset.events.etypes.Artifact</a></li>
+<li class="toctree-l3"><a class="reference internal" href="neuralset.events.etypes.Audio.html">neuralset.events.etypes.Audio</a></li>
+<li class="toctree-l3"><a class="reference internal" href="neuralset.events.etypes.Background.html">neuralset.events.etypes.Background</a></li>
+<li class="toctree-l3"><a class="reference internal" href="neuralset.events.etypes.BaseDataEvent.html">neuralset.events.etypes.BaseDataEvent</a></li>
+<li class="toctree-l3"><a class="reference internal" href="neuralset.events.etypes.BaseSplittableEvent.html">neuralset.events.etypes.BaseSplittableEvent</a></li>
+<li class="toctree-l3"><a class="reference internal" href="neuralset.events.etypes.BaseText.html">neuralset.events.etypes.BaseText</a></li>
+<li class="toctree-l3"><a class="reference internal" href="neuralset.events.etypes.CategoricalEvent.html">neuralset.events.etypes.CategoricalEvent</a></li>
+<li class="toctree-l3"><a class="reference internal" href="neuralset.events.etypes.Ecg.html">neuralset.events.etypes.Ecg</a></li>
+<li class="toctree-l3"><a class="reference internal" href="neuralset.events.etypes.Eeg.html">neuralset.events.etypes.Eeg</a></li>
+<li class="toctree-l3"><a class="reference internal" href="neuralset.events.etypes.Emg.html">neuralset.events.etypes.Emg</a></li>
+<li class="toctree-l3"><a class="reference internal" href="neuralset.events.etypes.Event.html">neuralset.events.etypes.Event</a></li>
+<li class="toctree-l3"><a class="reference internal" href="neuralset.events.etypes.EyeState.html">neuralset.events.etypes.EyeState</a></li>
+<li class="toctree-l3"><a class="reference internal" href="neuralset.events.etypes.Fmri.html">neuralset.events.etypes.Fmri</a></li>
+<li class="toctree-l3"><a class="reference internal" href="neuralset.events.etypes.Fnirs.html">neuralset.events.etypes.Fnirs</a></li>
+<li class="toctree-l3"><a class="reference internal" href="neuralset.events.etypes.Ieeg.html">neuralset.events.etypes.Ieeg</a></li>
+<li class="toctree-l3"><a class="reference internal" href="neuralset.events.etypes.Image.html">neuralset.events.etypes.Image</a></li>
+<li class="toctree-l3"><a class="reference internal" href="neuralset.events.etypes.Keystroke.html">neuralset.events.etypes.Keystroke</a></li>
+<li class="toctree-l3"><a class="reference internal" href="neuralset.events.etypes.Kinematics.html">neuralset.events.etypes.Kinematics</a></li>
+<li class="toctree-l3"><a class="reference internal" href="neuralset.events.etypes.Meg.html">neuralset.events.etypes.Meg</a></li>
+<li class="toctree-l3"><a class="reference internal" href="neuralset.events.etypes.MneRaw.html">neuralset.events.etypes.MneRaw</a></li>
+<li class="toctree-l3"><a class="reference internal" href="neuralset.events.etypes.Phoneme.html">neuralset.events.etypes.Phoneme</a></li>
+<li class="toctree-l3"><a class="reference internal" href="neuralset.events.etypes.Seizure.html">neuralset.events.etypes.Seizure</a></li>
+<li class="toctree-l3"><a class="reference internal" href="neuralset.events.etypes.Sentence.html">neuralset.events.etypes.Sentence</a></li>
+<li class="toctree-l3"><a class="reference internal" href="neuralset.events.etypes.SleepStage.html">neuralset.events.etypes.SleepStage</a></li>
+<li class="toctree-l3"><a class="reference internal" href="neuralset.events.etypes.Spikes.html">neuralset.events.etypes.Spikes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="neuralset.events.etypes.Stimulus.html">neuralset.events.etypes.Stimulus</a></li>
+<li class="toctree-l3"><a class="reference internal" href="neuralset.events.etypes.Text.html">neuralset.events.etypes.Text</a></li>
+<li class="toctree-l3"><a class="reference internal" href="neuralset.events.etypes.Video.html">neuralset.events.etypes.Video</a></li>
+<li class="toctree-l3"><a class="reference internal" href="neuralset.events.etypes.Word.html">neuralset.events.etypes.Word</a></li>
+<li class="toctree-l3"><a class="reference internal" href="neuralset.events.transforms.basic.AlignEvents.html">neuralset.events.transforms.basic.AlignEvents</a></li>
+<li class="toctree-l3"><a class="reference internal" href="neuralset.events.transforms.basic.ConfigureEventLoader.html">neuralset.events.transforms.basic.ConfigureEventLoader</a></li>
+<li class="toctree-l3"><a class="reference internal" href="neuralset.events.transforms.basic.CreateColumn.html">neuralset.events.transforms.basic.CreateColumn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="neuralset.events.transforms.basic.QueryEvents.html">neuralset.events.transforms.basic.QueryEvents</a></li>
+<li class="toctree-l3"><a class="reference internal" href="neuralset.events.transforms.basic.RemoveMissing.html">neuralset.events.transforms.basic.RemoveMissing</a></li>
+<li class="toctree-l3"><a class="reference internal" href="neuralset.events.transforms.basic.SelectIdx.html">neuralset.events.transforms.basic.SelectIdx</a></li>
+<li class="toctree-l3"><a class="reference internal" href="neuralset.events.transforms.text.EnsureTexts.html">neuralset.events.transforms.text.EnsureTexts</a></li>
+<li class="toctree-l3"><a class="reference internal" href="neuralset.events.transforms.text.AddAlignedTexts.html">neuralset.events.transforms.text.AddAlignedTexts</a></li>
+<li class="toctree-l3"><a class="reference internal" href="neuralset.events.transforms.text.AddSentenceToWords.html">neuralset.events.transforms.text.AddSentenceToWords</a></li>
+<li class="toctree-l3"><a class="reference internal" href="neuralset.events.transforms.text.AddSummary.html">neuralset.events.transforms.text.AddSummary</a></li>
+<li class="toctree-l3"><a class="reference internal" href="neuralset.events.transforms.splitting.AssignKSplits.html">neuralset.events.transforms.splitting.AssignKSplits</a></li>
+<li class="toctree-l3"><a class="reference internal" href="neuralset.events.transforms.splitting.AssignSentenceSplit.html">neuralset.events.transforms.splitting.AssignSentenceSplit</a></li>
+<li class="toctree-l3"><a class="reference internal" href="neuralset.events.transforms.splitting.SklearnSplit.html">neuralset.events.transforms.splitting.SklearnSplit</a></li>
+<li class="toctree-l3"><a class="reference internal" href="neuralset.events.transforms.audio.ExtractAudioFromVideo.html">neuralset.events.transforms.audio.ExtractAudioFromVideo</a></li>
+<li class="toctree-l3"><a class="reference internal" href="neuralset.events.transforms.chunking.ChunkEvents.html">neuralset.events.transforms.chunking.ChunkEvents</a></li>
+<li class="toctree-l3"><a class="reference internal" href="neuralset.extractors.base.BaseExtractor.html">neuralset.extractors.base.BaseExtractor</a></li>
+<li class="toctree-l3"><a class="reference internal" href="neuralset.extractors.base.BaseStatic.html">neuralset.extractors.base.BaseStatic</a></li>
+<li class="toctree-l3"><a class="reference internal" href="neuralset.extractors.batch_transforms.Padding.html">neuralset.extractors.batch_transforms.Padding</a></li>
+<li class="toctree-l3"><a class="reference internal" href="neuralset.extractors.batch_transforms.BatchNormalization.html">neuralset.extractors.batch_transforms.BatchNormalization</a></li>
+<li class="toctree-l3"><a class="reference internal" href="neuralset.extractors.batch_transforms.BraindecodeAugmentation.html">neuralset.extractors.batch_transforms.BraindecodeAugmentation</a></li>
+<li class="toctree-l3"><a class="reference internal" href="neuralset.extractors.steps.PipelineExtractor.html">neuralset.extractors.steps.PipelineExtractor</a></li>
+<li class="toctree-l3"><a class="reference internal" href="neuralset.extractors.steps.BaseStepExtractor.html">neuralset.extractors.steps.BaseStepExtractor</a></li>
+<li class="toctree-l3"><a class="reference internal" href="neuralset.extractors.steps.EventSelector.html">neuralset.extractors.steps.EventSelector</a></li>
+<li class="toctree-l3"><a class="reference internal" href="neuralset.extractors.steps.Crop.html">neuralset.extractors.steps.Crop</a></li>
+<li class="toctree-l3"><a class="reference internal" href="neuralset.extractors.steps.Collate.html">neuralset.extractors.steps.Collate</a></li>
+<li class="toctree-l3"><a class="reference internal" href="neuralset.extractors.steps.Request.html">neuralset.extractors.steps.Request</a></li>
+<li class="toctree-l3"><a class="reference internal" href="neuralset.extractors.steps.fmri.FmriPipeline.html">neuralset.extractors.steps.fmri.FmriPipeline</a></li>
+<li class="toctree-l3"><a class="reference internal" href="neuralset.extractors.steps.fmri.FmriRead.html">neuralset.extractors.steps.fmri.FmriRead</a></li>
+<li class="toctree-l3"><a class="reference internal" href="neuralset.extractors.steps.fmri.FmriClean.html">neuralset.extractors.steps.fmri.FmriClean</a></li>
+<li class="toctree-l3"><a class="reference internal" href="neuralset.extractors.steps.fmri.FmriResample.html">neuralset.extractors.steps.fmri.FmriResample</a></li>
+<li class="toctree-l3"><a class="reference internal" href="neuralset.extractors.steps.fmri.FmriPad.html">neuralset.extractors.steps.fmri.FmriPad</a></li>
+<li class="toctree-l3"><a class="reference internal" href="neuralset.extractors.steps.fmri.FmriMask.html">neuralset.extractors.steps.fmri.FmriMask</a></li>
+<li class="toctree-l3"><a class="reference internal" href="neuralset.extractors.steps.fmri.FmriUnmask.html">neuralset.extractors.steps.fmri.FmriUnmask</a></li>
+<li class="toctree-l3"><a class="reference internal" href="neuralset.extractors.steps.fmri.FmriSurface.html">neuralset.extractors.steps.fmri.FmriSurface</a></li>
+<li class="toctree-l3"><a class="reference internal" href="neuralset.extractors.steps.fmri.FmriFsaverageSmooth.html">neuralset.extractors.steps.fmri.FmriFsaverageSmooth</a></li>
+<li class="toctree-l3"><a class="reference internal" href="neuralset.extractors.steps.fmri.FmriAtlas.html">neuralset.extractors.steps.fmri.FmriAtlas</a></li>
+<li class="toctree-l3"><a class="reference internal" href="neuralset.extractors.steps.fmri.FmriGlasser.html">neuralset.extractors.steps.fmri.FmriGlasser</a></li>
+<li class="toctree-l3"><a class="reference internal" href="neuralset.extractors.steps.fmri.FmriCifti.html">neuralset.extractors.steps.fmri.FmriCifti</a></li>
+<li class="toctree-l3"><a class="reference internal" href="neuralset.extractors.steps.fmri.FrameStandardize.html">neuralset.extractors.steps.fmri.FrameStandardize</a></li>
+<li class="toctree-l3"><a class="reference internal" href="neuralset.extractors.steps.fmri.FmriFlip.html">neuralset.extractors.steps.fmri.FmriFlip</a></li>
+<li class="toctree-l3"><a class="reference internal" href="neuralset.extractors.steps.fmri.FmriCropOrPad.html">neuralset.extractors.steps.fmri.FmriCropOrPad</a></li>
+<li class="toctree-l3 current current-page"><a class="current reference internal" href="#">neuralset.extractors.steps.fmri.FmriFlatMap</a></li>
+<li class="toctree-l3"><a class="reference internal" href="neuralset.extractors.steps.fmri.FmriFlatUnmask.html">neuralset.extractors.steps.fmri.FmriFlatUnmask</a></li>
+<li class="toctree-l3"><a class="reference internal" href="neuralset.extractors.base.EventDetector.html">neuralset.extractors.base.EventDetector</a></li>
+<li class="toctree-l3"><a class="reference internal" href="neuralset.extractors.base.EventField.html">neuralset.extractors.base.EventField</a></li>
+<li class="toctree-l3"><a class="reference internal" href="neuralset.extractors.base.LabelEncoder.html">neuralset.extractors.base.LabelEncoder</a></li>
+<li class="toctree-l3"><a class="reference internal" href="neuralset.extractors.base.Pulse.html">neuralset.extractors.base.Pulse</a></li>
+<li class="toctree-l3"><a class="reference internal" href="neuralset.extractors.kinematics.KinematicsExtractor.html">neuralset.extractors.kinematics.KinematicsExtractor</a></li>
+<li class="toctree-l3"><a class="reference internal" href="neuralset.extractors.neuro.EcgExtractor.html">neuralset.extractors.neuro.EcgExtractor</a></li>
+<li class="toctree-l3"><a class="reference internal" href="neuralset.extractors.neuro.EegExtractor.html">neuralset.extractors.neuro.EegExtractor</a></li>
+<li class="toctree-l3"><a class="reference internal" href="neuralset.extractors.neuro.EmgExtractor.html">neuralset.extractors.neuro.EmgExtractor</a></li>
+<li class="toctree-l3"><a class="reference internal" href="neuralset.extractors.neuro.FmriExtractor.html">neuralset.extractors.neuro.FmriExtractor</a></li>
+<li class="toctree-l3"><a class="reference internal" href="neuralset.extractors.neuro.FnirsExtractor.html">neuralset.extractors.neuro.FnirsExtractor</a></li>
+<li class="toctree-l3"><a class="reference internal" href="neuralset.extractors.neuro.HrfConvolve.html">neuralset.extractors.neuro.HrfConvolve</a></li>
+<li class="toctree-l3"><a class="reference internal" href="neuralset.extractors.neuro.IeegExtractor.html">neuralset.extractors.neuro.IeegExtractor</a></li>
+<li class="toctree-l3"><a class="reference internal" href="neuralset.extractors.neuro.MegExtractor.html">neuralset.extractors.neuro.MegExtractor</a></li>
+<li class="toctree-l3"><a class="reference internal" href="neuralset.extractors.neuro.MneRaw.html">neuralset.extractors.neuro.MneRaw</a></li>
+<li class="toctree-l3"><a class="reference internal" href="neuralset.extractors.neuro.SampleTimes.html">neuralset.extractors.neuro.SampleTimes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="neuralset.extractors.neuro.SpikesExtractor.html">neuralset.extractors.neuro.SpikesExtractor</a></li>
+<li class="toctree-l3"><a class="reference internal" href="neuralset.extractors.neuro.BipolarReference.html">neuralset.extractors.neuro.BipolarReference</a></li>
+<li class="toctree-l3"><a class="reference internal" href="neuralset.extractors.neuro.CommonAverageReference.html">neuralset.extractors.neuro.CommonAverageReference</a></li>
+<li class="toctree-l3"><a class="reference internal" href="neuralset.extractors.neuro.FmriCleaner.html">neuralset.extractors.neuro.FmriCleaner</a></li>
+<li class="toctree-l3"><a class="reference internal" href="neuralset.extractors.neuro.SurfaceProjector.html">neuralset.extractors.neuro.SurfaceProjector</a></li>
+<li class="toctree-l3"><a class="reference internal" href="neuralset.extractors.neuro.MaskProjector.html">neuralset.extractors.neuro.MaskProjector</a></li>
+<li class="toctree-l3"><a class="reference internal" href="neuralset.extractors.neuro.AtlasProjector.html">neuralset.extractors.neuro.AtlasProjector</a></li>
+<li class="toctree-l3"><a class="reference internal" href="neuralset.extractors.neuro.GlasserProjector.html">neuralset.extractors.neuro.GlasserProjector</a></li>
+<li class="toctree-l3"><a class="reference internal" href="neuralset.extractors.neuro.CiftiProjector.html">neuralset.extractors.neuro.CiftiProjector</a></li>
+<li class="toctree-l3"><a class="reference internal" href="neuralset.extractors.channels.ChannelPositions.html">neuralset.extractors.channels.ChannelPositions</a></li>
+<li class="toctree-l3"><a class="reference internal" href="neuralset.extractors.channels.ChannelRegions.html">neuralset.extractors.channels.ChannelRegions</a></li>
+<li class="toctree-l3"><a class="reference internal" href="neuralset.extractors.channels.ChannelSpectra.html">neuralset.extractors.channels.ChannelSpectra</a></li>
+<li class="toctree-l3"><a class="reference internal" href="neuralset.extractors.channels.ChannelType.html">neuralset.extractors.channels.ChannelType</a></li>
+<li class="toctree-l3"><a class="reference internal" href="neuralset.extractors.channels.MegChannelPositions.html">neuralset.extractors.channels.MegChannelPositions</a></li>
+<li class="toctree-l3"><a class="reference internal" href="neuralset.extractors.audio.HuggingFaceAudio.html">neuralset.extractors.audio.HuggingFaceAudio</a></li>
+<li class="toctree-l3"><a class="reference internal" href="neuralset.extractors.audio.MelSpectrum.html">neuralset.extractors.audio.MelSpectrum</a></li>
+<li class="toctree-l3"><a class="reference internal" href="neuralset.extractors.audio.SeamlessM4T.html">neuralset.extractors.audio.SeamlessM4T</a></li>
+<li class="toctree-l3"><a class="reference internal" href="neuralset.extractors.audio.SonarAudio.html">neuralset.extractors.audio.SonarAudio</a></li>
+<li class="toctree-l3"><a class="reference internal" href="neuralset.extractors.audio.SpeechEnvelope.html">neuralset.extractors.audio.SpeechEnvelope</a></li>
+<li class="toctree-l3"><a class="reference internal" href="neuralset.extractors.audio.Wav2Vec.html">neuralset.extractors.audio.Wav2Vec</a></li>
+<li class="toctree-l3"><a class="reference internal" href="neuralset.extractors.audio.Wav2VecBert.html">neuralset.extractors.audio.Wav2VecBert</a></li>
+<li class="toctree-l3"><a class="reference internal" href="neuralset.extractors.audio.Whisper.html">neuralset.extractors.audio.Whisper</a></li>
+<li class="toctree-l3"><a class="reference internal" href="neuralset.extractors.text.HuggingFaceText.html">neuralset.extractors.text.HuggingFaceText</a></li>
+<li class="toctree-l3"><a class="reference internal" href="neuralset.extractors.text.HuggingFaceWord.html">neuralset.extractors.text.HuggingFaceWord</a></li>
+<li class="toctree-l3"><a class="reference internal" href="neuralset.extractors.text.HuggingFaceSentence.html">neuralset.extractors.text.HuggingFaceSentence</a></li>
+<li class="toctree-l3"><a class="reference internal" href="neuralset.extractors.text.SentenceTransformer.html">neuralset.extractors.text.SentenceTransformer</a></li>
+<li class="toctree-l3"><a class="reference internal" href="neuralset.extractors.text.SonarEmbedding.html">neuralset.extractors.text.SonarEmbedding</a></li>
+<li class="toctree-l3"><a class="reference internal" href="neuralset.extractors.text.SpacyEmbedding.html">neuralset.extractors.text.SpacyEmbedding</a></li>
+<li class="toctree-l3"><a class="reference internal" href="neuralset.extractors.text.TfidfEmbedding.html">neuralset.extractors.text.TfidfEmbedding</a></li>
+<li class="toctree-l3"><a class="reference internal" href="neuralset.extractors.text.WordFrequency.html">neuralset.extractors.text.WordFrequency</a></li>
+<li class="toctree-l3"><a class="reference internal" href="neuralset.extractors.text.WordLength.html">neuralset.extractors.text.WordLength</a></li>
+<li class="toctree-l3"><a class="reference internal" href="neuralset.extractors.image.ClipVersatileDiffusion.html">neuralset.extractors.image.ClipVersatileDiffusion</a></li>
+<li class="toctree-l3"><a class="reference internal" href="neuralset.extractors.image.ColorHistogram.html">neuralset.extractors.image.ColorHistogram</a></li>
+<li class="toctree-l3"><a class="reference internal" href="neuralset.extractors.image.HOG.html">neuralset.extractors.image.HOG</a></li>
+<li class="toctree-l3"><a class="reference internal" href="neuralset.extractors.image.HuggingFaceImage.html">neuralset.extractors.image.HuggingFaceImage</a></li>
+<li class="toctree-l3"><a class="reference internal" href="neuralset.extractors.image.LBP.html">neuralset.extractors.image.LBP</a></li>
+<li class="toctree-l3"><a class="reference internal" href="neuralset.extractors.image.RFFT2D.html">neuralset.extractors.image.RFFT2D</a></li>
+<li class="toctree-l3"><a class="reference internal" href="neuralset.extractors.video.HuggingFaceVideo.html">neuralset.extractors.video.HuggingFaceVideo</a></li>
+<li class="toctree-l3"><a class="reference internal" href="neuralset.extractors.omni.QwenOmni.html">neuralset.extractors.omni.QwenOmni</a></li>
+<li class="toctree-l3"><a class="reference internal" href="neuralset.extractors.meta.AggregatedExtractor.html">neuralset.extractors.meta.AggregatedExtractor</a></li>
+<li class="toctree-l3"><a class="reference internal" href="neuralset.extractors.meta.ContinuousPCA.html">neuralset.extractors.meta.ContinuousPCA</a></li>
+<li class="toctree-l3"><a class="reference internal" href="neuralset.extractors.meta.CroppedExtractor.html">neuralset.extractors.meta.CroppedExtractor</a></li>
+<li class="toctree-l3"><a class="reference internal" href="neuralset.extractors.meta.ExtractorPCA.html">neuralset.extractors.meta.ExtractorPCA</a></li>
+<li class="toctree-l3"><a class="reference internal" href="neuralset.extractors.meta.HuggingFacePCA.html">neuralset.extractors.meta.HuggingFacePCA</a></li>
+<li class="toctree-l3"><a class="reference internal" href="neuralset.extractors.meta.TimeAggregatedExtractor.html">neuralset.extractors.meta.TimeAggregatedExtractor</a></li>
+<li class="toctree-l3"><a class="reference internal" href="neuralset.extractors.meta.ToStatic.html">neuralset.extractors.meta.ToStatic</a></li>
+<li class="toctree-l3"><a class="reference internal" href="neuralset.segments.Segment.html">neuralset.segments.Segment</a></li>
+<li class="toctree-l3"><a class="reference internal" href="neuralset.segments.list_segments.html">neuralset.segments.list_segments</a></li>
+<li class="toctree-l3"><a class="reference internal" href="neuralset.segments.find_incomplete_segments.html">neuralset.segments.find_incomplete_segments</a></li>
+<li class="toctree-l3"><a class="reference internal" href="neuralset.dataloader.Segmenter.html">neuralset.dataloader.Segmenter</a></li>
+<li class="toctree-l3"><a class="reference internal" href="neuralset.dataloader.SegmentDataset.html">neuralset.dataloader.SegmentDataset</a></li>
+<li class="toctree-l3"><a class="reference internal" href="neuralset.dataloader.Batch.html">neuralset.dataloader.Batch</a></li>
+<li class="toctree-l3"><a class="reference internal" href="neuralset.events.transforms.utils.DeterministicSplitter.html">neuralset.events.transforms.utils.DeterministicSplitter</a></li>
+<li class="toctree-l3"><a class="reference internal" href="neuralset.events.transforms.splitting.SimilaritySplitter.html">neuralset.events.transforms.splitting.SimilaritySplitter</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../../philosophy.html">Philosophy</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../glossary.html">Glossary</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../extending/contributing.html">Contributing</a></li>
+</ul>
+</li>
+<li class="toctree-l1 has-children"><a class="reference internal" href="../../../neuralfetch/index.html">NeuralFetch</a><input aria-label="Toggle navigation of NeuralFetch" class="toctree-checkbox" id="toctree-checkbox-4" name="toctree-checkbox-4" role="switch" type="checkbox"/><label for="toctree-checkbox-4"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l2"><a class="reference internal" href="../../../neuralfetch/install.html">Installation</a></li>
+<li class="toctree-l2 has-children"><a class="reference internal" href="../../../neuralfetch/auto_examples/index.html">Tutorials</a><input aria-label="Toggle navigation of Tutorials" class="toctree-checkbox" id="toctree-checkbox-5" name="toctree-checkbox-5" role="switch" type="checkbox"/><label for="toctree-checkbox-5"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuralfetch/auto_examples/01_plot_fetch_first_study.html">Fetch a curated study</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuralfetch/auto_examples/03_create_new_study.html">Create or share a study</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../../../neuralfetch/samples.html">Sample Datasets</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../../neuralfetch/contributing.html">Contributing: New Studies</a></li>
+<li class="toctree-l2 has-children"><a class="reference internal" href="../../../neuralfetch/reference/reference.html">API</a><input aria-label="Toggle navigation of API" class="toctree-checkbox" id="toctree-checkbox-6" name="toctree-checkbox-6" role="switch" type="checkbox"/><label for="toctree-checkbox-6"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuralfetch/reference/generated/neuralfetch.download.BaseDownload.html">neuralfetch.download.BaseDownload</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuralfetch/reference/generated/neuralfetch.download.Dandi.html">neuralfetch.download.Dandi</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuralfetch/reference/generated/neuralfetch.download.Eegdash.html">neuralfetch.download.Eegdash</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuralfetch/reference/generated/neuralfetch.download.Datalad.html">neuralfetch.download.Datalad</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuralfetch/reference/generated/neuralfetch.download.Donders.html">neuralfetch.download.Donders</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuralfetch/reference/generated/neuralfetch.download.Dryad.html">neuralfetch.download.Dryad</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuralfetch/reference/generated/neuralfetch.download.Figshare.html">neuralfetch.download.Figshare</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuralfetch/reference/generated/neuralfetch.download.Huggingface.html">neuralfetch.download.Huggingface</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuralfetch/reference/generated/neuralfetch.download.Nemar.html">neuralfetch.download.Nemar</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuralfetch/reference/generated/neuralfetch.download.NemarCli.html">neuralfetch.download.NemarCli</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuralfetch/reference/generated/neuralfetch.download.Openneuro.html">neuralfetch.download.Openneuro</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuralfetch/reference/generated/neuralfetch.download.Osf.html">neuralfetch.download.Osf</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuralfetch/reference/generated/neuralfetch.download.Physionet.html">neuralfetch.download.Physionet</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuralfetch/reference/generated/neuralfetch.download.Synapse.html">neuralfetch.download.Synapse</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuralfetch/reference/generated/neuralfetch.download.Zenodo.html">neuralfetch.download.Zenodo</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuralfetch/reference/generated/neuralfetch.bids.BidsEeg.html">neuralfetch.bids.BidsEeg</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuralfetch/reference/generated/neuralfetch.bids.BidsFmri.html">neuralfetch.bids.BidsFmri</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuralfetch/reference/generated/neuralfetch.bids.BidsFnirs.html">neuralfetch.bids.BidsFnirs</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuralfetch/reference/generated/neuralfetch.bids.BidsIeeg.html">neuralfetch.bids.BidsIeeg</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuralfetch/reference/generated/neuralfetch.bids.BidsMeg.html">neuralfetch.bids.BidsMeg</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuralfetch/reference/generated/neuralfetch.download.OpenneuroMixin.html">neuralfetch.download.OpenneuroMixin</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuralfetch/reference/generated/neuralfetch.utils.compute_study_info.html">neuralfetch.utils.compute_study_info</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuralfetch/reference/generated/neuralfetch.utils.update_source_info.html">neuralfetch.utils.update_source_info</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuralfetch/reference/generated/neuralfetch.utils.root_study_folder.html">neuralfetch.utils.root_study_folder</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuralfetch/reference/generated/neuralfetch.utils.runner.download_study.html">neuralfetch.utils.runner.download_study</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuralfetch/reference/generated/neuralfetch.utils.runner.list_downloadable_studies.html">neuralfetch.utils.runner.list_downloadable_studies</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuralfetch/reference/generated/neuralfetch.bids.BidsExporter.html">neuralfetch.bids.BidsExporter</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuralfetch/reference/generated/neuralfetch.bids.study_to_bids.html">neuralfetch.bids.study_to_bids</a></li>
+</ul>
+</li>
+</ul>
+</li>
+<li class="toctree-l1 has-children"><a class="reference internal" href="../../../neuraltrain/index.html">NeuralTrain</a><input aria-label="Toggle navigation of NeuralTrain" class="toctree-checkbox" id="toctree-checkbox-7" name="toctree-checkbox-7" role="switch" type="checkbox"/><label for="toctree-checkbox-7"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l2 has-children"><a class="reference internal" href="../../../neuraltrain/auto_examples/index.html">Tutorials</a><input aria-label="Toggle navigation of Tutorials" class="toctree-checkbox" id="toctree-checkbox-8" name="toctree-checkbox-8" role="switch" type="checkbox"/><label for="toctree-checkbox-8"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuraltrain/auto_examples/plot_01_models.html">Models as configs</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuraltrain/auto_examples/plot_02_objectives.html">Losses, metrics and optimizers</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuraltrain/auto_examples/plot_03_training.html">Training a decoder</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuraltrain/auto_examples/plot_04_pretraining.html">Pretraining by masked reconstruction</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../../../neuraltrain/concepts.html">Concepts</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../../neuraltrain/models.html">Models</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../../neuraltrain/pretrain.html">Pretraining</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../../neuraltrain/examples.html">Example projects</a></li>
+<li class="toctree-l2 has-children"><a class="reference internal" href="../../../neuraltrain/reference.html">API Reference</a><input aria-label="Toggle navigation of API Reference" class="toctree-checkbox" id="toctree-checkbox-9" name="toctree-checkbox-9" role="switch" type="checkbox"/><label for="toctree-checkbox-9"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuraltrain/generated/neuraltrain.models.base.BaseModelConfig.html">neuraltrain.models.base.BaseModelConfig</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuraltrain/generated/neuraltrain.models.base.BaseBrainModelConfig.html">neuraltrain.models.base.BaseBrainModelConfig</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuraltrain/generated/neuraltrain.models.base.BrainModelBuildContext.html">neuraltrain.models.base.BrainModelBuildContext</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuraltrain/generated/neuraltrain.models.base.BaseBrainDecodeModel.html">neuraltrain.models.base.BaseBrainDecodeModel</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuraltrain/generated/neuraltrain.losses.base.BaseLoss.html">neuraltrain.losses.base.BaseLoss</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuraltrain/generated/neuraltrain.losses.base.BaseTorchLoss.html">neuraltrain.losses.base.BaseTorchLoss</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuraltrain/generated/neuraltrain.losses.base.MultiLoss.html">neuraltrain.losses.base.MultiLoss</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuraltrain/generated/neuraltrain.metrics.base.BaseMetric.html">neuraltrain.metrics.base.BaseMetric</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuraltrain/generated/neuraltrain.metrics.base.BaseTorchMetric.html">neuraltrain.metrics.base.BaseTorchMetric</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuraltrain/generated/neuraltrain.metrics.base.PearsonCorrCoef.html">neuraltrain.metrics.base.PearsonCorrCoef</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuraltrain/generated/neuraltrain.optimizers.base.BaseOptimizer.html">neuraltrain.optimizers.base.BaseOptimizer</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuraltrain/generated/neuraltrain.optimizers.base.BaseTorchOptimizer.html">neuraltrain.optimizers.base.BaseTorchOptimizer</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuraltrain/generated/neuraltrain.optimizers.base.BaseLRScheduler.html">neuraltrain.optimizers.base.BaseLRScheduler</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuraltrain/generated/neuraltrain.optimizers.base.BaseTorchLRScheduler.html">neuraltrain.optimizers.base.BaseTorchLRScheduler</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuraltrain/generated/neuraltrain.optimizers.base.LightningOptimizer.html">neuraltrain.optimizers.base.LightningOptimizer</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuraltrain/generated/neuraltrain.optimizers.base.WarmupStableDecay.html">neuraltrain.optimizers.base.WarmupStableDecay</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuraltrain/generated/neuraltrain.optimizers.base.TwoPhaseCosine.html">neuraltrain.optimizers.base.TwoPhaseCosine</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuraltrain/generated/neuraltrain.utils.run_grid.html">neuraltrain.utils.run_grid</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuraltrain/generated/neuraltrain.utils.BaseExperiment.html">neuraltrain.utils.BaseExperiment</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuraltrain/generated/neuraltrain.utils.CsvLoggerConfig.html">neuraltrain.utils.CsvLoggerConfig</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuraltrain/generated/neuraltrain.utils.WandbLoggerConfig.html">neuraltrain.utils.WandbLoggerConfig</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuraltrain/generated/neuraltrain.utils.WandbInfra.html">neuraltrain.utils.WandbInfra</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuraltrain/generated/neuraltrain.utils.StandardScaler.html">neuraltrain.utils.StandardScaler</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuraltrain/generated/neuraltrain.utils.TimedIterator.html">neuraltrain.utils.TimedIterator</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuraltrain/generated/neuraltrain.utils.convert_to_pydantic.html">neuraltrain.utils.convert_to_pydantic</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuraltrain/generated/neuraltrain.losses.losses.ClipLoss.html">neuraltrain.losses.losses.ClipLoss</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuraltrain/generated/neuraltrain.losses.losses.DistributedClipLoss.html">neuraltrain.losses.losses.DistributedClipLoss</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuraltrain/generated/neuraltrain.losses.losses.SigLipLoss.html">neuraltrain.losses.losses.SigLipLoss</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuraltrain/generated/neuraltrain.losses.losses.MultiLoss.html">neuraltrain.losses.losses.MultiLoss</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuraltrain/generated/neuraltrain.metrics.metrics.OnlinePearsonCorr.html">neuraltrain.metrics.metrics.OnlinePearsonCorr</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuraltrain/generated/neuraltrain.metrics.metrics.NormalizedRMSE.html">neuraltrain.metrics.metrics.NormalizedRMSE</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuraltrain/generated/neuraltrain.metrics.metrics.Rank.html">neuraltrain.metrics.metrics.Rank</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuraltrain/generated/neuraltrain.metrics.metrics.TopkAcc.html">neuraltrain.metrics.metrics.TopkAcc</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuraltrain/generated/neuraltrain.metrics.metrics.TopkAccFromScores.html">neuraltrain.metrics.metrics.TopkAccFromScores</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuraltrain/generated/neuraltrain.metrics.metrics.InverseNormalizedRank.html">neuraltrain.metrics.metrics.InverseNormalizedRank</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuraltrain/generated/neuraltrain.metrics.metrics.ImageSimilarity.html">neuraltrain.metrics.metrics.ImageSimilarity</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuraltrain/generated/neuraltrain.metrics.metrics.PerGroupMetric.html">neuraltrain.metrics.metrics.PerGroupMetric</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuraltrain/generated/neuraltrain.metrics.metrics.PooledMetric.html">neuraltrain.metrics.metrics.PooledMetric</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuraltrain/generated/neuraltrain.metrics.metrics.RetrievalSetMetric.html">neuraltrain.metrics.metrics.RetrievalSetMetric</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuraltrain/generated/neuraltrain.metrics.metrics.CharacterErrorRates.html">neuraltrain.metrics.metrics.CharacterErrorRates</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuraltrain/generated/neuraltrain.models.simpleconv.SimpleConv.html">neuraltrain.models.simpleconv.SimpleConv</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuraltrain/generated/neuraltrain.models.simpleconv.SimpleConvTimeAgg.html">neuraltrain.models.simpleconv.SimpleConvTimeAgg</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuraltrain/generated/neuraltrain.models.simplerconv.SimplerConv.html">neuraltrain.models.simplerconv.SimplerConv</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuraltrain/generated/neuraltrain.models.conv_transformer.ConvTransformer.html">neuraltrain.models.conv_transformer.ConvTransformer</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuraltrain/generated/neuraltrain.models.mae.MaeEncoder.html">neuraltrain.models.mae.MaeEncoder</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuraltrain/generated/neuraltrain.models.linear.Linear.html">neuraltrain.models.linear.Linear</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuraltrain/generated/neuraltrain.models.freqbandnet.FreqBandNet.html">neuraltrain.models.freqbandnet.FreqBandNet</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuraltrain/generated/neuraltrain.models.green.Green.html">neuraltrain.models.green.Green</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuraltrain/generated/neuraltrain.models.fmri_mlp.FmriMlp.html">neuraltrain.models.fmri_mlp.FmriMlp</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuraltrain/generated/neuraltrain.models.fmri_mlp.FmriLinear.html">neuraltrain.models.fmri_mlp.FmriLinear</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuraltrain/generated/neuraltrain.models.sit.SiTConfig.html">neuraltrain.models.sit.SiTConfig</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuraltrain/generated/neuraltrain.models.ms_sit.MSSiTConfig.html">neuraltrain.models.ms_sit.MSSiTConfig</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuraltrain/generated/neuraltrain.models.connectome.NtConnectome.html">neuraltrain.models.connectome.NtConnectome</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuraltrain/generated/neuraltrain.models.brainnetcnn.NtBrainNetCNN.html">neuraltrain.models.brainnetcnn.NtBrainNetCNN</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuraltrain/generated/neuraltrain.models.brain_network_transformer.NtBrainNetworkTransformer.html">neuraltrain.models.brain_network_transformer.NtBrainNetworkTransformer</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuraltrain/generated/neuraltrain.models.identity.NtIdentity.html">neuraltrain.models.identity.NtIdentity</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuraltrain/generated/neuraltrain.models.labram.NtLabram.html">neuraltrain.models.labram.NtLabram</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuraltrain/generated/neuraltrain.models.reve.NtReve.html">neuraltrain.models.reve.NtReve</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuraltrain/generated/neuraltrain.models.luna.NtLuna.html">neuraltrain.models.luna.NtLuna</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuraltrain/generated/neuraltrain.models.bendr.NtBendr.html">neuraltrain.models.bendr.NtBendr</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuraltrain/generated/neuraltrain.models.eegpt.NtEegpt.html">neuraltrain.models.eegpt.NtEegpt</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuraltrain/generated/neuraltrain.models.codebrain.NtCodeBrain.html">neuraltrain.models.codebrain.NtCodeBrain</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuraltrain/generated/neuraltrain.models.diver1.NtDiver1.html">neuraltrain.models.diver1.NtDiver1</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuraltrain/generated/neuraltrain.models.neurorvq.NtNeuroRVQ.html">neuraltrain.models.neurorvq.NtNeuroRVQ</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuraltrain/generated/neuraltrain.models.signaljepa.NtSignalJepa.html">neuraltrain.models.signaljepa.NtSignalJepa</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuraltrain/generated/neuraltrain.models.steegformer.NtSteegformer.html">neuraltrain.models.steegformer.NtSteegformer</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuraltrain/generated/neuraltrain.models.brainomni.NtBrainOmni.html">neuraltrain.models.brainomni.NtBrainOmni</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuraltrain/generated/neuraltrain.models.bbl.NtBbl.html">neuraltrain.models.bbl.NtBbl</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuraltrain/generated/neuraltrain.models.meggpt.NtMegGpt.html">neuraltrain.models.meggpt.NtMegGpt</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuraltrain/generated/neuraltrain.models.megxl.NtMegXl.html">neuraltrain.models.megxl.NtMegXl</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuraltrain/generated/neuraltrain.models.brainbert.NtBrainBERT.html">neuraltrain.models.brainbert.NtBrainBERT</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuraltrain/generated/neuraltrain.models.brant.NtBrant.html">neuraltrain.models.brant.NtBrant</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuraltrain/generated/neuraltrain.models.duin.NtDuIN.html">neuraltrain.models.duin.NtDuIN</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuraltrain/generated/neuraltrain.models.epint.NtEpiNT.html">neuraltrain.models.epint.NtEpiNT</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuraltrain/generated/neuraltrain.models.mvpformer.NtMVPFormer.html">neuraltrain.models.mvpformer.NtMVPFormer</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuraltrain/generated/neuraltrain.models.popt.NtPopulationTransformer.html">neuraltrain.models.popt.NtPopulationTransformer</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuraltrain/generated/neuraltrain.models.barista.NtBaRISTA.html">neuraltrain.models.barista.NtBaRISTA</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuraltrain/generated/neuraltrain.models.fnirs.GeoNirs.html">neuraltrain.models.fnirs.GeoNirs</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuraltrain/generated/neuraltrain.models.fnirs.JungMae.html">neuraltrain.models.fnirs.JungMae</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuraltrain/generated/neuraltrain.models.fnirs.NtMtReNirs.html">neuraltrain.models.fnirs.NtMtReNirs</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuraltrain/generated/neuraltrain.models.fnirs.NtFnirsT.html">neuraltrain.models.fnirs.NtFnirsT</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuraltrain/generated/neuraltrain.models.fnirs.NtFnirsPreT.html">neuraltrain.models.fnirs.NtFnirsPreT</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuraltrain/generated/neuraltrain.models.fnirs.NtFnirs4D.html">neuraltrain.models.fnirs.NtFnirs4D</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuraltrain/generated/neuraltrain.models.brainjepa.model.NtBrainJepaVitB.html">neuraltrain.models.brainjepa.model.NtBrainJepaVitB</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuraltrain/generated/neuraltrain.models.brainmass.model.NtBrainMass.html">neuraltrain.models.brainmass.model.NtBrainMass</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuraltrain/generated/neuraltrain.models.brainsemantoks.model.NtBrainSemantoks.html">neuraltrain.models.brainsemantoks.model.NtBrainSemantoks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuraltrain/generated/neuraltrain.models.brainof.NtBrainOF.html">neuraltrain.models.brainof.NtBrainOF</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuraltrain/generated/neuraltrain.models.cortexmae.model.NtCortexMae.html">neuraltrain.models.cortexmae.model.NtCortexMae</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuraltrain/generated/neuraltrain.models.cortexmae.model.NtCortexMaeParcel.html">neuraltrain.models.cortexmae.model.NtCortexMaeParcel</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuraltrain/generated/neuraltrain.models.cortexmae.model.NtCortexMaeVolume.html">neuraltrain.models.cortexmae.model.NtCortexMaeVolume</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuraltrain/generated/neuraltrain.models.cortexmae_readyneuro.model.NtCortexMaeReadyNeuro.html">neuraltrain.models.cortexmae_readyneuro.model.NtCortexMaeReadyNeuro</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuraltrain/generated/neuraltrain.models.neurostorm.model.NtNeuroStorm.html">neuraltrain.models.neurostorm.model.NtNeuroStorm</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuraltrain/generated/neuraltrain.models.omnifmri.model.NtOmniFmri.html">neuraltrain.models.omnifmri.model.NtOmniFmri</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuraltrain/generated/neuraltrain.models.swift.model.NtSwift.html">neuraltrain.models.swift.model.NtSwift</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuraltrain/generated/neuraltrain.models.universal_brain.UniversalBrain.html">neuraltrain.models.universal_brain.UniversalBrain</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuraltrain/generated/neuraltrain.models.common.ChannelMerger.html">neuraltrain.models.common.ChannelMerger</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuraltrain/generated/neuraltrain.models.common.FourierEmb.html">neuraltrain.models.common.FourierEmb</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuraltrain/generated/neuraltrain.models.common.SubjectLayers.html">neuraltrain.models.common.SubjectLayers</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuraltrain/generated/neuraltrain.models.common.LowRankSubjectLayers.html">neuraltrain.models.common.LowRankSubjectLayers</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuraltrain/generated/neuraltrain.models.common.PatchLayers.html">neuraltrain.models.common.PatchLayers</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuraltrain/generated/neuraltrain.models.common.Mlp.html">neuraltrain.models.common.Mlp</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuraltrain/generated/neuraltrain.models.common.TemporalDownsampling.html">neuraltrain.models.common.TemporalDownsampling</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuraltrain/generated/neuraltrain.models.transformer.TitanTransformer.html">neuraltrain.models.transformer.TitanTransformer</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuraltrain/generated/neuraltrain.models.conformer.Conformer.html">neuraltrain.models.conformer.Conformer</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuraltrain/generated/neuraltrain.models.preprocessor.OnTheFlyPreprocessor.html">neuraltrain.models.preprocessor.OnTheFlyPreprocessor</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuraltrain/generated/neuraltrain.models.diffusion_prior.DiffusionPrior.html">neuraltrain.models.diffusion_prior.DiffusionPrior</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuraltrain/generated/neuraltrain.pretrain.main.PretrainingExperiment.html">neuraltrain.pretrain.main.PretrainingExperiment</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuraltrain/generated/neuraltrain.pretrain.main.Data.html">neuraltrain.pretrain.main.Data</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuraltrain/generated/neuraltrain.pretrain.model.PretrainedModel.html">neuraltrain.pretrain.model.PretrainedModel</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuraltrain/generated/neuraltrain.pretrain.model.PretrainedModule.html">neuraltrain.pretrain.model.PretrainedModule</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuraltrain/generated/neuraltrain.pretrain.tokenizer.Tokenizer.html">neuraltrain.pretrain.tokenizer.Tokenizer</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuraltrain/generated/neuraltrain.pretrain.tokenizer.TokenizerModule.html">neuraltrain.pretrain.tokenizer.TokenizerModule</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuraltrain/generated/neuraltrain.pretrain.utils.FeatureSpec.html">neuraltrain.pretrain.utils.FeatureSpec</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuraltrain/generated/neuraltrain.pretrain.named.NamedTensor.html">neuraltrain.pretrain.named.NamedTensor</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuraltrain/generated/neuraltrain.pretrain.patching.Patchifier.html">neuraltrain.pretrain.patching.Patchifier</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuraltrain/generated/neuraltrain.pretrain.patching.NonOverlapping.html">neuraltrain.pretrain.patching.NonOverlapping</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuraltrain/generated/neuraltrain.pretrain.patching.NonOverlappingSpatial.html">neuraltrain.pretrain.patching.NonOverlappingSpatial</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuraltrain/generated/neuraltrain.pretrain.device_patching.FsaveragePatches.html">neuraltrain.pretrain.device_patching.FsaveragePatches</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuraltrain/generated/neuraltrain.pretrain.device_patching.FsLRPatches.html">neuraltrain.pretrain.device_patching.FsLRPatches</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuraltrain/generated/neuraltrain.pretrain.device_patching.SourceDetectorPairs.html">neuraltrain.pretrain.device_patching.SourceDetectorPairs</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuraltrain/generated/neuraltrain.pretrain.pos_embedding.PositionalEmbedder.html">neuraltrain.pretrain.pos_embedding.PositionalEmbedder</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuraltrain/generated/neuraltrain.pretrain.pos_embedding.AbsoluteEmbeddings.html">neuraltrain.pretrain.pos_embedding.AbsoluteEmbeddings</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuraltrain/generated/neuraltrain.pretrain.pos_embedding.SinusoidalEmbeddings.html">neuraltrain.pretrain.pos_embedding.SinusoidalEmbeddings</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuraltrain/generated/neuraltrain.pretrain.pos_embedding.TimeInSeconds.html">neuraltrain.pretrain.pos_embedding.TimeInSeconds</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuraltrain/generated/neuraltrain.pretrain.pos_embedding.ChannelPositionEmbeddings.html">neuraltrain.pretrain.pos_embedding.ChannelPositionEmbeddings</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuraltrain/generated/neuraltrain.pretrain.device_pos_embedding.MegSensorEmbeddings.html">neuraltrain.pretrain.device_pos_embedding.MegSensorEmbeddings</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuraltrain/generated/neuraltrain.pretrain.device_pos_embedding.ChannelFeatureEmbeddings.html">neuraltrain.pretrain.device_pos_embedding.ChannelFeatureEmbeddings</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuraltrain/generated/neuraltrain.pretrain.projections.StridedPatchCnn.html">neuraltrain.pretrain.projections.StridedPatchCnn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuraltrain/generated/neuraltrain.pretrain.projections.ConvStackPatchCnn.html">neuraltrain.pretrain.projections.ConvStackPatchCnn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuraltrain/generated/neuraltrain.pretrain.masking.MaskingStrategy.html">neuraltrain.pretrain.masking.MaskingStrategy</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuraltrain/generated/neuraltrain.pretrain.masking.RandomMask.html">neuraltrain.pretrain.masking.RandomMask</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuraltrain/generated/neuraltrain.pretrain.masking.SpatialBlockMask.html">neuraltrain.pretrain.masking.SpatialBlockMask</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuraltrain/generated/neuraltrain.pretrain.masking.DimensionMask.html">neuraltrain.pretrain.masking.DimensionMask</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuraltrain/generated/neuraltrain.pretrain.masking.ForecastingMask.html">neuraltrain.pretrain.masking.ForecastingMask</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuraltrain/generated/neuraltrain.pretrain.masking.ModalityMask.html">neuraltrain.pretrain.masking.ModalityMask</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuraltrain/generated/neuraltrain.pretrain.masking.CombinedMask.html">neuraltrain.pretrain.masking.CombinedMask</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuraltrain/generated/neuraltrain.pretrain.masking.MultiMask.html">neuraltrain.pretrain.masking.MultiMask</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuraltrain/generated/neuraltrain.pretrain.masking.SubsampledMask.html">neuraltrain.pretrain.masking.SubsampledMask</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuraltrain/generated/neuraltrain.pretrain.losses.SpectralLoss.html">neuraltrain.pretrain.losses.SpectralLoss</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuraltrain/generated/neuraltrain.pretrain.losses.BrainOmniLoss.html">neuraltrain.pretrain.losses.BrainOmniLoss</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuraltrain/generated/neuraltrain.pretrain.losses.CodeCrossEntropyLoss.html">neuraltrain.pretrain.losses.CodeCrossEntropyLoss</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuraltrain/generated/neuraltrain.pretrain.quantization.ResidualQuantizer.html">neuraltrain.pretrain.quantization.ResidualQuantizer</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuraltrain/generated/neuraltrain.pretrain.sampling.Sampling.html">neuraltrain.pretrain.sampling.Sampling</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuraltrain/generated/neuraltrain.pretrain.segmenter.DeviceSegmenter.html">neuraltrain.pretrain.segmenter.DeviceSegmenter</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuraltrain/generated/neuraltrain.pretrain.segmenter.DeviceSegmentDataset.html">neuraltrain.pretrain.segmenter.DeviceSegmentDataset</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuraltrain/generated/neuraltrain.pretrain.transforms.SplitEvents.html">neuraltrain.pretrain.transforms.SplitEvents</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuraltrain/generated/neuraltrain.pretrain.extractors.MegChannelNames.html">neuraltrain.pretrain.extractors.MegChannelNames</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuraltrain/generated/neuraltrain.pretrain.extractors.ChannelFeatures.html">neuraltrain.pretrain.extractors.ChannelFeatures</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuraltrain/generated/neuraltrain.pretrain.extractors.PairedFnirsExtractor.html">neuraltrain.pretrain.extractors.PairedFnirsExtractor</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuraltrain/generated/neuraltrain.pretrain.extractors.FnirsHeadPositions.html">neuraltrain.pretrain.extractors.FnirsHeadPositions</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuraltrain/generated/neuraltrain.pretrain.extractors.FnirsChannelFeatures.html">neuraltrain.pretrain.extractors.FnirsChannelFeatures</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuraltrain/generated/neuraltrain.pretrain.callbacks.CallbackConfig.html">neuraltrain.pretrain.callbacks.CallbackConfig</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuraltrain/generated/neuraltrain.pretrain.callbacks.EpochCheckpoint.html">neuraltrain.pretrain.callbacks.EpochCheckpoint</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuraltrain/generated/neuraltrain.pretrain.callbacks.StepCheckpoint.html">neuraltrain.pretrain.callbacks.StepCheckpoint</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuraltrain/generated/neuraltrain.pretrain.callbacks.StimulusDropout.html">neuraltrain.pretrain.callbacks.StimulusDropout</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuraltrain/generated/neuraltrain.pretrain.callbacks.ReconstructionMonitor.html">neuraltrain.pretrain.callbacks.ReconstructionMonitor</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuraltrain/generated/neuraltrain.pretrain.callbacks.TrainMaskingMonitor.html">neuraltrain.pretrain.callbacks.TrainMaskingMonitor</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuraltrain/generated/neuraltrain.pretrain.callbacks.GradNorm.html">neuraltrain.pretrain.callbacks.GradNorm</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuraltrain/generated/neuraltrain.pretrain.callbacks.LinearProbeMonitor.html">neuraltrain.pretrain.callbacks.LinearProbeMonitor</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuraltrain/generated/neuraltrain.pretrain.encoder.load_pretrained_model.html">neuraltrain.pretrain.encoder.load_pretrained_model</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuraltrain/generated/neuraltrain.pretrain.encoder.load_encoder.html">neuraltrain.pretrain.encoder.load_encoder</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuraltrain/generated/neuraltrain.pretrain.encoder.wrap_encoder.html">neuraltrain.pretrain.encoder.wrap_encoder</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuraltrain/generated/neuraltrain.pretrain.encoder.PretrainedEncoder.html">neuraltrain.pretrain.encoder.PretrainedEncoder</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuraltrain/generated/neuraltrain.pretrain.encoder.PretrainedFmriEncoder.html">neuraltrain.pretrain.encoder.PretrainedFmriEncoder</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuraltrain/generated/neuraltrain.pretrain.encoder.sub_batch.html">neuraltrain.pretrain.encoder.sub_batch</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuraltrain/generated/neuraltrain.pretrain.encoder.checkpoint_activations.html">neuraltrain.pretrain.encoder.checkpoint_activations</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuraltrain/generated/neuraltrain.pretrain.encoder.upgrade_config.html">neuraltrain.pretrain.encoder.upgrade_config</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuraltrain/generated/neuraltrain.pretrain.encoder.is_release.html">neuraltrain.pretrain.encoder.is_release</a></li>
+</ul>
+</li>
+</ul>
+</li>
+<li class="toctree-l1 has-children"><a class="reference internal" href="../../../neuralbench/index.html">NeuralBench</a><input aria-label="Toggle navigation of NeuralBench" class="toctree-checkbox" id="toctree-checkbox-10" name="toctree-checkbox-10" role="switch" type="checkbox"/><label for="toctree-checkbox-10"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l2"><a class="reference internal" href="../../../neuralbench/install.html">Installation</a></li>
+<li class="toctree-l2 has-children"><a class="reference internal" href="../../../neuralbench/auto_examples/quickstart/index.html">Quickstart</a><input aria-label="Toggle navigation of Quickstart" class="toctree-checkbox" id="toctree-checkbox-11" name="toctree-checkbox-11" role="switch" type="checkbox"/><label for="toctree-checkbox-11"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuralbench/auto_examples/quickstart/01_run_first_task.html">Running your first benchmark task</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuralbench/auto_examples/quickstart/02_using_python_api.html">Using the Python API</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuralbench/auto_examples/quickstart/03_evaluate_your_own_model.html">Evaluating your own model</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../../../neuralbench/benchmark.html">The benchmark</a></li>
+<li class="toctree-l2 has-children"><a class="reference internal" href="../../../neuralbench/tasks/tasks.html">Downstream tasks</a><input aria-label="Toggle navigation of Downstream tasks" class="toctree-checkbox" id="toctree-checkbox-12" name="toctree-checkbox-12" role="switch" type="checkbox"/><label for="toctree-checkbox-12"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l3 has-children"><a class="reference internal" href="../../../neuralbench/tasks/eeg/index.html">EEG tasks</a><input aria-label="Toggle navigation of EEG tasks" class="toctree-checkbox" id="toctree-checkbox-13" name="toctree-checkbox-13" role="switch" type="checkbox"/><label for="toctree-checkbox-13"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l4"><a class="reference internal" href="../../../neuralbench/tasks/eeg/age.html">Age regression</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../../../neuralbench/tasks/eeg/artifact.html">Artifact classification</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../../../neuralbench/tasks/eeg/audiovisual_stimulus.html">Audiovisual stimulus classification</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../../../neuralbench/tasks/eeg/clinical_event.html">Clinical event detection</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../../../neuralbench/tasks/eeg/cvep.html">Code-modulated visually evoked potential (c-VEP) classification</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../../../neuralbench/tasks/eeg/dementia_diagnosis.html">Alzheimer’s disease and dementia classification</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../../../neuralbench/tasks/eeg/emotion.html">Emotion classification</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../../../neuralbench/tasks/eeg/ern.html">Error-related negativity (ERN) classification</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../../../neuralbench/tasks/eeg/image.html">Image decoding</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../../../neuralbench/tasks/eeg/lrp.html">Lateralized readiness potential (LRP) classification</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../../../neuralbench/tasks/eeg/mental_arithmetic.html">Mental arithmetic detection</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../../../neuralbench/tasks/eeg/mental_imagery.html">Mental imagery classification</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../../../neuralbench/tasks/eeg/mental_workload.html">Mental workload classification</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../../../neuralbench/tasks/eeg/mismatch_negativity.html">Mismatch negativity (MMN) classification</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../../../neuralbench/tasks/eeg/motor_execution.html">Motor execution classification</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../../../neuralbench/tasks/eeg/motor_imagery.html">Motor imagery classification</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../../../neuralbench/tasks/eeg/music.html">Music decoding</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../../../neuralbench/tasks/eeg/n170.html">N170 face perception classification</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../../../neuralbench/tasks/eeg/n2pc.html">N2pc attention classification</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../../../neuralbench/tasks/eeg/n400.html">N400 semantic processing classification</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../../../neuralbench/tasks/eeg/p3.html">P3 classification</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../../../neuralbench/tasks/eeg/pathology.html">Pathology detection</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../../../neuralbench/tasks/eeg/perception_imagination.html">Perception vs. imagination classification</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../../../neuralbench/tasks/eeg/psychopathology.html">Psychopathology prediction</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../../../neuralbench/tasks/eeg/reaction_time.html">Reaction time prediction</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../../../neuralbench/tasks/eeg/seizure.html">Seizure detection</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../../../neuralbench/tasks/eeg/sentence.html">Sentence decoding</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../../../neuralbench/tasks/eeg/sex.html">Sex classification</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../../../neuralbench/tasks/eeg/sleep_arousal.html">Sleep arousal detection</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../../../neuralbench/tasks/eeg/sleep_onset.html">Sleep onset prediction</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../../../neuralbench/tasks/eeg/sleep_stage.html">Sleep stage classification</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../../../neuralbench/tasks/eeg/speech.html">Speech decoding</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../../../neuralbench/tasks/eeg/ssvep.html">Steady-state visually evoked potential (SSVEP) classification</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../../../neuralbench/tasks/eeg/typing.html">Typing decoding</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../../../neuralbench/tasks/eeg/video.html">Video decoding</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../../../neuralbench/tasks/eeg/word.html">Word decoding</a></li>
+</ul>
+</li>
+<li class="toctree-l3 has-children"><a class="reference internal" href="../../../neuralbench/tasks/meg/index.html">MEG tasks</a><input aria-label="Toggle navigation of MEG tasks" class="toctree-checkbox" id="toctree-checkbox-14" name="toctree-checkbox-14" role="switch" type="checkbox"/><label for="toctree-checkbox-14"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l4"><a class="reference internal" href="../../../neuralbench/tasks/meg/acoustic_change.html">Acoustic change classification</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../../../neuralbench/tasks/meg/age.html">Age regression</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../../../neuralbench/tasks/meg/audiovisual_stimulus.html">Audiovisual stimulus classification</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../../../neuralbench/tasks/meg/depression_diagnosis.html">Depression diagnosis classification</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../../../neuralbench/tasks/meg/feedback_valence.html">Feedback valence classification</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../../../neuralbench/tasks/meg/go_nogo.html">Go / no-go classification</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../../../neuralbench/tasks/meg/image.html">Image decoding</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../../../neuralbench/tasks/meg/lrp.html">Lateralized readiness potential (LRP) classification</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../../../neuralbench/tasks/meg/mental_arithmetic.html">Mental arithmetic (math vs story) classification</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../../../neuralbench/tasks/meg/mental_imagery.html">Mental imagery classification</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../../../neuralbench/tasks/meg/mental_workload.html">Mental workload (0-back vs 2-back) classification</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../../../neuralbench/tasks/meg/mismatch_negativity.html">Mismatch negativity (MMN) classification</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../../../neuralbench/tasks/meg/motor_execution.html">Motor execution classification</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../../../neuralbench/tasks/meg/n170.html">N170 face perception classification</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../../../neuralbench/tasks/meg/object_position.html">Object position classification</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../../../neuralbench/tasks/meg/p3.html">P3 classification</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../../../neuralbench/tasks/meg/reaction_time.html">Reaction time regression</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../../../neuralbench/tasks/meg/sentence.html">Sentence decoding</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../../../neuralbench/tasks/meg/sex.html">Sex classification</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../../../neuralbench/tasks/meg/speech.html">Speech decoding</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../../../neuralbench/tasks/meg/sustained_processing_negativity.html">Sustained processing negativity (SPN) classification</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../../../neuralbench/tasks/meg/typing.html">Typing decoding</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../../../neuralbench/tasks/meg/video.html">Video retrieval</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../../../neuralbench/tasks/meg/word.html">Word decoding</a></li>
+</ul>
+</li>
+<li class="toctree-l3 has-children"><a class="reference internal" href="../../../neuralbench/tasks/ieeg/index.html">iEEG tasks</a><input aria-label="Toggle navigation of iEEG tasks" class="toctree-checkbox" id="toctree-checkbox-15" name="toctree-checkbox-15" role="switch" type="checkbox"/><label for="toctree-checkbox-15"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l4"><a class="reference internal" href="../../../neuralbench/tasks/ieeg/age.html">Age regression</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../../../neuralbench/tasks/ieeg/anatomical_region.html">Anatomical region classification</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../../../neuralbench/tasks/ieeg/arm_emg.html">Arm muscle activity decoding</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../../../neuralbench/tasks/ieeg/attention_direction.html">Attention direction classification</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../../../neuralbench/tasks/ieeg/audiovisual_stimulus.html">Audiovisual stimulus classification</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../../../neuralbench/tasks/ieeg/clinical_event.html">Clinical event classification</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../../../neuralbench/tasks/ieeg/cursor_position.html">Cursor position decoding</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../../../neuralbench/tasks/ieeg/high_freq_oscillation.html">High-frequency oscillation (HFO) classification</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../../../neuralbench/tasks/ieeg/image.html">Image decoding</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../../../neuralbench/tasks/ieeg/intonation.html">Intonation classification</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../../../neuralbench/tasks/ieeg/meg_sensors.html">MEG signal decoding</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../../../neuralbench/tasks/ieeg/mental_arithmetic.html">Mental arithmetic classification</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../../../neuralbench/tasks/ieeg/motor_execution.html">Motor execution classification</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../../../neuralbench/tasks/ieeg/motor_imagery.html">Motor imagery classification</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../../../neuralbench/tasks/ieeg/music.html">Music decoding</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../../../neuralbench/tasks/ieeg/n170.html">N170 face perception classification</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../../../neuralbench/tasks/ieeg/phoneme.html">Phoneme classification</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../../../neuralbench/tasks/ieeg/pose.html">Pose decoding</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../../../neuralbench/tasks/ieeg/produced_speech.html">Produced speech decoding</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../../../neuralbench/tasks/ieeg/produced_word.html">Produced word decoding</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../../../neuralbench/tasks/ieeg/reaction_time.html">Reaction time regression</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../../../neuralbench/tasks/ieeg/scalp_eeg.html">Scalp EEG decoding</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../../../neuralbench/tasks/ieeg/seizure.html">Seizure detection</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../../../neuralbench/tasks/ieeg/seizure_onset_zone.html">Seizure onset zone classification</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../../../neuralbench/tasks/ieeg/sentence.html">Sentence decoding</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../../../neuralbench/tasks/ieeg/sleep_stage.html">Sleep stage classification</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../../../neuralbench/tasks/ieeg/speech.html">Speech decoding</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../../../neuralbench/tasks/ieeg/spikes.html">Neuronal firing decoding</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../../../neuralbench/tasks/ieeg/syllable.html">Syllable classification</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../../../neuralbench/tasks/ieeg/video.html">Video decoding</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../../../neuralbench/tasks/ieeg/word.html">Word decoding</a></li>
+</ul>
+</li>
+<li class="toctree-l3 has-children"><a class="reference internal" href="../../../neuralbench/tasks/fmri/index.html">fMRI tasks</a><input aria-label="Toggle navigation of fMRI tasks" class="toctree-checkbox" id="toctree-checkbox-16" name="toctree-checkbox-16" role="switch" type="checkbox"/><label for="toctree-checkbox-16"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l4"><a class="reference internal" href="../../../neuralbench/tasks/fmri/adhd_diagnosis.html">ADHD diagnosis classification</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../../../neuralbench/tasks/fmri/age_group.html">Age group classification</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../../../neuralbench/tasks/fmri/asd_diagnosis.html">Autism spectrum disorder diagnosis classification</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../../../neuralbench/tasks/fmri/cognitive_state.html">Cognitive state classification</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../../../neuralbench/tasks/fmri/crystallized_intelligence.html">Crystallized intelligence regression</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../../../neuralbench/tasks/fmri/dementia_diagnosis.html">Alzheimer’s disease and dementia classification</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../../../neuralbench/tasks/fmri/emotion.html">Emotion classification</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../../../neuralbench/tasks/fmri/face_perception.html">Face perception classification</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../../../neuralbench/tasks/fmri/fluid_reasoning.html">Fluid reasoning regression</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../../../neuralbench/tasks/fmri/go_nogo.html">Go/No-go classification</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../../../neuralbench/tasks/fmri/image.html">Image decoding</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../../../neuralbench/tasks/fmri/inhibitory_control.html">Inhibitory control regression</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../../../neuralbench/tasks/fmri/linguistic_structure.html">Linguistic structure classification</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../../../neuralbench/tasks/fmri/mental_arithmetic.html">Mental arithmetic classification</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../../../neuralbench/tasks/fmri/mental_workload.html">Mental workload classification</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../../../neuralbench/tasks/fmri/motor_execution.html">Motor execution classification</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../../../neuralbench/tasks/fmri/music.html">Music decoding</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../../../neuralbench/tasks/fmri/neuroticism.html">Neuroticism regression</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../../../neuralbench/tasks/fmri/object_position.html">Object position classification</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../../../neuralbench/tasks/fmri/openness.html">Openness regression</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../../../neuralbench/tasks/fmri/risk_feedback.html">Risk feedback classification</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../../../neuralbench/tasks/fmri/sex.html">Sex classification</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../../../neuralbench/tasks/fmri/speech.html">Speech decoding</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../../../neuralbench/tasks/fmri/video.html">Video decoding</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../../../neuralbench/tasks/fmri/visual_category.html">Visual category classification</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../../../neuralbench/tasks/fmri/word.html">Word decoding</a></li>
+</ul>
+</li>
+<li class="toctree-l3 has-children"><a class="reference internal" href="../../../neuralbench/tasks/fnirs/index.html">fNIRS tasks</a><input aria-label="Toggle navigation of fNIRS tasks" class="toctree-checkbox" id="toctree-checkbox-17" name="toctree-checkbox-17" role="switch" type="checkbox"/><label for="toctree-checkbox-17"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l4"><a class="reference internal" href="../../../neuralbench/tasks/fnirs/action_observation.html">Execution vs observation classification</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../../../neuralbench/tasks/fnirs/age_group.html">Age group classification</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../../../neuralbench/tasks/fnirs/attention_direction.html">Attention direction classification</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../../../neuralbench/tasks/fnirs/audiovisual_stimulus.html">Audiovisual stimulus classification</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../../../neuralbench/tasks/fnirs/auditory_stimulus.html">Auditory stimulus classification</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../../../neuralbench/tasks/fnirs/breath_hold.html">Breath hold detection</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../../../neuralbench/tasks/fnirs/cognitive_state.html">Cognitive state classification</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../../../neuralbench/tasks/fnirs/mental_arithmetic.html">Mental arithmetic classification</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../../../neuralbench/tasks/fnirs/mental_workload.html">Mental workload classification</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../../../neuralbench/tasks/fnirs/migraine_diagnosis.html">Migraine classification</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../../../neuralbench/tasks/fnirs/motor_execution.html">Motor execution classification</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../../../neuralbench/tasks/fnirs/motor_imagery.html">Motor imagery classification</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../../../neuralbench/tasks/fnirs/movement.html">Movement classification</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../../../neuralbench/tasks/fnirs/pain.html">Pain classification</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../../../neuralbench/tasks/fnirs/stroke_diagnosis.html">Stroke classification</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../../../neuralbench/tasks/fnirs/task_rest.html">Task vs rest classification</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../../../neuralbench/tasks/fnirs/touch_agent.html">Touch agent classification</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../../../neuralbench/tasks/fnirs/video.html">Video retrieval</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../../../neuralbench/tasks/fnirs/visual_hemifield.html">Visual hemifield classification</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../../../neuralbench/tasks/fnirs/word_generation.html">Word generation classification</a></li>
+</ul>
+</li>
+<li class="toctree-l3 has-children"><a class="reference internal" href="../../../neuralbench/tasks/emg/index.html">EMG tasks</a><input aria-label="Toggle navigation of EMG tasks" class="toctree-checkbox" id="toctree-checkbox-18" name="toctree-checkbox-18" role="switch" type="checkbox"/><label for="toctree-checkbox-18"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l4"><a class="reference internal" href="../../../neuralbench/tasks/emg/pose.html">Hand pose decoding</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../../../neuralbench/tasks/emg/typing.html">Typing decoding</a></li>
+</ul>
+</li>
+<li class="toctree-l3 has-children"><a class="reference internal" href="../../../neuralbench/tasks/ecg/index.html">ECG tasks</a><input aria-label="Toggle navigation of ECG tasks" class="toctree-checkbox" id="toctree-checkbox-19" name="toctree-checkbox-19" role="switch" type="checkbox"/><label for="toctree-checkbox-19"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l4"><a class="reference internal" href="../../../neuralbench/tasks/ecg/age.html">Age regression</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../../../neuralbench/tasks/ecg/mental_workload.html">Mental workload classification</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../../../neuralbench/tasks/ecg/sex.html">Sex classification</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../../../neuralbench/tasks/ecg/sleep_stage.html">Sleep stage classification</a></li>
+</ul>
+</li>
+</ul>
+</li>
+<li class="toctree-l2 has-children"><a class="reference internal" href="../../../neuralbench/models/models.html">Models</a><input aria-label="Toggle navigation of Models" class="toctree-checkbox" id="toctree-checkbox-20" name="toctree-checkbox-20" role="switch" type="checkbox"/><label for="toctree-checkbox-20"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuralbench/models/barista.html">BaRISTA</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuralbench/models/bbl.html">BBL</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuralbench/models/bendr.html">BENDR</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuralbench/models/biot.html">BIOT</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuralbench/models/brainbert.html">BrainBERT</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuralbench/models/brainjepa.html">Brain-JEPA</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuralbench/models/brainmass.html">BrainMass</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuralbench/models/brainof.html">Brain-OF</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuralbench/models/brainomni.html">BrainOmni</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuralbench/models/brainsemantoks.html">Brain-Semantoks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuralbench/models/brant.html">Brant</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuralbench/models/cbramod.html">CBraMod</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuralbench/models/codebrain.html">CodeBrain</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuralbench/models/cortexmae.html">CortexMAE</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuralbench/models/cortexmae_readyneuro.html">CortexMAE-ReadyNeuro</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuralbench/models/diver1.html">DIVER-1</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuralbench/models/duin.html">Du-IN</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuralbench/models/eegdino.html">EEG-DINO</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuralbench/models/eegpt.html">EEGPT</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuralbench/models/epint.html">EpiNT</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuralbench/models/geonirs.html">GeoNIRS</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuralbench/models/jung_mae.html">Jung-MAE</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuralbench/models/labram.html">LaBraM</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuralbench/models/luna.html">LUNA</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuralbench/models/meggpt.html">MEG-GPT</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuralbench/models/megxl.html">MEG-XL</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuralbench/models/mtrenirs.html">MtReNIRS</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuralbench/models/mvpformer.html">MVPFormer</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuralbench/models/neurorvq.html">NeuroRVQ</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuralbench/models/neurostorm.html">NeuroSTORM</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuralbench/models/omnifmri.html">Omni-fMRI</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuralbench/models/popt.html">PopT</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuralbench/models/reve.html">REVE</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuralbench/models/signaljepa.html">Signal-JEPA</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuralbench/models/steegformer.html">STEEGFormer</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuralbench/models/swift.html">SwiFT</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuralbench/models/universal_brain.html">Universal Brain Model</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../../../neuralbench/capability.html">Capability subscores</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../../neuralbench/sensitivity.html">Protocol sensitivity</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../../neuralbench/run_benchmark.html">Running the benchmark</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../../neuralbench/summary_figures.html">Summary figures</a></li>
+<li class="toctree-l2 has-children"><a class="reference internal" href="../../../neuralbench/auto_examples/guides/index.html">Using and extending NeuralBench</a><input aria-label="Toggle navigation of Using and extending NeuralBench" class="toctree-checkbox" id="toctree-checkbox-21" name="toctree-checkbox-21" role="switch" type="checkbox"/><label for="toctree-checkbox-21"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuralbench/auto_examples/guides/01_visualize_results.html">Visualizing benchmark results</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuralbench/auto_examples/guides/02_add_task.html">Adding a new task</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuralbench/auto_examples/guides/03_add_model.html">Adding a new model</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuralbench/auto_examples/guides/04_modify_training_loop.html">Modifying the training loop</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuralbench/auto_examples/guides/05_save_test_predictions.html">Saving and reusing test predictions</a></li>
+</ul>
+</li>
+<li class="toctree-l2 has-children"><a class="reference internal" href="../../../neuralbench/challenges.html">🏆 Brain foundation model challenges</a><input aria-label="Toggle navigation of 🏆 Brain foundation model challenges" class="toctree-checkbox" id="toctree-checkbox-22" name="toctree-checkbox-22" role="switch" type="checkbox"/><label for="toctree-checkbox-22"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l3 has-children"><a class="reference internal" href="../../../neuralbench/auto_examples/eeg_challenge/index.html">EEG Foundation Challenge 2025 @NeurIPS</a><input aria-label="Toggle navigation of EEG Foundation Challenge 2025 @NeurIPS" class="toctree-checkbox" id="toctree-checkbox-23" name="toctree-checkbox-23" role="switch" type="checkbox"/><label for="toctree-checkbox-23"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l4"><a class="reference internal" href="../../../neuralbench/auto_examples/eeg_challenge/plot_eeg_challenge_2025.html">Reproducing tasks from the EEG Foundation Challenge 2025</a></li>
+</ul>
+</li>
+<li class="toctree-l3 has-children"><a class="reference internal" href="../../../neuralbench/auto_examples/biosignal_challenge_2026/index.html">EEG/EMG Foundation Challenge 2026</a><input aria-label="Toggle navigation of EEG/EMG Foundation Challenge 2026" class="toctree-checkbox" id="toctree-checkbox-24" name="toctree-checkbox-24" role="switch" type="checkbox"/><label for="toctree-checkbox-24"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l4"><a class="reference internal" href="../../../neuralbench/auto_examples/biosignal_challenge_2026/plot_overview.html">Overview: EEG/EMG Foundation Challenge 2026</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../../../neuralbench/auto_examples/biosignal_challenge_2026/plot_pretrain_mae.html">Training a model – masked prediction on EEG</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../../../neuralbench/auto_examples/biosignal_challenge_2026/plot_submission_guide.html">How to submit a model</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../../../neuralbench/auto_examples/biosignal_challenge_2026/plot_track1_eeg_to_image.html">Track 1 – EEG-to-Image (cross-stimulus retrieval)</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../../../neuralbench/auto_examples/biosignal_challenge_2026/plot_track2_eeg_to_bci.html">Track 2 – BCI decoding (cross-session, cross-participant)</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../../../neuralbench/auto_examples/biosignal_challenge_2026/plot_track3_sleep_onset.html">Track 3 – Sleep onset (cross-user latency prediction)</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../../../neuralbench/auto_examples/biosignal_challenge_2026/plot_track4_emg_to_pose.html">Track 4 – EMG-to-Pose (cross-user regression)</a></li>
+</ul>
+</li>
+</ul>
+</li>
+<li class="toctree-l2 has-children"><a class="reference internal" href="../../../neuralbench/api.html">API Reference</a><input aria-label="Toggle navigation of API Reference" class="toctree-checkbox" id="toctree-checkbox-25" name="toctree-checkbox-25" role="switch" type="checkbox"/><label for="toctree-checkbox-25"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuralbench/generated/neuralbench.run_benchmark_cli.html">neuralbench.run_benchmark_cli</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuralbench/generated/neuralbench.run_benchmark.html">neuralbench.run_benchmark</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuralbench/generated/neuralbench.check_model.html">neuralbench.check_model</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuralbench/generated/neuralbench.evaluate_model.html">neuralbench.evaluate_model</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuralbench/generated/neuralbench.main.Experiment.html">neuralbench.main.Experiment</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuralbench/generated/neuralbench.main.Data.html">neuralbench.main.Data</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuralbench/generated/neuralbench.main.BenchmarkAggregator.html">neuralbench.main.BenchmarkAggregator</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuralbench/generated/neuralbench.pl_module.BrainModule.html">neuralbench.pl_module.BrainModule</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuralbench/generated/neuralbench.modules.DownstreamWrapper.html">neuralbench.modules.DownstreamWrapper</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuralbench/generated/neuralbench.modules.DownstreamWrapperModel.html">neuralbench.modules.DownstreamWrapperModel</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuralbench/generated/neuralbench.data.get_default_dataloaders.html">neuralbench.data.get_default_dataloaders</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuralbench/generated/neuralbench.samplers.BaseSampler.html">neuralbench.samplers.BaseSampler</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuralbench/generated/neuralbench.samplers.ClassificationSampler.html">neuralbench.samplers.ClassificationSampler</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuralbench/generated/neuralbench.samplers.RegressionBinSampler.html">neuralbench.samplers.RegressionBinSampler</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuralbench/generated/neuralbench.samplers.MinSamplesSampler.html">neuralbench.samplers.MinSamplesSampler</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuralbench/generated/neuralbench.samplers.make_weighted_sampler.html">neuralbench.samplers.make_weighted_sampler</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuralbench/generated/neuralbench.samplers.make_regression_bin_sampler.html">neuralbench.samplers.make_regression_bin_sampler</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuralbench/generated/neuralbench.transforms.SklearnSplit.html">neuralbench.transforms.SklearnSplit</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuralbench/generated/neuralbench.transforms.DeterministicSplit.html">neuralbench.transforms.DeterministicSplit</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuralbench/generated/neuralbench.transforms.SimilaritySplit.html">neuralbench.transforms.SimilaritySplit</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuralbench/generated/neuralbench.transforms.PredefinedSplit.html">neuralbench.transforms.PredefinedSplit</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuralbench/generated/neuralbench.transforms.CropSleepRecordings.html">neuralbench.transforms.CropSleepRecordings</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuralbench/generated/neuralbench.transforms.CropTimelines.html">neuralbench.transforms.CropTimelines</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuralbench/generated/neuralbench.transforms.OffsetEvents.html">neuralbench.transforms.OffsetEvents</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuralbench/generated/neuralbench.transforms.TextPreprocessor.html">neuralbench.transforms.TextPreprocessor</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuralbench/generated/neuralbench.callbacks.PlotConfusionMatrix.html">neuralbench.callbacks.PlotConfusionMatrix</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuralbench/generated/neuralbench.callbacks.PlotRegressionVectors.html">neuralbench.callbacks.PlotRegressionVectors</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuralbench/generated/neuralbench.callbacks.plot_confusion_matrix.html">neuralbench.callbacks.plot_confusion_matrix</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuralbench/generated/neuralbench.utils.TrainerConfig.html">neuralbench.utils.TrainerConfig</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuralbench/generated/neuralbench.utils.load_checkpoint.html">neuralbench.utils.load_checkpoint</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuralbench/generated/neuralbench.utils.compute_class_weights_from_dataset.html">neuralbench.utils.compute_class_weights_from_dataset</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuralbench/generated/neuralbench.config_manager.setup_config.html">neuralbench.config_manager.setup_config</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuralbench/generated/neuralbench.config_manager.load_config.html">neuralbench.config_manager.load_config</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../neuralbench/generated/neuralbench.config_manager.get_config.html">neuralbench.config_manager.get_config</a></li>
+</ul>
+</li>
+</ul>
+</li>
+<li class="toctree-l1 has-children"><a class="reference internal" href="../../../neuralreport/index.html">NeuralReport</a><input aria-label="Toggle navigation of NeuralReport" class="toctree-checkbox" id="toctree-checkbox-26" name="toctree-checkbox-26" role="switch" type="checkbox"/><label for="toctree-checkbox-26"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l2"><a class="reference internal" href="../../../neuralreport/install.html">Installation</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../../neuralreport/usage.html">Using NeuralReport</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../../neuralreport/auto-routing.html">Auto-routing</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../../neuralreport/multitask-reports.html">Cached multi-task reports</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../../neuralreport/architecture.html">NeuralReport architecture</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../../neuralreport/contributing.html">Contributing to NeuralReport</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference external" href="https://facebookresearch.github.io/exca/">Exca</a></li>
+</ul>
+
+</div>
+</div>
+
+      </div>
+      
+    </div>
+  </aside>
+  <div class="main">
+    <div class="content">
+      <div class="article-container">
+        <a href="#" class="back-to-top muted-link">
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+            <path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8v12z"></path>
+          </svg>
+          <span>Back to top</span>
+        </a>
+        <div class="content-icon-container">
+          <div class="view-this-page">
+  <a class="muted-link" href="https://github.com/facebookresearch/neuroai/blob/v0.5.0/docs/neuralset/reference/generated/neuralset.extractors.steps.fmri.FmriFlatMap.rst?plain=true" title="View this page">
+    <svg><use href="#svg-eye"></use></svg>
+    <span class="visually-hidden">View this page</span>
+  </a>
+</div><div class="edit-this-page">
+  <a class="muted-link" href="https://github.com/facebookresearch/neuroai/edit/main/docs/neuralset/reference/generated/neuralset.extractors.steps.fmri.FmriFlatMap.rst" rel="edit" title="Edit this page">
+    <svg><use href="#svg-pencil"></use></svg>
+    <span class="visually-hidden">Edit this page</span>
+  </a>
+</div><div class="theme-toggle-container theme-toggle-content">
+            <button class="theme-toggle" aria-label="Toggle Light / Dark / Auto color theme">
+              <svg class="theme-icon-when-auto-light"><use href="#svg-sun-with-moon"></use></svg>
+              <svg class="theme-icon-when-auto-dark"><use href="#svg-moon-with-sun"></use></svg>
+              <svg class="theme-icon-when-dark"><use href="#svg-moon"></use></svg>
+              <svg class="theme-icon-when-light"><use href="#svg-sun"></use></svg>
+            </button>
+          </div>
+          <label class="toc-overlay-icon toc-content-icon" for="__toc">
+            <span class="icon"><svg><use href="#svg-toc"></use></svg></span>
+          </label>
+        </div>
+        <article role="main" id="furo-main-content">
+          <div class="autosummary-back-link docutils container">
+<p><a class="reference internal" href="../reference.html"><span class="doc">← Back to API reference</span></a></p>
+</div>
+<section id="neuralset-extractors-steps-fmri-fmriflatmap">
+<h1>neuralset.extractors.steps.fmri.FmriFlatMap<a class="headerlink" href="#neuralset-extractors-steps-fmri-fmriflatmap" title="Link to this heading">¶</a></h1>
+<dl class="py class pydantic_model">
+<dt class="sig sig-object py" id="neuralset.extractors.steps.fmri.FmriFlatMap">
+<em class="property"><span class="pre">pydantic</span> <span class="pre">model</span><span class="w"> </span></em><span class="sig-prename descclassname"><span class="pre">neuralset.extractors.steps.fmri.</span></span><span class="sig-name descname"><span class="pre">FmriFlatMap</span></span><a class="reference internal" href="../../../_modules/neuralset/extractors/steps/fmri.html#FmriFlatMap"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="reference external" href="https://github.com/facebookresearch/neuroai/blob/v0.5.0/neuralset-repo/neuralset/extractors/steps/fmri.py"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#neuralset.extractors.steps.fmri.FmriFlatMap" title="Link to this definition">¶</a></dt>
+<dd><p>Resample fs_LR 91k CIFTI data, <code class="docutils literal notranslate"><span class="pre">(grayordinates,</span> <span class="pre">time)</span></code>, onto the cortex pixels of
+CortexMAE-F’s flat maps, <code class="docutils literal notranslate"><span class="pre">(77763,</span> <span class="pre">time)</span></code>; <code class="docutils literal notranslate"><span class="pre">FmriFlatUnmask</span></code> places them in the grid.</p>
+<p>The grid is CortexMAE’s, <code class="docutils literal notranslate"><span class="pre">flat_resampler_fslr64k_224_560</span></code> in
+<code class="docutils literal notranslate"><span class="pre">src/cortex_mae/nisc.py</span></code> of <a class="reference external" href="https://github.com/MedARC-AI/CortexMAE">https://github.com/MedARC-AI/CortexMAE</a> at revision
+<code class="docutils literal notranslate"><span class="pre">a2919e9f4018b16093c4e7b3114b814ef2132dab</span></code> (Apache-2.0, copyright the CortexMAE
+authors). The cortical grayordinates are placed on the pycortex flat patches of the
+32k fs_LR surfaces, the hemispheres side by side <code class="docutils literal notranslate"><span class="pre">_GAP</span></code> units apart. Vertices
+lifted out of the plane (pycortex’s cuts) or outside the Schaefer-1000 parcels (the
+medial wall) are dropped; the others are linearly interpolated (Delaunay
+triangulation) at the corners of <code class="docutils literal notranslate"><span class="pre">_PIXEL</span></code>-unit pixels in the <code class="docutils literal notranslate"><span class="pre">_RECT</span></code> box (xmin,
+xmax, ymin, ymax), upper row first. A pixel is inside the cortex when its corner
+falls in a patch triangle whose sides are shorter than <code class="docutils literal notranslate"><span class="pre">_MAX_SIDE</span></code> units: 224 x 560
+pixels, 77763 inside.</p>
+<p><code class="docutils literal notranslate"><span class="pre">_URLS</span></code> pins the files, downloaded once: the pycortex <code class="docutils literal notranslate"><span class="pre">32k_fs_LR</span></code> subject of
+<a class="reference external" href="https://github.com/MedARC-AI/brainmarks">https://github.com/MedARC-AI/brainmarks</a> (MIT), the Schaefer-1000 17-network fs_LR
+parcellation of <a class="reference external" href="https://github.com/ThomasYeoLab/CBIG">https://github.com/ThomasYeoLab/CBIG</a> (MIT), and the
+<code class="docutils literal notranslate"><span class="pre">91282_Greyordinates</span></code> template of <a class="reference external" href="https://github.com/Washington-University/HCPpipelines">https://github.com/Washington-University/HCPpipelines</a>
+(BSD-style), which lists the cortex vertices of the 91k grayordinates.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Fields<span class="colon">:</span></dt>
+<dd class="field-odd"><p></p></dd>
+</dl>
+<dl class="py attribute">
+<dt class="sig sig-object py" id="neuralset.extractors.steps.fmri.FmriFlatMap.requirements">
+<span class="sig-name descname"><span class="pre">requirements</span></span><em class="property"><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="pre">tp.ClassVar</span><span class="p"><span class="pre">[</span></span><a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#tuple" title="(in Python v3.15)"><span class="pre">tuple</span></a><span class="p"><span class="pre">[</span></span><a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#str" title="(in Python v3.15)"><span class="pre">str</span></a><span class="p"><span class="pre">,</span></span><span class="w"> </span><span class="p"><span class="pre">...</span></span><span class="p"><span class="pre">]</span></span><span class="p"><span class="pre">]</span></span></em><em class="property"><span class="w"> </span><span class="p"><span class="pre">=</span></span><span class="w"> </span><span class="pre">()</span></em><a class="reference external" href="https://github.com/facebookresearch/neuroai/blob/v0.5.0/neuralset-repo/neuralset/extractors/steps/fmri.py"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#neuralset.extractors.steps.fmri.FmriFlatMap.requirements" title="Link to this definition">¶</a></dt>
+<dd></dd></dl>
+
+</dd></dl>
+
+<div class="autosummary-back-link docutils container">
+<p><a class="reference internal" href="../reference.html"><span class="doc">← Back to API reference</span></a></p>
+</div>
+</section>
+
+        </article>
+      </div>
+      <footer>
+        
+        <div class="related-pages">
+          <a class="next-page" href="neuralset.extractors.steps.fmri.FmriFlatUnmask.html">
+              <div class="page-info">
+                <div class="context">
+                  <span>Next</span>
+                </div>
+                <div class="title">neuralset.extractors.steps.fmri.FmriFlatUnmask</div>
+              </div>
+              <svg class="furo-related-icon"><use href="#svg-arrow-right"></use></svg>
+            </a>
+          <a class="prev-page" href="neuralset.extractors.steps.fmri.FmriCropOrPad.html">
+              <svg class="furo-related-icon"><use href="#svg-arrow-right"></use></svg>
+              <div class="page-info">
+                <div class="context">
+                  <span>Previous</span>
+                </div>
+                
+                <div class="title">neuralset.extractors.steps.fmri.FmriCropOrPad</div>
+                
+              </div>
+            </a>
+        </div>
+        <div class="bottom-of-page">
+          <div class="left-details">
+            <div class="copyright">
+                Copyright &#169; Meta Platforms, Inc. and affiliates
+            </div>
+            Made with <a href="https://www.sphinx-doc.org/">Sphinx</a> and <a class="muted-link" href="https://pradyunsg.me">@pradyunsg</a>'s
+            
+            <a href="https://github.com/pradyunsg/furo">Furo</a>
+            
+          </div>
+          <div class="right-details">
+            <div class="icons">
+              <a class="muted-link fa-brands fa-solid fa-github fa-2x" href="https://github.com/facebookresearch/neuroai" aria-label="GitHub"></a>
+              
+            </div>
+          </div>
+        </div>
+        
+      </footer>
+    </div>
+    <aside class="toc-drawer">
+      
+      
+      <div class="toc-sticky toc-scroll">
+        <div class="toc-title-container">
+          <span class="toc-title">
+            On this page
+          </span>
+        </div>
+        <div class="toc-tree-container">
+          <div class="toc-tree">
+            <ul>
+<li><a class="reference internal" href="#">neuralset.extractors.steps.fmri.FmriFlatMap</a><ul>
+<li><a class="reference internal" href="#neuralset.extractors.steps.fmri.FmriFlatMap"><code class="docutils literal notranslate"><span class="pre">FmriFlatMap</span></code></a><ul>
+<li><a class="reference internal" href="#neuralset.extractors.steps.fmri.FmriFlatMap.requirements"><code class="docutils literal notranslate"><span class="pre">FmriFlatMap.requirements</span></code></a></li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+
+          </div>
+        </div>
+      </div>
+      
+      
+    </aside>
+  </div>
+</div><script src="../../../_static/documentation_options.js?v=1dd76d02"></script>
+    <script src="../../../_static/doctools.js?v=9bcbadda"></script>
+    <script src="../../../_static/sphinx_highlight.js?v=dc90522c"></script>
+    <script src="../../../_static/scripts/furo.js?v=46bd48cc"></script>
+    <script src="../../../_static/clipboard.min.js?v=a7894cd8"></script>
+    <script src="../../../_static/copybutton.js?v=69d86ba8"></script>
+    <script src="../../../_static/sg-tags.js?v=d80f6fa4"></script>
+    <script data-sd-tabs-storage-prefix="sphinx-design-tab-id-" src="../../../_static/design-tabs.js?v=fcb327ea"></script>
+    <script src="../../../_static/pipeline-accordion.js?v=3528a9e4"></script>
+    <script src="../../../_static/vendor/prism/prism.min.js?v=8a092781"></script>
+    <script src="../../../_static/vendor/prism/prism-python.min.js?v=f21961cb"></script>
+    <script src="../../../_static/vendor/prism/prism-bash.min.js?v=d3c2adab"></script>
+    <script src="../../../_static/code-highlight.js?v=8094870f"></script>
+    <script src="../../../_static/code-builder-data.js?v=5d406f54"></script>
+    <script src="../../../_static/code-builder.js?v=fa6df5d4"></script>
+    <script src="../../../_static/quickstart-axes.js?v=cd51247d"></script>
+    <script src="../../../_static/sidebar-nav.js?v=d2ace3ea"></script>
+    </body>
+</html>

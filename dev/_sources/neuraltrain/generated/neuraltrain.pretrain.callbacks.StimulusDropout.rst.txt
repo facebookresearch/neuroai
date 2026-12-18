@@ -1,0 +1,14 @@
+﻿.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`
+
+neuraltrain.pretrain.callbacks.StimulusDropout
+==============================================
+
+.. currentmodule:: neuraltrain.pretrain.callbacks
+
+.. autopydantic_model:: StimulusDropout
+
+.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`

@@ -1,0 +1,14 @@
+N170 face perception classification
+====================================
+
+.. neuralbench-task:: eeg n170
+
+Description
+~~~~~~~~~~~
+
+The N170 classification task involves distinguishing brain responses to faces vs. non-face stimuli from EEG recordings. The N170 is a face-selective visual ERP component peaking around 170 ms after stimulus onset over occipito-temporal electrodes, reflecting early stages of face perception. Participants viewed the face and non-face images of ERP CORE (Compendium of Open Resources and Experiments) [#Kappenman2020N170]_.
+
+References
+~~~~~~~~~~
+
+.. [#Kappenman2020N170] Kappenman, E. S., et al. "ERP CORE: An open resource for human event-related potential research." NeuroImage 225 (2021): 117465.

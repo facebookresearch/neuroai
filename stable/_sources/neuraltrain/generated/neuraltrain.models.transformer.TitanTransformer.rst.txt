@@ -1,0 +1,14 @@
+﻿.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`
+
+neuraltrain.models.transformer.TitanTransformer
+===============================================
+
+.. currentmodule:: neuraltrain.models.transformer
+
+.. autopydantic_model:: TitanTransformer
+
+.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`

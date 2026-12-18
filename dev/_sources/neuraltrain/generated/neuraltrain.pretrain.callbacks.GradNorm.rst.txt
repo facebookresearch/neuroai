@@ -1,0 +1,14 @@
+﻿.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`
+
+neuraltrain.pretrain.callbacks.GradNorm
+=======================================
+
+.. currentmodule:: neuraltrain.pretrain.callbacks
+
+.. autopydantic_model:: GradNorm
+
+.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`

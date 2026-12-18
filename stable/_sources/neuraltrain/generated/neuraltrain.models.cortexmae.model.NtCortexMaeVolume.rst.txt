@@ -1,0 +1,14 @@
+﻿.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`
+
+neuraltrain.models.cortexmae.model.NtCortexMaeVolume
+====================================================
+
+.. currentmodule:: neuraltrain.models.cortexmae.model
+
+.. autopydantic_model:: NtCortexMaeVolume
+
+.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`

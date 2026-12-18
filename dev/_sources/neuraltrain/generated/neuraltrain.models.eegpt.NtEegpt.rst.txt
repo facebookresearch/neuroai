@@ -1,0 +1,14 @@
+﻿.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`
+
+neuraltrain.models.eegpt.NtEegpt
+================================
+
+.. currentmodule:: neuraltrain.models.eegpt
+
+.. autopydantic_model:: NtEegpt
+
+.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`

@@ -1,0 +1,14 @@
+﻿.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`
+
+neuraltrain.models.swift.model.NtSwift
+======================================
+
+.. currentmodule:: neuraltrain.models.swift.model
+
+.. autopydantic_model:: NtSwift
+
+.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`

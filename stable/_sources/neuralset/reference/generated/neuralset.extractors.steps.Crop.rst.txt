@@ -1,0 +1,14 @@
+﻿.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`
+
+neuralset.extractors.steps.Crop
+===============================
+
+.. currentmodule:: neuralset.extractors.steps
+
+.. autopydantic_model:: Crop
+
+.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`
