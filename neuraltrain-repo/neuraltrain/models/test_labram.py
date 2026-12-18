@@ -146,6 +146,29 @@ def test_build_channel_remapping():
 
 
 @requires_labram_channel_order
+def test_build_channel_remapping_neuromag_space():
+    # Mne2013Sample names its sensors MEG 0111, the mapping MEG0111
+    mapping = {"MEG0111": "Fp1", "EEG 001": "Cz"}
+    remap = _build_channel_remapping(
+        ["MEG 0111", "MEG0111", "EEG 001", "EEG001"], mapping
+    )
+    assert remap == {"MEG 0111": "FP1", "MEG0111": "FP1", "EEG 001": "CZ"}
+
+
+@requires_labram_channel_order
+def test_build_channel_remapping_kit():
+    # Gwilliams2022Neural's KIT sensors (MEG 001-MEG 208) are not in labram.json
+    names = [f"MEG {i:03d}" for i in range(1, 209)]
+    remap = _build_channel_remapping(names, {"MEG0111": "Fp1"})
+    assert len(remap) == 208 and len(set(remap.values())) == 88
+    assert remap["MEG 001"] == "C2" and remap["MEG 065"] == "TTP7h"
+    remap = _build_channel_remapping(
+        ["MEG 001", "MEG 209", "MEG 0111"], {"MEG 001": "Fz"}
+    )
+    assert remap == {"MEG 001": "FZ"}, "the mapping wins; no KIT entry past 208"
+
+
+@requires_labram_channel_order
 def test_build_wraps_only_with_chs_info():
     shapes = dict(n_spatial_locations=len(CH_NAMES), n_temporal_samples=200, n_outputs=2)
     model = NtLabram().build(**shapes, chs_info=[{"ch_name": n} for n in CH_NAMES])
