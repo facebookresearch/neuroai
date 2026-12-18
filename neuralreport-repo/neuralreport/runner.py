@@ -584,7 +584,10 @@ def _run_single_task(
     }
     logger.info("Loading events for report figures ...")
     # Same dispatch sink: events written here are this task's too.
-    with cache_graph.record_cache_usage(cache_path, dispatches=dispatches):
+    events_url_map: dict[str, str] | None = None
+    with cache_graph.record_cache_usage(
+        cache_path, dispatches=dispatches
+    ) as event_folders:
         loaded = _load_events(
             name,
             study_folder=study_folder,
@@ -593,19 +596,14 @@ def _run_single_task(
             infra=infra,
             timings=timings,
         )
-    events_df, study_instance, study_config, study_path, event_failures = loaded
+        events_df, study_instance, study_config, study_path, event_failures = loaded
+        if events_df is not None and study_instance is not None:
+            with timings.phase("events url map"):
+                events_url_map = _timeline_cache.events_url_map(
+                    study_instance, report_dir=report_path.parent, served_root=output_dir
+                )
     failures.extend(event_failures)
     validation, scored_events = _with_scored_chance(validation, events_df)
-
-    # Point the events table at the cached parquet directly (through the virtual
-    # ``_cache/`` prefix when the cache lives outside the served root).  An
-    # unlinkable parquet raises, so this is a hard error rather than a swallowed one.
-    events_url_map: dict[str, str] | None = None
-    if events_df is not None and study_instance is not None:
-        with timings.phase("events url map"):
-            events_url_map = _timeline_cache.events_url_map(
-                study_instance, report_dir=report_path.parent, served_root=output_dir
-            )
 
     # Build the exca-cached figure renderer (built only when events loaded,
     # after the events URL map so it uses a fresh study instance -- see
@@ -694,7 +692,11 @@ def _run_single_task(
     # report uses: not after a scoring/events failure or a failed branch lookup
     # (the tree-shaker then leaves this report's cache dirs alone).
     graph_complete = not failures
-    with cache_graph.record_cache_usage(cache_path, dispatches=dispatches):
+    with cache_graph.record_cache_usage(
+        cache_path, dispatches=dispatches
+    ) as report_folders:
+        # Preserve the observed Events dependencies when the record is built.
+        report_folders.update(event_folders)
         for chain_obj in (decoding_obj, encoding_obj):
             if chain_obj is None:
                 continue

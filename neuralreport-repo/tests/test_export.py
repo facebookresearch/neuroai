@@ -84,13 +84,18 @@ def _record(
     tops: list[str] | None,
     *,
     links: list[str] | None = None,
+    cache_root: Path | None = None,
     **index: str,
 ) -> None:
     """A record of *key* with its report, depending on the *tops* cache dirs."""
     report = f"{key.split('_')[0]}/{key}_validation.html"
     _mkfile(output_dir / report, size=100)
     _links(output_dir / report, links or [])
-    deps = {} if tops is None else {"cache_deps": {"top_level": tops, "branches": []}}
+    deps: dict = (
+        {} if tops is None else {"cache_deps": {"top_level": tops, "branches": []}}
+    )
+    if cache_root is not None:
+        deps.setdefault("cache_deps", {})["cache_root"] = cache_root_id(cache_root)
     write_record(output_dir, key, {"report": report, "figures": {}, **index, **deps})
 
 
@@ -196,6 +201,140 @@ def test_collect_places_a_sibling_cache_under_the_prefix(tmp_path: Path) -> None
     )
     assert not any(rel.startswith("..") for rel in by_rel)
     assert not manifest.unsafe_paths
+
+
+def test_explicit_resource_roots_resolve_multiple_caches_and_relocation(
+    tmp_path: Path,
+) -> None:
+    output, cache = _std_layout(tmp_path)
+    (record,) = output.glob("foo/*.summary.json")
+    data = json.loads(record.read_text("utf-8"))
+    original_id = cache_root_id(cache)
+    data["cache_deps"]["cache_root"] = original_id
+    record.write_text(json.dumps(data), encoding="utf-8")
+    original_record = record.read_bytes()
+    report = output / "foo/foo_validation.html"
+    original_report = report.read_bytes()
+    relocated = tmp_path / "relocated"
+    cache.rename(relocated)
+    other = tmp_path / "other"
+    other_figure = other / "name=Bar/plot.svg"
+    _mkfile(other_figure)
+    _record(
+        output,
+        "bar",
+        ["name=Bar"],
+        cache_root=other,
+        links=["../_cache/name=Bar/plot.svg"],
+        study="Bar",
+        device="MEG",
+    )
+    default = tmp_path / "default"
+    _mkfile(default / "name=Bar/plot.svg")
+    with pytest.raises(ValueError, match="Required serving dependency.*missing"):
+        export.collect_export_files(output, default)
+    manifest = export.collect_export_files(
+        output,
+        default,
+        resource_roots={original_id: relocated, cache_root_id(other): other},
+    )
+    by_relative = {file.rel_path: file.path for file in manifest.files}
+    assert by_relative[_SVG] == relocated / Path(_SVG).relative_to(".cache")
+    assert by_relative["_cache/name=Bar/plot.svg"] == other_figure
+    assert not manifest.other_cache_root and not manifest.unsafe_paths
+    assert not any(file.rel_path.endswith(".pkl") for file in manifest.files)
+    assert (
+        report.read_bytes() == original_report and record.read_bytes() == original_record
+    )
+
+
+def test_resource_root_collisions_require_matching_bytes(tmp_path: Path) -> None:
+    output = tmp_path / "out"
+    first, second = tmp_path / "first", tmp_path / "second"
+    for key, root in (("foo", first), ("bar", second)):
+        _mkfile(root / "shared/plot.html")
+        _links(root / "shared/plot.html", ["plot.svg"])
+        _mkfile(root / "shared/plot.svg")
+        _record(
+            output,
+            key,
+            ["shared"],
+            cache_root=root,
+            links=["../_cache/shared/plot.html"],
+            study=key,
+        )
+    roots = {cache_root_id(second): second}
+    manifest = export.collect_export_files(output, first, resource_roots=roots)
+    resources = [file for file in manifest.files if file.kind == "figure"]
+    assert {file.rel_path for file in resources} == {
+        "_cache/shared/plot.html",
+        "_cache/shared/plot.svg",
+    }
+    assert len(resources) == 2
+    second_svg = second / "shared/plot.svg"
+    second_svg.write_text("<svg>different</svg>", encoding="utf-8")
+    with pytest.raises(ValueError, match="Conflicting report resources.*plot.svg"):
+        export.collect_export_files(output, first, resource_roots=roots)
+    second_svg.write_bytes((first / "shared/plot.svg").read_bytes())
+    _record(
+        output,
+        "bar",
+        ["unrelated"],
+        cache_root=second,
+        links=["../_cache/shared/plot.html"],
+        study="bar",
+    )
+    rejected = export.collect_export_files(output, first, resource_roots=roots)
+    assert str(second / "shared/plot.html") in rejected.unsafe_paths
+    _record(
+        output,
+        "bar",
+        ["shared"],
+        cache_root=second,
+        links=["../_cache/shared/plot.html"],
+        study="bar",
+    )
+    outside = tmp_path / "outside.svg"
+    _mkfile(outside)
+    second_svg.unlink()
+    second_svg.symlink_to(outside)
+    rejected = export.collect_export_files(output, first, resource_roots=roots)
+    assert str(second_svg) in rejected.unsafe_paths
+    assert outside not in {file.path for file in rejected.files}
+
+
+def test_overlapping_resource_roots_keep_all_served_paths(tmp_path: Path) -> None:
+    output, root = tmp_path / "out", tmp_path / "cache"
+    figure = root / "nested/shared/plot.html"
+    _mkfile(figure)
+    _links(figure, ["plot.svg"])
+    _mkfile(figure.with_suffix(".svg"))
+    _record(
+        output,
+        "foo",
+        ["nested"],
+        cache_root=root,
+        links=["../_cache/nested/shared/plot.html"],
+        study="Foo",
+    )
+    _record(
+        output,
+        "bar",
+        ["shared"],
+        cache_root=root / "nested",
+        links=["../_cache/shared/plot.html"],
+        study="Bar",
+    )
+    manifest = export.collect_export_files(
+        output, root, resource_roots={cache_root_id(root / "nested"): root / "nested"}
+    )
+    by_relative = {file.rel_path: file.path for file in manifest.files}
+    for suffix in ("html", "svg"):
+        assert (
+            by_relative[f"_cache/nested/shared/plot.{suffix}"]
+            == by_relative[f"_cache/shared/plot.{suffix}"]
+            == figure.with_suffix(f".{suffix}")
+        )
 
 
 def test_collect_export_files_toggles(tmp_path: Path) -> None:
@@ -340,7 +479,7 @@ def test_no_graph_exports_the_report_alone(
     with caplog.at_level("WARNING", logger="neuralreport.export"):
         manifest = export.collect_export_files(output_dir, output_dir / ".cache")
     msg = "an absent or empty graph cannot tell the served files"
-    assert caplog.text.count("No dependency graph in") == 2, msg
+    assert caplog.text.count("No analysis-cache namespace list in") == 2, msg
     assert sorted(f.rel_path for f in manifest.files) == [
         "empty/empty_validation.html",
         "old/old_validation.html",
@@ -357,7 +496,7 @@ def test_records_of_another_cache_root_are_flagged(tmp_path: Path) -> None:
     msg = "not resolved against this cache: no silent omission, no same-named strays"
     assert {f.kind for f in manifest.files} <= {"report", "asset"}, msg
     assert manifest.other_cache_root == ["Foo"]
-    assert "another cache root" in export.render_export_report(manifest)
+    assert "unresolved report-resource roots" in export.render_export_report(manifest)
     assert export.manifest_to_dict(manifest)["other_cache_root"] == ["Foo"]
     data["cache_deps"]["cache_root"] = cache_root_id(cache_dir)
     record.write_text(json.dumps(data), encoding="utf-8")
@@ -729,10 +868,12 @@ def test_study_preview_uses_the_standard_dependency_closure(
         None,
     }
     (output / "index.manifest.json").unlink()
-    paths = {file.rel_path for file in export.collect_export_files(output, cache).files}
-    assert "index.manifest.json" not in paths
-    assert neuralreport.index.EXPLORER_FRAGMENT not in paths
-    assert {"index.html", "_static/index_app.js"} <= paths
+    remaining_paths = {
+        file.rel_path for file in export.collect_export_files(output, cache).files
+    }
+    assert "index.manifest.json" not in remaining_paths
+    assert neuralreport.index.EXPLORER_FRAGMENT not in remaining_paths
+    assert {"index.html", "_static/index_app.js"} <= remaining_paths
 
 
 def test_index_polling_sidecar_is_optional_and_index_scoped(tmp_path: Path) -> None:

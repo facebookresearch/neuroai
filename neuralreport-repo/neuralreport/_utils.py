@@ -237,6 +237,8 @@ def dir_size(path: Path) -> int:
 RECORD_SUFFIX = ".summary.json"
 #: Glob for those records: every report stem ends in ``_validation``.
 RECORD_GLOB = f"*_validation{RECORD_SUFFIX}"
+#: The JSON sidecar of ``index.html`` that an open index page polls to refresh.
+INDEX_MANIFEST_NAME = "index.manifest.json"
 # 16 MiB ceiling for ownership metadata accumulated across runs
 _MAX_REPORT_RECORD_BYTES = 16 * 1024 * 1024
 
@@ -280,7 +282,10 @@ def read_current_report_record(report_path: Path) -> dict[str, tp.Any]:
 
 
 def report_record_paths(
-    output_dir: str | Path, exclude: str | Path | None = None, *, strict: bool = False
+    output_dir: str | Path,
+    exclude: str | Path | tp.Iterable[str | Path] | None = None,
+    *,
+    strict: bool = False,
 ) -> list[Path]:
     """The per-report record files under *output_dir* (see :func:`iter_report_records`).
 
@@ -296,7 +301,12 @@ def report_record_paths(
         return []
     try:
         real_root = root.resolve()
-        skip = Path(exclude).expanduser().resolve() if exclude is not None else None
+        excluded = (
+            ()
+            if exclude is None
+            else ((exclude,) if isinstance(exclude, (str, Path)) else exclude)
+        )
+        skip = {Path(path).expanduser().resolve() for path in excluded}
     except (OSError, RuntimeError) as exc:
         if strict:
             raise ReportRecordError(
@@ -310,7 +320,7 @@ def report_record_paths(
             if not d.name.startswith(".")
             and not d.is_symlink()
             and d.is_dir()
-            and (skip is None or d.resolve() != skip)
+            and d.resolve() not in skip
         ]
     except (OSError, RuntimeError) as exc:
         if strict:
@@ -368,7 +378,7 @@ def read_report_record(
 
 def iter_report_records(
     output_dir: str | Path,
-    exclude: str | Path | None = None,
+    exclude: str | Path | tp.Iterable[str | Path] | None = None,
     *,
     strict: bool = False,
 ) -> tp.Iterator[tuple[Path, dict[str, tp.Any]]]:

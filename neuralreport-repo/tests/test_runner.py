@@ -154,7 +154,7 @@ def _stub_single_task_deps(
     monkeypatch.setattr(
         runner.cache_graph,
         "record_cache_usage",
-        lambda *a, **k: contextlib.nullcontext(),
+        lambda *a, **k: contextlib.nullcontext(set()),
     )
 
     def _fake_generate_report(
@@ -357,12 +357,14 @@ def test_events_loading_writes_are_claimed(
         helpers.scatter_like_chain(cache).run()  # stands in for an events cache write
         return None, None, None, k.get("study_folder"), []
 
+    dependencies: list[dict[str, list[str]]] = []
     claimed: list[dict] = []
 
     def _fake_generate_report(
         study_cls: object, validation: object, report_path: Path, **kw: tp.Any
     ) -> Path:
         Path(report_path).write_text("<html></html>", encoding="utf-8")
+        dependencies.append(cache_graph.snapshot_dependencies(kw["cache_path"]))
         claimed.append(cache_graph.claim_written_branches(kw["cache_path"]))
         return Path(report_path)
 
@@ -372,6 +374,11 @@ def test_events_loading_writes_are_claimed(
     (claim,) = claimed
     msg = "cache items computed while loading events are this task's too"
     assert len(claim) == 1, msg
+    (branch,) = claim
+    assert dependencies[0] == {
+        "top_level": [Path(branch).parts[0]],
+        "branches": [branch],
+    }
 
 
 def test_record_write_never_overwrites_a_record_that_keeps_changing(

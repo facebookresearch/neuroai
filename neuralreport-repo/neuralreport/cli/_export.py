@@ -12,6 +12,7 @@ import tomllib
 import typing as tp
 from pathlib import Path
 
+from .. import _resource_roots
 from ..cache_urls import external_cache_root
 
 logger = logging.getLogger("neuralreport.cli")  # preserve CLI log filters
@@ -31,10 +32,20 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
         "--cache-dir",
         default=os.environ.get("NEURALREPORT_CACHE_DIR"),
         help=(
-            "Shared cache root holding the figure/parquet files the reports "
-            "link to. Defaults to the "
-            "NEURALREPORT_CACHE_DIR environment variable when set, otherwise to "
-            "<output-dir>/.cache."
+            "Default analysis cache for referenced report figures/events; "
+            "download/model caches are not collected. Defaults to "
+            "NEURALREPORT_CACHE_DIR, otherwise <output-dir>/.cache."
+        ),
+    )
+    parser.add_argument(
+        "--resource-root",
+        action="append",
+        metavar="ROOT_ID=PATH",
+        help=(
+            "Bind a recorded cache_deps.cache_root ID (16 lowercase hex) to an "
+            "additional or relocated analysis cache (repeatable). Supplements "
+            "or overrides that ID, not the default computation cache. "
+            "Cannot combine with --single-file."
         ),
     )
     parser.add_argument(
@@ -127,6 +138,15 @@ def run(args: argparse.Namespace) -> None:
         raise SystemExit(
             "error: --output-dir is required (or set NEURALREPORT_OUTPUT_DIR)"
         )
+    if args.single_file and args.resource_root:
+        raise SystemExit(
+            "error: --single-file cannot be combined with --resource-root; "
+            "the offline writer supports only the default analysis cache"
+        )
+    try:
+        resource_roots = _resource_roots.parse_resource_roots(args.resource_root)
+    except ValueError as exc:
+        raise SystemExit(f"error: {exc}") from exc
     if args.explorer_config is not None and not args.build_explorer:
         raise SystemExit("error: --explorer-config requires --build-explorer")
     if args.build_explorer and args.no_build_index:
@@ -153,10 +173,15 @@ def run(args: argparse.Namespace) -> None:
 
             if args.build_explorer:
                 build_index(
-                    args.output_dir, args.cache_dir, trusted_explorer_html=explorer_html
+                    args.output_dir,
+                    args.cache_dir,
+                    resource_roots=resource_roots,
+                    trusted_explorer_html=explorer_html,
                 )
             else:
-                build_index(args.output_dir, args.cache_dir)
+                build_index(
+                    args.output_dir, args.cache_dir, resource_roots=resource_roots
+                )
         except Exception as exc:  # noqa: BLE001 - index is best-effort
             if args.build_explorer:
                 raise
@@ -165,6 +190,7 @@ def run(args: argparse.Namespace) -> None:
     manifest = collect_export_files(
         args.output_dir,
         args.cache_dir,
+        resource_roots=resource_roots,
         studies=args.study,
         all_snapshots=args.all_snapshots,
     )
@@ -184,6 +210,7 @@ def run(args: argparse.Namespace) -> None:
         manifest = collect_export_files(
             args.output_dir,
             args.cache_dir,
+            resource_roots=resource_roots,
             studies=args.study,
             all_snapshots=args.all_snapshots,
         )

@@ -148,9 +148,13 @@ class Snapshot:
         return value if isinstance(value, str) and value else None
 
 
+#: ``(latest, superseded)`` as returned by :func:`split_snapshots`.
+SnapshotSelection = tuple[list["Snapshot"], list["Snapshot"]]
+
+
 def split_snapshots(
     output_dir: str | Path,
-    exclude: str | Path | None = None,
+    exclude: str | Path | tp.Iterable[str | Path] | None = None,
     *,
     strict_records: bool = False,
 ) -> tuple[list[Snapshot], list[Snapshot]]:
@@ -349,7 +353,7 @@ def _split(
 
 
 def latest_snapshots(
-    output_dir: str | Path, exclude: str | Path | None = None
+    output_dir: str | Path, exclude: str | Path | tp.Iterable[str | Path] | None = None
 ) -> list[Snapshot]:
     """The latest snapshot of every key under *output_dir* (see
     :func:`split_snapshots`)."""

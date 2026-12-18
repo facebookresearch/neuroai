@@ -29,6 +29,7 @@ import math
 import os
 import posixpath
 import re
+import typing as tp
 import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -36,7 +37,7 @@ from urllib.parse import quote, unquote
 
 from jinja2.utils import htmlsafe_json_dumps
 
-from . import _overview, cache_urls
+from . import _overview, _resource_roots, cache_graph, cache_urls
 from ._analysis.metrics import metric_identity
 from ._assets import (
     ALPINE_CDN,
@@ -47,8 +48,10 @@ from ._assets import (
     write_static_bundle,
 )
 from ._output import open_existing_directory, read_text_at, stage_text_at, write_text_at
-from ._snapshots import REPORT_SUFFIX, split_snapshots
+from ._snapshots import REPORT_SUFFIX, SnapshotSelection, split_snapshots
 from ._utils import (
+    INDEX_MANIFEST_NAME,
+    contained_path,
     format_utc_stamp,
     metric_label,
     resolve_cache_dir,
@@ -155,6 +158,8 @@ class Entry:
     #: Report-relative URL of the encoding section's spatial scores.
     spatial: str | None = None
     encoding_scorer: str | None = None
+    resource_root_id: str | None = None
+    resource_namespaces: frozenset[str] = frozenset()
 
 
 def _finite_number(value: int | float | None) -> int | float | None:
@@ -279,7 +284,11 @@ def _tier_sort_key(tier: str | None) -> tuple[int, str]:
 
 
 def discover_reports(
-    output_dir: str | Path, cache_dir: str | Path | None = None
+    output_dir: str | Path,
+    cache_dir: str | Path | None = None,
+    *,
+    selection: SnapshotSelection | None = None,
+    resource_roots: tp.Mapping[str, str | Path] | None = None,
 ) -> list[Entry]:
     """Collect report :class:`Entry` objects from the latest snapshot of each key.
 
@@ -299,19 +308,32 @@ def discover_reports(
         Directory holding the generated reports in their ``<slug>/`` folders;
         the index is written here too.
     cache_dir : str or Path or None
-        Colocated cache root.  Defaults to ``output_dir/.cache`` (matching the
-        runner); it is only excluded from the scan for record-less reports.
+        Default analysis cache, excluded from report scans. Defaults to
+        ``output_dir/.cache``.
+    selection : (latest, superseded) or None
+        A snapshot selection already made with
+        :func:`neuralreport._snapshots.split_snapshots`, so a caller that also
+        exports can list exactly the reports it exports.  ``None`` selects now.
+    resource_roots : mapping of str to str or Path, optional
+        Recorded cache-root IDs bound to additional or relocated analysis
+        directories; these roots are also excluded from report scans.
 
     Returns
     -------
     list[Entry]
     """
-    output_dir = Path(output_dir).expanduser()
-    cache_dir = resolve_cache_dir(output_dir, cache_dir)
+    output_dir = Path(output_dir).expanduser().resolve()
+    cache_dir = resolve_cache_dir(output_dir, cache_dir).resolve()
+    roots = _resource_roots.resolve_resource_roots(output_dir, cache_dir, resource_roots)
+    excluded_roots = {cache_dir, output_dir / ".cache", *roots.values()}
 
     entries: list[Entry] = []
     seen_reports: set[str] = set()
-    latest, superseded = split_snapshots(output_dir, exclude=cache_dir)
+    latest, superseded = (
+        selection
+        if selection is not None
+        else split_snapshots(output_dir, exclude=excluded_roots)
+    )
     # A superseded snapshot's HTML is a report with a record, just not the
     # current one: account for it so it is never reported as a record-less
     # orphan below.
@@ -329,6 +351,8 @@ def discover_reports(
             seen_reports.add(snapshot.report)
             continue
         scorer = _analysis_block(snapshot.record, "encoding").get("metric")
+        deps = snapshot.record.get("cache_deps")
+        tops = deps.get("top_level") if isinstance(deps, dict) else None
         entries.append(
             Entry(
                 study=data.get("study") or snapshot.key,
@@ -349,24 +373,23 @@ def discover_reports(
                 encoding_scorer=metric_identity(scorer)
                 if isinstance(scorer, str) and scorer
                 else None,
+                resource_root_id=cache_graph.record_cache_root(snapshot.record),
+                resource_namespaces=frozenset(top for top in tops if isinstance(top, str))
+                if isinstance(tops, list)
+                else frozenset(),
             )
         )
         seen_reports.add(snapshot.report)
 
-    # Any report HTML without a record: warn and skip it (rather than listing
-    # it under an unknown device) so it gets re-run instead of lingering on the
-    # index.  Reports live in per-study ``<slug>/`` subfolders, so recurse -- but
-    # never descend into the colocated exca cache.  ``rglob`` would stat-walk the
-    # entire ``.cache`` tree (hundreds of thousands of files on networked
-    # storage) before discarding it, so use ``os.walk`` and prune the cache
-    # subtree in-place instead.
-    cache_abs = os.path.abspath(cache_dir)
+    # Warn on record-less reports, pruning all known analysis caches before traversal.
     orphans: list[str] = []
     for dirpath, dirnames, filenames in os.walk(output_dir):
         dirnames[:] = [
             d
             for d in dirnames
-            if d != ".cache" and os.path.abspath(os.path.join(dirpath, d)) != cache_abs
+            if d != ".cache"
+            and Path(dirpath, d) not in excluded_roots
+            and not Path(dirpath, d).is_symlink()
         ]
         for fname in filenames:
             if not fname.endswith(f"{REPORT_SUFFIX}.html"):
@@ -443,7 +466,12 @@ def _group_by_study(items: list[Entry]) -> list[dict]:
 
 
 def _cell_spatial(
-    items: list[Entry], output_dir: Path, cache_root: Path | None
+    items: list[Entry],
+    output_dir: Path,
+    cache_root: Path | None,
+    *,
+    overview_dir: Path | None = None,
+    resource_roots: tp.Mapping[str, str | Path] | None = None,
 ) -> dict[str, dict]:
     """Averaged spatial-score figures of one cell, keyed by header tier option.
 
@@ -451,6 +479,12 @@ def _cell_spatial(
     counts it; every tier family present gets its own figure, so the overview
     follows the header switch.  The verdict filter does not narrow it.
     """
+    output_dir = output_dir.resolve()
+    default_root = resolve_cache_dir(output_dir, cache_root).resolve()
+    roots = _resource_roots.resolve_resource_roots(
+        output_dir, default_root, resource_roots
+    )
+    known_roots = {default_root, output_dir / ".cache", *roots.values()}
     variants: dict[tuple, list[Entry]] = {}
     for entry in items:
         key = (entry.study, entry.task_name, entry.projection)
@@ -471,13 +505,44 @@ def _cell_spatial(
             )
             if picked is None:
                 continue
-            url = _rebase_report_url(picked.report, picked.spatial)
+            decoded = (
+                cache_urls._asset_url_path(picked.spatial) if picked.spatial else None
+            )
+            url = _rebase_report_url(picked.report, decoded)
             if not url:
                 continue
-            path = cache_urls.resolve_cache_url(url, output_dir, output_dir, cache_root)
-            if path is not None and path.is_file():
+            relative = Path(url)
+            if relative.is_absolute() or ".." in relative.parts or not relative.parts:
+                continue
+            root_id = picked.resource_root_id
+            source_root = roots.get(root_id) if root_id is not None else default_root
+            if root_id is None and default_root.is_relative_to(output_dir):
+                source_root = output_dir / cache_urls.CACHE_URL_PREFIX
+            if source_root is None:
+                continue
+            relocate = root_id in (
+                resource_roots or {}
+            ) and root_id != cache_graph.cache_root_id(source_root)
+            path, target_root, cached = _resource_roots.source_path(
+                relative, output_dir, source_root, default_root, known_roots, relocate
+            )
+            cache_relative = path.relative_to(target_root)
+            if cached and root_id is not None:
+                if target_root != source_root:
+                    continue
+                if not target_root.is_relative_to(output_dir) and (
+                    not cache_relative.parts
+                    or cache_relative.parts[0] not in picked.resource_namespaces
+                ):
+                    continue
+            resolved = contained_path(target_root, cache_relative.as_posix())
+            if resolved == path and not path.is_symlink() and path.is_file():
                 sources.append((picked.study, path, picked.encoding_scorer))
-        figure = _overview.spatial_figure(output_dir, sources) if sources else None
+        figure = (
+            _overview.spatial_figure(output_dir, sources, write_dir=overview_dir)
+            if sources
+            else None
+        )
         if figure is not None:
             figures[option] = figure
     return figures
@@ -731,56 +796,35 @@ def _write_index_manifest_from_data(data: dict, out_file: str | Path) -> Path:
     return _write_index_file(out_file, json.dumps(data, indent=2, allow_nan=False))
 
 
-@writes_shared_outputs
-def build_index(
-    output_dir: str | Path,
+def _render_index_parts(
+    output_dir: Path,
     cache_dir: str | Path | None = None,
     *,
-    prune_overview: bool = False,
+    selection: SnapshotSelection | None = None,
+    overview_dir: Path | None = None,
     trusted_explorer_html: str | None = None,
-) -> Path:
-    """Discover the generated reports and write ``output_dir/index.html``.
-
-    Parameters
-    ----------
-    output_dir : str or Path
-        Directory holding the generated reports; the index is written here.
-    cache_dir : str or Path or None
-        Colocated cache root (skipped when scanning for reports).  Defaults to
-        ``output_dir/.cache``.
-    prune_overview : bool
-        After publishing both index files, prune unreferenced generated figures
-        older than 24 hours. Only use with all other index writers, servers and
-        exporters for this output directory stopped.
-    trusted_explorer_html : str or None
-        Application HTML from the trusted study explorer renderer, never report
-        metadata. With no explicit HTML, only trusted-root deployments that set
-        ``NEURALREPORT_TRUST_EXPLORER_FRAGMENT=1`` read the on-disk fragment.
-
-    Returns
-    -------
-    Path
-        Path to the written ``index.html``.
-    """
+    resource_roots: tp.Mapping[str, str | Path] | None = None,
+) -> tuple[str, str, int, dict[tuple[str, str], dict[str, dict]], bool]:
+    """Render index HTML, manifest JSON, report count, spatial maps and failure flag."""
     import datetime
 
-    output_dir = Path(output_dir).expanduser()
-    entries = discover_reports(output_dir, cache_dir)
+    entries = discover_reports(
+        output_dir, cache_dir, selection=selection, resource_roots=resource_roots
+    )
     cells = build_cells(entries)
     generated = datetime.datetime.now(datetime.UTC).strftime("%Y-%m-%d %H:%M UTC")
-    out_file = output_dir / "index.html"
-    # The index page's interactivity ships as ES modules from ``_static/`` next
-    # to index.html; ensure the bundle exists (idempotent) before writing.
-    write_static_bundle(output_dir)
-    # Build the JSON payload once (an index can carry thousands of entries) and
-    # feed both writers: the page bakes it in, and the sidecar mirrors it for the
-    # live-refresh poll.
-    cache_root = cache_urls.external_cache_root(output_dir, cache_dir)
-    spatial = {}
+    cache_root = resolve_cache_dir(output_dir, cache_dir).resolve()
+    spatial: dict[tuple[str, str], dict[str, dict]] = {}
     spatial_failed = False
     for key, items in cells.items():
         try:
-            spatial[key] = _cell_spatial(items, output_dir, cache_root)
+            spatial[key] = _cell_spatial(
+                items,
+                output_dir,
+                cache_root,
+                overview_dir=overview_dir,
+                resource_roots=resource_roots,
+            )
         except Exception:
             # One cell's figure must not block the index; the overview then
             # shows no map for that cell.
@@ -794,18 +838,110 @@ def build_index(
         spatial=spatial,
     )
     data["meta"]["publication_id"] = uuid.uuid4().hex
-    # Stage both outputs before publication; publish the manifest last (not transactional)
     manifest = json.dumps(data, indent=2, allow_nan=False)
+    directory = Path(os.path.abspath(output_dir))
+    if directory.is_dir():
+        with open_existing_directory(Path(directory.anchor), directory) as fd:
+            page = _render_index_from_directory(data, fd, trusted_explorer_html)
+    else:
+        page = _render_index_html(data, explorer_html=trusted_explorer_html or "")
+    return page, manifest, len(entries), spatial, spatial_failed
+
+
+def render_index(
+    output_dir: str | Path,
+    cache_dir: str | Path | None = None,
+    *,
+    selection: SnapshotSelection | None = None,
+    overview_dir: Path | None = None,
+    trusted_explorer_html: str | None = None,
+    resource_roots: tp.Mapping[str, str | Path] | None = None,
+) -> tuple[str, str, int]:
+    """Render ``index.html`` and its ``index.manifest.json`` without writing them.
+
+    Returns ``(html, manifest_json, n_reports)``.  *selection* pins the
+    snapshots listed (see :func:`discover_reports`).  Pass *overview_dir* to
+    stage any uncached ``_overview/`` spatial figures outside *output_dir*.
+    """
+    page, manifest, n_reports, _, _ = _render_index_parts(
+        Path(output_dir).expanduser(),
+        cache_dir,
+        selection=selection,
+        overview_dir=overview_dir,
+        trusted_explorer_html=trusted_explorer_html,
+        resource_roots=resource_roots,
+    )
+    return page, manifest, n_reports
+
+
+@writes_shared_outputs
+def write_rendered_index(
+    output_dir: str | Path, html_text: str, manifest_json: str
+) -> Path:
+    """Write a :func:`render_index` result (and the ``_static/`` bundle) to *output_dir*."""
+    output_dir = Path(output_dir).expanduser()
+    # The index page's interactivity ships as ES modules from ``_static/`` next
+    # to index.html; ensure the bundle exists (idempotent) before writing.
+    write_static_bundle(output_dir)
+    out_file = output_dir / "index.html"
     path = Path(os.path.abspath(out_file))
-    manifest_name = "index.manifest.json"
+    # Stage both outputs before publication; publish the manifest last (not transactional)
     with open_existing_directory(Path(path.anchor), path.parent) as fd:
-        page = _render_index_from_directory(data, fd, trusted_explorer_html)
         with (
-            stage_text_at(fd, path.name, page) as staged_page,
-            stage_text_at(fd, manifest_name, manifest) as staged_manifest,
+            stage_text_at(fd, path.name, html_text) as staged_page,
+            stage_text_at(fd, INDEX_MANIFEST_NAME, manifest_json) as staged_manifest,
         ):
             os.replace(staged_page, path.name, src_dir_fd=fd, dst_dir_fd=fd)
-            os.replace(staged_manifest, manifest_name, src_dir_fd=fd, dst_dir_fd=fd)
+            os.replace(staged_manifest, INDEX_MANIFEST_NAME, src_dir_fd=fd, dst_dir_fd=fd)
+    return out_file
+
+
+@writes_shared_outputs
+def build_index(
+    output_dir: str | Path,
+    cache_dir: str | Path | None = None,
+    *,
+    prune_overview: bool = False,
+    trusted_explorer_html: str | None = None,
+    resource_roots: tp.Mapping[str, str | Path] | None = None,
+) -> Path:
+    """Discover the generated reports and write ``output_dir/index.html``.
+
+    Parameters
+    ----------
+    output_dir : str or Path
+        Directory holding the generated reports; the index is written here.
+    cache_dir : str or Path or None
+        Default analysis cache (excluded from report scans). Defaults to
+        ``output_dir/.cache``.
+    prune_overview : bool
+        After publishing both index files, prune unreferenced generated figures
+        older than 24 hours. Only use with all other index writers, servers and
+        exporters for this output directory stopped.
+    trusted_explorer_html : str or None
+        Application HTML from the trusted study explorer renderer, never report
+        metadata. With no explicit HTML, only trusted-root deployments that set
+        ``NEURALREPORT_TRUST_EXPLORER_FRAGMENT=1`` read the on-disk fragment.
+    resource_roots : mapping of str to str or Path, optional
+        Additional or relocated analysis directories keyed by recorded cache-root
+        ID (see :func:`discover_reports`).
+
+    Returns
+    -------
+    Path
+        Path to the written ``index.html``.
+    """
+    output_dir = Path(output_dir).expanduser()
+    # Ensure ``output_dir`` and its ``_static/`` bundle exist before writing
+    # overview figures or reading any explorer fragment from ``output_dir``.
+    write_static_bundle(output_dir)
+    page, manifest, n_reports, spatial, spatial_failed = _render_index_parts(
+        output_dir,
+        cache_dir,
+        trusted_explorer_html=trusted_explorer_html,
+        resource_roots=resource_roots,
+    )
+    out_file = write_rendered_index(output_dir, page, manifest)
     if prune_overview:
         if spatial_failed:
             logger.warning("Skipping overview cleanup because a map failed to render")
@@ -814,5 +950,5 @@ def build_index(
                 output_dir,
                 {figure["url"] for maps in spatial.values() for figure in maps.values()},
             )
-    logger.info("Index written to %s (%d reports)", out_file, len(entries))
+    logger.info("Index written to %s (%d reports)", out_file, n_reports)
     return out_file

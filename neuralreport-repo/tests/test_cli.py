@@ -228,7 +228,10 @@ def test_cli_jobs_runs_parallel_subprocesses(
     capsys: pytest.CaptureFixture[str],
     mocker: "pytest_mock.MockerFixture",
 ) -> None:
-    configs = {"Scored": StudyValidation(decoding={}), "Metadata": StudyValidation()}
+    configs = {
+        "Scored": StudyValidation.model_validate({"decoding": {}}),
+        "Metadata": StudyValidation(),
+    }
     marker = '<div class="toc-group-label">Results</div>'
     for name in ("Metadata", "Missing"):
         slug = name.lower()
@@ -337,25 +340,47 @@ class _StubManifest:
 def test_cli_export_rebuilds_the_index(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    calls: list[tuple[tp.Any, tp.Any]] = []
+    calls: list[tuple[tp.Any, tp.Any, dict[str, Path]]] = []
+    collections: list[dict[str, tp.Any]] = []
+    relocated = tmp_path / "relocated"
+    relocated.mkdir()
+    roots = {"0" * 16: relocated, "1" * 16: tmp_path}
 
-    def build(output_dir: tp.Any, cache_dir: tp.Any = None) -> None:
-        calls.append((output_dir, cache_dir))
+    def build(
+        output_dir: tp.Any, cache_dir: tp.Any = None, *, resource_roots: dict[str, Path]
+    ) -> None:
+        calls.append((output_dir, cache_dir, resource_roots))
         if len(calls) > 1:
             raise RuntimeError("boom")
 
+    def collect(*args: tp.Any, **kwargs: tp.Any) -> _StubManifest:
+        collections.append(kwargs)
+        return _StubManifest()
+
     monkeypatch.setattr("neuralreport.index.build_index", build)
-    monkeypatch.setattr(
-        "neuralreport.export.collect_export_files", lambda *a, **kw: _StubManifest()
-    )
-    export = ["export", "--output-dir", str(tmp_path)]
+    monkeypatch.setattr("neuralreport.export.collect_export_files", collect)
+    export = [
+        "export",
+        "--output-dir",
+        str(tmp_path),
+        "--cache-dir",
+        str(tmp_path / "default"),
+    ]
+    for root_id, directory in roots.items():
+        export.extend(["--resource-root", f"{root_id}={directory}"])
     neuralreport_cli.main(export)
     msg = "index.html is rebuilt before collecting files"
-    assert [c[0] for c in calls] == [str(tmp_path)], msg
+    assert calls == [(str(tmp_path), str(tmp_path / "default"), roots)], msg
     neuralreport_cli.main([*export, "--no-build-index"])
     assert len(calls) == 1, "--no-build-index skips it"
     neuralreport_cli.main(export)  # a failed rebuild is logged, the export goes on
     assert len(calls) == 2
+    assert [item["resource_roots"] for item in collections] == [roots] * 3
+    monkeypatch.setattr(_export, "_write_single_files", lambda *args, **kwargs: [])
+    neuralreport_cli.main(
+        ["export", "--output-dir", str(tmp_path), "--single-file", "--no-build-index"]
+    )
+    assert [item["resource_roots"] for item in collections[-2:]] == [{}, {}]
 
 
 def test_cli_export_builds_explorer_before_index_and_collection(
@@ -374,7 +399,7 @@ def test_cli_export_builds_explorer_before_index_and_collection(
         return generated_fragment
 
     def collect(*args, **kwargs):
-        calls.append(("collect",))
+        calls.append(("collect", kwargs["resource_roots"]))
         return _StubManifest()
 
     monkeypatch.setattr(study_explorer, "build_explorer", build)
@@ -391,6 +416,8 @@ def test_cli_export_builds_explorer_before_index_and_collection(
             "--build-explorer",
             "--explorer-config",
             str(config),
+            "--resource-root",
+            f"{'0' * 16}={tmp_path}",
             "--json",
         ]
     )
@@ -399,13 +426,61 @@ def test_cli_export_builds_explorer_before_index_and_collection(
         str(tmp_path),
         {"title": "Test explorer", "packages": ["test_studies"]},
     )
-    assert calls[1] == ("index", {"trusted_explorer_html": generated_fragment})
+    roots = {"0" * 16: tmp_path}
+    assert calls[1] == (
+        "index",
+        {"resource_roots": roots, "trusted_explorer_html": generated_fragment},
+    )
+    assert calls[2] == ("collect", roots)
     assert json.loads(capsys.readouterr().out)["files"] == []
 
     calls.clear()
     neuralreport_cli.main(["export", "--output-dir", str(tmp_path), "--json"])
-    assert calls == [("index", {}), ("collect",)]
+    assert calls == [("index", {"resource_roots": {}}), ("collect", {})]
     assert json.loads(capsys.readouterr().out)["files"] == []
+
+
+def test_cli_publish_passes_resource_roots_without_changing_default_cache(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mocker: "pytest_mock.MockerFixture"
+) -> None:
+    monkeypatch.setenv("NEURALREPORT_CACHE_DIR", str(tmp_path / "default"))
+    publish = mocker.patch("neuralreport.publish.publish")
+    publish.return_value.to_dict.return_value = {}
+    relocated = tmp_path / "relocated"
+    relocated.mkdir()
+    roots = {"0" * 16: relocated, "1" * 16: tmp_path}
+    argv = ["publish", "--output-dir", str(tmp_path), "--to", "file:///unused", "--json"]
+    for root_id, directory in roots.items():
+        argv.extend(["--resource-root", f"{root_id}={directory}"])
+    neuralreport_cli.main(argv)
+    publish.assert_called_once()
+    assert publish.call_args.args == (
+        str(tmp_path),
+        "file:///unused",
+        str(tmp_path / "default"),
+    )
+    assert publish.call_args.kwargs["resource_roots"] == roots
+
+
+@pytest.mark.parametrize("command", ["export", "publish"])
+def test_cli_invalid_resource_root_stops_before_writes(
+    tmp_path: Path, command: str, mocker: "pytest_mock.MockerFixture"
+) -> None:
+    build = mocker.patch("neuralreport.index.build_index")
+    collect = mocker.patch("neuralreport.export.collect_export_files")
+    publish = mocker.patch("neuralreport.publish.publish")
+    for binding, error in (
+        ("not-a-binding", "--resource-root expects ROOT_ID=PATH"),
+        (f"{'0' * 16}\n={tmp_path}", "Invalid report-resource root ID"),
+    ):
+        argv = [command, "--output-dir", str(tmp_path), "--resource-root", binding]
+        if command == "publish":
+            argv.extend(["--to", "file:///unused"])
+        with pytest.raises(SystemExit, match=error):
+            neuralreport_cli.main(argv)
+        build.assert_not_called()
+        collect.assert_not_called()
+        publish.assert_not_called()
 
 
 def test_cli_explorer_errors_stop_export_before_collection(
@@ -425,11 +500,15 @@ def test_cli_explorer_errors_stop_export_before_collection(
         lambda *args, **kwargs: calls.append("collect"),
     )
     base = ["export", "--output-dir", str(tmp_path)]
-    for flags in (
-        ["--explorer-config", str(config)],
-        ["--build-explorer", "--no-build-index"],
+    for flags, error in (
+        (["--explorer-config", str(config)], "--explorer-config requires"),
+        (["--build-explorer", "--no-build-index"], "--build-explorer requires"),
+        (
+            ["--single-file", "--resource-root", f"{'0' * 16}={tmp_path}"],
+            "--single-file cannot be combined with --resource-root",
+        ),
     ):
-        with pytest.raises(SystemExit):
+        with pytest.raises(SystemExit, match=error):
             neuralreport_cli.main([*base, *flags])
         assert not calls
 
