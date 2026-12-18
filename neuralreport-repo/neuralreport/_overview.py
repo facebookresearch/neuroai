@@ -184,7 +184,10 @@ def _cached_figure(directory_fd: int, name: str) -> bool:
 
 
 def spatial_figure(
-    output_dir: Path, sources: list[tuple[str, Path, str | None]]
+    output_dir: Path,
+    sources: list[tuple[str, Path, str | None]],
+    *,
+    write_dir: Path | None = None,
 ) -> dict | None:
     """Average spatial scores from ``(study, sidecar path, scorer identity)``.
 
@@ -233,10 +236,21 @@ def spatial_figure(
     ).hexdigest()
     name = f"{digest[:16]}.{'svg' if kind == 'topomap' else 'html'}"
     root = output_dir.resolve()
-    with open_output_directory(root, root / OVERVIEW_DIR_NAME) as directory_fd:
-        if not _cached_figure(directory_fd, name):
-            payloads = [(study, data) for study, data, _ in selected]
-            write_text_at(directory_fd, name, _render(kind, metric, payloads))
+    dest_root = root if write_dir is None else write_dir.resolve()
+    cached = False
+    if dest_root != root:
+        try:
+            with open_existing_directory(root, root / OVERVIEW_DIR_NAME) as existing_fd:
+                cached = _cached_figure(existing_fd, name)
+        except FileNotFoundError:
+            cached = False
+    if not cached:
+        with open_output_directory(
+            dest_root, dest_root / OVERVIEW_DIR_NAME
+        ) as directory_fd:
+            if not _cached_figure(directory_fd, name):
+                payloads = [(study, data) for study, data, _ in selected]
+                write_text_at(directory_fd, name, _render(kind, metric, payloads))
     return {
         "url": f"{OVERVIEW_DIR_NAME}/{name}",
         "kind": "image" if kind == "topomap" else "html",

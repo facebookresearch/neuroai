@@ -33,6 +33,10 @@ Subcommands:
   latest snapshot of each study/task/tier unless ``--all-snapshots`` is
   passed.  With ``--single-file`` it also writes a self-contained
   ``<report>.single.html`` per report.
+* ``publish`` - rebuild ``index.html``, then upload only the new or changed
+  files the latest reports need to a destination (``--to`` or
+  ``NEURALREPORT_PUBLISH_TO``: ``file://``, ``s3://`` or a plugged-in scheme),
+  ``index.html`` last; ``--dry-run`` shows the plan.
 
 Usage::
 
@@ -111,6 +115,7 @@ from pathlib import Path
 
 from tqdm import tqdm
 
+from .. import _resource_roots
 from ..config import load_validation_file
 from ..router.build import _FMRI_PROJECTIONS
 from ..runner import route_study, validate_study
@@ -180,14 +185,14 @@ def _add_validate_arguments(parser: argparse.ArgumentParser) -> None:
         "--cluster",
         default=os.environ.get("NEURALREPORT_DEFAULT_CLUSTER"),
         help=(
-            "Execution backend passed to exca (e.g. 'slurm', 'local', or "
-            "omit for local in-process). Propagates to SlidingWindow, "
+            "Execution backend passed to exca ('auto', 'slurm' or 'local'). "
+            "Propagates to SlidingWindow, "
             "neuro extractor, and feature extractor. Defaults to the "
             "NEURALREPORT_DEFAULT_CLUSTER environment variable when set "
             "(e.g. a SLURM site exports this as 'slurm'); "
-            "unset, this stays local in-process, which is the right default "
-            "for anyone without SLURM access. Pass --cluster local to force "
-            "local even when the env var is set."
+            "with neither, the config's own cluster applies (routed tiers: "
+            "'auto', SLURM when sbatch is available; a config without one runs "
+            "in-process). Pass --cluster local to force local execution."
         ),
     )
     parser.add_argument(
@@ -1026,6 +1031,129 @@ def _run_treeshake(args: argparse.Namespace) -> None:
             print(render_quarantine_plan(applied, applied=True))
 
 
+def _add_publish_arguments(parser: argparse.ArgumentParser) -> None:
+    from ..publish import DESTINATION_ENV
+
+    parser.epilog = (
+        "The local hash memo (~/.cache/neuralreport/publish-hashes.json, or "
+        "NEURALREPORT_PUBLISH_HASH_CACHE) only speeds hashing. Destination "
+        "publish-state.json records uploaded hashes/sizes for incremental "
+        "publishing and pruning; neither is analysis data. "
+        "Source checkout guide: PUBLISHING.md."
+    )
+    parser.add_argument(
+        "--to",
+        default=os.environ.get(DESTINATION_ENV),
+        dest="to",
+        help=(
+            "Destination URI: file:///dir, s3://bucket/prefix[?profile=NAME], "
+            "or a plugged-in scheme. A {stamp} in it "
+            "expands to the UTC publish time. Defaults to the "
+            f"{DESTINATION_ENV} environment variable."
+        ),
+    )
+    parser.add_argument(
+        "--output-dir",
+        default=os.environ.get("NEURALREPORT_OUTPUT_DIR"),
+        help="Report output dir to publish. Defaults to NEURALREPORT_OUTPUT_DIR.",
+    )
+    parser.add_argument(
+        "--cache-dir",
+        default=os.environ.get("NEURALREPORT_CACHE_DIR"),
+        help=(
+            "Default analysis cache for referenced report figures/events; "
+            "download/model caches are not collected. Defaults to "
+            "NEURALREPORT_CACHE_DIR, otherwise <output-dir>/.cache."
+        ),
+    )
+    parser.add_argument(
+        "--resource-root",
+        action="append",
+        metavar="ROOT_ID=PATH",
+        help=(
+            "Bind a recorded cache_deps.cache_root ID (16 lowercase hex) to an "
+            "additional or relocated analysis cache (repeatable). Supplements "
+            "or overrides that ID, not the default computation cache."
+        ),
+    )
+    parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help=(
+            "Show what would be uploaded or pruned. The index is rendered in "
+            "memory; nothing is written (output dir, destination or hash memo)."
+        ),
+    )
+    parser.add_argument(
+        "--prune",
+        action="store_true",
+        help=(
+            "Delete objects a previous publish wrote that the current reports no "
+            "longer need (objects publish did not write are never touched)."
+        ),
+    )
+    parser.add_argument(
+        "--no-build-index",
+        action="store_true",
+        dest="no_build_index",
+        help=(
+            "Publish the output dir's existing index.html instead of rendering "
+            "it; its report links must all be in the publication."
+        ),
+    )
+    parser.add_argument(
+        "--jobs",
+        type=int,
+        default=8,
+        help="Parallel hashing/upload workers (default 8).",
+    )
+    parser.add_argument(
+        "--batch-size",
+        type=int,
+        default=2000,
+        help=(
+            "Files per upload batch; progress is saved after each, so an "
+            "interrupted publish resumes (default 2000)."
+        ),
+    )
+    parser.add_argument(
+        "--json",
+        action="store_true",
+        dest="as_json",
+        help="Print the publish summary as JSON.",
+    )
+
+
+def _run_publish(args: argparse.Namespace) -> None:
+    from ..publish import DESTINATION_ENV, publish, render_result
+
+    if args.output_dir is None:
+        raise SystemExit(
+            "error: --output-dir is required (or set NEURALREPORT_OUTPUT_DIR)"
+        )
+    if not args.to:
+        raise SystemExit(f"error: --to is required (or set {DESTINATION_ENV})")
+    try:
+        resource_roots = _resource_roots.parse_resource_roots(args.resource_root)
+        result = publish(
+            args.output_dir,
+            args.to,
+            args.cache_dir,
+            resource_roots=resource_roots,
+            dry_run=args.dry_run,
+            prune=args.prune,
+            build_index=not args.no_build_index,
+            jobs=args.jobs,
+            batch_size=args.batch_size,
+        )
+    except (RuntimeError, ValueError) as exc:
+        raise SystemExit(f"error: publish failed: {exc}") from exc
+    if args.as_json:
+        print(json.dumps(result.to_dict(), indent=2))
+    else:
+        print(render_result(result))
+
+
 def _run_combine(args: argparse.Namespace) -> None:
     from ..combine import combine_reports
 
@@ -1057,6 +1185,7 @@ def main(argv: list[str] | None = None) -> None:
         "serve",
         "treeshake",
         "export",
+        "publish",
         "combine",
     }
     if argv and argv[0] not in known_subcommands and argv[0] not in ("-h", "--help"):
@@ -1107,6 +1236,17 @@ def main(argv: list[str] | None = None) -> None:
     )
     _export.add_arguments(p_export)
     p_export.set_defaults(func=_export.run)
+
+    p_publish = subs.add_parser(
+        "publish",
+        help=(
+            "Rebuild index.html, then upload the new/changed files the latest "
+            "reports need to a file://, s3:// or plugged-in destination "
+            "(index.html last)."
+        ),
+    )
+    _add_publish_arguments(p_publish)
+    p_publish.set_defaults(func=_run_publish)
 
     p_combine = subs.add_parser(
         "combine",

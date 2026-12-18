@@ -49,6 +49,8 @@ dependencies = [
 # Bounds local worker pools by available memory on machines without a cgroup
 # memory limit (cgroup limits are read directly, without psutil).
 resources = ["psutil"]
+# `neuralreport publish --to s3://...` uploads through boto3.
+s3 = ["boto3"]
 
 [project.urls]
   Source = "https://github.com/facebookresearch/neuroai"
@@ -109,6 +111,7 @@ markers = [
   'tomlkit', 'tomlkit.*',
   'lxml', 'lxml.*',
   'psutil', 'psutil.*',
+  'boto3', 'boto3.*', 'botocore', 'botocore.*',
   ]
   ignore_missing_imports = true
 

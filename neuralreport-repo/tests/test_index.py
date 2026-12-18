@@ -12,10 +12,10 @@ import typing as tp
 from pathlib import Path
 
 import pytest
-from helpers import STAMP, report_rel, write_record
+from helpers import STAMP, edit_record, report_rel, write_record
 from lxml import html
 
-from neuralreport import ConnectivityConfig, StudyValidation, index
+from neuralreport import ConnectivityConfig, StudyValidation, cache_graph, index
 from neuralreport._assets import read_static
 from neuralreport._utils import record_path_for
 from neuralreport.config import _task_label
@@ -426,7 +426,7 @@ def test_cell_overview_curves_and_averaged_spatial_map(tmp_path: Path) -> None:
             sidecar = tmp_path / ".cache" / f"{slug}-{tier}" / "spatial.json"
             sidecar.parent.mkdir(parents=True)
             sidecar.write_text(json.dumps(grid), encoding="utf-8")
-            curve = {
+            curve: dict[str, list[float | None]] = {
                 "times": [0.0, 0.1, 0.2, float("inf")],
                 "values": [0.01, float("nan"), float("-inf"), 0.05],
             }
@@ -531,6 +531,130 @@ def test_cell_overview_curves_and_averaged_spatial_map(tmp_path: Path) -> None:
     assert not stale.exists()
     assert all(path.is_file() for path in [*current, recent, unrelated])
     assert link.is_symlink()
+
+
+def test_index_overview_uses_declared_resource_roots(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    output = tmp_path / "reports"
+    default = output / ".cache"
+    relocated, additional = tmp_path / "relocated", output / "analysis-cache"
+    namespace = "config=a & b"
+    roots = {"0" * 16: relocated, cache_graph.cache_root_id(additional): additional}
+    grid = {"kind": "topomap", "metric": "Pearson r", "grid": [[0.9] * 2] * 2}
+    for root, value in [
+        (default, 0.9),
+        (relocated, 0.2),
+        (additional, 0.4),
+        (output / "_cache", 0.6),
+    ]:
+        path = root / namespace / "spatial.json"
+        path.parent.mkdir(parents=True)
+        path.write_text(json.dumps({**grid, "grid": [[value] * 2] * 2}), encoding="utf-8")
+    for root_id, slug, prefix in zip(roots, ["a", "b"], [".cache", "_cache"]):
+        _write_manifest(
+            output,
+            slug,
+            {
+                "study": slug,
+                "device": "EEG",
+                "task": "Image",
+                "spatial": f"../{prefix}/config=a%20%26%20b/spatial.json",
+                "analyses": {"encoding": {"metric": "corr"}},
+                "cache_deps": {"cache_root": root_id, "top_level": [namespace]},
+            },
+        )
+    _write_manifest(
+        output,
+        "analysis-cache",
+        {
+            "study": "Cache stray",
+            "device": "EEG",
+            "report": "analysis-cache/stray_validation.html",
+        },
+    )
+    _write_report(additional, "nested/orphan_validation.html")
+    visited: list[Path] = []
+    walk = os.walk
+
+    def track_walk(*args, **kwargs):
+        for row in walk(*args, **kwargs):
+            visited.append(Path(row[0]))
+            yield row
+
+    scores: list[float] = []
+
+    def draw(values, metric):
+        scores.append(float(values[0, 0]))
+        return "<svg/>"
+
+    monkeypatch.setattr(index.os, "walk", track_walk)
+    monkeypatch.setattr(index._overview, "_topomap_svg", draw)
+    entries = index.discover_reports(output, resource_roots=roots)
+    assert [(e.resource_root_id, e.resource_namespaces) for e in entries] == [
+        (root_id, frozenset({namespace})) for root_id in roots
+    ]
+    staging = tmp_path / "staging"
+    staging.mkdir()
+    _, manifest, count = index.render_index(
+        output, resource_roots=roots, overview_dir=staging
+    )
+    assert count == 2
+    assert json.loads(manifest)["cells"][0]["spatial"][""]["n_studies"] == 2
+    index.build_index(output, resource_roots=roots)
+    assert scores == pytest.approx([0.3, 0.3])
+    assert additional not in visited and not any(
+        "orphan" in r.message for r in caplog.records
+    )
+    assert all(str(root) not in manifest for root in roots.values())
+    _, unresolved, _ = index.render_index(output)
+    assert json.loads(unresolved)["cells"][0]["spatial"] == {}
+    assert scores == pytest.approx([0.3, 0.3]), (
+        "unresolved IDs never read default-cache strays"
+    )
+    for slug in ("a", "b"):
+        with edit_record(output / report_rel(slug)) as record:
+            record.pop("cache_deps")
+    _, legacy, _ = index.render_index(output)
+    assert json.loads(legacy)["cells"][0]["spatial"][""]["n_studies"] == 2
+    assert scores == pytest.approx([0.3, 0.3, 0.75]), (
+        "rootless records retain local URL behavior"
+    )
+
+
+def test_index_mapped_spatial_sources_enforce_namespace_and_containment(
+    tmp_path: Path,
+) -> None:
+    output, cache = tmp_path / "reports", tmp_path / "cache"
+    sidecar = cache / "allowed" / "spatial.json"
+    sidecar.parent.mkdir(parents=True)
+    sidecar.write_text(
+        json.dumps({"kind": "topomap", "metric": "Pearson r", "grid": [[0.2] * 2] * 2}),
+        encoding="utf-8",
+    )
+    (sidecar.parent / "linked.json").symlink_to(sidecar)
+    _write_manifest(
+        output,
+        "study",
+        {
+            "study": "Study",
+            "device": "EEG",
+            "task": "Image",
+            "analyses": {"encoding": {"metric": "corr"}},
+            "cache_deps": {"cache_root": "0" * 16, "top_level": ["allowed"]},
+        },
+    )
+    for namespaces, url in [
+        ([], "../_cache/allowed/spatial.json"),
+        (["allowed"], "../_cache/allowed/linked.json"),
+        (["allowed"], "../_cache/../../cache/allowed/spatial.json"),
+        (["allowed"], "../_cache/allowed%2fspatial.json"),
+    ]:
+        with edit_record(output / report_rel("study")) as record:
+            record["cache_deps"]["top_level"] = namespaces
+            record["index"]["spatial"] = url
+        _, manifest, _ = index.render_index(output, resource_roots={"0" * 16: cache})
+        assert json.loads(manifest)["cells"][0]["spatial"] == {}, url
 
 
 def test_index_manifest_staging_failure_preserves_both_files(tmp_path, monkeypatch):

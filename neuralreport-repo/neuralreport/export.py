@@ -34,28 +34,29 @@ is linked to through the virtual ``_cache/`` prefix, so its files get
 
 import collections
 import dataclasses
+import hashlib
 import json
 import logging
 import os
 import posixpath
 import re
+import stat
 import typing as tp
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
-from . import _export_dependencies
+from . import _export_dependencies, _output, _resource_roots
 from ._assets import STATIC_DIR_NAME, static_bundle_contents
-from ._output import open_existing_directory, read_text_at
 from ._overview import OVERVIEW_DIR_NAME
 from ._snapshots import (
     Snapshot,
+    SnapshotSelection,
     presentation_companion_path,
     source_snapshot_closure,
     split_snapshots,
 )
 from ._utils import contained_path, human_bytes, resolve_cache_dir
 from .cache_graph import cache_root_id, record_cache_root
-from .cache_urls import CACHE_URL_PREFIX
 
 logger = logging.getLogger(__name__)
 
@@ -94,10 +95,7 @@ class ExportManifest:
     """The full set of files to export, plus the paths that could not be."""
 
     files: list[ExportFile] = dataclasses.field(default_factory=list)
-    # Studies whose report record was built against another cache root
-    # (``cache_deps.cache_root``): their cache-relative dependencies say nothing
-    # about the cache being exported, so only their report HTML is exported.
-    # Export with that cache (``--cache-dir``) to include their files.
+    # Studies whose recorded analysis-cache ID has no resolved resource root.
     other_cache_root: list[str] = dataclasses.field(default_factory=list)
     # Paths a record named that resolve outside the output dir (reports) or the
     # cache dir (dependencies, or a served file symlinked out of it): never
@@ -121,10 +119,47 @@ def _rel_to(path: Path, root: Path) -> str:
     return Path(os.path.relpath(path, root)).as_posix()
 
 
+def _resource_digest(path: Path, roots: tp.Iterable[Path]) -> tuple[int, str]:
+    root = next(
+        (candidate for candidate in roots if path.is_relative_to(candidate)), None
+    )
+    if root is None:
+        raise ValueError(f"No declared source directory for report resource {path}")
+    digest = hashlib.sha256()
+    with _output.open_existing_directory(root, path.parent) as directory_fd:
+        fd = os.open(
+            path.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory_fd
+        )
+        with os.fdopen(fd, "rb") as stream:
+            before = os.fstat(stream.fileno())
+            if not stat.S_ISREG(before.st_mode):
+                raise ValueError(f"Report resource is not a regular file: {path}")
+            for chunk in iter(lambda: stream.read(1 << 20), b""):
+                digest.update(chunk)
+            after = os.stat(path.name, dir_fd=directory_fd, follow_symlinks=False)
+            if (
+                before.st_dev,
+                before.st_ino,
+                before.st_size,
+                before.st_mtime_ns,
+                before.st_ctime_ns,
+            ) != (
+                after.st_dev,
+                after.st_ino,
+                after.st_size,
+                after.st_mtime_ns,
+                after.st_ctime_ns,
+            ):
+                raise ValueError(
+                    f"Report resource changed during export collection: {path}"
+                )
+    return before.st_size, digest.hexdigest()
+
+
 def _index_dependencies(index_file: Path) -> tuple[set[str], str | None]:
     """Read the overview dependencies and build ID from one index artifact."""
-    with open_existing_directory(index_file.parent, index_file.parent) as fd:
-        text = read_text_at(fd, index_file.name)
+    with _output.open_existing_directory(index_file.parent, index_file.parent) as fd:
+        text = _output.read_text_at(fd, index_file.name)
     if index_file.suffix == ".html":
         match = re.search(
             r"(?m)^ *<script>window\.__INDEX_CELLS__ = (.*);</script>$", text
@@ -154,6 +189,9 @@ def collect_export_files(
     include_reports: bool = True,
     include_index: bool = True,
     all_snapshots: bool = False,
+    selection: SnapshotSelection | None = None,
+    index_dir: str | Path | None = None,
+    resource_roots: tp.Mapping[str, str | Path] | None = None,
 ) -> ExportManifest:
     """Determine every file needed to serve the generated reports.
 
@@ -178,8 +216,8 @@ def collect_export_files(
     output_dir : str or Path
         Directory holding the generated reports and ``index.html``.
     cache_dir : str or Path or None
-        Colocated cache root holding the cache dirs the reports link to.
-        Defaults to ``output_dir/.cache``.
+        Default analysis-cache root containing the report's figures and events.
+        Defaults to ``NEURALREPORT_CACHE_DIR``, then ``output_dir/.cache``.
     studies : iterable of str or None
         Optional case-insensitive filter on the record's ``study`` name; when
         given, only matching reports are exported (the "selective" export).
@@ -192,24 +230,42 @@ def collect_export_files(
         Export every snapshot still on disk instead of only the latest of each
         key (default ``False``).  The extra reports are not linked from
         ``index.html``; this is for archiving a study's history.
+    selection : (latest, superseded) or None
+        Snapshots already selected with
+        :func:`neuralreport._snapshots.split_snapshots`; pass the same selection
+        an index was rendered from so the export covers exactly what it links.
+        ``None`` selects now.
+    index_dir : str or Path or None
+        Directory holding the ``index.html`` / ``index.manifest.json`` to export
+        instead of the ones in *output_dir* (e.g. a privately rendered copy).
+        Their links still resolve against *output_dir*.
+    resource_roots : mapping of str to str or Path, optional
+        Explicit ``cache_deps.cache_root`` ID to analysis-cache directory bindings
+        for additional or relocated report resources. Existing URLs are preserved;
+        files sharing a destination path must have identical bytes.
 
     Returns
     -------
     ExportManifest
     """
     output_dir = Path(output_dir).expanduser().resolve()
+    index_root = (
+        Path(index_dir).expanduser().resolve() if index_dir is not None else output_dir
+    )
     cache_dir = resolve_cache_dir(output_dir, cache_dir)
     manifest = ExportManifest()
     wanted: set[str] | None = (
         {s.lower() for s in studies} if studies is not None else None
     )
     seen: set[Path] = set()
+    seen_resources: set[tuple[Path, str]] = set()
     other_root: set[str] = set()
     unsafe: set[str] = set()
-    cache_root = cache_root_id(cache_dir)
     real_cache = cache_dir.resolve()
     historical_cache = output_dir / ".cache"
-    pending: collections.deque[tuple[ExportFile, Path | None, frozenset[str]]] = (
+    roots = _resource_roots.resolve_resource_roots(output_dir, cache_dir, resource_roots)
+    known_roots = tuple(dict.fromkeys([real_cache, historical_cache, *roots.values()]))
+    pending: collections.deque[tuple[ExportFile, Path | None, frozenset[str], bool]] = (
         collections.deque()
     )
     asset_extensions = {
@@ -234,6 +290,7 @@ def collect_export_files(
         tops: frozenset[str],
         url: str,
         role: str = "resource",
+        relocate_colocated: bool = False,
     ) -> None:
         parts = urlsplit(url)
         if parts.scheme or parts.netloc or not parts.path:
@@ -271,16 +328,11 @@ def collect_export_files(
         target = output_dir / rel
         target_root = output_dir
         cached = False
-        if rel.parts[0] == CACHE_URL_PREFIX:
-            target_root = real_cache
-            target = real_cache / Path(*rel.parts[1:])
-            cached = True
-        else:
-            for candidate in (real_cache, historical_cache):
-                if target.is_relative_to(candidate):
-                    target_root = candidate
-                    cached = True
-                    break
+        routing = _resource_roots.source_path(
+            rel, output_dir, root, real_cache, known_roots, relocate_colocated
+        )
+        if routing[2]:
+            target, target_root, cached = routing
         top: str | None = None
         if cached:
             if root != target_root:
@@ -331,10 +383,11 @@ def collect_export_files(
             source.device,
             top,
         )
-        if resolved not in seen:
+        if (resolved, relative) not in seen_resources:
+            seen_resources.add((resolved, relative))
             seen.add(resolved)
             manifest.files.append(file)
-        pending.append((file, root, tops))
+        pending.append((file, root, tops, relocate_colocated))
 
     def add_snapshot_artifacts(snapshot: Snapshot, *, retain_record: bool) -> None:
         data = snapshot.index
@@ -439,24 +492,25 @@ def collect_export_files(
                         )
                     )
 
-    def snapshot_cache_scope(snapshot: Snapshot) -> tuple[Path | None, frozenset[str]]:
+    def snapshot_cache_scope(
+        snapshot: Snapshot,
+    ) -> tuple[Path | None, frozenset[str], bool]:
         data = snapshot.index
         study = data.get("study")
-        root = record_cache_root(snapshot.record)
-        source_cache: Path | None = real_cache
-        if root is not None and root != cache_root:
-            legacy = contained_path(output_dir, ".cache")
-            if legacy == historical_cache and root == cache_root_id(historical_cache):
-                source_cache = historical_cache
-            else:
-                if isinstance(study, str) and study:
-                    other_root.add(study)
-                source_cache = None
+        root_id = record_cache_root(snapshot.record)
+        source_cache = real_cache if root_id is None else roots.get(root_id)
+        if source_cache is None and isinstance(study, str) and study:
+            other_root.add(study)
+        relocate_colocated = (
+            root_id in (resource_roots or {})
+            and source_cache is not None
+            and root_id != cache_root_id(source_cache)
+        )
         deps = data.get("cache_deps")
         tops = deps.get("top_level") if isinstance(deps, dict) else None
         if not tops:
             logger.warning(
-                "No dependency graph in %s; exporting its report HTML only",
+                "No analysis-cache namespace list in %s; external resource access is unverified",
                 snapshot.record_path,
             )
         allowed = set()
@@ -470,9 +524,13 @@ def collect_export_files(
                     unsafe.add(top)
                     continue
                 allowed.add(top)
-        return source_cache, frozenset(allowed)
+        return source_cache, frozenset(allowed), relocate_colocated
 
-    latest, superseded = split_snapshots(output_dir, exclude=cache_dir)
+    latest, superseded = (
+        selection
+        if selection is not None
+        else split_snapshots(output_dir, exclude=known_roots)
+    )
     available = [*latest, *superseded]
     available_report_paths = {snapshot.report_path for snapshot in available}
     snapshots = available if all_snapshots else latest
@@ -487,24 +545,30 @@ def collect_export_files(
         add_snapshot_artifacts(
             snapshot, retain_record=snapshot.record_path in source_records
         )
-        source_cache, allowed = snapshot_cache_scope(snapshot)
+        source_cache, allowed, relocate_colocated = snapshot_cache_scope(snapshot)
         data = snapshot.index
         report, report_path = snapshot.report, snapshot.report_path
         study, task, device = data.get("study"), data.get("task"), data.get("device")
         report_file = ExportFile(
             report_path, report, _file_size(report_path), "report", study, task, device
         )
-        pending.append((report_file, source_cache, allowed))
+        pending.append((report_file, source_cache, allowed, relocate_colocated))
         figures = data.get("figures", {})
         if not isinstance(figures, dict):
             raise ValueError(f"Invalid figures mapping in {snapshot.record_path}")
         for url in [data.get("primary"), *figures.values()]:
             if isinstance(url, str):
-                add_reference(report_file, source_cache, allowed, url)
+                add_reference(
+                    report_file,
+                    source_cache,
+                    allowed,
+                    url,
+                    relocate_colocated=relocate_colocated,
+                )
 
     index_html = None
     if include_index:
-        index_html = contained_path(output_dir, "index.html")
+        index_html = contained_path(index_root, "index.html")
         if index_html is None:
             unsafe.add("index.html")
         elif index_html.is_file() and index_html not in seen:
@@ -548,7 +612,7 @@ def collect_export_files(
     ):
         overview_urls, publication_id = _index_dependencies(index_html)
         overview_sources = dict.fromkeys(overview_urls, index_html)
-        sidecar = contained_path(output_dir, "index.manifest.json")
+        sidecar = contained_path(index_root, "index.manifest.json")
         if sidecar is None:
             unsafe.add("index.manifest.json")
         elif sidecar.is_file():
@@ -565,15 +629,28 @@ def collect_export_files(
             overview_sources.update(dict.fromkeys(sidecar_urls, sidecar))
         for rel, index_source in sorted(overview_sources.items()):
             folder, _, name = rel.partition("/")
-            figure = (
-                contained_path(output_dir, rel)
-                if folder == OVERVIEW_DIR_NAME
+            valid_name = (
+                folder == OVERVIEW_DIR_NAME
                 and name.endswith((".svg", ".html"))
                 and not set("/\\") & set(name)
-                else None
             )
+            figure = contained_path(output_dir, rel) if valid_name else None
+            expected = output_dir / OVERVIEW_DIR_NAME / name
+            if (
+                index_root != output_dir
+                and valid_name
+                and (figure is None or not figure.is_file())
+            ):
+                staged_figure = contained_path(index_root, rel)
+                if (
+                    staged_figure is not None
+                    and staged_figure == index_root / OVERVIEW_DIR_NAME / name
+                    and staged_figure.is_file()
+                ):
+                    figure = staged_figure
+                    expected = index_root / OVERVIEW_DIR_NAME / name
             # Exactly the named file in ``_overview/``: no symlink out of it.
-            if figure is None or figure != output_dir / OVERVIEW_DIR_NAME / name:
+            if figure is None or figure != expected:
                 unsafe.add(rel)
                 continue
             if not figure.is_file():
@@ -588,30 +665,69 @@ def collect_export_files(
                 )
     for file in list(manifest.files):
         if (
-            file.kind == "asset"
+            (file.kind == "asset" and (file.path, file.rel_path) not in seen_resources)
             or file.rel_path == "index.html"
             or file.kind == "single_file"
         ):
-            pending.append((file, None, frozenset()))
+            pending.append((file, None, frozenset(), False))
     scanned = set()
     extracted: dict[Path, tuple[tuple[str, str], ...]] = {}
     while pending:
-        source, dependency_root, dependency_tops = pending.popleft()
-        key = (source.path, dependency_root, dependency_tops)
+        source, dependency_root, dependency_tops, relocate_colocated = pending.popleft()
+        key = (
+            source.path,
+            source.rel_path,
+            dependency_root,
+            dependency_tops,
+            relocate_colocated,
+        )
         if key in scanned:
             continue
         scanned.add(key)
-        read_root = output_dir if source.path.is_relative_to(output_dir) else real_cache
+        if index_root != output_dir and source.path.is_relative_to(index_root):
+            read_root = index_root
+        elif source.path.is_relative_to(output_dir):
+            read_root = output_dir
+        elif dependency_root is not None and source.path.is_relative_to(dependency_root):
+            read_root = dependency_root
+        else:
+            raise ValueError(
+                f"No declared source directory for report resource {source.path}"
+            )
         try:
             if source.path not in extracted:
                 extracted[source.path] = tuple(
                     _export_dependencies.iter_urls(source.path, read_root)
                 )
             for url, role in extracted[source.path]:
-                add_reference(source, dependency_root, dependency_tops, url, role)
+                add_reference(
+                    source,
+                    dependency_root,
+                    dependency_tops,
+                    url,
+                    role,
+                    relocate_colocated=relocate_colocated,
+                )
         except (OSError, RuntimeError):
             unsafe.add(str(source.path))
             manifest.files = [file for file in manifest.files if file.path != source.path]
+    by_relative: dict[str, ExportFile] = {}
+    trusted_roots = (index_root, output_dir, *known_roots)
+    for file in manifest.files:
+        previous = by_relative.get(file.rel_path)
+        if previous is not None:
+            if previous.path != file.path and (
+                _resource_digest(previous.path, trusted_roots)
+                != _resource_digest(file.path, trusted_roots)
+            ):
+                raise ValueError(
+                    f"Conflicting report resources at served path {file.rel_path!r}: "
+                    f"{previous.path} and {file.path}; use separate served trees "
+                    "for resources with different bytes"
+                )
+            continue
+        by_relative[file.rel_path] = file
+    manifest.files = list(by_relative.values())
     manifest.other_cache_root = sorted(other_root)
     manifest.unsafe_paths = sorted(unsafe)
     return manifest
@@ -680,9 +796,9 @@ def render_export_report(manifest: ExportManifest) -> str:
 
     if manifest.other_cache_root:
         lines.append(
-            "Studies built against another cache root (only their report HTML "
-            "is exported; export with that --cache-dir to include their figures "
-            "and events data): " + ", ".join(manifest.other_cache_root)
+            "Studies with unresolved report-resource roots (only HTML and "
+            "output-contained assets are collected; supply --cache-dir or "
+            "--resource-root ROOT_ID=PATH): " + ", ".join(manifest.other_cache_root)
         )
         lines.append("")
 
