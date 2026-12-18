@@ -197,7 +197,7 @@ class Data(ns.BaseModel):
             "target": self.target,
             **self._group_extractors,
         }
-        if isinstance(self.neuro, ns.extractors.MneRaw):
+        if isinstance(self.neuro, (ns.extractors.MneRaw, ns.extractors.SpikesExtractor)):
             # Prepare the neuro extractor first because the channel positions depend on it
             self.neuro.prepare(events)
             channels = self.neuro._channels

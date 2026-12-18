@@ -285,6 +285,13 @@ def finite_target_fraction(
     return torch.cat(fractions).numpy()
 
 
+def log_mean_count(mean: torch.Tensor, n_samples: int) -> torch.Tensor:
+    """Log of mean counts over *n_samples* windows, as log rates, floored at half a
+    count over the windows: a count never seen in training is no zero rate, which a
+    single spike would make infinitely unlikely."""
+    return mean.clamp(min=0.5 / n_samples).log()
+
+
 def get_targets_from_dataset(dataset: SegmentDataset) -> torch.Tensor:
     feat_dataset = copy(dataset)
     # Drop neuro as it takes the most time to process

@@ -59,7 +59,7 @@ from .callbacks import (
 )
 from .cli import setup_logging
 from .data import Data as Data  # noqa: F401
-from .model_factory import build_brain_model
+from .model_factory import build_brain_model, reads_log_rates
 from .modules import DownstreamWrapper
 from .pl_module import BrainModule
 from .utils import TrainerConfig, compute_class_weights_from_dataset
@@ -88,6 +88,25 @@ def stopped_by_max_time(trainer: pl.Trainer) -> bool:
         isinstance(cb, Timer) and (cb.time_remaining() or 0.0) <= 0.0
         for cb in trainer.callbacks  # type: ignore[attr-defined]
     )
+
+
+def _train_targets(train_loader: DataLoader) -> tp.Iterator[torch.Tensor]:
+    """The targets of the training segments by batch, from a loader of their own:
+    train_loader's persistent workers keep their dataset copy."""
+    assert isinstance(train_loader.dataset, ns.SegmentDataset)
+    target_dataset = ns.SegmentDataset(
+        extractors={"target": train_loader.dataset.extractors["target"]},
+        segments=train_loader.dataset.segments,
+    )
+    target_loader = DataLoader(
+        target_dataset,
+        batch_size=train_loader.batch_size,
+        collate_fn=target_dataset.collate_fn,
+        num_workers=train_loader.num_workers,
+        shuffle=True,
+    )
+    for batch in target_loader:
+        yield batch.data["target"]
 
 
 def _scores_within_batch(config: BaseLoss | BaseMetric) -> bool:
@@ -223,24 +242,23 @@ class Experiment(BaseExperiment):
         if self.target_scaler is not None:
             # Fit on train only, before fit-once models materialize their
             # train + validation targets. Both paths must use the same scale.
-            assert isinstance(train_loader.dataset, ns.SegmentDataset)
-            # own loader: train_loader's persistent workers keep their dataset copy
-            target_dataset = ns.SegmentDataset(
-                extractors={"target": train_loader.dataset.extractors["target"]},
-                segments=train_loader.dataset.segments,
-            )
-            target_loader = DataLoader(
-                target_dataset,
-                batch_size=train_loader.batch_size,
-                collate_fn=target_dataset.collate_fn,
-                num_workers=train_loader.num_workers,
-                shuffle=True,
-            )
-            for batch in tqdm(target_loader, "Fitting target scaler"):
-                self.target_scaler.partial_fit(batch.data["target"])
+            for target in tqdm(_train_targets(train_loader), "Fitting target scaler"):
+                self.target_scaler.partial_fit(target)
                 if self.target_scaler._n_samples_seen > 5e5:
                     break
             # Iterating the loader must not change model initialization.
+            pl.seed_everything(self.seed, workers=True)
+        log_rate_offset = None
+        # trained models predict their departure from the training mean log rates; the
+        # fit-once baselines predict log rates themselves (DummyPredictor: the mean)
+        if reads_log_rates(self.loss) and not isinstance(
+            self.brain_model_config, baselines.BaseFitOnceModelConfig
+        ):
+            total, n_samples = torch.tensor(0.0, dtype=torch.float64), 0
+            for target in tqdm(_train_targets(train_loader), "Fitting log rates"):
+                total = total + target.double().sum(0)
+                n_samples += len(target)
+            log_rate_offset = utils.log_mean_count(total / n_samples, n_samples).float()
             pl.seed_everything(self.seed, workers=True)
         (
             brain_model,
@@ -272,6 +290,7 @@ class Experiment(BaseExperiment):
             model=brain_model,
             ch_names=ch_names,
             target_scaler=self.target_scaler,
+            log_rate_offset=log_rate_offset,
             loss=self.loss.build(**loss_kwargs),
             lightning_optimizer_config=self.lightning_optimizer_config,
             metrics={

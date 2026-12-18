@@ -135,3 +135,36 @@ def test_fitting_target_scaler_keeps_neuro_in_persistent_workers(
     experiment = _experiment(tp.cast(BaseModelConfig, object()), StandardScaler(dim=1))
     experiment.prepare_pl_module(train)
     assert "neuro" in next(iter(train)).data, "scaler fit starved the workers"
+
+
+class _Zeros(nn.Module):
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        return torch.zeros(len(x), 1)
+
+
+@pytest.mark.parametrize("fit_once", [False, True])
+def test_poisson_models_start_from_the_training_log_rates(
+    monkeypatch: pytest.MonkeyPatch, loaders: dict[str, DataLoader], fit_once: bool
+) -> None:
+    train = loaders["train"]
+    monkeypatch.setattr(
+        "neuralbench.main.build_brain_model", lambda **kwargs: (_Zeros(), 0, 0, None)
+    )
+    config = DummyPredictor() if fit_once else tp.cast(BaseModelConfig, object())
+    experiment = _experiment(config, None)
+    experiment.loss = BaseLoss.model_validate(  # type: ignore[assignment]
+        {"name": "PoissonNLLLoss", "kwargs": {"log_input": True}}
+    )
+    experiment.prepare_pl_module(train)
+    module = experiment._brain_module
+    assert isinstance(module, BrainModule)
+    batch = next(iter(loaders["test"]))
+    if fit_once:  # DummyPredictor predicts its log rates itself
+        assert module.log_rate_offset is None
+        return
+    targets = utils.get_targets_from_dataset(train.dataset)  # type: ignore[arg-type]
+    expected = targets.double().mean(0).log().float()
+    torch.testing.assert_close(module.log_rate_offset, expected)
+    torch.testing.assert_close(
+        module.model_forward(batch), expected.expand(len(batch.data["neuro"]), -1)
+    )

@@ -17,6 +17,7 @@ import torch
 from exca import MapInfra
 
 from neuralset import utils
+from neuralset.base import TimedArray
 from neuralset.events import etypes
 
 from . import batch_transforms
@@ -27,6 +28,8 @@ from .neuro import (
     MegExtractor,
     MneRaw,
     MneTimedArray,
+    SpikesExtractor,
+    _nwb_unit_names,
 )
 
 logger = logging.getLogger(__name__)
@@ -41,6 +44,71 @@ def fsaverage_head_to_mni() -> np.ndarray:
     return np.array(mne.read_trans(path)["trans"], dtype=np.float64)
 
 
+def _ch_names(ta: TimedArray) -> list[str]:
+    """Channel names of a neuro extractor's cached recording: an MNE header's, or the
+    ``ch_names`` header of a SpikesExtractor's (its units)."""
+    if isinstance(ta, MneTimedArray):
+        return list(ta.ch_names)
+    assert ta.header is not None
+    return ta.header["ch_names"].split(",")
+
+
+def _nwb_unit_electrodes(nwb_file: tp.Any, ch_names: list[str]) -> list[np.ndarray]:
+    """The electrodes-table rows of each unit of an open NWB file named in
+    *ch_names* (a SpikesExtractor's channels), empty where it names none; a unit on
+    several electrodes is ragged, with an index."""
+    units = nwb_file["units"]
+    if "electrodes" not in units:
+        return [np.zeros(0, dtype=int)] * len(ch_names)
+    rows = units["electrodes"][:]
+    stops = (
+        units["electrodes_index"][:]
+        if "electrodes_index" in units
+        else np.arange(1, len(rows) + 1)
+    )
+    starts = np.concatenate([[0], stops[:-1]])
+    unit = {name: i for i, name in enumerate(_nwb_unit_names(nwb_file))}
+    return [rows[starts[unit[n]] : stops[unit[n]]] for n in ch_names]
+
+
+def _unit_positions(recording: tp.Any, ch_names: list[str]) -> np.ndarray:
+    """Position (x, y, z) of each unit of a SpikesExtractor's recording, as stored,
+    NaN where unknown: its channel location in a Raw, its electrode's (the mean of its
+    electrodes') in an NWB file's electrodes table."""
+    if isinstance(recording, mne.io.BaseRaw):
+        locs = {ch["ch_name"]: ch["loc"][:3] for ch in recording.info["chs"]}
+        positions = np.array([locs[n] for n in ch_names], dtype=float)
+        positions[(positions == 0).all(axis=1)] = np.nan  # MNE's unset location
+        return positions
+    with recording as nwb_file:
+        positions = np.full((len(ch_names), 3), np.nan)
+        table = nwb_file.get("general/extracellular_ephys/electrodes")
+        if table is not None and set("xyz") <= set(table):
+            xyz = np.stack([table[k][:] for k in "xyz"], axis=1).astype(float)
+            for i, rows in enumerate(_nwb_unit_electrodes(nwb_file, ch_names)):
+                if len(rows):
+                    positions[i] = xyz[rows].mean(axis=0)
+    return positions
+
+
+def _nwb_unit_locations(recording: tp.Any, ch_names: list[str]) -> list[str]:
+    """``location`` of each unit of an NWB file in its electrodes table (its first
+    electrode's), ``""`` where none; units naming no electrode take the location all
+    the electrodes share, if they share one."""
+    with recording as nwb_file:
+        table = nwb_file.get("general/extracellular_ephys/electrodes")
+        if table is None or "location" not in table:
+            return [""] * len(ch_names)
+        column = [
+            v.decode() if isinstance(v, bytes) else str(v) for v in table["location"][:]
+        ]
+        shared = column[0] if len(set(column)) == 1 else ""
+        return [
+            column[rows[0]] if len(rows) else shared
+            for rows in _nwb_unit_electrodes(nwb_file, ch_names)
+        ]
+
+
 class _PerChannelStatic(BaseStatic):
     """One row per channel slot of ``neuro``, computed from each recording.
 
@@ -51,12 +119,12 @@ class _PerChannelStatic(BaseStatic):
     prepared on. Slots the recording lacks get ``INVALID_VALUE``.
     """
 
-    event_types: tp.Literal["MneRaw", "Meg", "Eeg", "Ecg", "Emg", "Fnirs", "Ieeg"] = (
-        "MneRaw"
-    )
-    neuro: MneRaw | None = None
+    event_types: tp.Literal[
+        "MneRaw", "Meg", "Eeg", "Ecg", "Emg", "Fnirs", "Ieeg", "Spikes"
+    ] = "MneRaw"
+    neuro: MneRaw | SpikesExtractor | None = None
 
-    _neuro: MneRaw = pydantic.PrivateAttr()
+    _neuro: MneRaw | SpikesExtractor = pydantic.PrivateAttr()
 
     INVALID_VALUE: tp.ClassVar[float]
 
@@ -73,7 +141,7 @@ class _PerChannelStatic(BaseStatic):
             self._neuro = self.neuro
         super().model_post_init(log__)
 
-    def build(self, neuro: MneRaw) -> tp.Self:
+    def build(self, neuro: MneRaw | SpikesExtractor) -> tp.Self:
         return self.__class__(**{**self.model_dump(), "neuro": neuro})
 
     def prepare(self, obj: DataframeOrEventsOrSegments) -> None:
@@ -114,12 +182,13 @@ class _PerChannelStatic(BaseStatic):
             raise ValueError(
                 "The neuro extractor is not set. Either set it in the config or call build."
             )
-        for event, ta in zip(events, self._neuro._get_data(events)):
-            yield self._per_recording(event, ta)
+        # a SpikesExtractor's recordings are Spikes events and plain TimedArrays
+        for event, ta in zip(events, self._neuro._get_data(events)):  # type: ignore[arg-type]
+            yield self._per_recording(event, ta)  # type: ignore[arg-type]
 
     def get_static(self, event: etypes.MneRaw) -> torch.Tensor:
         rows = next(self._get_data([event]))
-        ch_names = next(self._neuro._get_data([event])).ch_names
+        ch_names = _ch_names(next(self._neuro._get_data([event])))  # type: ignore[list-item]
         channel_idx = self._neuro._get_channels(ch_names)  # first: fills an empty map
         n_slots = self._neuro._n_channel_slots(len(ch_names))
         out = torch.full((n_slots, *rows.shape[1:]), self.INVALID_VALUE, dtype=rows.dtype)
@@ -291,6 +360,14 @@ class _PositionOptions(pydantic.BaseModel):
             positions = ch_locs[:, 3:9].reshape(-1, 3)
         else:
             positions = self._named_positions(ta, ch_locs)
+        out = self._scale_positions(positions)
+        if self.include_ref_eeg or self.include_optodes:
+            out = out.reshape(len(ta.ch_names), 2 * self.n_spatial_dims)
+        return out
+
+    def _scale_positions(self, positions: np.ndarray) -> torch.Tensor:
+        """``normalize`` and ``factor`` applied to *positions* (one row per position,
+        NaN where unknown), unknown ones filled."""
         if self.unknown_recordings and np.isnan(positions).all():
             positions = np.zeros_like(positions)  # unknown, not padding
 
@@ -310,9 +387,6 @@ class _PositionOptions(pydantic.BaseModel):
         positions *= self.factor
         unknown_value = 0.0 if self.zero_unknown else self.INVALID_VALUE
         positions = np.nan_to_num(positions, nan=unknown_value)
-
-        if self.include_ref_eeg or self.include_optodes:
-            positions = positions.reshape(len(ta.ch_names), 2 * self.n_spatial_dims)
         return torch.from_numpy(positions).float()
 
     def _named_positions(
@@ -484,7 +558,7 @@ class ChannelPositions(_PerChannelStatic, _PositionOptions):
             if self.n_spatial_dims == 2 and isinstance(self.neuro, MegExtractor):
                 raise NotImplementedError("n_spatial_dims=2 is not supported for MEG")
 
-    def build(self, neuro: MneRaw) -> tp.Self:
+    def build(self, neuro: MneRaw | SpikesExtractor) -> tp.Self:
         config = self.model_dump()
         config["neuro"] = neuro
         if config.get("include_ref_eeg") and neuro.event_types not in {"Eeg", "Ieeg"}:
@@ -497,6 +571,10 @@ class ChannelPositions(_PerChannelStatic, _PositionOptions):
         return self.__class__(**config)
 
     def _per_recording(self, event: etypes.MneRaw, ta: MneTimedArray) -> torch.Tensor:
+        if isinstance(self._neuro, SpikesExtractor):
+            # sorted units: their electrodes' positions, where the recording has them
+            units = _unit_positions(event.read(), _ch_names(ta))
+            return self._scale_positions(units[:, : self.n_spatial_dims])
         positions = self._compute_positions(ta)
         if self.center_on_montage:
             # the file's whole montage: also the channels the neuro extractor drops
@@ -741,7 +819,9 @@ class ChannelRegions(_PerChannelStatic):
     """Anatomical label of every channel, as up to :attr:`MAX_CODES` indices in ``atlas``.
 
     Labels come from the ``{"ch_regions": {channel: label}}`` map a study writes,
-    as JSON, to the Raw object's ``info["description"]``. A bipolar channel
+    as JSON, to the Raw object's ``info["description"]``; over a ``SpikesExtractor``
+    reading an NWB file, each unit takes its electrode's ``location`` in the
+    electrodes table. A bipolar channel
     ``anode-cathode`` takes the label of its anode, as in :class:`ChannelPositions`.
     A label the atlas lacks, but whose two hemispheres it holds (``ctx-precentral``
     for ``ctx-lh-precentral`` and ``ctx-rh-precentral``, ``Hippocampus`` for
@@ -778,15 +858,19 @@ class ChannelRegions(_PerChannelStatic):
 
     def _per_recording(self, event: etypes.MneRaw, ta: MneTimedArray) -> torch.Tensor:
         # event.read(): the cached TimedArray header has no field for a label
-        regions = _parse_ch_regions(event.read().info["description"])
-        labels = _channel_labels(ta.ch_names, regions)
+        recording, ch_names = event.read(), _ch_names(ta)
+        if isinstance(recording, mne.io.BaseRaw):
+            description = recording.info["description"]
+            labels = _channel_labels(ch_names, _parse_ch_regions(description))
+        else:  # a SpikesExtractor's NWB file of sorted units
+            labels = _nwb_unit_locations(recording, ch_names)
         if not any(labels):
             logger.warning(
                 f"No channel of {event.study_relative_path()} is labeled, so all get "
-                f"INVALID_VALUE: channels {ta.ch_names[:5]}, labels for "
-                f"{list(regions)[:5]}. The study should write "
+                f"INVALID_VALUE: channels {ch_names[:5]}. The study should write "
                 '{"ch_regions": {channel: label}} as JSON to raw.info["description"], '
-                "keyed by the names of the raw channels"
+                "keyed by the names of the raw channels (for an NWB file of units: the "
+                "location column of its electrodes table)"
             )
         codes = {label: self._label_codes(label) for label in set(labels) if label}
         unknown = sorted(label for label, label_codes in codes.items() if not label_codes)

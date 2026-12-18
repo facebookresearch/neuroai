@@ -45,6 +45,16 @@ from .utils import (
 LOGGER = logging.getLogger(__name__)
 
 
+def reads_log_rates(loss: BaseLoss | None) -> bool:
+    """Whether *loss* reads the predictions as log rates of count targets
+    (``PoissonNLLLoss(log_input=True)``)."""
+    return (
+        isinstance(loss, BaseTorchLoss)
+        and type(loss).__name__ == "PoissonNLLLoss"
+        and bool(loss.kwargs.get("log_input", True))
+    )
+
+
 def _infer_neuro_shape(neuro: torch.Tensor) -> tuple[int, int]:
     """Return spatial location count and temporal length without reshaping data."""
     if neuro.ndim < 3:
@@ -318,6 +328,8 @@ def build_brain_model(
     ctc_blank_idx: int | None = None
     if isinstance(loss, BaseTorchLoss) and type(loss).__name__ == "CTCLoss":
         ctc_blank_idx = int(loss.kwargs.get("blank", 0))
+    # Poisson counts read as log rates, for DummyPredictor's mean
+    log_rate_targets = reads_log_rates(loss)
 
     # BIOT produces no standalone classification output suitable for the
     # benchmark; it must be paired with a downstream wrapper.
@@ -409,6 +421,7 @@ def build_brain_model(
             ch_names=ch_names,
             mesh=mesh,
             ctc_blank_idx=ctc_blank_idx,
+            log_rate_targets=log_rate_targets,
             load_targets=_load_targets,
             load_neuro_targets=_load_neuro_targets,
             load_reduced_neuro_targets=_load_reduced_neuro_targets,

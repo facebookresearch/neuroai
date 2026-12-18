@@ -113,6 +113,16 @@ extractors:
     <<: *emg_500hz
     frequency: 1000.0
     filter: [20.0, 400.0]
+  # sorted units' spike times binned into counts: 5 ms bins (the Neural Latents
+  # Benchmark's), raw counts, exact in float16; as NeuralBench's spikes device
+  spikes_200hz:
+    name: SpikesExtractor
+    frequency: 200.0
+    baseline: null
+    scaler: null
+    clamp: null
+    store_dtype: float16
+    infra: *neuro_infra
   # fMRI: studies with several spaces need a query (excluded from the cache uid):
   # 'space == "fsaverage"' for fmri_fs5, an MNI space for the atlases
   fmri_fs5: &fmri_fs5

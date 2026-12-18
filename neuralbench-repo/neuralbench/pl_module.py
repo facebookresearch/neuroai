@@ -50,6 +50,10 @@ class BrainModule(pl.LightningModule):
         Names of the channels the model receives, passed to every forward call
         of a model that names ``ch_names`` -- models keyed by electrode name
         (e.g. LaBraM) cannot get that from ``channel_positions``.
+    log_rate_offset : torch.Tensor | None, optional
+        Per-output log rates added to the model's outputs, which the loss reads as log
+        rates: the model predicts its departure from them, starting near 0, as a
+        target scaler has it predict standardized values.
     """
 
     def __init__(
@@ -60,11 +64,14 @@ class BrainModule(pl.LightningModule):
         lightning_optimizer_config: LightningOptimizer,
         target_scaler: StandardScaler | None = None,
         ch_names: list[str] | None = None,
+        log_rate_offset: torch.Tensor | None = None,
     ):
         super().__init__()
         self._infer_forward_params(model)
         self.model = model
         self._ch_names = ch_names
+        self.log_rate_offset: torch.Tensor | None
+        self.register_buffer("log_rate_offset", log_rate_offset)
 
         self.loss = loss
         self.target_scaler = target_scaler
@@ -136,7 +143,10 @@ class BrainModule(pl.LightningModule):
         return inputs
 
     def model_forward(self, batch: Batch) -> torch.Tensor:
-        return self.model(**self._forward_inputs(batch))
+        out = self.model(**self._forward_inputs(batch))
+        if self.log_rate_offset is not None:
+            out = out + self.log_rate_offset
+        return out
 
     def _run_step(
         self, batch: Batch, step_name: str, batch_idx: int
