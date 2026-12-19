@@ -289,6 +289,34 @@ def _propagate_bids(df: pd.DataFrame) -> pd.DataFrame:
     return df
 
 
+def _warn_overlapping_durations(df: pd.DataFrame) -> None:
+    if "start" not in df.columns:
+        return
+    keys = ["timeline", "type"] if "timeline" in df.columns else ["type"]
+    affected: dict[str, float] = {}
+    for _, group in df.groupby(keys, sort=False):
+        if len(group) < 2:
+            continue
+        group = group.sort_values("start", kind="stable")
+        gaps = np.diff(group["start"].to_numpy(dtype=float, na_value=np.nan))
+        positive = gaps > 0
+        if not positive.any():
+            continue
+        durations = group["duration"].to_numpy(dtype=float, na_value=np.nan)
+        ratios = durations[:-1][positive] / gaps[positive]
+        median = float(np.median(ratios))
+        if median > 2 and (ratios > 1).mean() > 0.5:
+            event_type = str(group["type"].iloc[0])
+            affected[event_type] = max(median, affected.get(event_type, 0.0))
+    if affected:
+        details = ", ".join(f"{name} ({ratio:.2g}x)" for name, ratio in affected.items())
+        warnings.warn(
+            f"Event durations greatly exceed inter-event gaps: {details}. "
+            "Check for non-compliant duration units (milliseconds or samples "
+            "instead of seconds)."
+        )
+
+
 def standardize_events(
     events: pd.DataFrame,
     auto_fill: bool = True,
@@ -339,6 +367,7 @@ def standardize_events(
             types = null["type"].unique()
             msg = f"Found {len(null)} event(s) with null duration (types: {types})"
             warnings.warn(msg)
+        _warn_overlapping_durations(df)
     else:
         df = events
     for col in ("start", "duration"):

@@ -5,10 +5,12 @@
 # LICENSE file in the root directory of this source tree.
 
 import typing as tp
+import warnings
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
+import pytest
 from exca import cachedict
 
 from neuralset import segments
@@ -75,6 +77,66 @@ def test_expand_bids_fmri(tmp_path: Path) -> None:
     assert "mask_filepath" not in cifti
     assert cifti["spec"] == {"den": "91k"}
     assert all(r["preproc"] == "deepprep" for r in result)
+
+
+@pytest.mark.parametrize(
+    "gap,durations",
+    [(0.05, [16, 17, 17, 16]), (0.2, [1, 1, 1, 1])],
+    ids=["milliseconds", "samples"],
+)
+def test_standardize_warns_on_overlapping_durations(
+    gap: float, durations: list[int]
+) -> None:
+    events = pd.DataFrame(
+        dict(type="Stimulus", timeline="t1", start=np.arange(len(durations)) * gap)
+    ).assign(duration=durations)
+    with pytest.warns(UserWarning, match="greatly exceed inter-event gaps: Stimulus"):
+        standardized = utils.standardize_events(events.iloc[::-1])
+    assert standardized.duration.tolist() == durations
+
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        utils.standardize_events(standardized)
+    assert not caught
+
+
+@pytest.mark.parametrize(
+    "gap,duration",
+    [(3, 3), (8, 6), (0, 1)],
+    ids=["contiguous-segments", "block-design", "identical-onsets"],
+)
+def test_standardize_accepts_plausible_stimulus_durations(
+    gap: float, duration: float
+) -> None:
+    events = pd.DataFrame(
+        dict(type="Stimulus", timeline="t1", start=[0, gap, 2 * gap], duration=duration)
+    )
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        utils.standardize_events(events)
+    assert not caught
+
+
+def test_standardize_checks_overlap_only_within_type_and_timeline() -> None:
+    events = pd.DataFrame(
+        [
+            dict(type="Audio", start=0, duration=3600, filepath="long.wav", frequency=1),
+            dict(type="Word", start=1, duration=0.8, text="hi"),
+            dict(type="Phoneme", start=1.1, duration=0.2, text="h"),
+            dict(type="Phoneme", start=1.3, duration=0.2, text="i"),
+        ]
+    )
+    events = pd.concat(
+        [
+            events.assign(timeline="t1"),
+            events.assign(timeline="t2", start=events.start + 0.01),
+        ],
+        ignore_index=True,
+    )
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        utils.standardize_events(events)
+    assert not caught
 
 
 def test_validated_parquet_no_nullable_dtypes(tmp_path: Path) -> None:
