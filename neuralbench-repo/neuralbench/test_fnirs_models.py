@@ -22,6 +22,7 @@ TASK_MODELS = [
     "fnirs_pret",
     "fnirs4d",
     "fnirs_cnn1d",
+    "chromoformer",
 ]
 PAIRS_BY_NAME = ["fnirs_transformer", "fnirs_pret", "fnirs4d"]
 #: frequency, window, channel_positions width (None: none), random-init update

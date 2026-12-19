@@ -1,0 +1,27 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
+# Nervation-ChromoFormer (Nervation): a dual-stream fNIRS decoder.  Stream A
+# convolves across channels and time; Stream B is a channel-agnostic temporal
+# stem followed by a Transformer over channel tokens.  The two embeddings are
+# fused by an MLP and each stream is dropped out during training, so the head
+# never depends on both.  The default configuration trains from scratch; Stream B
+# can instead be initialised from a masked-channel reconstruction checkpoint
+# (`pretrained_path`) for the pretrained variant.
+brain_model_config:
+  =replace=: true
+  name: ChromoFormer
+  d_model: 64
+  n_layers: 2
+  n_heads: 4
+  dropout: 0.3
+  n_time_bins: 8
+  use_conv_stream: true
+  # Optional Stream B initialization from a masked-channel reconstruction
+  # checkpoint.  The MAE-v2 variant reported in the PR uses d_model=128 and
+  # n_layers=4; update both values when enabling this.  The defaults below
+  # train from scratch.
+  # pretrained_path: /path/to/nervation_chromoformer_mae_v2.pt
