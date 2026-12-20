@@ -133,9 +133,13 @@ class DummyUpdateTest2099(study.Study):
 """
 
 
-def test_update_source_info(tmp_path: Path) -> None:
+@pytest.mark.parametrize("query", [None, "timeline_index < 5"])
+def test_update_source_info(tmp_path: Path, query: str | None) -> None:
+    source = _FAKE_STUDY_SOURCE
+    if query is not None:
+        source = source.replace("study.StudyInfo()", f'study.StudyInfo(query="{query}")')
     study_file = tmp_path / "dummy_study.py"
-    study_file.write_text(_FAKE_STUDY_SOURCE, encoding="utf8")
+    study_file.write_text(source, encoding="utf8")
     spec = importlib.util.spec_from_file_location("dummy_study", study_file)
     assert spec and spec.loader
     mod = importlib.util.module_from_spec(spec)
@@ -144,6 +148,8 @@ def test_update_source_info(tmp_path: Path) -> None:
     try:
         actual = utils.update_source_info("DummyUpdateTest2099", folder=tmp_path)
         assert actual["num_timelines"] == 2
+        if query is not None:
+            assert actual["query"] == query
         new_source = study_file.read_text("utf8")
         for key in actual:
             assert f"{key}=" in new_source, f"{key} missing from rewritten source"
