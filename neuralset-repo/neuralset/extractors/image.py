@@ -529,10 +529,7 @@ class LBP(BaseClassicImageExtractor):
         gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)  # requires grayscale
         lbp = local_binary_pattern(gray, P=self._P, R=self._R, method=self._method)
         hist, _ = np.histogram(lbp.ravel(), bins=self._n_bins, range=self._bin_range)
-        hist = hist.astype("float")
-        hist /= hist.sum() + 1e-7
-
-        return hist
+        return hist / (hist.sum() + 1e-7)
 
 
 class ColorHistogram(BaseClassicImageExtractor):

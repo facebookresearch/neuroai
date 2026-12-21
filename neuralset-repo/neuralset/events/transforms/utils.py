@@ -6,7 +6,6 @@
 
 import bisect
 import hashlib
-import itertools
 import logging
 import random
 import re
@@ -69,10 +68,10 @@ def parse_text(text: str, language: str = "") -> tp.Any:
 def _extract_sentences(events) -> list[ev.Sentence]:
     """Sentence events built from the Words' sentence annotations."""
     wtypes = ev.EventTypesHelper("Word")
-    rows = events.loc[events.type.isin(wtypes.names), :].itertuples(index=False)
+    rows = list(events.loc[events.type.isin(wtypes.names), :].itertuples(index=False))
     sentences = []
     words: list[tp.Any] = []
-    for word, nxt in itertools.pairwise(itertools.chain(rows, [None])):
+    for word, nxt in zip(rows, [*rows[1:], None]):
         words.append(word)
         if nxt is not None and nxt.timeline == word.timeline:
             if nxt.start < word.start:
