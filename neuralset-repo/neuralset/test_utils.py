@@ -6,6 +6,7 @@
 
 import typing as tp
 
+import nibabel
 import numpy as np
 import pandas as pd
 import pytest
@@ -196,3 +197,16 @@ def test_strided_windows(n_samples: int, context: int, stride: int, causal: bool
     assert min(windows[-1][0] + context, n_samples) == n_samples
     with pytest.raises(ValueError):
         utils.strided_windows(n_samples, context, context + 1)
+
+
+@pytest.mark.parametrize("cls", [nibabel.Nifti1Image, nibabel.Nifti2Image])
+def test_masked_bold_image_keeps_nifti_version(cls: tp.Any) -> None:
+    # more volumes than a NIfTI-1 header can hold (int16 dims)
+    n_times = 40_000 if cls is nibabel.Nifti2Image else 3
+    bold = cls(np.ones((2, 1, 1, n_times), dtype=np.float32), np.eye(4))
+    mask = nibabel.Nifti1Image(np.array([[[1]], [[0]]], dtype=np.uint8), np.eye(4))
+    out = utils.get_masked_bold_image(bold, mask)
+    assert type(out) is cls  # Nifti2Image is a subclass of Nifti1Image
+    data = out.get_fdata()
+    assert data.shape == bold.shape
+    assert (data[0] == 1).all() and (data[1] == 0).all()
