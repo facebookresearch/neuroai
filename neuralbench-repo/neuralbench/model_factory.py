@@ -55,27 +55,6 @@ def reads_log_rates(loss: BaseLoss | None) -> bool:
     )
 
 
-def target_layout(
-    target: tp.Any, window: float | None
-) -> tuple[int | None, tuple[float, float] | None]:
-    """The time bins a flat target concatenates (``TimeAggregatedExtractor``'s
-    ``n_groups_concat``) and the ``(start, stop)`` it covers, in seconds from the input
-    window's start (``CroppedExtractor`` and the extractor's own ``offset`` shift it);
-    ``(None, None)`` for any other target."""
-    if not isinstance(target, ns.extractors.TimeAggregatedExtractor):
-        return None, None
-    if target.n_groups_concat is None or window is None:
-        return None, None
-    inner = target.extractor
-    start, stop = 0.0, window
-    if isinstance(inner, ns.extractors.CroppedExtractor):
-        start = inner.offset
-        stop = start + (inner.duration if inner.duration is not None else window)
-        inner = inner.extractor
-    shift = getattr(inner, "offset", 0.0) or 0.0
-    return target.n_groups_concat, (start + shift, stop + shift)
-
-
 def _infer_neuro_shape(neuro: torch.Tensor) -> tuple[int, int]:
     """Return spatial location count and temporal length without reshaping data."""
     if neuro.ndim < 3:
@@ -351,12 +330,6 @@ def build_brain_model(
         ctc_blank_idx = int(loss.kwargs.get("blank", 0))
     # Poisson counts read as log rates, for DummyPredictor's mean
     log_rate_targets = reads_log_rates(loss)
-    # the time layout of a flat target, for baselines modeling time (e.g. spike
-    # smoothing or a Wiener filter)
-    target_bins, target_window = target_layout(
-        getattr(train_loader.dataset, "extractors", {}).get("target"),
-        None if frequency is None else n_temporal_samples / frequency,
-    )
 
     # BIOT produces no standalone classification output suitable for the
     # benchmark; it must be paired with a downstream wrapper.
@@ -449,8 +422,6 @@ def build_brain_model(
             mesh=mesh,
             ctc_blank_idx=ctc_blank_idx,
             log_rate_targets=log_rate_targets,
-            target_bins=target_bins,
-            target_window=target_window,
             load_targets=_load_targets,
             load_neuro_targets=_load_neuro_targets,
             load_reduced_neuro_targets=_load_reduced_neuro_targets,
