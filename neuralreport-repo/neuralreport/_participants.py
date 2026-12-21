@@ -16,6 +16,7 @@ from __future__ import annotations
 import typing as tp
 
 if tp.TYPE_CHECKING:
+    import pandas as pd
     import xarray
 
 
@@ -24,6 +25,18 @@ def _participant_set(scores: xarray.DataArray | None) -> set[str]:
     if scores is None:
         return set()
     return set(scores.coords["subject"].values.tolist())
+
+
+def _report_participants(
+    decoding_scores: xarray.DataArray | None,
+    encoding_scores: xarray.DataArray | None,
+    events: pd.DataFrame | None,
+) -> list[str]:
+    """One participant ordering for scored and event-derived report panels."""
+    participants = _participant_set(decoding_scores) | _participant_set(encoding_scores)
+    if events is not None and "subject" in events:
+        participants.update(str(s) for s in events["subject"].dropna().unique())
+    return sorted(participants, key=_participant_sort_key)
 
 
 def _participant_sort_key(participant_id: str) -> tuple[int, int, str]:

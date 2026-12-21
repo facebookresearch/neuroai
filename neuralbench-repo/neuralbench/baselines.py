@@ -54,6 +54,12 @@ class FitOnceBuildContext(BrainModelBuildContext):
     log_rate_targets : bool
         Whether the loss reads the predictions as log rates of count targets
         (``PoissonNLLLoss(log_input=True)``), for :class:`DummyPredictor`'s mean.
+    target_bins : int or None
+        Time bins a flat target concatenates, bin-major (``TimeAggregatedExtractor``
+        with ``n_groups_concat``), for baselines modeling time (e.g. spike
+        smoothing or a Wiener filter).
+    target_window : (float, float) or None
+        Start and stop of those bins, in seconds from the input window's start.
     load_targets : callable or None
         Loads the (train, optionally train+val) targets on demand.
     load_neuro_targets : callable or None
@@ -66,6 +72,8 @@ class FitOnceBuildContext(BrainModelBuildContext):
 
     ctc_blank_idx: int | None = None
     log_rate_targets: bool = False
+    target_bins: int | None = None
+    target_window: tuple[float, float] | None = None
     load_targets: tp.Callable[[], torch.Tensor] | None = None
     load_neuro_targets: tp.Callable[[], tuple[torch.Tensor, torch.Tensor]] | None = None
     load_reduced_neuro_targets: (

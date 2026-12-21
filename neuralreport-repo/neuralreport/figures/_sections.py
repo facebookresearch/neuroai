@@ -33,12 +33,6 @@ SPATIAL_FILE = "spatial.json"
 _SECTION_SCORE_SOURCES: dict[str, tuple[str, ...]] = {
     SECTION_DECODING: (SECTION_DECODING,),
     SECTION_ENCODING: (SECTION_ENCODING,),
-    # Participant-panel sections keyed off the scored-participant list, which is
-    # the union of the two score sets.  ``sensor_3d`` draws sensor geometry
-    # rather than scores, but it still emits one panel per *scored* participant,
-    # so an unscored run renders it empty just the same.
-    SECTION_EVOKED: (SECTION_DECODING, SECTION_ENCODING),
-    SECTION_DROP_GRID: (SECTION_DECODING, SECTION_ENCODING),
     SECTION_SENSOR_3D: (SECTION_DECODING, SECTION_ENCODING),
 }
 
@@ -54,11 +48,11 @@ _SECTION_SCORE_SOURCES: dict[str, tuple[str, ...]] = {
 # already-recorded key as done and returns the stale entry.
 _SECTION_SCHEMA: dict[str, int] = {
     SECTION_DECODING: 1,
-    SECTION_ENCODING: 3,
-    SECTION_EVOKED: 1,
-    SECTION_DROP_GRID: 1,
+    SECTION_ENCODING: 4,
+    SECTION_EVOKED: 2,
+    SECTION_DROP_GRID: 2,
     SECTION_CONNECTIVITY: 3,
-    SECTION_SENSOR_3D: 2,
+    SECTION_SENSOR_3D: 3,
 }
 
 # Cache-schema version of the per-participant evoked build.

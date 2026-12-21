@@ -546,6 +546,8 @@ SKLEARN_BASELINE_MODELS: frozenset[str] = frozenset(
         "channel_mean_ridge",
         "spectrogram_mean_lr",
         "spectrogram_mean_ridge",
+        "spike_smoothing",
+        "wiener_filter",
     }
 )
 BASELINE_MODELS: list[str] = [
@@ -706,6 +708,13 @@ FEATURE_BASED_BY_DEVICE: dict[str, str] = {
 
 # Per-device overrides of the tables above (a task name can live under several devices).
 FEATURE_BASED_BY_DEVICE_TASK: dict[str, dict[str, str]] = {
+    # the Neural Latents Benchmark's spike smoothing, which predicts no later bin; a
+    # Poisson Wiener filter on the window's last bins forward-predicts
+    "spikes": {
+        "co_smoothing": "spike_smoothing",
+        "forward_prediction": "wiener_filter",
+        "pose": "spike_smoothing",
+    },
     "fnirs": {
         # embedding target: Ridge fits it whole; mean_slope_lr binarizes each dimension
         "video": "cov_ts_ridge",

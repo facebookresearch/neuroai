@@ -543,9 +543,9 @@ def _remove_incomplete_segments(
     extractors: tp.Mapping[str, Feat],
     drop_incomplete: bool,
 ) -> ns.segments.SegmentList:
-    """Segments holding events of each extractor's types: with ``drop_incomplete``
-    the others are removed, else they make it raise (unless the extractor has
-    ``allow_missing``)."""
+    """Segments holding, for each extractor, an event of one of its types: with
+    ``drop_incomplete`` the others are removed, else they make it raise (unless the
+    extractor has ``allow_missing``)."""
     missing = functools.cache(lambda event_type: ~segments.has_events(event_type))
     invalid = np.zeros(len(segments), dtype=bool)
     for extractor in extractors.values():
@@ -553,9 +553,9 @@ def _remove_incomplete_segments(
         if not drop_incomplete and extractor.allow_missing:
             continue
         classes = extractor._event_types_helper.classes
-        invalids = np.zeros(len(segments), dtype=bool)
+        invalids = np.ones(len(segments), dtype=bool)
         for event_type in classes:
-            invalids |= missing(event_type)
+            invalids &= missing(event_type)
         if extractor.aggregation == "trigger":  # a trigger of event_types is read itself
             triggers, inverse = segments.unique_triggers()
             invalids &= ~np.array([isinstance(t, classes) for t in triggers])[inverse]

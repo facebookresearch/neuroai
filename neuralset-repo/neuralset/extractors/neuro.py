@@ -651,13 +651,9 @@ class MneRaw(_ChannelSlots, BaseExtractor):
 
     def model_post_init(self, log__: tp.Any) -> None:
         super().model_post_init(log__)
-        if self.baseline is not None:
-            issue = len(self.baseline) != 2
-            issue |= not all(isinstance(b, float) for b in self.baseline)
-            issue |= self.baseline[1] <= self.baseline[0]
-            if issue:
-                msg = f"baseline must be None or 2 floats, got {self.baseline}"
-                raise ValueError(msg)
+        if self.baseline is not None and self.baseline[1] <= self.baseline[0]:
+            msg = f"baseline must be (start, stop) with start < stop, got {self.baseline}"
+            raise ValueError(msg)
         if isinstance(self.reference, list):
             seen: set[str] = set()
             for ref in self.reference:
@@ -806,10 +802,6 @@ class MneRaw(_ChannelSlots, BaseExtractor):
         self, event: etypes.MneRaw, start: float, duration: float
     ) -> TimedArray:
         start += self.offset
-
-        if self.baseline is not None and self.baseline[0] >= self.baseline[1]:
-            msg = f"unexpected baseline:{self.baseline}"
-            raise RuntimeError(msg)
 
         ta = next(self._get_data([event]))
         ch_names = ta.ch_names
@@ -1286,13 +1278,9 @@ class SpikesExtractor(_ChannelSlots, BaseExtractor):
 
     def model_post_init(self, log__: tp.Any) -> None:
         super().model_post_init(log__)
-        if self.baseline is not None:
-            issue = len(self.baseline) != 2
-            issue |= not all(isinstance(b, float) for b in self.baseline)
-            issue |= self.baseline[1] <= self.baseline[0]
-            if issue:
-                msg = f"baseline must be None or 2 floats, got {self.baseline}"
-                raise ValueError(msg)
+        if self.baseline is not None and self.baseline[1] <= self.baseline[0]:
+            msg = f"baseline must be (start, stop) with start < stop, got {self.baseline}"
+            raise ValueError(msg)
 
     def prepare(self, obj: DataframeOrEventsOrSegments) -> None:
         events: list[etypes.Spikes]
@@ -1421,9 +1409,6 @@ class SpikesExtractor(_ChannelSlots, BaseExtractor):
         self, event: etypes.Spikes, start: float, duration: float
     ) -> TimedArray:
         start += self.offset
-
-        if self.baseline is not None and self.baseline[0] >= self.baseline[1]:
-            raise RuntimeError(f"unexpected baseline:{self.baseline}")
 
         ta = next(self._get_data([event]))
         assert ta.header is not None

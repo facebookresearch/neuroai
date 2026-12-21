@@ -206,7 +206,7 @@ class _Module(BaseModel):
             breqs = getattr(base, "requirements", ())
             if breqs is not cls.requirements:
                 reqs = breqs + reqs
-        cls.requirements = reqs
+        cls.requirements = tuple(dict.fromkeys(reqs))
 
     @classmethod
     def __pydantic_init_subclass__(cls, **kwargs: tp.Any) -> None:

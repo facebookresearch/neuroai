@@ -17,10 +17,12 @@ from sklearn.multiclass import OneVsRestClassifier
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import StandardScaler
 
+import neuralset as ns
 from neuraltrain.models.base import BaseModelConfig
 from neuraltrain.models.common import INVALID_POS_VALUE
 
 from . import baselines
+from .model_factory import target_layout
 
 # small: fast, and well below pyriemann's PD-stability limits
 _N = 80
@@ -524,3 +526,18 @@ def test_spectrogram_mean_ridge_recovers_power_the_waveform_mean_cancels() -> No
         f"ChannelMeanRidge Pearson r={r_waveform:.3f}: the antiphase oscillation "
         "should cancel in the waveform mean, so this test is not discriminating."
     )
+
+
+def test_target_layout_reads_bins_and_window() -> None:
+    def binned(extractor: dict) -> ns.extractors.BaseExtractor:
+        config = {"name": "TimeAggregatedExtractor", "n_groups_concat": 10}
+        return ns.extractors.BaseExtractor.model_validate(
+            {**config, "extractor": extractor}
+        )
+
+    spikes = {"name": "SpikesExtractor"}
+    assert target_layout(binned(spikes), 0.7) == (10, (0.0, 0.7))
+    forward = {"name": "CroppedExtractor", "duration": 0.2}
+    forward["extractor"] = {**spikes, "offset": 0.7}
+    assert target_layout(binned(forward), 0.7) == (10, pytest.approx((0.7, 0.9)))
+    assert target_layout(ns.extractors.SpikesExtractor(), 0.7) == (None, None)
