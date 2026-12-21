@@ -103,6 +103,7 @@ class Correlation(Metric):
             raise ValueError(
                 f"Correlation needs matching sample arrays, got {X.shape} and {Y.shape}."
             )
+        result: np.ndarray | torch.Tensor
         if len(X) < 2:
             result = X.sum(0) * np.nan
         else:
@@ -111,8 +112,8 @@ class Correlation(Metric):
             prod = (X**2).sum(0) ** 0.5 * (Y**2).sum(0) ** 0.5
             if isinstance(prod, torch.Tensor):
                 valid = torch.isfinite(prod) & (prod > 0)
-                result = torch.where(valid, (X * Y).sum(0) / prod, torch.nan)
-                result = torch.where(torch.isfinite(result), result, torch.nan)
+                out = torch.where(valid, (X * Y).sum(0) / prod, torch.nan)
+                result = torch.where(torch.isfinite(out), out, torch.nan)
             else:
                 valid = np.isfinite(prod) & (prod > 0)
                 result = np.divide(
