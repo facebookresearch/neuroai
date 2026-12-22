@@ -8,6 +8,7 @@ import typing as tp
 
 import pytest
 import torch
+from torch import nn
 
 from neuralset.extractors import ChannelPositions, FmriExtractor, Pulse, SampleTimes
 from neuraltrain.models.common import (
@@ -24,7 +25,7 @@ from neuraltrain.models.transformer import TitanTransformer
 from . import pos_embedding, targets
 from .losses import CodeCrossEntropyLoss
 from .masking import RandomMask
-from .model import PretrainedModel
+from .model import PretrainedModel, TimeOffset
 from .named import NamedTensor
 from .patching import NonOverlapping, NonOverlappingSpatial
 from .projections import ConvStackPatchCnn
@@ -1161,3 +1162,99 @@ def test_patch_layers_project_sampled_patches_with_their_own_weights(proj) -> No
         torch.autograd.grad(expected.sum(), params),
     ):
         torch.testing.assert_close(grad, grad_expected)
+
+
+@pytest.mark.parametrize("num_sampled_patches", [None, 2])
+def test_time_offset_shifts_each_training_window_once(
+    num_sampled_patches: int | None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    torch.manual_seed(42)
+    hidden, n = 8, 3
+    neuro = Tokenizer(
+        extractor=Pulse(),
+        patchifiers={
+            "time": NonOverlapping(
+                dim=-1,
+                patch_size=2,
+                num_sampled_patches=num_sampled_patches,
+                pos_embed=pos_embedding.TimeInSeconds(
+                    token_time="center", start_seconds=2.0
+                ),
+            )
+        },
+        input_proj=Mlp(),
+    )
+    stim = Tokenizer(
+        extractor=Pulse(),
+        patchifiers={
+            "time": NonOverlapping(
+                dim=-1,
+                num_patches="all",
+                position_extractor=SampleTimes(neuro=FmriExtractor()),
+                pos_embed=pos_embedding.TimeInSeconds(),
+            )
+        },
+        input_proj=Mlp(),
+    )
+    spec = FeatureSpec(kind="continuous", in_dim=2, shape=(2, 8), frequency=4.0)
+    model = PretrainedModel(
+        tokenizers={"neuro": neuro, "stim": stim},
+        encoder=TitanTransformer(depth=1, heads=2, pos_embed="none"),
+        decoder=TitanTransformer(depth=1, heads=2, pos_embed="none"),
+        encoder_dim=hidden,
+        decoder_dim=12,
+        time_offset=TimeOffset(max_seconds=10.0),
+    ).build({"neuro": spec, "stim": spec})
+    stim_times = (torch.arange(8) / 4.0).expand(n, -1)
+    batch = {
+        "neuro": torch.randn(n, 2, 8),
+        "stim": torch.randn(n, 2, 8),
+        "stim_time_positions": torch.stack([stim_times, torch.ones_like(stim_times)], -1),
+    }
+    embedder = model.tokenizers["neuro"].encoder_pos_embeds["time"]
+    assert isinstance(embedder, pos_embedding._TimeInSecondsEmbeddingModule)
+    grid = embedder.coordinates(4, torch.device("cpu")) - embedder.start_seconds
+    model.train()
+    prepared = model._patchify_batch(batch, subsample=True)
+    rows = prepared.patches["neuro"].dim_indices.get("time")
+    if num_sampled_patches is not None:
+        assert rows is not None
+        assert (rows != torch.arange(num_sampled_patches)).any()
+        grid = grid[rows]
+    shifted = model._offset_times(prepared)
+    times = shifted.patches["neuro"].dim_positions["time"]
+    shift = times[..., 0] - grid
+    torch.testing.assert_close(shift, shift[:, :1].expand_as(shift))
+    assert ((shift >= 0) & (shift < 10)).all() and shift[:, 0].std() > 0
+    stim_shift = shifted.patches["stim"].dim_positions["time"][..., 0] - stim_times
+    torch.testing.assert_close(stim_shift, shift[:, :1].expand_as(stim_shift))
+    length = times.shape[1]
+    tokens = NamedTensor(
+        torch.zeros(n, length, hidden), ("batch", "time", "hidden"), {"time": times}
+    )
+    expected = embedder.embedding((grid + shift[:, :1] + 2.0).reshape(-1))
+    torch.testing.assert_close(
+        embedder.add(tokens, "time").tensor, expected.reshape(n, length, hidden)
+    )
+
+    seen: dict[nn.Module, torch.Tensor] = {}
+    original = type(embedder).add
+
+    def capture(
+        module: pos_embedding._TimeInSecondsEmbeddingModule,
+        tokens: NamedTensor,
+        dim_name: str,
+    ) -> NamedTensor:
+        seen[module] = tokens.dim_positions[dim_name]
+        return original(module, tokens, dim_name)
+
+    monkeypatch.setattr(type(embedder), "add", capture)
+    model(batch, masking={"m": RandomMask()})
+    for tokenizer in model.tokenizers.values():
+        torch.testing.assert_close(
+            seen[tokenizer.encoder_pos_embeds["time"]],
+            seen[tokenizer.decoder_pos_embeds["time"]],
+        )
+    model.eval()
+    prepared = model._patchify_batch(batch)
+    assert model._offset_times(prepared) is prepared

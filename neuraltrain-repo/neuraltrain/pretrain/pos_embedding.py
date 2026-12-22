@@ -93,6 +93,13 @@ class _FixedSinusoidalEmbeddingModule(_PositionalEmbeddingModule):
         angles = coordinates[:, None] * self.omega[None, :]
         return torch.cat([angles.sin(), angles.cos()], dim=1)
 
+    def _check_length(self, length: int, dim_name: str) -> None:
+        if self.max_seq_len is not None and length > self.max_seq_len:
+            raise ValueError(
+                f"position dim {dim_name!r} has length {length}, larger than "
+                f"max_seq_len={self.max_seq_len}"
+            )
+
     def add(
         self,
         tokens: named.NamedTensor,
@@ -106,11 +113,7 @@ class _FixedSinusoidalEmbeddingModule(_PositionalEmbeddingModule):
             raise ValueError(
                 f"{self.error_name} was built for hidden={self.hidden}, got {hidden}"
             )
-        if self.max_seq_len is not None and length > self.max_seq_len:
-            raise ValueError(
-                f"position dim {dim_name!r} has length {length}, larger than "
-                f"max_seq_len={self.max_seq_len}"
-            )
+        self._check_length(length, dim_name)
         pe = self.embedding(self.coordinates(length, tokens.tensor.device)).to(
             tokens.tensor.dtype
         )
@@ -168,6 +171,17 @@ class _TimeInSecondsEmbeddingModule(_FixedSinusoidalEmbeddingModule):
             + self.start_seconds
             + self.token_offset
         )
+
+    def grid_seconds(self, tokens: named.NamedTensor, dim_name: str) -> torch.Tensor:
+        """Window-relative seconds of the original grid, retaining sampled patch indices."""
+        length = tokens.size(dim_name)
+        self._check_length(length, dim_name)
+        device = tokens.tensor.device
+        steps = tokens.dim_indices.get(dim_name)
+        if steps is None:
+            steps = torch.arange(length, device=device, dtype=torch.float32)
+        seconds = steps.to(device=device, dtype=torch.float32) / self.frequency
+        return (seconds + self.token_offset).expand(tokens.size(named.BATCH), -1)
 
     def add(
         self,

@@ -40,6 +40,7 @@ from neuraltrain.models.transformer import TitanTransformer
 
 from .masking import MaskingPlan, MaskingStrategy, RandomMask
 from .named import BATCH, HIDDEN, NamedTensor
+from .pos_embedding import _TimeInSecondsEmbeddingModule
 from .targets import TargetOutput
 from .tokenizer import Tokenizer, TokenizerModule
 from .utils import FeatureSpec
@@ -93,6 +94,18 @@ class _PackedSequence:
     valid: torch.Tensor | None
 
 
+class TimeOffset(pydantic.BaseModel):
+    """Train-time offset of every token time of a window (``TimeInSeconds``): one
+    draw per window, uniform in ``[0, max_seconds)``, shared by its modalities and by
+    the encoder and decoder, so that times within a window are unchanged. Each
+    device's tokens then cover the whole clock at every sub-token phase instead of
+    the fixed times of its own token grid."""
+
+    model_config = pydantic.ConfigDict(extra="forbid")
+
+    max_seconds: float = pydantic.Field(default=48.0, gt=0, allow_inf_nan=False)
+
+
 class PretrainedModel(BaseModelConfig):
     """Config for the generic joint model.
 
@@ -140,6 +153,9 @@ class PretrainedModel(BaseModelConfig):
         channels): each keeps the subsampled patches and masks of its group's first
         present modality in ``tokenizers`` order (where its own tokens are valid), so
         that no masked position is visible in any.
+    time_offset : TimeOffset | None
+        Train-time random offset of each window's token times (see
+        :class:`TimeOffset`); never applied in evaluation.
     """
 
     tokenizers: dict[str, Tokenizer] = pydantic.Field(default_factory=dict)
@@ -156,6 +172,7 @@ class PretrainedModel(BaseModelConfig):
         default_factory=lambda: dict[str, MaskingStrategy](joint=RandomMask())
     )
     tied_modalities: list[set[str]] = pydantic.Field(default_factory=list)
+    time_offset: TimeOffset | None = None
 
     @pydantic.model_validator(mode="after")
     def _ties_are_disjoint_groups_of_tokenizers(self) -> tp.Self:
@@ -305,6 +322,34 @@ class PretrainedModule(nn.Module):
             modality for modality, kept in zip(modalities, keep.tolist()) if kept
         )
 
+    def _offset_times(self, prepared: _PreparedBatch) -> _PreparedBatch:
+        """Shift every token time of each window by one random draw (training only,
+        see :class:`TimeOffset`), as per-sample times that both the encoder and the
+        decoder ``TimeInSeconds`` embeddings read."""
+        config = self.config.time_offset
+        if config is None or not self.training or not prepared.patches:
+            return prepared
+        first = next(iter(prepared.patches.values()))
+        batch, device = first.size(BATCH), first.tensor.device
+        offsets = torch.rand(batch, device=device) * config.max_seconds
+        patches = {}
+        for modality, tokens in prepared.patches.items():
+            positions = dict(tokens.dim_positions)
+            for dim, embedder in self.tokenizers[modality].encoder_pos_embeds.items():
+                if not isinstance(embedder, _TimeInSecondsEmbeddingModule):
+                    continue
+                if not tokens.has(dim):
+                    continue
+                times = positions.get(dim)
+                if times is None:  # (batch, length, [seconds, share])
+                    seconds = embedder.grid_seconds(tokens, dim)
+                    times = torch.stack([seconds, torch.ones_like(seconds)], dim=-1)
+                times = times.clone()
+                times[..., 0] = times[..., 0] + offsets[:, None].to(times.dtype)
+                positions[dim] = times
+            patches[modality] = tokens.like(tokens.tensor, dim_positions=positions)
+        return dataclasses.replace(prepared, patches=patches)
+
     def _patchify_batch(self, batch: tp.Any, subsample: bool = False) -> _PreparedBatch:
         """Patchify and compute validity for each present modality, without tokens;
         ``subsample``: the pretraining objective's patches (see
@@ -414,7 +459,7 @@ class PretrainedModule(nn.Module):
                     m: mask.like(mask.tensor | ~valid[m].align_to(*mask.dims).tensor)
                     for m, mask in plan.masks.items()
                 }
-                current = self._embed(prepared, skip)
+                current = self._embed(self._offset_times(prepared), skip)
             else:
                 current = shared
             current = dataclasses.replace(current, valid=valid)
