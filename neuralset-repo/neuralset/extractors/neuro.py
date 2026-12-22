@@ -1211,13 +1211,16 @@ class SpikesExtractor(_ChannelSlots, BaseExtractor):
 
     - **NWB/HDF5** (``h5py.File``): spike times are binned into a dense array
       of shape ``(n_units, n_time_bins)`` at the target frequency.
-    - **MNE** (``mne.io.RawArray``): pre-binned continuous data; resampled with
-      :meth:`mne.io.Raw.resample` when ``raw.info["sfreq"]`` differs from ``frequency``.
+    - **MNE** (``mne.io.RawArray``): pre-binned continuous data. At a lower
+      ``frequency``, the channels holding whole counts are summed over the bins
+      each new bin spans (``raw.info["sfreq"]`` must be a multiple of it), the
+      others resampled with :meth:`mne.io.Raw.resample`; a higher ``frequency``
+      raises, since how each bin's spikes spread within it is unknown.
 
     Preprocessing steps, if specified, run in this order:
 
     1. Unit selection (``picks``, NWB only)
-    2. Spike binning or resampling to target frequency
+    2. Spike binning, or rebinning of pre-binned data, at the target frequency
     3. Scaling
     4. Scale factor (applied on segments)
     5. Baseline correction (applied on segments)
@@ -1331,6 +1334,45 @@ class SpikesExtractor(_ChannelSlots, BaseExtractor):
         return data, _nwb_unit_names(nwb_file)
 
     @staticmethod
+    def _rebin(raw: mne.io.BaseRaw, sfreq: float) -> np.ndarray:
+        """The pre-binned data of *raw* at *sfreq* (at most its own): channels of
+        whole counts summed over the bins each new bin spans, the others resampled
+        with :meth:`mne.io.Raw.resample`."""
+        loaded_sfreq = float(raw.info["sfreq"])
+        data = raw.get_data()
+        if sfreq == loaded_sfreq:
+            return data
+        if sfreq > loaded_sfreq:
+            raise ValueError(
+                f"Pre-binned spikes at {loaded_sfreq} Hz cannot be binned at {sfreq} Hz:"
+                " how each bin's spikes spread within it is unknown"
+            )
+        counts = np.all(data == np.round(data), axis=1)
+        resampled = None
+        if not counts.all():
+            others = [name for name, c in zip(raw.ch_names, counts) if not c]
+            resampled = raw.copy().pick(others).load_data()
+            resampled = resampled.resample(sfreq, verbose=False).get_data()
+        # mne.filter.resample's output length
+        n_out = round(data.shape[1] * sfreq / loaded_sfreq)
+        n_out = n_out if resampled is None else resampled.shape[1]
+        out = np.empty((len(data), n_out), dtype=data.dtype)
+        if resampled is not None:
+            out[~counts] = resampled
+        if counts.any():
+            factor = round(loaded_sfreq / sfreq)
+            if not np.isclose(factor, loaded_sfreq / sfreq):
+                raise ValueError(
+                    f"Counts in bins of {loaded_sfreq} Hz do not tile bins of {sfreq} Hz"
+                )
+            # each new bin sums `factor` bins; the last one zero-padded or cut to n_out
+            padded = np.zeros((int(counts.sum()), n_out * factor), dtype=data.dtype)
+            n = min(data.shape[1], n_out * factor)
+            padded[:, :n] = data[counts, :n]
+            out[counts] = padded.reshape(len(padded), n_out, factor).sum(-1)
+        return out
+
+    @staticmethod
     def _pick_units(nwb_file: tp.Any, picks: str) -> np.ndarray:
         """Mask of the units of an NWB file that the query *picks* selects, on the
         columns of its ``units`` table holding one value per unit."""
@@ -1369,13 +1411,8 @@ class SpikesExtractor(_ChannelSlots, BaseExtractor):
         elif self.picks is not None:
             raise ValueError("picks selects units of an NWB file, not of a Raw")
         elif isinstance(h5py_or_raw, mne.io.RawArray):
-            raw = h5py_or_raw
-            loaded_sfreq = float(raw.info["sfreq"])
-            ch_names = raw.ch_names
-            if loaded_sfreq != sfreq:
-                raw.load_data()
-                raw = raw.resample(sfreq, verbose=False)
-            data = raw.get_data()
+            ch_names = h5py_or_raw.ch_names
+            data = self._rebin(h5py_or_raw, sfreq)
         else:
             raise ValueError(f"Unsupported spike data type: {type(h5py_or_raw)}")
 

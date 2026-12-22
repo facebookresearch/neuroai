@@ -205,9 +205,7 @@ def prepare_extractors(
 
     events = extract_events(events)
     extractor_list = list(
-        extractors.values()
-        if isinstance(extractors, collections.abc.Mapping)
-        else extractors
+        extractors.values() if isinstance(extractors, tp.Mapping) else extractors
     )
     extractors_using_slurm = [
         extractor
