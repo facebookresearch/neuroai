@@ -53,6 +53,16 @@ def test_single_sample_window_has_no_slope() -> None:
     assert torch.isfinite(out).all()
 
 
+def test_large_batch_exceeds_cuda_pad_grid_limit() -> None:
+    """Padding all B*C rows at once fails on CUDA above 65535 rows."""
+    model = ChromoFormer(use_conv_stream=False).build(_N_CHANS, 10, 2).eval()
+    x = torch.randn(4000, _N_CHANS, 10)  # 80,000 rows > 65,535
+    with torch.no_grad():
+        out = model(x)
+    assert out.shape == (4000, 2)
+    assert torch.isfinite(out).all()
+
+
 def test_pretrained_stream_b_is_loaded(tmp_path: Path) -> None:
     """``pretrained_path`` restores Stream B and leaves Stream A random."""
     reference = ChromoFormerNet(_N_CHANS, 2, d_model=32, n_layers=1)

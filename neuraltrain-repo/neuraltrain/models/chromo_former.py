@@ -27,6 +27,10 @@ from torch import nn
 
 from .base import BaseBrainModelConfig
 
+# Cap rows per reflect/replicate-pad kernel launch: CUDA's grid limit (65535)
+# is exceeded when padding all B*C rows at once (e.g. 1134 channels, batch 64).
+_MAX_PAD_ROWS = 32768
+
 
 class _AttentivePool(nn.Module):
     """Learned-query attention pooling over ``(B, N, d)`` tokens."""
@@ -190,7 +194,14 @@ class ChromoFormerNet(nn.Module):
         for conv in self.temporal_branches:
             pad = conv.kernel_size[0] // 2
             mode = "replicate" if T <= pad else "reflect"
-            branch_feats.append(conv(nn.functional.pad(x_flat, (pad, pad), mode=mode)))
+            x_pad = torch.cat(
+                [
+                    nn.functional.pad(chunk, (pad, pad), mode=mode)
+                    for chunk in x_flat.split(_MAX_PAD_ROWS, dim=0)
+                ],
+                dim=0,
+            )
+            branch_feats.append(conv(x_pad))
         h = self.temporal_act(self.temporal_norm(torch.cat(branch_feats, dim=1)))
 
         h_bins = nn.functional.adaptive_avg_pool1d(h, self.n_time_bins).reshape(B, C, -1)
