@@ -76,6 +76,22 @@ def _clean_text(text: str) -> str:
     return " ".join(text.split())
 
 
+def _add_word_metadata(
+    events: pd.DataFrame,
+    metadata: pd.DataFrame,
+    events_idx: pd.Index,
+    metadata_idx: pd.Index,
+    by_position: bool = False,
+) -> None:
+    """Copy ``sequence_id``, ``n_closing``, ``is_last_word`` and ``pos`` of the matched
+    metadata rows to the events, in place. By default a value lands on the event whose
+    index label is its metadata row's label (Bel2026PetitListen's published behavior);
+    ``by_position`` pairs ``events_idx[k]`` with ``metadata_idx[k]``."""
+    for col in ["sequence_id", "n_closing", "is_last_word", "pos"]:
+        values = metadata.loc[metadata_idx, col]
+        events.loc[events_idx, col] = values.to_numpy() if by_position else values
+
+
 class _Bel2026PetitBase(study.Study):
     task: tp.ClassVar[str]
 
@@ -203,6 +219,13 @@ class Bel2026PetitListen(_Bel2026PetitBase):
 
     Notes:
         - Some runs are excluded due to poor trigger alignment (see BAD_RUNS_LIST_LISTEN).
+        - The wavs are stereo: channel 1 holds a 6.8 ms pulse at each word onset (the
+          source of the STI008 word triggers), which the audio extractors average into
+          the sound unless ``drop_audio_trigger_channel`` is set.
+        - By default, each word takes the ``extra_info.tsv`` row with its index label, not
+          its matched row, so ``sequence_id``, ``pos``, ``n_closing`` and ``is_last_word``
+          (and the Sentence events built from ``sequence_id``) belong to another word for
+          most words. Set ``word_metadata_by_position`` to use the matched rows.
     """
 
     aliases: tp.ClassVar[tuple[str, ...]] = ("LPP-Listen", "LPP MEG Listen")
@@ -229,6 +252,10 @@ class Bel2026PetitListen(_Bel2026PetitBase):
     )
 
     task: tp.ClassVar[str] = "listen"
+    #: Audio events read the wav's channel 0 only: channel 1 is a click at every word onset
+    drop_audio_trigger_channel: bool = False
+    #: each word takes its matched extra_info.tsv row (default: the row with its index label)
+    word_metadata_by_position: bool = False
 
     # 58 subjects × 1 session × 9 runs - bad runs = 516 timelines
     # Events: Meg + Audio + Word + Phoneme + Text + Sentence (via add_sentences)
@@ -240,6 +267,16 @@ class Bel2026PetitListen(_Bel2026PetitBase):
         data_shape=(306, 623000),
         frequency=1000.0,
     )
+
+    def _cls_kwargs(self) -> dict[str, tp.Any]:
+        # loading fixes, not timelines: the timeline names stay those of the default study
+        options = {
+            "drop_audio_trigger_channel": False,
+            "word_metadata_by_position": False,
+        }
+        if any(getattr(self, name) for name in options):
+            return self.model_copy(update=options)._cls_kwargs()
+        return super()._cls_kwargs()
 
     def _download(self, overwrite: bool = False) -> None:
         dataset_id = "ds007523"
@@ -297,6 +334,7 @@ class Bel2026PetitListen(_Bel2026PetitBase):
                     filepath=self.path
                     / "sourcedata/stimuli/audio"
                     / CHAPTER_PATHS[int(tl["run"]) - 1],
+                    **({"channel": 0} if self.drop_audio_trigger_channel else {}),
                 )
             )
 
@@ -322,8 +360,9 @@ class Bel2026PetitListen(_Bel2026PetitBase):
 
         # Adding the information about sequence_id and n_closing
         events_df["word"] = events_df["text"]
-        for col in ["sequence_id", "n_closing", "is_last_word", "pos"]:
-            events_df.loc[events_idx, col] = metadata.loc[metadata_idx, col]
+        _add_word_metadata(
+            events_df, metadata, events_idx, metadata_idx, self.word_metadata_by_position
+        )
 
         # add train/test/val splits
         events_df = utils.add_sentences(events_df)

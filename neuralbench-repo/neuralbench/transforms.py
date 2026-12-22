@@ -484,7 +484,7 @@ class SimilaritySplit(_transf.EventsTransform):
                 "text": events.loc[keystrokes, "sentence"].dropna().unique(),
                 "type": "Sentence",
                 "start": 0.0,
-                "duration": 0.0,
+                "duration": 1.0,  # extractors read only the events overlapping their window
                 "timeline": "dummy_tl",
             }
         )
