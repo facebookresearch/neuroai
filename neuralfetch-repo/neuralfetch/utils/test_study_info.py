@@ -92,3 +92,10 @@ def test_compute_info_picks_inherited_neural_type(
     assert raw.ch_names == expected
     assert actual["data_shape"] == (len(expected), 200)
     assert actual["frequency"] == 100.0
+
+
+def test_format_study_info_preserves_custom_query() -> None:
+    formatted = study_info.format_study_info(
+        {"num_timelines": 2, "query": "timeline_index < 5"}
+    )
+    assert 'query="timeline_index < 5"' in formatted
