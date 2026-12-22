@@ -621,6 +621,10 @@ class ChannelMerger(model_base.BaseBrainModelConfig):
         Optional per-subject projection of Fourier embeddings to attention scores. Its
         configuration controls subject count, bias, initialization, execution mode, subject
         dropout and explicit average-subject selection. If None, use one shared attention head.
+    adapter :
+        As a pretraining tokenizer's projection: a learned linear adapter when the virtual
+        channels (``n_virtual_channels`` per sample of a patch) differ from the width they
+        map to or from; matching widths need none.
     """
 
     n_virtual_channels: int = 270
@@ -638,6 +642,7 @@ class ChannelMerger(model_base.BaseBrainModelConfig):
     unmerge: bool = False
     invalid_value: float = INVALID_POS_VALUE
     select_first_if_positions_equal: bool = False
+    adapter: bool = False
 
     def build(self) -> "ChannelMergerModel":
         return ChannelMergerModel(self)

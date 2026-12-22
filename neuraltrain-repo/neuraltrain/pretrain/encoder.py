@@ -46,8 +46,8 @@ HUB_PREFIX = "hf://"
 #: the tokenizer modules only pretraining's reconstruction reads (:func:`wrap_encoder`
 #: drops them), which a release may leave out with the decoder and the mask tokens
 RECONSTRUCTION_MODULES = (
-    "output_proj",
-    "quantizer",
+    "heads",
+    "targets",
     "decoder_pos_embeds",
     "decoder_modality_embed",
 )
@@ -492,7 +492,7 @@ def wrap_encoder(
     ``activation_checkpointing``: see :func:`checkpoint_activations`."""
     modality = neuro_modality(model.config.tokenizers, device)
     neuro_config = model.config.tokenizers[modality]
-    update: dict[str, tp.Any] = {"loss": None, "metrics": []}
+    update: dict[str, tp.Any] = {"targets": {}}
     time = neuro_config.patchifiers["time"]
     if device == "fmri" and time.position_extractor is None:
         time = time.model_copy(update={"position_extractor": ns.extractors.SampleTimes()})
@@ -500,7 +500,7 @@ def wrap_encoder(
     tokenizers = {modality: neuro_config.model_copy(update=update)}
     for variant in variants:
         own = model.config.tokenizers[variant]
-        tokenizers[variant] = own.model_copy(update={"loss": None, "metrics": []})
+        tokenizers[variant] = own.model_copy(update={"targets": {}})
     model_config = model.config.model_copy(update={"tokenizers": tokenizers})
     with torch.random.fork_rng(devices=[]):  # its weights are overwritten below
         clone = model_config.build(
@@ -524,8 +524,6 @@ def wrap_encoder(
     clone.encoder_to_decoder = None
     clone.mask_tokens = nn.ParameterDict()
     for tokenizer in clone.tokenizers.values():
-        tokenizer.output_proj = None  # type: ignore[assignment]
-        tokenizer.quantizer = None
         tokenizer.decoder_pos_embeds = nn.ModuleDict()
         tokenizer.register_parameter("decoder_modality_embed", None)
     if activation_checkpointing:

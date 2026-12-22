@@ -85,9 +85,12 @@ brain_model_config:
           dim: -1
           patch_size: 100
           pos_embed: {name: TimeInSeconds}
-      target_normalization: true
-      loss: {name: MSELoss}
-      metrics: [{name: OnlinePearsonCorr, log_name: pearson, dim: 0}]
+      targets:
+        patch:
+          name: Reconstruction
+          normalization: true
+          loss: {name: MSELoss}
+          metrics: [{name: OnlinePearsonCorr, log_name: pearson, dim: 0}]
   train_masking: {name: RandomMask, mask_ratio: 0.75, exact_ratio: true}
   validation_masking:
     random: {name: RandomMask, mask_ratio: 0.75, exact_ratio: true}
@@ -125,18 +128,13 @@ into tokens and back:
 | --- | --- |
 | `extractor` | the NeuralSet extractor of the modality |
 | `patchifiers` | how its tensor becomes token positions (below); none gives a single token |
-| `feature_encoder` | optional brain model applied to the extractor's tensor before patching, e.g. a `SimplerConv`, shared by the encoder's input and the reconstruction target |
-| `input_proj`, `output_proj` | projections between a flattened patch and the model width: `Mlp` (default), {py:class}`~neuraltrain.pretrain.projections.StridedPatchCnn`, {py:class}`~neuraltrain.pretrain.projections.ConvStackPatchCnn`, `SubjectLayers` (reads the batch's `subject_id`), `ChannelMerger` (reads `channel_positions`) or `PatchLayers` |
-| `loss`, `loss_weight`, `metrics` | reconstruction loss, its weight in the total, and logged metrics |
-| `target_normalization` | normalize each continuous target patch (MAE-style) |
-| `mask_zero_targets` | leave exactly-zero members of a patch (padding, the fMRI medial wall) out of the normalization, the loss and the metrics |
-| `regressed_target_stats` | also predict each patch's `mean` and `log_std`, which normalization removes |
-| `quantizer` | predict the codes of an online residual vector quantizer instead of the patch ({py:class}`~neuraltrain.pretrain.quantization.ResidualQuantizer`, trained with `CodeCrossEntropyLoss`) |
-| `noise_tolerance` | down-weight the loss of patches that look like noise (requires `quantizer`) |
+| `feature_encoder` | optional brain model applied to the extractor's tensor before patching, e.g. a `SimplerConv`, shared by the encoder's input and the targets |
+| `input_proj` | projection from a flattened patch to the model width: `Mlp` (default), {py:class}`~neuraltrain.pretrain.projections.StridedPatchCnn`, {py:class}`~neuraltrain.pretrain.projections.ConvStackPatchCnn`, `SubjectLayers` (reads the batch's `subject_id`), `ChannelMerger` (reads `channel_positions`; `adapter: true` adds a linear map when its virtual channels don't match the width) or `PatchLayers` |
+| `targets` | what is predicted of the patches, by name ({py:class}`~neuraltrain.pretrain.targets.Target`), each through its `head` (the same projections, from the model width) with its loss, `weight` and logged `metrics`: `Reconstruction` (the patch, normalized per patch (MAE-style) with `normalization`; `ignore_zeros` leaves exactly-zero members, e.g. padding or the fMRI medial wall, out of the normalization, the loss and the metrics), `BandEqualizedReconstruction` (a `Reconstruction` of a `(channels, time)` signal patched along time, whose loss weighs each band of the fully masked windows' residual by its `gains`, e.g. each band's inverse amplitude to weigh the bands equally), `Codes` (the codes of an online residual vector quantizer instead, {py:class}`~neuraltrain.pretrain.quantization.ResidualQuantizer`, trained with `CodeCrossEntropyLoss`; `noise_tolerance` down-weights patches that look like noise), `Classes` (the class of a categorical patch, as logits) or `PatchStats` (each patch's `mean` and `log_std`, which normalization removes); none for a modality that is only an input |
 
-Extractors whose output is categorical (`LabelEncoder`) are reconstructed as classes:
-their loss takes logits, and classification metrics get `task` and `num_classes`
-from the data. Every other modality is continuous.
+Extractors whose output is categorical (`LabelEncoder`) are predicted by a `Classes`
+target: its loss takes logits, and classification metrics get `task` and
+`num_classes` from the data. Every other modality is continuous.
 
 ## Patchifiers
 
@@ -232,19 +230,20 @@ validation_masking:
 ## Outputs and logs
 
 {py:meth}`PretrainedModule.forward(batch, masking) <neuraltrain.pretrain.model.PretrainedModule.forward>`
-returns `outputs[modality][label]`, a dict with `pred` (the predictions at the
-hidden positions, `(n_hidden, D)`), `target` and `mask` (dense, over all positions)
-and `kind` (`"continuous"` or `"categorical"`).
+returns `outputs[modality][label][target]`
+({py:class}`~neuraltrain.pretrain.targets.TargetOutput`): the target's `pred` (its
+predictions at the hidden positions, `(n_hidden, n_outputs)`), `target` and `mask`
+(dense, over all positions).
 
-Each modality's loss is computed over its hidden positions, then multiplied by its
-`loss_weight` and by the fraction of the batch's examples with a hidden position, so
-that a term estimated on a few windows (e.g. the stimulus of a batch of mostly
-resting-state windows) weighs little. Logged keys:
+Each target's loss is computed over its hidden positions, multiplied by its `weight`
+and by the fraction of the batch's examples it scores, so that a term estimated on a few windows (e.g. the stimulus of a batch of
+mostly resting-state windows) weighs little. Logged keys:
 
 | Key | Value |
 | --- | --- |
-| `train/{modality}/loss`, `train/{modality}/{metric}` | training terms |
-| `val/{label}/{modality}/loss`, `val/{label}/{modality}/{metric}` | validation, per `validation_masking` label (`test/...` at test time) |
+| `train/{modality}/{target}/loss`, `train/{modality}/{target}/{metric}` | training terms |
+| `val/{label}/{modality}/{target}/loss`, `val/{label}/{modality}/{target}/{metric}` | validation, per `validation_masking` label (`test/...` at test time) |
+| `train/{modality}/loss`, `val/{label}/{modality}/loss` | the modality's weighted sum over its targets |
 | `train/loss_epoch`, `val/loss` | total loss |
 | `{split}/neuro_loss` | the total over brain modalities only |
 

@@ -11,6 +11,7 @@ from .base import (  # type: ignore[attr-defined]
     Adam,
     LightningOptimizer,
     OneCycleLR,
+    ReduceLROnPlateau,
     TwoPhaseCosine,
     WarmupStableDecay,
 )
@@ -48,6 +49,21 @@ def test_torch_lr_scheduler_config() -> None:
 
     assert isinstance(lr_scheduler, optim.lr_scheduler.OneCycleLR)
     assert lr_scheduler.total_steps == 100
+
+    plateau = LightningOptimizer(
+        optimizer=Adam(lr=1e-5),
+        scheduler=ReduceLROnPlateau(kwargs={"patience": 0}),
+        interval="epoch",
+    )
+    with pytest.raises(ValueError, match="once per epoch"):
+        plateau.build(model.parameters(), total_steps=100)
+    warm = plateau.model_copy(update={"warmup_steps": 4})
+    built = warm.build(model.parameters(), total_steps=100, monitor="val/loss")
+    assert isinstance(built, tuple)
+    optimizers, (warmup, scheduler) = built
+    assert warmup["interval"] == "step" and scheduler["monitor"] == "val/loss"
+    assert isinstance(scheduler["scheduler"], optim.lr_scheduler.ReduceLROnPlateau)
+    assert optimizers[0].param_groups[0]["lr"] == pytest.approx(1e-5 / 25)
 
 
 def test_two_phase_cosine_restarts_at_unfreeze() -> None:
@@ -138,6 +154,7 @@ def test_lightning_optimizer_config(scheduler_name) -> None:
     )
     optimizer = cfg.build(model.parameters(), **scheduler_build_kwargs)  # type: ignore
 
+    assert isinstance(optimizer, dict)
     assert isinstance(optimizer["optimizer"], optim.Adam)
     if scheduler_name is not None:
         assert isinstance(
