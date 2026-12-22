@@ -119,8 +119,6 @@ class BaseExtractor(base.NamedModel, base._Module):
             raise TypeError(
                 f"{cls.__name__} overrides __call__: override extract instead"
             )
-        # check params
-        super().__init_subclass__()
         if not cls._can_be_instantiated():
             return
         name = cls.__name__
@@ -161,6 +159,7 @@ class BaseExtractor(base.NamedModel, base._Module):
         type_helper = EventTypesHelper(event_types)
         for etype in type_helper.classes:
             cls.requirements = cls.requirements + etype.requirements
+        cls.requirements = tuple(dict.fromkeys(cls.requirements))
 
     @pydantic.field_validator("event_types", mode="after")
     @classmethod

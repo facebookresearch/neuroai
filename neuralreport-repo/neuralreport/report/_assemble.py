@@ -24,12 +24,7 @@ from pathlib import Path
 
 from tqdm import tqdm
 
-from .. import figures, plots
-from .._participants import (
-    _participant_set,
-    _participant_sort_key,
-    _short_participant_labels,
-)
+from .. import _participants, figures, plots
 from .._timing import stopwatch
 from .._timing_record import parse_timing_block
 from ..config import StudyValidation
@@ -140,29 +135,21 @@ class ReportContext:
         fmri = _is_fmri(validation)
         mesh: str | None = _fmri_mesh(validation)
 
-        # Participants only appear in the score sets if they were scored; fall
-        # back to the events subjects so a metadata-only report still lists them.
-        all_participants: list[str] = sorted(
-            _participant_set(decoding_scores) | _participant_set(encoding_scores),
-            key=_participant_sort_key,
+        all_participants = _participants._report_participants(
+            decoding_scores, encoding_scores, events
         )
-        if not all_participants and events is not None:
-            try:
-                all_participants = sorted(
-                    [str(s) for s in events["subject"].unique()],
-                    key=_participant_sort_key,
-                )
-            except Exception:
-                pass
 
         # Zero-padded short IDs, computed once; used for filenames and dropdowns.
-        short_ids: list[str] = _short_participant_labels(all_participants)
+        short_ids: list[str] = _participants._short_participant_labels(all_participants)
         participant_short_id: dict[str, str] = dict(zip(all_participants, short_ids))
 
         # Scored-participant list forwarded to the connectivity section.
         all_scored_participants: list[str] = sorted(
-            (_participant_set(decoding_scores) or _participant_set(encoding_scores)),
-            key=_participant_sort_key,
+            (
+                _participants._participant_set(decoding_scores)
+                or _participants._participant_set(encoding_scores)
+            ),
+            key=_participants._participant_sort_key,
         )
 
         return cls(

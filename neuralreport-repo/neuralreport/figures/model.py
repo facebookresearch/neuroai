@@ -27,11 +27,7 @@ import numpy as np
 import pydantic
 from exca import steps
 
-from .._participants import (
-    _participant_set,
-    _participant_short_id_map,
-    _participant_sort_key,
-)
+from .. import _participants
 from ..config import StudyValidation
 from . import _sections
 from ._filedir import _fig_to_svg, _wrap_html5_fragment
@@ -142,24 +138,25 @@ class ReportFigures(pydantic.BaseModel):
 
     def _all_scored_participants(self) -> list[str]:
         if "scored" not in self._memo:
-            scores_sets = _participant_set(self._scores("decoding")) or _participant_set(
-                self._scores("encoding")
+            scores_sets = _participants._participant_set(
+                self._scores("decoding")
+            ) or _participants._participant_set(self._scores("encoding"))
+            self._memo["scored"] = sorted(
+                scores_sets, key=_participants._participant_sort_key
             )
-            self._memo["scored"] = sorted(scores_sets, key=_participant_sort_key)
         return self._memo["scored"]
 
     def _union_participants(self) -> list[str]:
-        """Union of decoding/encoding participants (matches the report's mapping).
-
-        The report builds its short-id mapping from the union of all scored
-        participants, so the comparison-widget filenames must use the same union to
-        keep ``Participant NN`` labels consistent across sections.
-        """
+        """Include unscored recording participants, using the report's ID mapping."""
         if "union" not in self._memo:
-            union = _participant_set(self._scores("decoding")) | _participant_set(
-                self._scores("encoding")
+            events = (
+                self._events()
+                if self.study is not None or "events" in self._memo
+                else None
             )
-            self._memo["union"] = sorted(union, key=_participant_sort_key)
+            self._memo["union"] = _participants._report_participants(
+                self._scores("decoding"), self._scores("encoding"), events
+            )
         return self._memo["union"]
 
     def _scores(self, which: str) -> xarray.DataArray | None:
@@ -421,12 +418,23 @@ class ReportFigures(pydantic.BaseModel):
         yielding the cached :class:`FileDir` directory ``Path`` when a backend is
         configured, or the raw ``{filename: content}`` mapping when uncached.
 
-        Sections whose scores are missing or whose cohort node identities cannot
-        be verified are skipped before cache lookup. Skipped sections yield no
-        item, so callers must tolerate an iterator shorter than *sections*.
+        Sections missing an event source or required scores, or whose cohort
+        node identities cannot be verified, are skipped before cache lookup.
+        Skipped sections yield no item, so callers must tolerate an iterator
+        shorter than *sections*.
         """
         for section in sections:
             if section == _sections.SECTION_CONNECTIVITY and self.fmri:
+                continue
+            if (
+                section in (_sections.SECTION_EVOKED, _sections.SECTION_DROP_GRID)
+                and self.study is None
+                and "events" not in self._memo
+            ):
+                logger.warning(
+                    "Figure section %r has no event source; skipping it without caching.",
+                    section,
+                )
                 continue
             if not self._section_has_scores(section):
                 logger.warning(
@@ -488,7 +496,7 @@ class ReportFigures(pydantic.BaseModel):
         if not per_participant_figs:
             return {}
         all_participants = self._union_participants()
-        participant_short_id = _participant_short_id_map(all_participants)
+        participant_short_id = _participants._participant_short_id_map(all_participants)
         return _evoked_panel_files(
             per_participant_figs,
             all_participants=all_participants,
@@ -578,14 +586,14 @@ class ReportFigures(pydantic.BaseModel):
         metric = self.enc_metric
         title = "Encoding"
         all_participants = self._union_participants()
-        participant_short_id = _participant_short_id_map(all_participants)
+        participant_short_id = _participants._participant_short_id_map(all_participants)
         try:
             events, ambiguous = self._encoding_source_events()
             if self.fmri:
                 return self._fmri_comparison_files(
                     scores, events, ambiguous, all_participants, participant_short_id
                 )
-            participants = _participant_set(scores)
+            participants = _participants._participant_set(scores)
             per_participant_figs, _, _, _ = self._prewalk()
             score_names = self._sensor_score_names(
                 scores, events, participants - ambiguous, per_participant_figs
@@ -637,9 +645,9 @@ class ReportFigures(pydantic.BaseModel):
         if mesh is None or mesh not in _FSAVERAGE_HEMI_VERTICES:
             return {}
         extractor = self.neuro_extractor
-        if not isinstance(extractor, FmriExtractor) or ambiguous & _participant_set(
-            scores
-        ):
+        if not isinstance(
+            extractor, FmriExtractor
+        ) or ambiguous & _participants._participant_set(scores):
             logger.warning(
                 "fMRI encoding maps withheld: source or simultaneous triggers cannot be verified."
             )
@@ -648,7 +656,7 @@ class ReportFigures(pydantic.BaseModel):
         source = selected._filter_events(selected._event_types_helper.extract(events))
         if not all(isinstance(event, Fmri) for event in source):
             return {}
-        score_subjects = _participant_set(scores)
+        score_subjects = _participants._participant_set(scores)
         recordings = [
             event
             for event in source
@@ -876,7 +884,7 @@ class ReportFigures(pydantic.BaseModel):
 
         per_participant_figs, _, participant_bads, _ = self._prewalk()
         all_participants = self._union_participants()
-        participant_short_id = _participant_short_id_map(all_participants)
+        participant_short_id = _participants._participant_short_id_map(all_participants)
 
         files: dict[str, str] = {}
         for participant_id in all_participants:

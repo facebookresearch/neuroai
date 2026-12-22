@@ -309,9 +309,9 @@ def test_remove_incomplete_segments_per_extractor() -> None:
         {"trig": trig, "opt": opt}, segments, remove_incomplete_segments=True
     )
     assert len(ds) == 1
-    # a required extractor not aggregating on the trigger still needs the events
-    req = ns.extractors.Pulse(event_types="Word", aggregation="sum")
-    with pytest.raises(ValueError, match="1 segments are missing events of type Word"):
+    # a required extractor not aggregating on the trigger still needs events (any type)
+    req = ns.extractors.Pulse(event_types=("Word", "Image"), aggregation="sum")
+    with pytest.raises(ValueError, match="1 segments are missing events of type"):
         dl.SegmentDataset({"trig": trig, "req": req}, segments)
 
 

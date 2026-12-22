@@ -12,6 +12,9 @@ import typing as tp
 from pathlib import Path
 
 import exca
+import mne
+import numpy as np
+import pandas as pd
 import pydantic
 import pytest
 from exca.steps import backends
@@ -36,6 +39,7 @@ from neuralreport.cache_urls import served_path
 from neuralreport.config import _resolve_validation
 from neuralreport.figures import _sections, _steps
 from neuralreport.neural_report import _collect_results
+from neuralreport.report._assemble import ReportContext
 from neuralreport.report._common import _figure_section_url
 from neuralreport.verdict import build_summary
 from neuralset.events import study
@@ -433,6 +437,74 @@ def _stub_render(
     return seen
 
 
+@pytest.mark.parametrize("with_scores", [False, True])
+def test_evoked_render_includes_unscored_participants(
+    with_scores: bool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    v = StudyValidation(event_type="Stimulus", evoked={})
+    events = pd.DataFrame({"subject": ["Demo/100", "Demo/2"]})
+    scores = (
+        _make_synthetic_scores(n_subjects=1).assign_coords(subject=["Demo/100"])
+        if with_scores
+        else None
+    )
+    rf = figures.ReportFigures(
+        validation=v, figures_backend=backends.Cached(folder=tmp_path)
+    )
+    rf.inject_results(events=events, decoding_scores=scores)
+    evoked = mne.EvokedArray(
+        np.ones((2, 10)) * 1e-6,
+        mne.create_info(["Fz", "Cz"], 100.0, "eeg"),
+        tmin=-0.1,
+    )
+
+    def participant_evokeds(
+        self: figures.ReportFigures, participants: tp.Sequence[str]
+    ) -> tp.Iterator[tuple]:
+        assert list(participants) == ["Demo/2", "Demo/100"]
+        return iter([(evoked, "ERP", True)] * len(participants))
+
+    monkeypatch.setattr(figures.ReportFigures, "participant_evokeds", participant_evokeds)
+    ctx = ReportContext.build(
+        study_cls=study.STUDIES["Test2023Meg"],
+        validation=v,
+        decoding_scores=scores,
+        encoding_scores=None,
+        events=events,
+        study_path=None,
+        events_url_map={},
+        report_figures=rf,
+        summary=None,
+        output_dir=tmp_path,
+        served_root=tmp_path,
+    )
+    assert ctx.all_participants == rf._union_participants() == ["Demo/2", "Demo/100"]
+    assert ctx.participant_short_id == {"Demo/2": "002", "Demo/100": "100"}
+    assert rf._section_has_scores(figures.SECTION_DROP_GRID)
+    (rendered,) = list(rf.render([figures.SECTION_EVOKED]))
+    assert {p.name for p in Path(str(rendered)).glob("*.svg")} == {
+        "002.svg",
+        "100.svg",
+        "grand_average.svg",
+    }
+
+
+@pytest.mark.parametrize("section", [figures.SECTION_EVOKED, figures.SECTION_DROP_GRID])
+def test_render_skips_missing_event_source_without_caching(
+    section: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rf = _cached_figures(tmp_path)
+    seen = _stub_render(rf, monkeypatch, {"x.svg": "<svg/>"})
+    assert list(rf.render([section])) == []
+    assert seen == []
+    assert not list(tmp_path.iterdir())
+
+    rf.inject_results(events=pd.DataFrame({"subject": ["Demo/1"]}))
+    (rendered,) = list(rf.render([section]))
+    assert seen == [section]
+    assert (Path(str(rendered)) / "x.svg").read_text("utf-8") == "<svg/>"
+
+
 def test_render_skips_a_scoreless_section_without_caching_it(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -468,9 +540,7 @@ def test_connectivity_render_checks_modality_before_cache_lookup(
     assert (Path(str(rendered)) / "c.svg").is_file()
 
 
-@pytest.mark.parametrize(
-    "section", ["decoding", "encoding", "evoked", "drop_grid", "sensor_3d"]
-)
+@pytest.mark.parametrize("section", ["decoding", "encoding", "sensor_3d"])
 def test_every_score_derived_section_is_skipped_when_unscored(
     section: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -555,11 +625,11 @@ def test_highlight_toml_token_classes() -> None:
 def test_render_step_cache_schemas() -> None:
     assert _sections._SECTION_SCHEMA == {
         _sections.SECTION_DECODING: 1,
-        _sections.SECTION_ENCODING: 3,
-        _sections.SECTION_EVOKED: 1,
-        _sections.SECTION_DROP_GRID: 1,
+        _sections.SECTION_ENCODING: 4,
+        _sections.SECTION_EVOKED: 2,
+        _sections.SECTION_DROP_GRID: 2,
         _sections.SECTION_CONNECTIVITY: 3,
-        _sections.SECTION_SENSOR_3D: 2,
+        _sections.SECTION_SENSOR_3D: 3,
     }
     assert _sections._EVOKED_BUILD_SCHEMA == 1
     assert _steps._EvokedBuildStep.model_fields["schema_version"].default == 0
