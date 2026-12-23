@@ -382,6 +382,287 @@ class DeterministicSplit(EventsTransform):
         return events
 
 
+class PredefinedSplit(EventsTransform):
+    """Assign train/test labels based on a predefined split, and optionally split train into
+    validation as well.
+
+    Parameters
+    ----------
+    event_type : str | None
+        If provided, only split events of this type.
+    test_split_query : str | None
+        If provided, query used to create a test split.
+    col_name : str
+        Column name to use for the created split.
+    valid_split_query : str | None
+        If provided, query selecting the training events moved to validation,
+        in place of the random ``valid_split_by`` draw.
+    valid_split_ratio : float
+        Ratio of the **training set** to use for validation. CAUTION: This is unlike the other
+        splitter (e.g. SklearnSplit) where the validation split is a ratio of the entire dataset.
+    valid_from_test : bool
+        Carve the validation split out of the **test** split instead: its
+        ``valid_split_by`` groups whose seeded hash score (``valid_random_state``) is
+        below ``valid_split_ratio``, a ratio of the test groups. A group's split depends
+        on its own value only, so the tasks of one dataset agree on the groups they
+        share, and val + test stay the size of the test split.
+    valid_remove_regex : str | None
+        With ``valid_from_test``, matches removed from each group value before it is
+        hashed (e.g. ``"^[^/]+/"``, the ``<study>/`` prefix of subject IDs, so that one
+        participant in two studies of a dataset gets the same split).
+    test_random_state : int | None
+        Unused - for compatibility with SklearnSplit.
+    """
+
+    event_type: str | None = None
+    test_split_query: str | None
+    col_name: str = "split"
+
+    valid_split_query: str | None = None
+    valid_split_by: str | None = "timeline"
+    valid_split_ratio: float = 0.2
+    valid_random_state: int = 33
+    valid_from_test: bool = False
+    valid_remove_regex: str | None = None
+    test_random_state: int | None = None
+
+    def model_post_init(self, __context: tp.Any) -> None:
+        super().model_post_init(__context)
+        if self.valid_from_test and (
+            self.valid_split_query is not None or self.valid_split_by in (None, "_index")
+        ):
+            raise ValueError(
+                "valid_from_test draws valid_split_by groups: no valid_split_query, "
+                f"and a group column (got valid_split_by={self.valid_split_by!r})"
+            )
+
+    def _run(self, events: pd.DataFrame) -> pd.DataFrame:
+        events = events.copy()
+        if self.event_type is not None:
+            unused_events = events[events.type != self.event_type]
+            events = events[events.type == self.event_type]
+
+        if self.test_split_query is not None:
+            test_inds = events.query(self.test_split_query).index
+            events[self.col_name] = "train"
+            events.loc[test_inds, self.col_name] = "test"
+
+        if self.col_name not in events or "test" not in events[self.col_name].values:
+            raise ValueError("Predefined train/test split required.")
+
+        if self.valid_from_test:
+            test_events = events[events[self.col_name] == "test"]
+            groups = test_events[self.valid_split_by].dropna().unique()
+            regex = self.valid_remove_regex
+            keys = {
+                g: str(g) if regex is None else re.sub(regex, "", str(g)) for g in groups
+            }
+            valid_groups = {
+                group
+                for group, key in keys.items()
+                if _utils.hash_score(key, self.valid_random_state, "val")
+                < self.valid_split_ratio
+            }
+            if not valid_groups:
+                raise ValueError(
+                    "Empty validation set, try increasing `valid_split_ratio`."
+                )
+            in_valid = test_events[self.valid_split_by].isin(valid_groups).to_numpy()
+            events.loc[test_events.index[in_valid], self.col_name] = "val"
+        elif self.valid_split_query is not None:
+            train_events = events[events[self.col_name] == "train"]
+            valid_inds = train_events.query(self.valid_split_query).index
+            if valid_inds.empty:
+                raise ValueError(
+                    f"valid_split_query={self.valid_split_query!r} selects no training "
+                    f"events; the test query already took "
+                    f"{(events[self.col_name] == 'test').sum()} of {len(events)}"
+                )
+            events.loc[valid_inds, self.col_name] = "val"
+        # Optionally assign random samples of train to validation split
+        elif self.valid_split_by is not None:
+            train_events = events[events[self.col_name] == "train"]
+            if self.valid_split_by == "_index":
+                if "_index" not in train_events.columns:
+                    train_events = train_events.copy()
+                    train_events["_index"] = range(len(train_events))
+                    events.loc[train_events.index, "_index"] = train_events["_index"]
+            # sorted (by string, then type): the split must not depend on the order
+            # of the events; indexing keeps mixed-type values as objects
+            groups = np.asarray(train_events[self.valid_split_by].dropna().unique())
+            order = sorted(
+                range(len(groups)),
+                key=lambda i: (str(groups[i]), type(groups[i]).__name__),
+            )
+            train_groups = groups[order]
+            train, valid = train_test_split(
+                train_groups,
+                test_size=self.valid_split_ratio,
+                random_state=self.valid_random_state,
+            )
+            if len(valid) == 0:
+                raise ValueError(
+                    "Empty validation set, try increasing `valid_split_ratio`."
+                )
+            split_mapping = {
+                **dict.fromkeys(train, "train"),
+                **dict.fromkeys(valid, "val"),
+            }
+            train_events.loc[:, self.col_name] = train_events[
+                self.valid_split_by
+            ].replace(split_mapping)
+            events.loc[train_events.index, self.col_name] = train_events[self.col_name]
+
+        if self.event_type is not None:
+            events = pd.concat([unused_events, events], ignore_index=True, axis=0)
+
+        return events
+
+
+class ChronologicalSplit(EventsTransform):
+    """Assign train/val/test by onset order, independently within each group.
+
+    Cuts each group's events into contiguous stretches: a held-out window
+    holding test between two halves of val, and train over whatever lies
+    either side of it.  Train therefore never abuts test, so segments that
+    overlap in time cannot straddle the two.  Ratios apply to event counts,
+    not to elapsed seconds.
+
+    Parameters
+    ----------
+    event_type : str
+        Event type to split, subclasses included.  Other rows are left
+        untouched; only the trigger events' split is read downstream.
+    group_by : str | list[str]
+        Column(s) cut independently, one contiguous timeline per value
+        (e.g. ``[timeline, code]`` cuts every label block of recordings
+        whose labels come in blocks).
+    query : str | None
+        Only the ``event_type`` events this query selects are cut; the
+        others keep their labels (e.g. ``split == 'train'`` after a
+        ``PredefinedSplit`` that held out test).
+    valid_split_ratio : float
+        Fraction of each group's events, halved either side of test.
+    test_split_ratio : float
+        Fraction of each group's events, taken from the middle of the
+        held-out window; ``0`` holds out val alone.
+    fold : int
+        How many held-out windows back from the end of the recording to cut,
+        so ``0`` holds out the latest events and the windows of successive
+        folds are disjoint.  80/10/10 therefore offers five folds.
+    stratify_by : str | None
+        Column every value of which val and test must each hold, else the
+        split raises.
+    col_name : str
+        Column the split labels are written to.
+    """
+
+    event_type: str = "Word"
+    group_by: str | list[str] = "timeline"
+    query: str | None = None
+    valid_split_ratio: float = pydantic.Field(
+        0.1, strict=True, gt=0.0, le=1.0, allow_inf_nan=False
+    )
+    test_split_ratio: float = pydantic.Field(
+        0.1, strict=True, ge=0.0, le=1.0, allow_inf_nan=False
+    )
+    fold: int = pydantic.Field(0, strict=True, ge=0)
+    stratify_by: str | None = None
+    col_name: str = "split"
+
+    def model_post_init(self, __context: tp.Any) -> None:
+        super().model_post_init(__context)
+        total = self._held
+        if total >= 1.0:
+            raise ValueError(
+                f"valid_split_ratio + test_split_ratio must be < 1.0 to leave a "
+                f"non-empty train split, got {total}"
+            )
+        if (self.fold + 1) * total > 1.0 + 1e-9:
+            raise ValueError(
+                f"fold={self.fold} slides the held-out {total:.0%} off the start of "
+                f"the recording; that window fits {int(1.0 / total)} times, so fold "
+                f"must be at most {int(1.0 / total) - 1}"
+            )
+
+    @property
+    def _held(self) -> float:
+        return self.valid_split_ratio + self.test_split_ratio
+
+    def _cuts(self, n: int, start: float) -> tuple[int, int, int, int]:
+        half = self.valid_split_ratio / 2
+        bounds = np.cumsum([start, half, self.test_split_ratio, half])
+        val_start, test_start, test_end, val_end = (round(n * b) for b in bounds)
+        return val_start, test_start, test_end, val_end
+
+    def _locate(self, group: tp.Any, ordered: pd.DataFrame) -> tuple[int, int, int, int]:
+        """Cut points of the window this group's fold holds out."""
+        start = max(1.0 - (self.fold + 1) * self._held, 0.0)
+        cuts = self._cuts(len(ordered), start)
+        val_start, test_start, test_end, val_end = cuts
+        if (
+            test_start == val_start
+            or (self.test_split_ratio > 0 and test_end == test_start)
+            or val_end == test_end
+            or (val_start == 0 and val_end == len(ordered))
+        ):
+            raise ValueError(
+                f"{self.group_by}={group!r} has {len(ordered)} {self.event_type} "
+                f"events, too few to cut into {1.0 - self._held:.0%} train and a "
+                f"held-out {self.valid_split_ratio / 2:.1%}/"
+                f"{self.test_split_ratio:.0%}/{self.valid_split_ratio / 2:.1%} "
+                f"val/test/val window without an empty split"
+            )
+        if self.stratify_by is not None:
+            column = ordered[self.stratify_by]
+            val = set(column.iloc[val_start:test_start]) | set(
+                column.iloc[test_end:val_end]
+            )
+            test = set(column.iloc[test_start:test_end])
+            held = val & test if self.test_split_ratio > 0 else val
+            missing = set(column.dropna()) - held
+            if missing:
+                raise ValueError(
+                    f"{self.group_by}={group!r}: fold {self.fold}'s held-out window "
+                    f"lacks {self.stratify_by} {sorted(missing)} in val or test, too "
+                    f"rare or too clustered in time there; pick another fold or "
+                    f"leave stratify_by unset"
+                )
+        return cuts
+
+    def _run(self, events: pd.DataFrame) -> pd.DataFrame:
+        group_by = [self.group_by] if isinstance(self.group_by, str) else self.group_by
+        for column in (*group_by, self.stratify_by):
+            if column is not None and column not in events.columns:
+                raise KeyError(
+                    f"no {column!r} column to split on; got {sorted(events.columns)}"
+                )
+        events = events.copy()
+        names = ev.EventTypesHelper(self.event_type).names
+        selected = events[events.type.isin(names)]
+        if self.query is not None:
+            selected = selected.query(self.query)
+        if selected.empty:
+            raise ValueError(
+                f"no {self.event_type} events to split (query={self.query!r}); got "
+                f"types {sorted(events.type.unique())}"
+            )
+        if self.col_name not in events.columns:
+            events[self.col_name] = None
+        # an all-NaN column from an earlier step is float64, which rejects labels
+        events[self.col_name] = events[self.col_name].astype(object)
+
+        for group, rows in selected.groupby(self.group_by):
+            ordered = rows.sort_values("start")
+            val_start, test_start, test_end, val_end = self._locate(group, ordered)
+            index = ordered.index
+            events.loc[index, self.col_name] = "train"
+            events.loc[index[val_start:val_end], self.col_name] = "val"
+            events.loc[index[test_start:test_end], self.col_name] = "test"
+
+        return events
+
+
 class SimilaritySplitter(base.BaseModel):
     """Split events so that identical and similar events share a split, to avoid
     data leakage, from an agglomerative clustering of their static embeddings.

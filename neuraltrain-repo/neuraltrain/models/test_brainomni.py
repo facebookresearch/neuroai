@@ -6,6 +6,7 @@
 
 import copy
 import typing as tp
+from unittest import mock
 
 import braindecode.models
 import mne
@@ -71,11 +72,11 @@ def _channel_positions(info: mne.Info, batch_size: int) -> torch.Tensor:
             neuro=ns.extractors.EegExtractor(), n_spatial_dims=3, normalize=None
         )
     else:
-        extractor = ns.extractors.MegChannelPositions(
+        extractor = ns.extractors.MegChannelFeatures(
             neuro=ns.extractors.MegExtractor(), coord_frame="device", normalize=None
         )
     ta = ns.extractors.neuro.MneTimedArray.from_native(raw)
-    return extractor._compute_positions(ta).expand(batch_size, -1, -1)
+    return extractor._per_recording(mock.Mock(), ta).expand(batch_size, -1, -1)
 
 
 class _PassThroughQuantizer(torch.nn.Module):

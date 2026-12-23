@@ -6,14 +6,13 @@
 
 import torch
 
-from neuralset.extractors import ChannelPositions, MegChannelPositions
+from neuralset.extractors import ChannelPositions, IeegChannelFeatures, MegChannelFeatures
 
 from .device_pos_embedding import (
     ChannelFeatureEmbeddings,
     MegSensorEmbeddings,
     _MegSensorXyzEmbeddingModule,
 )
-from .extractors import ChannelFeatures
 from .named import NamedTensor
 from .pos_embedding import ChannelPositionEmbeddings
 
@@ -22,7 +21,7 @@ def test_xyz_encoding_shares_the_position_code() -> None:
     hidden, invalid = 24, ChannelPositions.INVALID_VALUE
     torch.manual_seed(0)
     xyz = torch.randn(2, 3, 3) * 0.05  # meters, e.g. MNI
-    sensor = torch.randn(2, 3, MegChannelPositions.N_FEATURES)
+    sensor = torch.randn(2, 3, MegChannelFeatures.N_FEATURES)
     sensor[..., :3] = xyz
     xyz[1, 2] = sensor[1, 2] = invalid  # a padding channel
     tokens = NamedTensor(
@@ -64,8 +63,8 @@ def test_unknown_positions_get_one_learned_code() -> None:
 
 
 def test_ieeg_channels_without_a_position_get_the_unknown_code() -> None:
-    hidden, invalid = 16, ChannelFeatures.INVALID_VALUE
-    n = ChannelFeatures.N_FEATURES
+    hidden, invalid = 16, IeegChannelFeatures.INVALID_VALUE
+    n = IeegChannelFeatures.N_FEATURES
     features = torch.full((1, 3, n), invalid)
     features[0, 0, :3] = torch.tensor([0.01, -0.02, 0.03])  # located contact
     features[0, 1, -1] = 0  # a typed contact without position or region

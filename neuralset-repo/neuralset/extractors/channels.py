@@ -15,10 +15,12 @@ import numpy as np
 import pydantic
 import torch
 from exca import MapInfra
+from scipy import spatial
 
 from neuralset import utils
 from neuralset.base import TimedArray
 from neuralset.events import etypes
+from neuralset.events.utils import SpecialLoader
 
 from . import batch_transforms
 from ._atlases import DKT_ATLAS
@@ -587,8 +589,41 @@ class ChannelPositions(_PerChannelStatic, _PositionOptions):
         return positions
 
 
-class MegChannelPositions(ChannelPositions):
-    """MEG channel positions augmented with sensor direction and coil class.
+class BaseChannelFeatures(ChannelPositions):
+    """3D channel positions followed by feature columns of the device, one row per
+    channel, laid out as :attr:`FEATURE_LAYOUT` (column group -> number of columns)."""
+
+    n_spatial_dims: tp.Literal[3] = 3
+    normalize: tp.Literal["min_max", "center_and_scale"] | None = None
+
+    FEATURE_LAYOUT: tp.ClassVar[dict[str, int]]
+    N_FEATURES: tp.ClassVar[int]
+
+    def model_post_init(self, log__: tp.Any) -> None:
+        super().model_post_init(log__)
+        if self.include_ref_eeg or self.include_optodes:
+            raise ValueError(
+                f"{type(self).__name__} holds one position per channel; "
+                "set include_ref_eeg=False and include_optodes=False"
+            )
+
+    def _positions(self, event: etypes.MneRaw, ta: MneTimedArray) -> torch.Tensor:
+        """``(channels, 3)`` positions of the recording's channels."""
+        return self._compute_positions(ta)
+
+    def _features(
+        self, event: etypes.MneRaw, ta: MneTimedArray, positions: torch.Tensor
+    ) -> torch.Tensor:
+        """``(channels, N_FEATURES - 3)`` columns after the ``positions``."""
+        raise NotImplementedError
+
+    def _per_recording(self, event: etypes.MneRaw, ta: MneTimedArray) -> torch.Tensor:
+        positions = self._positions(event, ta)
+        return torch.cat([positions, self._features(event, ta, positions)], dim=-1)
+
+
+class MegChannelFeatures(BaseChannelFeatures):
+    """MEG channel positions followed by sensor direction and coil class.
 
     Channels of a Neuromag triplet (one magnetometer, two planar gradiometers)
     share the same location, so positions alone cannot tell them apart. Each row
@@ -615,7 +650,6 @@ class MegChannelPositions(ChannelPositions):
     """
 
     event_types: tp.Literal["Meg"] = "Meg"
-    n_spatial_dims: tp.Literal[3] = 3
     normalize: tp.Literal["min_max", "center_and_scale"] | None = "center_and_scale"
     coil_class_source: tp.Literal["channel_type", "coil_type"] = "channel_type"
 
@@ -631,15 +665,13 @@ class MegChannelPositions(ChannelPositions):
     def model_post_init(self, log__: tp.Any) -> None:
         if self.neuro is not None and not isinstance(self.neuro, MegExtractor):
             raise ValueError(
-                "MegChannelPositions requires a MegExtractor as neuro, got "
+                "MegChannelFeatures requires a MegExtractor as neuro, got "
                 f"{type(self.neuro).__name__}."
             )
         super().model_post_init(log__)
-        if self.include_ref_eeg:
-            raise ValueError("include_ref_eeg is not supported for MEG")
         if self.zero_unknown:
             raise ValueError(
-                "zero_unknown=True is not supported for MegChannelPositions, which "
+                "zero_unknown=True is not supported for MegChannelFeatures, which "
                 "detects channels without a position by their INVALID_VALUE rows."
             )
         if self.normalize == "min_max":
@@ -648,23 +680,20 @@ class MegChannelPositions(ChannelPositions):
                 "positions relative to coil directions; use 'center_and_scale' or None."
             )
 
-    def _compute_positions(
-        self,
-        ta: MneTimedArray,
-        ch_locs: np.ndarray | None = None,
-        coil_types: list[int] | None = None,
-    ) -> torch.Tensor:
-        if ch_locs is None:
-            ch_locs = self._get_ch_locs(ta)
-        positions = super()._compute_positions(ta, ch_locs)
-        invalid = (positions == self.INVALID_VALUE).all(dim=-1)
+    def _positions(self, event: etypes.MneRaw, ta: MneTimedArray) -> torch.Tensor:
+        positions = super()._positions(event, ta)
         # unknown (all 0, unknown_recordings) non-sensor channels: as padding
         sensors = torch.from_numpy(np.isin(ta.ch_types, self.COIL_CLASSES))
-        invalid |= (positions == 0).all(dim=-1) & ~sensors
-        valid = ~invalid.numpy()
+        positions[(positions == 0).all(dim=-1) & ~sensors] = self.INVALID_VALUE
+        return positions
+
+    def _features(
+        self, event: etypes.MneRaw, ta: MneTimedArray, positions: torch.Tensor
+    ) -> torch.Tensor:
+        valid = ~(positions == self.INVALID_VALUE).all(dim=-1).numpy()
+        ch_locs = self._get_ch_locs(ta)
         # sensors without a frame (no dev_head_t, coord_frame="mni"): no direction
         frameless = np.isnan(ch_locs[:, :3]).any(axis=1)
-        ch_locs = ch_locs.astype(np.float32)
         missing = valid & ~frameless & ~np.isfinite(ch_locs[:, 3:12]).all(axis=1)
         if missing.any():
             names = [ta.ch_names[i] for i in np.flatnonzero(missing)]
@@ -681,31 +710,26 @@ class MegChannelPositions(ChannelPositions):
             )
         classes = ch_types
         if self.coil_class_source == "coil_type":
-            if coil_types is None:
-                coil_types = [int(c) for c in ta.header["ch_coil_types"].split(",")]
             classes = [
                 "mag" if t == "mag" and c in _MAG_COILS else "grad"
-                for t, c in zip(ch_types, coil_types)
+                for t, c in zip(ch_types, self._coil_types(event, ta))
             ]
         features = np.zeros((len(ta.ch_names), self.N_FEATURES - 3), np.float32)
+        features[~valid] = self.INVALID_VALUE
         for i in np.flatnonzero(valid):
             is_grad = ch_types[i] == "grad"
             if not frameless[i]:
                 features[i, :3] = ch_locs[i, 3:6] if is_grad else ch_locs[i, 9:12]
             features[i, 3 + self.COIL_CLASSES.index(classes[i])] = 1.0
-        out = torch.cat([positions, torch.from_numpy(features)], dim=-1)
-        out[invalid] = self.INVALID_VALUE
-        return out
+        return torch.from_numpy(features)
 
-    def _per_recording(self, event: etypes.MneRaw, ta: MneTimedArray) -> torch.Tensor:
-        coil_types = None
-        if self.coil_class_source == "coil_type" and "ch_coil_types" not in ta.header:
-            # cache written before its header kept coil types
-            coils = {
-                ch["ch_name"]: int(ch["coil_type"]) for ch in event.read().info["chs"]
-            }
-            coil_types = [coils[name] for name in ta.ch_names]
-        return self._compute_positions(ta, coil_types=coil_types)
+    @staticmethod
+    def _coil_types(event: etypes.MneRaw, ta: MneTimedArray) -> list[int]:
+        if "ch_coil_types" in ta.header:
+            return [int(c) for c in ta.header["ch_coil_types"].split(",")]
+        # cache written before its header kept coil types
+        coils = {ch["ch_name"]: int(ch["coil_type"]) for ch in event.read().info["chs"]}
+        return [coils[name] for name in ta.ch_names]
 
 
 _MAG_COILS = {
@@ -893,6 +917,266 @@ class ChannelRegions(_PerChannelStatic):
         if all(side in self._codes for side in lateral):
             return [self._codes[side] for side in lateral]
         return []
+
+
+class IeegChannelFeatures(BaseChannelFeatures):
+    """iEEG channel positions followed by region and type ids, each where known.
+
+    Each row is laid out as :attr:`FEATURE_LAYOUT`: the ``position`` of
+    :class:`~neuralset.extractors.ChannelPositions`, the ``region`` codes of the
+    channel's label in ``atlas`` (as :class:`~neuralset.extractors.ChannelRegions`:
+    the anode's for a bipolar channel, both hemispheres' for a hemisphere-less
+    label such as ``ctx-precentral``),
+    and the ``type`` index in :attr:`~neuralset.extractors.ChannelType.CH_TYPES`
+    unless the study wrote ``{"ch_types_unknown": true}``. Features a recording
+    does not provide are ``INVALID_VALUE``.
+    """
+
+    atlas: list[str] = list(DKT_ATLAS)
+
+    FEATURE_LAYOUT: tp.ClassVar[dict[str, int]] = {
+        "position": 3,
+        "region": ChannelRegions.MAX_CODES,
+        "type": 1,
+    }
+    N_FEATURES: tp.ClassVar[int] = sum(FEATURE_LAYOUT.values())
+
+    _regions: ChannelRegions = pydantic.PrivateAttr()
+
+    def model_post_init(self, log__: tp.Any) -> None:
+        super().model_post_init(log__)
+        self._regions = ChannelRegions(atlas=self.atlas)
+
+    def _label_codes(self, label: str) -> list[int]:
+        if codes := self._regions._label_codes(label):
+            return codes
+        raise ValueError(
+            f"label {label!r} is missing from the atlas, with or without a "
+            f"hemisphere; set {type(self).__name__}.atlas to the atlas the study labels "
+            "its channels in"
+        )
+
+    def _features(
+        self, event: etypes.MneRaw, ta: MneTimedArray, positions: torch.Tensor
+    ) -> torch.Tensor:
+        # event.read(): the cached TimedArray header has no field for a label
+        description = event.read().info["description"]
+        n_region = self.FEATURE_LAYOUT["region"]
+        features = torch.full((len(ta.ch_names), self.N_FEATURES - 3), self.INVALID_VALUE)
+        labels = _channel_labels(ta.ch_names, _parse_ch_regions(description))
+        for row, label in enumerate(labels):
+            if label:
+                codes = self._label_codes(label)
+                features[row, : len(codes)] = torch.tensor(codes, dtype=features.dtype)
+        if not _parse_ch_types_unknown(description):
+            ch_types = ChannelType.CH_TYPES
+            features[:, n_region] = torch.tensor(
+                [
+                    ch_types.index(t) if t in ch_types else self.INVALID_VALUE
+                    for t in ta.ch_types
+                ]
+            )
+        return features
+
+
+#: FreeSurfer's published MNI152 -> MNI305 (fsaverage) affine (mm)
+MNI152_TO_MNI305 = np.array(
+    [
+        [1.0022, 0.0071, -0.0177, 0.0528],
+        [-0.0146, 0.9990, 0.0027, -1.5519],
+        [0.0129, 0.0094, 1.0027, -1.2012],
+        [0.0, 0.0, 0.0, 1.0],
+    ]
+)
+#: frames of per-channel coordinates on the cortex (moved to the nearest scalp point)
+CORTEX_FRAMES = ("mni_cortex", "mni152_cortex")
+
+
+@functools.cache
+def fsaverage_scalp() -> spatial.cKDTree:
+    """KD-tree of points about 1 mm apart on fsaverage's scalp (MNE's
+    ``fsaverage-head.fif``, MNI305 in meters)."""
+    path = Path(mne.__file__).parent / "data" / "fsaverage" / "fsaverage-head.fif"
+    surface = mne.read_bem_surfaces(path, verbose=False)[0]
+    corners = surface["rr"][surface["tris"]]  # shape: (triangles, 3, 3)
+    steps = 9  # edges of ~9 mm
+    grid = [(i, j, steps - i - j) for i in range(steps + 1) for j in range(steps + 1 - i)]
+    weights = np.array(grid) / steps  # barycentric
+    return spatial.cKDTree(np.einsum("wk,tkd->twd", weights, corners).reshape(-1, 3))
+
+
+def mni152_to_mni305(points: np.ndarray) -> np.ndarray:
+    """``(n, 3)`` MNI152 points (m) in MNI305 (:data:`MNI152_TO_MNI305`, in mm)."""
+    return mne.transforms.apply_trans(MNI152_TO_MNI305, points * 1000) / 1000
+
+
+class _LandmarkError(ValueError):
+    """Landmarks missing, or in no power-of-10 relation to the channel positions that
+    the unit fix knows (1 or 1e6)."""
+
+
+def _landmark_head_trans(dig: list | None, positions: np.ndarray) -> np.ndarray:
+    """4 x 4 transform of ``positions`` (m, as the recording stores them) to MNE's
+    head frame, from the nasion / LPA / RPA of ``dig`` after a power-of-10 unit fix."""
+    fids = {int(d["ident"]): d["r"] for d in dig or [] if int(d["kind"]) == 1}
+    if not {1, 2, 3} <= set(fids):
+        raise _LandmarkError("no nasion / LPA / RPA in the recording's dig")
+    ratio = np.median(np.linalg.norm([fids[i] for i in (1, 2, 3)], axis=1))
+    ratio /= np.median(np.linalg.norm(positions, axis=1))
+    scale = 10.0 ** round(float(np.log10(ratio)))
+    if scale not in (1.0, 1e6):
+        raise _LandmarkError(f"landmarks {ratio:.3g} times the channel positions")
+    fids = {i: r / scale for i, r in fids.items()}
+    # LPA 1, nasion 2, RPA 3 (FIFFV_POINT_LPA / NASION / RPA)
+    return mne.transforms.get_ras_to_neuromag_trans(fids[2], fids[1], fids[3])
+
+
+class FnirsChannelFeatures(BaseChannelFeatures):
+    """fNIRS channel positions in MNI305 (source-detector midpoints, in meters: the frame
+    of every device's ``coord_frame="mni"``), followed by the columns of
+    :class:`IeegChannelFeatures`, always unknown (``INVALID_VALUE``).
+
+    ``frames`` (method -> studies) sets how a study's stored positions reach MNI305:
+
+    - ``"mni"``: they are there (MNI-native exports, NEMAR's estimated placements, 10-05
+      positions of MNE's ``colin27_1005``, whose native frame is fsaverage's);
+    - ``"mni_cortex"``: MNI305 positions projected onto the cortex (published
+      per-channel coordinates, at most :attr:`CORTEX_DEPTH` below the scalp), moved to
+      the nearest point of fsaverage's scalp, where the other studies' midpoints lie;
+    - ``"mni152_cortex"``: the same in MNI152 (the SPM / AAL frame most fNIRS
+      registration tools report), first moved to MNI305 by FreeSurfer's affine
+      (:data:`MNI152_TO_MNI305`, 2-3 mm);
+    - ``"head"``: MNE's head frame, moved by
+      :func:`neuralset.extractors.channels.fsaverage_head_to_mni` (as EEG's
+      ``coord_frame="mni"``), the frame of the paper placements the study classes
+      write into flat probe drawings (their ``FNIRS_PLACEMENT``,
+      :func:`neuralfetch.utils.fnirs_placement.place`);
+    - ``"landmarks"``: the head frame of the recording's own nasion / LPA / RPA (after a
+      power-of-10 unit fix; a left-handed frame gets its up axis flipped), then as
+      ``"head"``;
+    - ``"nemar_montage"``: not the stored positions but the study's
+      ``fsaverage_optodes(timeline)`` (NEMAR's fnirs-montage derivative: registered
+      or reported positions, else estimates at the region the dataset states).
+
+    ``anchors``, ``channel_coordinates`` and ``atlas``: ignored; kept so that earlier
+    checkpoints' configs load.
+
+    The channels of the other studies (flat drawings included), and
+    those of a recording whose midpoints lie more than ``max_scalp_distance`` (m,
+    median) from fsaverage's scalp (a wrong frame or unit; with a warning), get no
+    position: zeros with ``zero_unknown``, a position known to be unknown (the learned
+    code of ``ChannelPositionEmbeddings(unknown_position=True)``).
+    """
+
+    coord_frame: tp.Literal["mni"] = "mni"
+    zero_unknown: bool = True
+    frames: dict[
+        tp.Literal[
+            "mni", "mni_cortex", "mni152_cortex", "head", "landmarks", "nemar_montage"
+        ],
+        list[str],
+    ] = {}
+    # deprecated: anchors, channel_coordinates, atlas
+    anchors: dict[str, list[str]] = {}
+    channel_coordinates: dict[str, dict[str, tuple[float, float, float]]] = {}
+    atlas: list[str] = list(DKT_ATLAS)
+    max_scalp_distance: float = 0.02
+    CORTEX_DEPTH: tp.ClassVar[float] = 0.05
+    FEATURE_LAYOUT: tp.ClassVar[dict[str, int]] = IeegChannelFeatures.FEATURE_LAYOUT
+    N_FEATURES: tp.ClassVar[int] = IeegChannelFeatures.N_FEATURES
+
+    _methods: dict[str, str] = pydantic.PrivateAttr()
+
+    def model_post_init(self, log__: tp.Any) -> None:
+        super().model_post_init(log__)
+        self._methods = {}
+        for method, studies in self.frames.items():
+            for study in studies:
+                if self._methods.setdefault(study, method) != method:
+                    raise ValueError(f"{study} in two frames of {self.frames}")
+
+    def _positions(self, event: etypes.MneRaw, ta: MneTimedArray) -> torch.Tensor:
+        study = (event.extra or {}).get("study")
+        method = None if study is None else self._methods.get(study)
+        locs = np.array(ta.header["ch_locs"], dtype=np.float64)
+        if method == "nemar_montage":
+            mids = self._nemar_midpoints(event, ta.ch_names)
+        else:
+            mids = locs[:, :3]
+        located = np.isfinite(mids).all(axis=1) & (mids != 0).any(axis=1)
+        out = np.full_like(mids, np.nan)
+        flat = located.any() and np.ptp(mids[located, 2]) < 1e-6
+        if method is not None and located.any() and not flat:
+            try:
+                out[located] = self._to_mni(method, mids[located], event)
+            except _LandmarkError as error:
+                logger.warning("%s: a recording has no positions (%s)", study, error)
+            else:
+                distances, nearest = fsaverage_scalp().query(out[located])
+                limit = (
+                    self.CORTEX_DEPTH
+                    if method in CORTEX_FRAMES
+                    else self.max_scalp_distance
+                )
+                if not float(np.median(distances)) <= limit:
+                    logger.warning(
+                        "%s (%s): a recording %.3f m from fsaverage's scalp (median) "
+                        "has no positions",
+                        study,
+                        method,
+                        float(np.median(distances)),
+                    )
+                    out[:] = np.nan
+                elif method in CORTEX_FRAMES:
+                    out[located] = fsaverage_scalp().data[nearest]
+        unknown = 0.0 if self.zero_unknown else self.INVALID_VALUE
+        return torch.from_numpy(np.nan_to_num(out * self.factor, nan=unknown)).float()
+
+    def _features(
+        self, event: etypes.MneRaw, ta: MneTimedArray, positions: torch.Tensor
+    ) -> torch.Tensor:
+        return torch.full((len(ta.ch_names), self.N_FEATURES - 3), self.INVALID_VALUE)
+
+    @staticmethod
+    def _to_mni(method: str, mids: np.ndarray, event: etypes.MneRaw) -> np.ndarray:
+        """``mids`` (m) in MNI305 (on the cortex for a cortex frame)."""
+        if method in ("mni", "mni_cortex", "nemar_montage"):
+            return mids
+        if method == "mni152_cortex":
+            return mni152_to_mni305(mids)
+        if method == "landmarks":
+            trans = _landmark_head_trans(event.read().info["dig"], mids)
+            mids = mne.transforms.apply_trans(trans, mids)
+            if np.median(mids[:, 2]) < 0:  # a left-handed frame: z = x cross y down
+                mids[:, 2] *= -1
+        return mne.transforms.apply_trans(fsaverage_head_to_mni(), mids)
+
+    @staticmethod
+    def _nemar_midpoints(event: etypes.MneRaw, ch_names: list[str]) -> np.ndarray:
+        """``(channels, 3)`` midpoints of the recording's source-detector pairs
+        (``S1_D2 hbo``: ``S1`` and ``D2``) between the study's ``fsaverage_optodes``,
+        NaN where it has none."""
+        loader = SpecialLoader.from_json(str(event.filepath))
+        study = loader.method.__self__  # type: ignore[attr-defined]  # its study
+        try:
+            optodes = study.fsaverage_optodes(loader.timeline)
+        except FileNotFoundError:  # a recording without an estimated montage
+            optodes = {}
+        nan = np.full(3, np.nan)
+        out = []
+        for name in ch_names:
+            source, _, detector = name.split(" ")[0].partition("_")
+            pair = [optodes.get(source, nan), optodes.get(detector, nan)]
+            out.append(np.mean(pair, axis=0))
+        return np.array(out).reshape(-1, 3)
+
+
+class MegChannelPositions(MegChannelFeatures):
+    """Deprecated name of :class:`MegChannelFeatures`, in published configs."""
+
+
+class ChannelFeatures(IeegChannelFeatures):
+    """Deprecated name of :class:`IeegChannelFeatures`, in published configs."""
 
 
 class ChannelSpectra(_PerChannelStatic):

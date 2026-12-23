@@ -4,13 +4,12 @@
 # This source code is licensed under the license found in the
 # LICENSE file in the root directory of this source tree.
 
-"""Positional embeddings of MEG sensors (position, direction and coil class, or name)
-and of iEEG channels (position, region and type).
+"""Positional embeddings of MEG sensors (position, direction and coil class) and of
+iEEG channels (position, region and type).
 
-The MEG embeddings pair with ``neuralset.extractors.MegChannelPositions`` (or
-:class:`.extractors.MegChannelNames` for the name encoding), the iEEG ones with
-:class:`.extractors.ChannelFeatures`, whose ``FEATURE_LAYOUT`` sets the column counts;
-importing this module registers both extractors.
+The MEG embeddings pair with :class:`~neuralset.extractors.MegChannelFeatures`, the iEEG
+ones with :class:`~neuralset.extractors.IeegChannelFeatures`, whose ``FEATURE_LAYOUT`` sets
+the column counts.
 """
 
 import functools
@@ -19,10 +18,9 @@ import typing as tp
 import torch
 from torch import nn
 
-from neuralset.extractors import ChannelType, MegChannelPositions
-from neuralset.extractors.channels import DKT_ATLAS
+from neuralset import extractors
 
-from . import extractors, named
+from . import named
 from .pos_embedding import (
     ChannelPositionEmbeddings,
     _ChannelPositionEmbeddingModule,
@@ -205,35 +203,11 @@ class _MegSensorMlpEmbeddingModule(_PositionalEmbeddingModule):
         return _add_channel_embedding(tokens, dim_name, embedding)
 
 
-class _MegChannelNameEmbeddingModule(_PositionalEmbeddingModule):
-    """Learned embedding per channel name, indexed by a hashed name id."""
-
-    def __init__(self, hidden: int, n_spatial_dims: int, n_name_buckets: int) -> None:
-        super().__init__()
-        self.n_spatial_dims = n_spatial_dims
-        self.n_name_buckets = n_name_buckets
-        self.name_embed = nn.Embedding(n_name_buckets, hidden)
-        nn.init.normal_(self.name_embed.weight, std=0.02)
-
-    def add(
-        self,
-        tokens: named.NamedTensor,
-        dim_name: str,
-    ) -> named.NamedTensor:
-        positions, invalid = _meg_sensor_columns(
-            tokens, dim_name, self.n_spatial_dims + 1
-        )
-        ids = positions[..., self.n_spatial_dims].long() % self.n_name_buckets
-        embedding = self.name_embed(ids.masked_fill(invalid, 0))
-        embedding = embedding.masked_fill(invalid.unsqueeze(-1), 0.0)
-        return _add_channel_embedding(tokens, dim_name, embedding)
-
-
 class MegSensorEmbeddings(ChannelPositionEmbeddings):
     """Embeddings of MEG sensor position, direction and coil class.
 
-    Expects positions from ``neuralset.extractors.MegChannelPositions``, laid out
-    as ``[position, direction, coil class]``, except for ``encoding="name"``.
+    Expects positions from ``neuralset.extractors.MegChannelFeatures``, laid out
+    as ``[position, direction, coil class]``.
     ``encoding`` selects how the ``n_spatial_dims`` position and
     ``n_direction_features`` direction columns are embedded:
 
@@ -249,19 +223,15 @@ class MegSensorEmbeddings(ChannelPositionEmbeddings):
     - ``"mlp"``: BrainOmni's sensor encoder (arXiv:2505.18185), where an MLP embeds
       position and direction, a linear layer the coil class, and their sum goes
       through a residual feed-forward block and an RMSNorm. The Fourier fields are
-      unused;
-    - ``"name"``: positions from ``.extractors.MegChannelNames``, laid out as
-      ``[position, name id]``; a learned embedding table indexed by the name id
-      modulo ``n_name_buckets``. Position is not embedded.
+      unused.
 
     Column counts default to the extractor's ``FEATURE_LAYOUT``.
     """
 
-    encoding: tp.Literal["fourier", "xyz", "mlp", "name"] = "fourier"
-    n_spatial_dims: int = MegChannelPositions.FEATURE_LAYOUT["position"]
-    n_direction_features: int = MegChannelPositions.FEATURE_LAYOUT["direction"]
-    n_coil_classes: int = MegChannelPositions.FEATURE_LAYOUT["coil_class"]
-    n_name_buckets: int = 4096
+    encoding: tp.Literal["fourier", "xyz", "mlp"] = "fourier"
+    n_spatial_dims: int = extractors.MegChannelFeatures.FEATURE_LAYOUT["position"]
+    n_direction_features: int = extractors.MegChannelFeatures.FEATURE_LAYOUT["direction"]
+    n_coil_classes: int = extractors.MegChannelFeatures.FEATURE_LAYOUT["coil_class"]
 
     def build(
         self,
@@ -270,12 +240,6 @@ class MegSensorEmbeddings(ChannelPositionEmbeddings):
         source_frequency: float | None = None,
     ) -> _PositionalEmbeddingModule:
         del token_frequency, source_frequency
-        if self.encoding == "name":
-            return _MegChannelNameEmbeddingModule(
-                hidden=hidden,
-                n_spatial_dims=extractors.MegChannelNames.FEATURE_LAYOUT["position"],
-                n_name_buckets=self.n_name_buckets,
-            )
         if self.encoding == "xyz":
             return _MegSensorXyzEmbeddingModule(
                 hidden=hidden,
@@ -315,14 +279,12 @@ _LUT_NAMES = {
 
 @functools.cache
 def dkt_centroids() -> dict[str, list[float]]:
-    """MNI152 centroid (mm, rounded to 0.01) of every :data:`DKT_ATLAS` label but
+    """MNI152 centroid (mm, rounded to 0.01) of every ``DKT_ATLAS`` label but
     :data:`UNLOCATED_LABELS`, from MNE's fsaverage ``aparc+aseg.mgz``, whose Desikan
     parcels hold every DKT one."""
     import mne
     import nibabel
     import numpy as np
-
-    from neuralfetch.utils.fnirs_placement import MNI152_TO_MNI305
 
     path = mne.datasets.fetch_fsaverage(verbose=False) / "mri" / "aparc+aseg.mgz"
     image = nibabel.load(path)
@@ -334,9 +296,9 @@ def dkt_centroids() -> dict[str, list[float]]:
     sums = np.stack([np.bincount(codes, weights=column) for column in voxels.T], axis=1)
     lut, _ = mne.read_freesurfer_lut()
     # fsaverage's scanner RAS is MNI305
-    to_mni152 = np.linalg.inv(MNI152_TO_MNI305) @ image.affine
+    to_mni152 = np.linalg.inv(extractors.channels.MNI152_TO_MNI305) @ image.affine
     centroids = {}
-    for label in DKT_ATLAS:
+    for label in extractors.channels.DKT_ATLAS:
         if label in UNLOCATED_LABELS:
             continue
         code = lut[_LUT_NAMES.get(label, label)]
@@ -365,7 +327,7 @@ class _ChannelFeatureEmbeddingModule(_PositionalEmbeddingModule):
         self.register_buffer("region_centroids", region_centroids, persistent=False)
         # last row: learned embedding of an unknown region / type
         self.region_embed = nn.Embedding(n_regions + 1, hidden)
-        self.type_embed = nn.Embedding(len(ChannelType.CH_TYPES) + 1, hidden)
+        self.type_embed = nn.Embedding(len(extractors.ChannelType.CH_TYPES) + 1, hidden)
         for embed in (self.region_embed, self.type_embed):
             nn.init.normal_(embed.weight, std=0.02)
 
@@ -374,12 +336,12 @@ class _ChannelFeatureEmbeddingModule(_PositionalEmbeddingModule):
         """Mean of the embeddings of the known ``(..., k)`` *ids*, else the
         unknown embedding."""
         unknown = embed.num_embeddings - 1
-        known = ids != extractors.ChannelFeatures.INVALID_VALUE
+        known = ids != extractors.IeegChannelFeatures.INVALID_VALUE
         ids = ids.long().masked_fill(~known, unknown)
         if known.any() and int(ids[known].max()) >= unknown:
             raise ValueError(
                 f"channel feature id {int(ids[known].max())} outside the {unknown} "
-                f"known ids; set n_regions to len(ChannelFeatures.atlas)"
+                f"known ids; set n_regions to len(IeegChannelFeatures.atlas)"
             )
         weight = known.float()
         weight[..., 0] += ~known.any(-1)
@@ -391,9 +353,9 @@ class _ChannelFeatureEmbeddingModule(_PositionalEmbeddingModule):
         """*features* with a region-only channel placed at the mean centroid of
         its regions; a position-only channel keeps an unknown region."""
         assert self.region_centroids is not None
-        invalid = extractors.ChannelFeatures.INVALID_VALUE
-        n_position = extractors.ChannelFeatures.FEATURE_LAYOUT["position"]
-        n_type = n_position + extractors.ChannelFeatures.FEATURE_LAYOUT["region"]
+        invalid = extractors.IeegChannelFeatures.INVALID_VALUE
+        n_position = extractors.IeegChannelFeatures.FEATURE_LAYOUT["position"]
+        n_type = n_position + extractors.IeegChannelFeatures.FEATURE_LAYOUT["region"]
         positions = features[..., :n_position]
         regions = features[..., n_position:n_type]
         known_codes = regions != invalid
@@ -426,23 +388,23 @@ class _ChannelFeatureEmbeddingModule(_PositionalEmbeddingModule):
         if features is None or features.ndim != 3:
             raise ValueError(
                 f"ChannelFeatureEmbeddings requires (batch, channels, "
-                f"{extractors.ChannelFeatures.N_FEATURES}) positions for {dim_name!r} from "
-                f"ChannelFeatures, got "
+                f"{extractors.IeegChannelFeatures.N_FEATURES}) positions for {dim_name!r} from "
+                f"IeegChannelFeatures, got "
                 f"{None if features is None else tuple(features.shape)}"
             )
-        if features.shape[-1] != extractors.ChannelFeatures.N_FEATURES:
+        if features.shape[-1] != extractors.IeegChannelFeatures.N_FEATURES:
             raise ValueError(
-                f"ChannelFeatureEmbeddings expected {extractors.ChannelFeatures.FEATURE_LAYOUT} "
+                f"ChannelFeatureEmbeddings expected {extractors.IeegChannelFeatures.FEATURE_LAYOUT} "
                 f"columns for {dim_name!r}, got {features.shape[-1]}; set the "
-                f"patchifier's position_extractor to ChannelFeatures"
+                f"patchifier's position_extractor to IeegChannelFeatures"
             )
         features = features.to(device=tokens.tensor.device, dtype=torch.float32)
-        invalid = extractors.ChannelFeatures.INVALID_VALUE
+        invalid = extractors.IeegChannelFeatures.INVALID_VALUE
         channels = (features != invalid).any(-1)  # not padding
         if self.region_centroids is not None:
             features = self._interpolate(features)
-        n_position = extractors.ChannelFeatures.FEATURE_LAYOUT["position"]
-        n_type = n_position + extractors.ChannelFeatures.FEATURE_LAYOUT["region"]
+        n_position = extractors.IeegChannelFeatures.FEATURE_LAYOUT["position"]
+        n_type = n_position + extractors.IeegChannelFeatures.FEATURE_LAYOUT["region"]
         positions = features[..., :n_position]
         if self.positions.unknown is not None:  # a channel without a position: unknown
             located = (positions != invalid).any(-1) & (positions != 0).any(-1)
@@ -463,7 +425,7 @@ class _ChannelFeatureEmbeddingModule(_PositionalEmbeddingModule):
 
 
 class ChannelFeatureEmbeddings(ChannelPositionEmbeddings):
-    """Embeddings of the channel features of :class:`.extractors.ChannelFeatures`.
+    """Embeddings of the rows of :class:`~neuralset.extractors.IeegChannelFeatures`.
 
     Sums the fixed Fourier embedding of the channel's position (as
     :class:`ChannelPositionEmbeddings`, where the channel has one), a learned
@@ -474,33 +436,36 @@ class ChannelFeatureEmbeddings(ChannelPositionEmbeddings):
 
     ``interpolate=True`` places a region-only channel at the mean MNI152
     centroid of its regions (both hemispheres' for a hemisphere-less label), from
-    the fixed centroids of the :data:`DKT_ATLAS` labels (:func:`dkt_centroids`).
+    the fixed centroids of the ``DKT_ATLAS`` labels (:func:`dkt_centroids`).
     A position-only channel keeps an unknown region: studies label their contacts
     themselves (their own labels crosswalked to ``DKT_ATLAS``, else the
     parcellation voxel nearest an MNI position), which a nearest centroid would
     only approximate, and wrongly for positions in a native space. A position is
     missing where it is ``INVALID_VALUE`` or all zeros (``zero_unknown=True``),
     and becomes ``INVALID_VALUE`` where no region fills it in. ``position_factor``
-    is the ``factor`` the :class:`ChannelFeatures` positions (meters) were scaled by.
+    is the ``factor`` the :class:`IeegChannelFeatures` positions (meters) were scaled by.
     """
 
-    n_spatial_dims: int = extractors.ChannelFeatures.FEATURE_LAYOUT["position"]
-    n_regions: int = len(DKT_ATLAS)
+    n_spatial_dims: int = extractors.IeegChannelFeatures.FEATURE_LAYOUT["position"]
+    n_regions: int = len(extractors.channels.DKT_ATLAS)
     interpolate: bool = False
     position_factor: float = 1.0
 
     def model_post_init(self, __context: object) -> None:
         super().model_post_init(__context)
-        if self.n_spatial_dims != extractors.ChannelFeatures.FEATURE_LAYOUT["position"]:
+        if (
+            self.n_spatial_dims
+            != extractors.IeegChannelFeatures.FEATURE_LAYOUT["position"]
+        ):
             raise ValueError(
-                f"ChannelFeatures rows hold {extractors.ChannelFeatures.FEATURE_LAYOUT['position']} "
+                f"IeegChannelFeatures rows hold {extractors.IeegChannelFeatures.FEATURE_LAYOUT['position']} "
                 f"coordinates, got n_spatial_dims={self.n_spatial_dims}"
             )
         if self.n_regions <= 0:
             raise ValueError(f"n_regions must be positive, got {self.n_regions}")
-        if self.interpolate and self.n_regions != len(DKT_ATLAS):
+        if self.interpolate and self.n_regions != len(extractors.channels.DKT_ATLAS):
             raise ValueError(
-                f"interpolate requires n_regions={len(DKT_ATLAS)} (DKT_ATLAS), "
+                f"interpolate requires n_regions={len(extractors.channels.DKT_ATLAS)} (DKT_ATLAS), "
                 f"the labels dkt_centroids locates, got {self.n_regions}"
             )
 
@@ -523,7 +488,7 @@ class ChannelFeatureEmbeddings(ChannelPositionEmbeddings):
         if self.interpolate:
             mm = dkt_centroids()
             nan = [float("nan")] * self.n_spatial_dims
-            rows = [mm.get(label, nan) for label in DKT_ATLAS]
+            rows = [mm.get(label, nan) for label in extractors.channels.DKT_ATLAS]
             centroids = torch.tensor(rows) * self.position_factor / 1000
         return _ChannelFeatureEmbeddingModule(
             hidden=hidden,

@@ -13,7 +13,7 @@ data:
   channel_positions:
     name: FnirsChannelFeatures
     event_types: Fnirs
-    # re-opens each raw recording (~30 s per Kernel SNIRF): cached on disk, as in diver1.yaml
+    # re-opens the raw recordings of the landmarks studies: cached on disk, as in diver1.yaml
     infra:
       folder: !!python/name:neuralbench.config_manager.CACHE_DIR
       cluster: null

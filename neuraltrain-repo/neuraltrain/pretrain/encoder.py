@@ -78,10 +78,10 @@ class PretrainedEncoder(nn.Module):
     subsamples).
 
     A position extractor whose ``FEATURE_LAYOUT`` has ``region`` and ``type``
-    columns (the iEEG ``ChannelFeatures``) gets ``channel_positions`` followed by
+    columns (e.g. ``IeegChannelFeatures``) gets ``channel_positions`` followed by
     NeuralBench's ``channel_regions`` and ``channel_types`` (``data.channel_regions``
     / ``data.channel_types``), unknown where the task extracts none. Other position
-    extractors (e.g. ``MegChannelPositions``) get ``channel_positions`` as is.
+    extractors (e.g. ``MegChannelFeatures``) get ``channel_positions`` as is.
 
     Without gradients (validation, test, a frozen encoder), a batch runs in sub-batches
     of at most :data:`NO_GRAD_BATCH_PATCHES` channel (fMRI: surface patch) x time
@@ -593,11 +593,34 @@ def release_file(checkpoint: str | Path, filename: str) -> Path:
     return Path(hf_hub_download(repo, filename, revision=revision or None))
 
 
+#: tokenizer fields of the first releases, for training only (since: ``targets``)
+_FORMER_TRAINING_FIELDS = (
+    "allow_channel_merger_adapter",
+    "loss",
+    "loss_weight",
+    "mask_zero_targets",
+    "metrics",
+    "noise_tolerance",
+    "output_proj",
+    "quantizer",
+    "regressed_target_stats",
+    "regressed_target_stats_weight",
+    "target_normalization",
+)
+
+
 def read_release_config(checkpoint: str | Path) -> dict[str, tp.Any]:
     """A release's ``config.json`` (``brain_model_config``, ``feature_specs``), in the
-    current form (:func:`upgrade_config`)."""
+    current form (:func:`upgrade_config`), without the former fields its encoder does
+    not read."""
     text = release_file(checkpoint, "config.json").read_text("utf8")
-    return upgrade_config(json.loads(text))
+    config = upgrade_config(json.loads(text))
+    for tokenizer in config["brain_model_config"]["tokenizers"].values():
+        for field in _FORMER_TRAINING_FIELDS:
+            tokenizer.pop(field, None)
+        for patchifier in tokenizer["patchifiers"].values():
+            (patchifier.get("pos_embed") or {}).pop("n_name_buckets", None)
+    return config
 
 
 def load_pretrained_model(

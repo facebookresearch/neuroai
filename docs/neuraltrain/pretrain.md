@@ -327,7 +327,7 @@ them all).
 - `neuraltrain.pretrain.device_patching`: fsaverage and fs_LR surface
   patches, fNIRS source-detector pairs;
 - `neuraltrain.pretrain.device_pos_embedding`: MEG sensor and iEEG or fNIRS
-  channel embeddings;
-- `neuraltrain.pretrain.extractors`: their extractors (MEG channel names and
-  spatial whitening, iEEG channel features, paired fNIRS channels and head
-  positions).
+  channel embeddings.
+
+Their extractors (MEG, iEEG and fNIRS channel features, paired fNIRS channels) are in
+`neuralset.extractors`.

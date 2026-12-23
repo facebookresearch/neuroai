@@ -121,7 +121,6 @@ def _pretrain_encoder() -> tp.Any:
         device_patching,
         device_pos_embedding,
         encoder,
-        extractors,
     )
 
     return encoder

@@ -120,7 +120,9 @@ Transforms
 
    AssignKSplits
    AssignSentenceSplit
+   ChronologicalSplit
    DeterministicSplit
+   PredefinedSplit
    SklearnSplit
 
 .. currentmodule:: neuralset.events.transforms.audio
@@ -245,14 +247,19 @@ Extractors — Neuro
 
    EcgExtractor
    EegExtractor
+   EegSpectrogram
    EmgExtractor
    FmriExtractor
    FnirsExtractor
    HrfConvolve
    IeegExtractor
+   IeegSpectrogram
    MegExtractor
+   MegSpectrogram
    MneRaw
+   PairedFnirsExtractor
    SampleTimes
+   SpectrogramMixin
    SpikesExtractor
    Whitening
 
@@ -300,7 +307,9 @@ Extractors — Channels
    ChannelRegions
    ChannelSpectra
    ChannelType
-   MegChannelPositions
+   FnirsChannelFeatures
+   IeegChannelFeatures
+   MegChannelFeatures
 
 Extractors — Audio
 ------------------

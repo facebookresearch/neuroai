@@ -5,6 +5,7 @@
 # LICENSE file in the root directory of this source tree.
 
 import typing as tp
+from unittest import mock
 
 import braindecode.models
 import mne
@@ -52,7 +53,7 @@ def _info(system: str, n_chans: int = 6) -> mne.Info:
 
 def _channel_positions(info: mne.Info, batch_size: int) -> torch.Tensor:
     """As given by megxl.yaml's extractor."""
-    extractor = ns.extractors.MegChannelPositions(
+    extractor = ns.extractors.MegChannelFeatures(
         neuro=ns.extractors.MegExtractor(),
         coord_frame="device",
         normalize=None,
@@ -60,7 +61,7 @@ def _channel_positions(info: mne.Info, batch_size: int) -> torch.Tensor:
     )
     raw = mne.io.RawArray(np.zeros((len(info.ch_names), 10)), info, verbose=False)
     ta = ns.extractors.neuro.MneTimedArray.from_native(raw)
-    return extractor._compute_positions(ta).expand(batch_size, -1, -1).clone()
+    return extractor._per_recording(mock.Mock(), ta).expand(batch_size, -1, -1).clone()
 
 
 @pytest.mark.parametrize("system", ["megin", "megin_mags", "ctf", "kit", "4d", "opm"])

@@ -702,18 +702,6 @@ Pretraining: data
 
    SplitEvents
 
-.. currentmodule:: neuraltrain.pretrain.extractors
-
-.. autosummary::
-   :toctree: generated/
-   :nosignatures:
-
-   MegChannelNames
-   ChannelFeatures
-   PairedFnirsExtractor
-   FnirsHeadPositions
-   FnirsChannelFeatures
-
 Pretraining: callbacks
 ----------------------
 

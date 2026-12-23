@@ -19,10 +19,14 @@ from .base import BaseExtractor as BaseExtractor
 from .base import BaseStatic as BaseStatic
 from .base import EventDetector, EventField, LabelEncoder, Pulse
 from .channels import (
+    ChannelFeatures,
     ChannelPositions,
     ChannelRegions,
     ChannelSpectra,
     ChannelType,
+    FnirsChannelFeatures,
+    IeegChannelFeatures,
+    MegChannelFeatures,
     MegChannelPositions,
 )
 from .image import (
@@ -52,6 +56,7 @@ from .neuro import (
     CommonAverageReference,
     EcgExtractor,
     EegExtractor,
+    EegSpectrogram,
     EmgExtractor,
     FmriCleaner,
     FmriExtractor,
@@ -59,9 +64,12 @@ from .neuro import (
     GlasserProjector,
     HrfConvolve,
     IeegExtractor,
+    IeegSpectrogram,
     MaskProjector,
     MegExtractor,
+    MegSpectrogram,
     MneRaw,
+    PairedFnirsExtractor,
     SampleTimes,
     SpikesExtractor,
     SurfaceProjector,

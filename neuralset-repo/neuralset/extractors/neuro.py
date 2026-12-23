@@ -1187,6 +1187,232 @@ class IeegExtractor(MneRaw):
         return super()._preprocess_raw(raw, event)
 
 
+class SpectrogramMixin(base.BaseModel):
+    """Mixin turning an ``MneRaw`` extractor into a short-time Fourier spectrogram,
+    emitted as ``(channels * frequencies, frames)``.
+
+    Each recording is preprocessed at ``raw_frequency`` by the extractor the mixin
+    precedes (e.g. ``EegSpectrogram(SpectrogramMixin, EegExtractor)``), then
+    transformed once and cached as ``(channels, frequencies, frames)``, which
+    windows slice.
+    ``frequency`` is the frame rate: a frame is the spectrum of a Hann window
+    centered on its own ``1 / frequency`` s, e.g. 0.5 s windows every 100 ms.
+    Windows reaching past the recording's ends are zero-padded, and their power
+    divided by the share of the taper's energy they cover.
+    ``scale_factor`` and ``clamp`` act on the signal, before the transform;
+    ``baseline`` on the spectrogram.
+
+    Parameters
+    ----------
+    raw_frequency : "native" or float
+        Sampling rate of the signal the transform runs on; it must be an integer
+        multiple of ``frequency``.
+    context : float
+        Seconds of the recording read, and preprocessed, on each side of a part
+        of it (e.g. from ``ChunkEvents``), so that the windows at the part's
+        edges cover its real neighboring signal: half a window suffices.
+    hop_to_window_duration_ratio : float
+        Hop over window duration: ``1.0`` for disjoint windows, ``0.2`` for
+        0.5 s windows every 100 ms.
+    n_fft : int, optional
+        FFT size, the window size by default.
+    fmin, fmax : float, optional
+        Inclusive limits of the frequencies kept.
+    bands : list of (float, float), optional
+        If set, the frequencies kept are averaged within each ``[low, high)``
+        band, after ``power`` and ``log``.
+    power : float
+        Exponent of the FFT magnitudes: 1 for magnitude, 2 for power.
+    log : bool
+        If True, emit ``log(spectrum + eps)``.
+    eps : float
+        Floor of the log.
+    """
+
+    raw_frequency: tp.Literal["native"] | float = "native"
+    context: float = pydantic.Field(0.0, ge=0)
+    hop_to_window_duration_ratio: float = pydantic.Field(0.5, gt=0, le=1)
+    n_fft: pydantic.PositiveInt | None = None
+    fmin: float = pydantic.Field(0.0, ge=0)
+    fmax: float | None = None
+    bands: list[tuple[float, float]] | None = None
+    power: float = pydantic.Field(2.0, gt=0)
+    log: bool = True
+    eps: float = pydantic.Field(1e-8, gt=0)
+    # MneRaw's, so as to redeclare _get_data: same cache folder and item uids
+    infra: MapInfra = MapInfra(timeout_min=120, cpus_per_task=10, version="1")
+
+    def model_post_init(self, log__: tp.Any) -> None:
+        super().model_post_init(log__)
+        if self.fmax is not None and self.fmax <= self.fmin:
+            raise ValueError(f"fmax={self.fmax} must exceed fmin={self.fmin}")
+        if any(low >= high for low, high in self.bands or []):
+            raise ValueError(
+                f"bands must be (low, high) with low < high, got {self.bands}"
+            )
+        if self.raw_frequency != "native":  # else checked on each recording
+            self._frames(float(self.raw_frequency))
+
+    def _frames(self, sample_rate: float) -> tuple[float, int, int]:
+        """Frame rate, hop and window sizes (in samples) for a *sample_rate* signal."""
+        host: tp.Any = self  # the MneRaw extractor the mixin precedes
+        rate = sample_rate if host.frequency == "native" else float(host.frequency)
+        hop = round(sample_rate / rate)
+        if hop < 1 or not np.isclose(sample_rate / hop, rate):
+            raise ValueError(
+                f"frequency={rate:g} Hz is not an integer fraction of the "
+                f"{sample_rate:g} Hz signal; set raw_frequency to a multiple of it"
+            )
+        window = max(hop, round(hop / self.hop_to_window_duration_ratio))
+        if window < 3:  # np.hanning's ends are zero: no energy left below 3 samples
+            raise ValueError(
+                f"{window}-sample window at {sample_rate:g} Hz: a Hann window needs "
+                "at least 3; raise raw_frequency or lower hop_to_window_duration_ratio"
+            )
+        return rate, hop, window
+
+    def _exclude_from_cache_uid(self) -> list[str]:
+        prev = super()._exclude_from_cache_uid()  # type: ignore[misc]
+        return [name for name in prev if name not in ("scale_factor", "clamp")]
+
+    @infra.apply(
+        item_uid=lambda e: e._splittable_event_uid(),
+        exclude_from_cache_uid="method:_exclude_from_cache_uid",
+    )
+    def _get_data(self, events: tp.Sequence[tp.Any]) -> tp.Iterator[tp.Any]:
+        """``MneRaw._get_data``, reading each part once with its context."""
+        host: tp.Any = self  # the MneRaw extractor the mixin precedes
+        for event in events:
+            ta = self._preprocess_raw(self._read_with_context(event), event)
+            if host.store_dtype == "float16":
+                ta.data = quantize.Float16StoredArray(ta.data)
+            yield ta
+
+    def _read_with_context(self, event: etypes.MneRaw) -> tp.Any:
+        if not (self.context and event.duration):
+            return event.read()
+        offset = max(0.0, event.offset - self.context)
+        extent = event.offset - offset + event.duration + self.context
+        # read() crops to the recording
+        return event.model_copy(update={"offset": offset, "duration": extent}).read()
+
+    def _preprocess_raw(self, raw: tp.Any, event: etypes.MneRaw) -> tp.Any:
+        host: tp.Any = self  # the MneRaw extractor the mixin precedes
+        sr = base.Frequency(raw.info["sfreq"])
+        n_before, n_part = 0, raw.n_times  # samples of raw before and in the part
+        if self.context and event.duration:  # see _read_with_context
+            n_before = sr.to_ind(event.offset) - sr.to_ind(
+                max(0.0, event.offset - self.context)
+            )
+            n_part = min(sr.to_ind(event.duration), raw.n_times - n_before)
+        context, duration = n_before / sr, n_part / sr
+        # its preprocessing resamples to ``frequency``, here the frame rate
+        signal = self.model_copy(update={"frequency": self.raw_frequency})
+        ta = super(SpectrogramMixin, signal)._preprocess_raw(raw, event)  # type: ignore[misc]
+        data = np.asarray(ta.data, dtype=np.float32)
+        if host.scale_factor is not None:
+            data = data * host.scale_factor
+        if host.clamp is not None:
+            data = np.clip(data, -host.clamp, host.clamp)
+        sample_rate = float(ta.frequency)
+        rate, hop, window = self._frames(sample_rate)
+        n_fft = self.n_fft or window
+        if n_fft < window:
+            raise ValueError(f"n_fft={n_fft} is shorter than the {window}-sample window")
+        freqs = np.fft.rfftfreq(n_fft, d=1.0 / sample_rate)
+        keep = (freqs >= self.fmin) & (freqs <= (self.fmax or np.inf))
+        if not keep.any():
+            raise ValueError(
+                f"fmin={self.fmin}, fmax={self.fmax} hold no FFT frequency: bins every "
+                f"{sample_rate / n_fft:g} Hz up to {sample_rate / 2:g} Hz (n_fft={n_fft})"
+            )
+        freqs = freqs[keep]
+        masks = [(freqs >= low) & (freqs < high) for low, high in self.bands or []]
+        if empty := [b for b, m in zip(self.bands or [], masks) if not m.any()]:
+            raise ValueError(
+                f"bands {empty} hold none of the {freqs.tolist()} Hz frequencies "
+                f"of a {window}-sample window (n_fft={n_fft}) at {sample_rate:g} Hz"
+            )
+        n_frames = max(1, base.Frequency(rate).to_ind(duration))
+        # frame k's window is centered on samples [k * hop, (k + 1) * hop) of the part
+        first = round(context * sample_rate) - (window - hop) // 2
+        pre = max(0, -first)
+        post = max(0, first + (n_frames - 1) * hop + window - data.shape[-1])
+        covered = np.pad(np.ones(data.shape[-1], dtype=np.float32), (pre, post))
+        data = np.pad(data, [(0, 0), (pre, post)])
+        frames = slice(first + pre, first + pre + n_frames * hop, hop)
+        view = np.lib.stride_tricks.sliding_window_view
+        taper = np.hanning(window).astype(np.float32)
+        windows = view(data, window, axis=-1)[:, frames] * taper
+        # share of the taper's energy on the recording, below 1 past its ends
+        coverage = (view(covered, window)[frames] * taper) ** 2
+        coverage = coverage.sum(-1, keepdims=True) / (taper**2).sum()
+        spec = np.abs(np.fft.rfft(windows, n=n_fft, axis=-1)[..., keep]) ** self.power
+        spec /= coverage ** (self.power / 2)
+        if self.log:
+            spec = np.log(spec + self.eps)
+        if self.bands is not None:
+            spec = np.stack([spec[..., m].mean(-1) for m in masks], axis=-1)
+        ta.header["spectrogram"] = {
+            "frequencies": freqs.astype(np.float32),  # of the FFT, before bands
+            "window_size": window,
+            "hop_size": hop,
+            "n_fft": n_fft,
+        }
+        return type(ta)(
+            data=np.moveaxis(spec, -1, 1).astype(np.float32),
+            frequency=rate,
+            start=ta.start + context,
+            header=ta.header,
+        )
+
+    def _get_timed_array(
+        self, event: etypes.MneRaw, start: float, duration: float
+    ) -> TimedArray:
+        """``MneRaw._get_timed_array`` on the cached ``(channels, frequencies,
+        frames)``, flattened channel-major to ``(channels * frequencies, frames)``."""
+        host: tp.Any = self  # the MneRaw extractor the mixin precedes
+        start += host.offset
+        ta = next(host._get_data([event]))
+        ch_names = ta.ch_names
+        ta = ta.copy(start=event.start)
+        tdata = ta.overlap(start=start, duration=duration)
+        tdata.data = np.asarray(tdata.data)
+        if host.baseline is not None:
+            low, high = host.baseline
+            base = np.asarray(ta.overlap(start + low, high - low).data)
+            if base.size and tdata.data.size:
+                # rescale reads baseline from the same array
+                buf = np.concatenate([base, tdata.data], axis=-1)
+                n = base.shape[-1]
+                tdata.data = mne.baseline.rescale(
+                    buf,
+                    np.arange(buf.shape[-1], dtype=float),
+                    (0, n - 1),  # inclusive mask
+                    mode=host.baseline_mode,
+                    copy=False,
+                    verbose=False,
+                )[..., n:]
+        timed_out = host._slot_channels(tdata, ch_names)
+        timed_out.start -= host.offset
+        # explicit rows: a window past the part leaves it no frames to infer them from
+        channels, frequencies, frames = timed_out.data.shape
+        timed_out.data = timed_out.data.reshape(channels * frequencies, frames)
+        return timed_out
+
+
+class EegSpectrogram(SpectrogramMixin, EegExtractor):
+    """``EegExtractor`` emitting a spectrogram, see :class:`SpectrogramMixin`."""
+
+
+class IeegSpectrogram(SpectrogramMixin, IeegExtractor):
+    """``IeegExtractor`` emitting a spectrogram, see :class:`SpectrogramMixin`."""
+
+
+class MegSpectrogram(SpectrogramMixin, MegExtractor):
+    """``MegExtractor`` emitting a spectrogram, see :class:`SpectrogramMixin`."""
+
+
 def _nwb_unit_names(nwb_file: tp.Any) -> list[str]:
     """The channel name of each unit of an open NWB file, ``unit_<id>``, with its
     electrode's id (``unit_<id>_<electrode id>``) where the file names one."""
@@ -1630,6 +1856,114 @@ class FnirsExtractor(MneRaw):
         ta = MneTimedArray.from_native(raw)
         ta.header.update(_scaler_header(scaler))
         return ta
+
+
+class PairedFnirsExtractor(FnirsExtractor):
+    """:class:`~neuralset.extractors.FnirsExtractor` whose HbO and HbR channels of
+    each source-detector pair are consecutive: ``S1_D1 hbo``, ``S1_D1 hbr``,
+    ``S1_D2 hbo``, ...
+
+    MNE pairs a source-detector pair's wavelengths by name, whatever their order
+    in the recording, and writes its HbO and HbR over them in place (HbO over the
+    shortest wavelength), so the recording's order carries over: most deposits list
+    every pair at one wavelength, then at the other, which puts each HbO channel
+    half a montage away from its HbR. Sorting the channels by name first keeps the
+    wavelengths of a pair, then its HbO and HbR, side by side, as
+    ``SourceDetectorPairs`` reads them.
+
+    ``max_pairs`` keeps, of a recording with more source-detector pairs (high-density
+    montages: hundreds to over 8,000), that many spread over the montage: the
+    farthest-point sample of their midpoints, from the pair farthest from the
+    centroid. Windows of such recordings then load a fraction of their channels.
+
+    A recording that holds HbO and HbR already, not light intensities (deposits
+    such as Shin2018SimultaneousFnirs), skips optical density and Beer-Lambert:
+    its other steps (TDDR, filter, resampling, scaling) are the same.
+
+    ``distance_threshold`` / ``max_distance`` drop, among the ``picks``, the
+    source-detector pairs whose measured separation lies outside them (e.g.
+    short-separation channels), before ``max_pairs``. A pair without a measured
+    separation (no optode positions, or the source and detector at one point:
+    Shin2018SimultaneousFnirs stores one position per channel) stays: dropping it
+    would wipe out its recording, where :class:`~neuralset.extractors.FnirsExtractor`
+    raises on the first and drops the second.
+    """
+
+    max_pairs: int | None = pydantic.Field(default=None, ge=1)
+
+    def _preprocess_raw(self, raw: mne.io.Raw, event: etypes.MneRaw) -> MneTimedArray:
+        raw = self._pick_channels(raw, self.picks)
+        # a space sorts before any digit: "S1_D1 760" < "S1_D1 850" < "S1_D10 760"
+        raw = raw.reorder_channels(sorted(raw.ch_names))
+        raw = self._distance_band(raw)
+        if self.max_pairs is not None:
+            raw = self._spread_pairs(raw, self.max_pairs)
+        update: dict[str, tp.Any] = {
+            "picks": "all",
+            "distance_threshold": None,
+            "max_distance": None,
+        }
+        fnirs = mne.pick_types(raw.info, fnirs=True)
+        types = set(raw.get_channel_types(picks=fnirs)) if len(fnirs) else set()
+        if self.compute_optical_density and types and types <= {"hbo", "hbr"}:
+            update.update(compute_optical_density=False, compute_heamo_response=False)
+        # picks and band applied: not again by the base class
+        base = self.model_copy(update=update)
+        return FnirsExtractor._preprocess_raw(base, raw, event)
+
+    def _distance_band(self, raw: mne.io.Raw) -> mne.io.Raw:
+        """``raw`` without the fNIRS channels whose measured source-detector
+        separation lies outside ``distance_threshold`` / ``max_distance``; channels
+        without one (NaN or 0) stay."""
+        if self.distance_threshold is None and self.max_distance is None:
+            return raw
+        fnirs = mne.pick_types(raw.info, fnirs=True)
+        dists = mne.preprocessing.nirs.source_detector_distances(raw.info, picks=fnirs)
+        dists = np.where(np.isfinite(dists) & (dists > 0), dists, np.nan)
+        outside = np.zeros(len(fnirs), dtype=bool)
+        if self.distance_threshold is not None:
+            outside |= dists <= self.distance_threshold
+        if self.max_distance is not None:
+            outside |= dists >= self.max_distance
+        drop = [raw.ch_names[i] for i, out in zip(fnirs, outside) if out]
+        return raw.drop_channels(drop) if drop else raw
+
+    @staticmethod
+    def _spread_pairs(raw: mne.io.Raw, max_pairs: int) -> mne.io.Raw:
+        """``raw`` with the fNIRS channels of ``max_pairs`` source-detector pairs
+        spread over its montage (pairs without a position last), in its order."""
+        fnirs = [raw.ch_names[i] for i in mne.pick_types(raw.info, fnirs=True)]
+        pairs: dict[str, list[str]] = {}
+        for name in fnirs:
+            pairs.setdefault(name.split(" ")[0], []).append(name)
+        if len(pairs) <= max_pairs:
+            return raw
+        names = list(pairs)
+        index = {name: i for i, name in enumerate(raw.ch_names)}
+        mids = np.array([raw.info["chs"][index[pairs[n][0]]]["loc"][:3] for n in names])
+        located = np.isfinite(mids).all(axis=1)
+        located_names = [name for name, ok in zip(names, located) if ok]
+        chosen = [located_names[i] for i in _farthest_points(mids[located], max_pairs)]
+        if len(chosen) < max_pairs:  # too few located pairs: unlocated ones too
+            unlocated = [name for name, ok in zip(names, located) if not ok]
+            chosen += unlocated[: max_pairs - len(chosen)]
+        drop = {ch for name in set(names) - set(chosen) for ch in pairs[name]}
+        return raw.pick([ch for ch in raw.ch_names if ch not in drop])
+
+
+def _farthest_points(points: np.ndarray, n: int) -> list[int]:
+    """Indices of ``n`` of ``points`` spread by farthest-point sampling, from the
+    point farthest from their centroid."""
+    if len(points) <= n:
+        return list(range(len(points)))
+    first = int(((points - points.mean(axis=0)) ** 2).sum(axis=1).argmax())
+    chosen = [first]
+    distance = ((points - points[first]) ** 2).sum(axis=1)
+    for _ in range(n - 1):
+        nxt = int(distance.argmax())
+        chosen.append(nxt)
+        distance = np.minimum(distance, ((points - points[nxt]) ** 2).sum(axis=1))
+    return chosen
 
 
 # ---------------------------------------------------------------------------

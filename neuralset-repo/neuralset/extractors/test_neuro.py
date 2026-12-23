@@ -2587,3 +2587,163 @@ def test_fmri_cleaner_confounds(tmp_path: Path) -> None:
     )
     cleaned = cleaner.clean(data[None], 1, event)
     assert np.corrcoef(cleaned[0], signal)[0, 1] > 0.9
+
+
+# NeuralBench-fNIRS preprocessing
+_FNIRS_PREPROCESSING: dict[str, tp.Any] = {
+    "picks": ("fnirs",),
+    "compute_optical_density": True,
+    "apply_tddr": True,
+    "compute_heamo_response": True,
+    "filter": (0.01, 0.5),
+    "on_filter_too_long": "drop",
+    "frequency": 5.0,
+    "baseline": None,
+    "scaler": "RobustScaler",
+    "clamp": 5.0,
+    "fill_non_finite": 0.0,
+}
+
+
+def _fnirs_raw(pairs: list[tuple[int, int]]) -> mne.io.RawArray:
+    """Raw intensities of ``pairs``, every pair at one wavelength then at the other,
+    as most deposits list them."""
+    names = [f"S{s}_D{d} {w}" for w in (760, 850) for s, d in pairs]
+    info = mne.create_info(names, 10.0, "fnirs_cw_amplitude")
+    for ch, name in zip(info["chs"], names):
+        s, d, wavelength = int(name[1]), int(name[4]), int(name.split()[1])
+        source, detector = np.array([s, 0, 0]) * 0.03, np.array([0, d, 0]) * 0.03
+        ch["loc"][:3] = (source + detector) / 2
+        ch["loc"][3:6], ch["loc"][6:9], ch["loc"][9] = source, detector, wavelength
+    data = 1 + 0.01 * np.random.default_rng(0).standard_normal((len(names), 600))
+    return mne.io.RawArray(data, info, verbose=False)
+
+
+def test_paired_fnirs_puts_each_pair_hbo_before_its_hbr() -> None:
+    pairs = [(1, 1), (1, 2), (2, 1)]
+    raw = _fnirs_raw(pairs)
+    extractor = ns.extractors.PairedFnirsExtractor(
+        compute_optical_density=True, compute_heamo_response=True
+    )
+
+    event = SimpleNamespace(frequency=10.0)
+    ta = extractor._preprocess_raw(raw, event)  # type: ignore[arg-type]
+
+    assert ta.ch_names == [f"S{s}_D{d} {c}" for s, d in pairs for c in ("hbo", "hbr")]
+
+
+def test_paired_fnirs_max_pairs_are_drawn_within_the_distance_band() -> None:
+    # separations: (1, 1) 42 mm, (1, 2) and (2, 1) 67 mm, (2, 2) 85 mm, (3, 1) 95 mm
+    raw = _fnirs_raw([(1, 1), (1, 2), (2, 1), (2, 2), (3, 1)])
+    extractor = ns.extractors.PairedFnirsExtractor(
+        compute_optical_density=True,
+        compute_heamo_response=True,
+        distance_threshold=0.04,
+        max_distance=0.07,
+        max_pairs=2,
+    )
+    event = SimpleNamespace(frequency=10.0)
+
+    ta = extractor._preprocess_raw(raw, event)  # type: ignore[arg-type]
+
+    pairs = {name.split()[0] for name in ta.ch_names}
+    assert len(pairs) == 2 and pairs <= {"S1_D1", "S1_D2", "S2_D1"}
+
+
+@pytest.mark.parametrize("by_name", [False, True])
+def test_paired_fnirs_short_separations_go_and_unmeasured_pairs_stay(
+    by_name: bool,
+) -> None:
+    # separations (mm): S1_D1 42, S1_D2 8 once moved, S2_D1 NaN, S3_D1 0
+    raw = _fnirs_raw([(1, 1), (1, 2), (2, 1), (3, 1)])
+    for ch in raw.info["chs"]:
+        pair = ch["ch_name"].split()[0]
+        if pair == "S1_D2":
+            ch["loc"][6:9] = ch["loc"][3:6] + [0.0, 0.008, 0.0]
+        elif pair == "S2_D1":
+            ch["loc"][:9] = np.nan
+        elif pair == "S3_D1":
+            ch["loc"][6:9] = ch["loc"][3:6]
+    picks: dict[str, tp.Any] = {"picks": tuple(raw.ch_names)} if by_name else {}
+    extractor = ns.extractors.PairedFnirsExtractor(
+        compute_optical_density=True,
+        compute_heamo_response=True,
+        distance_threshold=0.015,
+        **picks,
+    )
+    event = SimpleNamespace(frequency=10.0)
+
+    ta = extractor._preprocess_raw(raw, event)  # type: ignore[arg-type]
+
+    assert {name.split()[0] for name in ta.ch_names} == {"S1_D1", "S2_D1", "S3_D1"}
+    # neuralset's FnirsExtractor raises on the NaN separation
+    with pytest.raises(ValueError, match="NaN"):
+        ns.extractors.FnirsExtractor(
+            compute_optical_density=True,
+            compute_heamo_response=True,
+            distance_threshold=0.015,
+        )._preprocess_raw(raw.copy(), event)  # type: ignore[arg-type]
+
+
+def test_paired_fnirs_takes_haemoglobin_recordings_as_they_are() -> None:
+    # a deposit of HbO / HbR, not intensities (e.g. Shin2018SimultaneousFnirs)
+    pairs = [(1, 1), (2, 1)]
+    names = [f"S{s}_D{d} {c}" for c in ("hbr", "hbo") for s, d in pairs]
+    info = mne.create_info(names, 10.0, [n.split()[1] for n in names])
+    for ch, name in zip(info["chs"], names):
+        ch["loc"][:3] = [int(name[1]) * 0.03, 0.03, 0.0]
+    data = 1e-6 * np.random.default_rng(0).standard_normal((len(names), 600))
+    raw = mne.io.RawArray(data, info, verbose=False)
+    extractor = ns.extractors.PairedFnirsExtractor(**_FNIRS_PREPROCESSING)
+
+    event = SimpleNamespace(frequency=10.0)
+    ta = extractor._preprocess_raw(raw, event)  # type: ignore[arg-type]
+
+    assert ta.ch_names == [f"S{s}_D{d} {c}" for s, d in pairs for c in ("hbo", "hbr")]
+    assert np.isfinite(np.asarray(ta.data)).all()
+
+
+def test_paired_fnirs_keeps_max_pairs_spread_over_the_montage() -> None:
+    # pairs (s, 1) along a line: the two ends are the farthest apart
+    raw = _fnirs_raw([(s, 1) for s in range(1, 8)])
+    raw = raw.reorder_channels(sorted(raw.ch_names))
+
+    kept = ns.extractors.PairedFnirsExtractor._spread_pairs(raw, 2).ch_names
+
+    assert kept == ["S1_D1 760", "S1_D1 850", "S7_D1 760", "S7_D1 850"]
+    assert (
+        ns.extractors.PairedFnirsExtractor._spread_pairs(raw, 7).ch_names == raw.ch_names
+    )
+
+
+@pytest.mark.parametrize(
+    "name, kind", [("EegSpectrogram", "eeg"), ("IeegSpectrogram", "seeg")]
+)
+def test_spectrogram_frames_hold_the_power_of_their_own_time(
+    name: str, kind: str
+) -> None:
+    # 10 Hz on A1 in the first 2 s, 30 Hz on A2 in the last 2 s
+    times = np.arange(400) / 100
+    data = np.sin(2 * np.pi * np.array([[10.0], [30.0]]) * times)
+    data *= [times < 2, times >= 2]
+    raw = mne.io.RawArray(data, mne.create_info(["A1", "A2"], 100.0, kind), verbose=False)
+    extractor = getattr(ns.extractors, name)(
+        frequency=10.0,
+        raw_frequency=100.0,
+        hop_to_window_duration_ratio=0.2,
+        bands=[(8.0, 13.0), (13.0, 26.0), (26.0, 35.0)],
+        log=False,
+    )
+    event = SimpleNamespace(offset=0.0, duration=4.0, start=0.0, frequency=100.0)
+
+    ta = extractor._preprocess_raw(raw, event)  # type: ignore[arg-type]
+
+    power = np.asarray(ta.data)  # shape: (channels, bands, frames)
+    assert power.shape == (2, 3, 40) and ta.frequency == 10
+    on, off = slice(3, 17), slice(23, 37)  # half a window away from the change
+    for channel, band, frames, silent in ((0, 0, on, off), (1, 2, off, on)):
+        assert (power[channel, :, frames].argmax(0) == band).all()
+        assert power[channel, :, silent].max() < 1e-3 * power[channel, band, frames].min()
+    # the change falls midway between frames 19 and 20
+    totals = power.sum((0, 1))
+    assert 0.4 < totals[19] / totals[20] < 2.5

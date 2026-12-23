@@ -20,7 +20,7 @@ import nibabel as nib
 import numpy as np
 from nibabel.spatialimages import SpatialImage
 
-from neuralfetch.utils import fnirs_placement
+from neuralset.extractors.channels import MNI152_TO_MNI305
 
 from . import dkt_crosswalk
 
@@ -168,10 +168,6 @@ def talairach_to_mni(coords_mm: np.ndarray) -> np.ndarray:
     low = mni[:, 2] < 0
     mni[low] = coords_mm[low] @ np.linalg.inv(below).T
     return mni
-
-
-#: FreeSurfer's published MNI152 -> MNI305 (fsaverage) affine (one source: neuralfetch)
-MNI152_TO_MNI305 = fnirs_placement.MNI152_TO_MNI305
 
 
 _FSAVERAGE_PARCELLATION = Path("download") / "fsaverage_aparc+aseg.mgz"

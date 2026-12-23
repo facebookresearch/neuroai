@@ -18,7 +18,7 @@ Channel handling
 
 Channels are identified by their geometry rather than their name, so any EEG
 montage or MEG system works.  ``brainomni`` uses ``ChannelPositions``
-(head-frame EEG positions); ``brainomni_meg`` uses ``MegChannelPositions``
+(head-frame EEG positions); ``brainomni_meg`` uses ``MegChannelFeatures``
 (device-frame sensor positions, coil directions and classes, as in
 pretraining).  ``NtBrainOmni`` embeds this geometry per sample and masks
 channels without a position out of the tokenizer's attention.
@@ -33,7 +33,7 @@ Notes
 Known limitations
 ~~~~~~~~~~~~~~~~~
 
-* **MEG sensor types** -- ``MegChannelPositions`` only tells planar
+* **MEG sensor types** -- ``MegChannelFeatures`` only tells planar
   gradiometers apart, so a ``mag`` channel counts as a magnetometer only next
   to planar gradiometers (MEGIN).  This matches the released typing on MEGIN,
   CTF and KIT (axial gradiometers count as gradiometers), but labels BTi/4D

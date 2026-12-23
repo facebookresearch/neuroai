@@ -41,7 +41,7 @@ def _sensors(channel_positions: torch.Tensor) -> tuple[torch.Tensor, torch.Tenso
     if channel_positions.shape[-1] != _MEG_FEATURES:
         raise ValueError(
             "BrainOmni needs 3-D EEG positions (ChannelPositions) or MEG positions, "
-            "coil directions and classes (MegChannelPositions), got "
+            "coil directions and classes (MegChannelFeatures), got "
             f"channel_positions of shape {tuple(channel_positions.shape)}."
         )
     planar = channel_positions[..., 6 + _MNE_GRAD] == 1
@@ -167,7 +167,7 @@ class NtBrainOmni(BaseBrainDecodeModel):
     1. **Channel handling** -- the sensor geometry is embedded per sample from
        the batch's ``channel_positions``
        (:class:`~neuralset.extractors.ChannelPositions` for EEG,
-       :class:`~neuralset.extractors.MegChannelPositions` for MEG), and
+       :class:`~neuralset.extractors.MegChannelFeatures` for MEG), and
        channels without a position are masked out of the tokenizer's
        channel-to-source attention.  The montage is therefore not fixed at
        build time: the checkpoint's ``chs_info`` only satisfies braindecode's
