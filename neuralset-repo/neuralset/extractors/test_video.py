@@ -306,6 +306,31 @@ def test_huggingface_video_windows(
         extract(2.0)
 
 
+def test_huggingface_video_event_subclass(
+    video_event: etypes.Video, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        vid.HuggingFaceVideo,
+        "_predict_hidden_states",
+        lambda self, images: torch.ones(1, 2, 8, 3),
+    )
+    extractor = _make_video(
+        types.SimpleNamespace(model_type="videomae", tubelet_size=2),
+        num_frames=4,
+        context={"duration": 2.0},
+        frequency=1.0,
+        infra={"folder": tmp_path / "cache"},
+    )
+    with mock.patch.dict(etypes.Event._CLASSES):  # unregister the class afterwards
+
+        class CustomVideo(etypes.Video):
+            pass
+
+        event = CustomVideo(**dict(video_event))
+        assert event.type == "CustomVideo"
+        assert extractor(event, start=0.0, duration=event.duration).shape == (3, 6)
+
+
 def test_huggingface_video_previous_api() -> None:
     kwargs: tp.Any = dict(model_name="MCG-NJU/videomae-base", num_frames=16)
     with pytest.raises(ValueError, match="overlap"):
