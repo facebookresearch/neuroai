@@ -21,7 +21,8 @@ folders, so nothing else needs registering for it to run.
 #
 # A package registered under the ``neuralbench.tasks`` entry point adds the
 # ``tasks/`` and ``defaults/`` folders next to its module the same way (for
-# example a ``mypkg.bench`` package of your own).
+# example a ``mypkg.bench`` package of your own).  Its
+# ``defaults/<device>/config.yaml`` is merged over NeuralBench's.
 #
 # A directory whose name starts with ``_`` (e.g. ``_my_new_task``) is an
 # unvalidated task: it runs when named, but ``neuralbench eeg all`` skips it.

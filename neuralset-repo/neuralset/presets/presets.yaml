@@ -113,11 +113,11 @@ extractors:
     <<: *emg_500hz
     frequency: 1000.0
     filter: [20.0, 400.0]
-  # sorted units' spike times binned into counts: 5 ms bins (the Neural Latents
-  # Benchmark's), raw counts, exact in float16; as NeuralBench's spikes device
-  spikes_200hz:
+  # sorted units' spike times binned into counts: 20 ms bins, raw counts, exact in
+  # float16; as NeuralBench's spikes device
+  spikes_50hz:
     name: SpikesExtractor
-    frequency: 200.0
+    frequency: 50.0
     baseline: null
     scaler: null
     clamp: null

@@ -234,6 +234,8 @@ class SubjectLayers(model_base.BaseModelConfig):
     average_subjects : bool
         At inference time, use the shared dropout-subject weights for all
         examples.  Requires *subject_dropout* to be set.
+    n_output_channels : int or None
+        Number of output channels, when not given to :meth:`build`.
     """
 
     n_subjects: int = 200
@@ -242,10 +244,21 @@ class SubjectLayers(model_base.BaseModelConfig):
     mode: tp.Literal["gather", "for_loop"] = "gather"
     subject_dropout: float | None = None
     average_subjects: bool = False
+    n_output_channels: int | None = None
 
-    def build(self, in_channels: int, out_channels: int) -> nn.Module:
+    def _resolve_out_channels(self, out_channels: int | None) -> int:
+        given = [n for n in (out_channels, self.n_output_channels) if n is not None]
+        if len(given) != 1:
+            raise ValueError(
+                "Give the output channels either as n_output_channels or to build(), "
+                f"got {self.n_output_channels} and {out_channels}."
+            )
+        return given[0]
+
+    def build(self, in_channels: int, out_channels: int | None = None) -> nn.Module:
         kwargs = self.model_dump()
-        del kwargs["name"]
+        del kwargs["name"], kwargs["n_output_channels"]
+        out_channels = self._resolve_out_channels(out_channels)
         return SubjectLayersModel(in_channels, out_channels, **kwargs)
 
 
@@ -412,9 +425,10 @@ class LowRankSubjectLayers(SubjectLayers):
             raise ValueError("init_id is not supported by LowRankSubjectLayers.")
         super().model_post_init(__context)
 
-    def build(self, in_channels: int, out_channels: int) -> nn.Module:
+    def build(self, in_channels: int, out_channels: int | None = None) -> nn.Module:
         kwargs = self.model_dump()
-        del kwargs["name"], kwargs["init_id"]
+        del kwargs["name"], kwargs["init_id"], kwargs["n_output_channels"]
+        out_channels = self._resolve_out_channels(out_channels)
         return LowRankSubjectLayersModel(in_channels, out_channels, **kwargs)
 
 

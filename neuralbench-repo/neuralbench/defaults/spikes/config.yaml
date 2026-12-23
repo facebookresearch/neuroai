@@ -5,14 +5,13 @@
 # LICENSE file in the root directory of this source tree.
 
 # Spikes-specific defaults applied on top of ``neuralbench/defaults/config.yaml`` when
-# the device is ``spikes``: sorted units, their spike times
-# binned into counts.
+# the device is ``spikes``: sorted units, their spike times binned into counts.
 
 data:
   neuro:
     name: SpikesExtractor
-    # 5 ms bins, the Neural Latents Benchmark's
-    frequency: 200.0
+    # 20 ms bins
+    frequency: 50.0
     # raw counts, exact in the float16 cache
     scaler: null
     baseline: null
@@ -32,19 +31,12 @@ data:
     factor: 4.348
     include_ref_eeg: false
     zero_unknown: true
-# as iEEG's: slot i holds each recording's i-th unit, so the adapter keys on
-# position; with none known (all zero), it keeps each recording's first
-# n_virtual_channels units: 200 keeps every unit of the NLB datasets (at most 182),
-# Churchland2012Neural (192) and Chowdhury2020Area (167)
+# one linear layer per subject, shared by its days: units to 100 channels
 downstream_model_wrapper:
   channel_adapter_config:
-    n_virtual_channels: 200
-    fourier_emb_config:
-      n_freqs: null
-      total_dim: 1024
-      n_dims: 3
-    subject_layer: null
-    select_first_if_positions_equal: true
+    name: SubjectLayers
+    n_subjects: 20  # at most, per dataset
+    n_output_channels: 100
   # probe-less: the brain model keeps its own head and the task's output size.
   # Models with their own head override these; models carrying an internal
   # merger set ``downstream_model_wrapper: null``.

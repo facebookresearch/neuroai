@@ -11,10 +11,11 @@ import typing as tp
 import pytest
 import torch
 from braindecode.models import BENDR, CBraMod, Labram
+from exca import ConfDict
 from torch import nn
 from torch.nn import functional as F
 
-from neuraltrain.models.common import ChannelMerger, FourierEmb
+from neuraltrain.models.common import ChannelMerger, FourierEmb, SubjectLayers
 from neuraltrain.models.preprocessor import OnTheFlyPreprocessor
 
 from . import modules
@@ -343,6 +344,23 @@ def test_downstream_wrapper_with_channel_merger():
         subject_ids=subject_ids,
     )
     assert not torch.allclose(out, out_other), "the merger ignores channel positions"
+
+
+@pytest.mark.parametrize(
+    "adapter",
+    [
+        ChannelMerger(n_virtual_channels=8),
+        modules.ChannelProjection(n_target_channels=8),
+        SubjectLayers(n_subjects=8, n_output_channels=5),
+    ],
+)
+def test_downstream_wrapper_uid_holds_the_channel_adapter(adapter) -> None:
+    # exca refuses a union of several configs without a discriminator
+    wrapper = modules.DownstreamWrapper(channel_adapter_config=adapter)
+    uid = ConfDict.from_model(wrapper, uid=True, exclude_defaults=True)
+    assert 8 in uid["channel_adapter_config"].values()
+    rebuilt = modules.DownstreamWrapper(**uid)
+    assert rebuilt.channel_adapter_config == adapter
 
 
 def _identity_expected(
