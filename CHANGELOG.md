@@ -8,6 +8,10 @@ Only what users notice: breaking changes (with what to change), notable features
 
 - **Breaking:** Samples are half-open bins `[start + k/f, start + (k+1)/f)` filled by midpoint: outputs can move by one sample at window edges (#470, 473).
 
+### neuralbench
+
+- AXON, an EEG foundation model (`-m axon`, `neuraltrain.models.axon.NtAxon`); `-m all` doesn't include it (#491).
+
 ## [0.5.0] - 2026-12-09
 
 ### All packages

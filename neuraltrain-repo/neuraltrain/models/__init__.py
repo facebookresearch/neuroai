@@ -8,6 +8,7 @@
 # ruff: noqa: F401
 
 # Import modules to ensure configs are registered with DiscriminatedModel
+from . import axon as _axon  # noqa: F401
 from . import barista as _barista  # noqa: F401
 from . import bbl as _bbl  # noqa: F401
 from . import bendr as _bendr  # noqa: F401
