@@ -248,6 +248,16 @@ def _make_fnirs_braindecode_builder(
     return _build
 
 
+def _build_chromo_former() -> torch.nn.Module:
+    from neuraltrain.models.chromo_former import ChromoFormer
+
+    return ChromoFormer().build(
+        n_spatial_locations=len(_FNIRS_CH_NAMES),
+        n_temporal_samples=_FNIRS_N_TIMES,
+        n_outputs=_REPR_N_OUTPUTS,
+    )
+
+
 def _build_bendr() -> torch.nn.Module:
     import braindecode.models as bdm
 
@@ -892,6 +902,18 @@ MODELS: list[ModelEntry] = [
         architecture="State space",
         builder=_make_fnirs_braindecode_builder("FNIRS4D"),
         backbone_subtract=("final_layer",),
+    ),
+    ModelEntry(
+        name="Nervation-ChromoFormer",
+        family="classic",
+        device="fnirs",
+        year=2026,
+        release="2026-12-13",
+        config_name="ChromoFormer",
+        cli_name="chromoformer",
+        architecture="Convolutional + Transformer",
+        builder=_build_chromo_former,
+        backbone_subtract=("head",),
     ),
     # Foundation models, year-sorted.
     ModelEntry(

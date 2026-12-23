@@ -407,6 +407,14 @@ Foundation models
    NtFnirsPreT
    NtFnirs4D
 
+.. currentmodule:: neuraltrain.models.chromo_former
+
+.. autosummary::
+   :toctree: generated/
+   :nosignatures:
+
+   ChromoFormer
+
 .. currentmodule:: neuraltrain.models.brainjepa.model
 
 .. autosummary::

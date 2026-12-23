@@ -8,6 +8,14 @@ Only what users notice: breaking changes (with what to change), notable features
 
 - **Breaking:** Samples are half-open bins `[start + k/f, start + (k+1)/f)` filled by midpoint: outputs can move by one sample at window edges (#470, 473).
 
+### neuraltrain
+
+- `ChromoFormer`: a dual-stream fNIRS decoder (`Nervation-ChromoFormer`) (#462).
+
+### neuralbench
+
+- `chromoformer` fNIRS model config and `Nervation-ChromoFormer` plot entry (#462).
+
 ## [0.5.0] - 2026-12-09
 
 ### All packages
