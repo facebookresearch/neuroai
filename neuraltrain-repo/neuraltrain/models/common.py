@@ -31,6 +31,7 @@ MEG_POSITION_FEATURES = 3 + 3 + len(MEG_COIL_CLASSES)  # MegChannelPositions.N_F
 # ns.extractors.ChannelType: index of each channel's MNE type in CHANNEL_TYPES, else -1
 CHANNEL_TYPES = ("eeg", "ecog", "seeg", "dbs", "mag", "grad", "eog", "ecg", "emg", "misc")
 INVALID_CHANNEL_TYPE = -1  # ChannelType.INVALID_VALUE
+EAR_REFERENCES = {"M1", "M2", "A1", "A2"}  # a channel referred to one sits at its anode
 
 
 # from https://github.com/facebookresearch/mae/blob/main/util/pos_embed.py
