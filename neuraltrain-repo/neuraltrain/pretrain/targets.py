@@ -201,29 +201,36 @@ def band_scale(
     return torch.fft.irfft(spectrum, n=n_times, dim=-1).to(x.dtype)
 
 
+def equal_band_gains(
+    x: torch.Tensor, edges: torch.Tensor, frequency: float
+) -> torch.Tensor:
+    """Gains for :func:`band_scale` giving each band of ``edges`` the same share of the
+    power of ``x`` ``(..., time)``, its total power kept."""
+    n_times = x.shape[-1]
+    freqs = torch.fft.rfftfreq(n_times, d=1 / frequency, device=x.device)
+    spectrum = torch.fft.rfft(x.float(), dim=-1).reshape(-1, len(freqs))
+    power = spectrum.abs().pow(2).sum(0)
+    power[1 : (n_times + 1) // 2] *= 2  # the negative frequencies
+    bands = power.new_zeros(len(edges) + 1)
+    bands.index_add_(0, torch.bucketize(freqs, edges, right=True), power)
+    return (bands.sum() / len(bands) / bands.clamp(min=1e-12)).sqrt()
+
+
 class BandEqualizedReconstruction(Reconstruction):
     """The patch of a ``(channels, time)`` modality patched along time only (each token
-    holding a few samples of every channel), whose ``loss`` weighs each frequency band
-    of the windows' residual: the target and the prediction of each window with all its
-    tokens masked (e.g. by a ``ModalityMask``) get one of ``gains`` per band (``edges``,
-    Hz, from 0 Hz to Nyquist) on their spectrum, e.g. each band's inverse amplitude to
-    weigh the bands equally; other windows are left out. The metrics compare the
-    filtered signals."""
+    holding a few samples of every channel), whose ``loss`` weighs the frequency bands
+    of the windows' residual equally: the target and the prediction of each window with
+    all its tokens masked (e.g. by a ``ModalityMask``) get one gain per band (``edges``,
+    Hz, from 0 Hz to Nyquist) on their spectrum, set on each batch so that every band
+    holds the same share of the targets' power (:func:`equal_band_gains`); other windows
+    are left out. The metrics compare the filtered signals."""
 
     edges: list[float]
-    gains: list[float]
 
     @pydantic.model_validator(mode="after")
     def _bands(self) -> "BandEqualizedReconstruction":
-        if len(self.gains) != len(self.edges) + 1:
-            raise ValueError(
-                f"{len(self.edges)} edges make {len(self.edges) + 1} bands, "
-                f"got {len(self.gains)} gains"
-            )
-        if sorted(self.edges) != self.edges or min(self.gains) <= 0:
-            raise ValueError(
-                f"edges must increase and gains be positive, got {self.edges}, {self.gains}"
-            )
+        if sorted(self.edges) != self.edges:
+            raise ValueError(f"edges must increase, got {self.edges}")
         if self.normalization:
             raise ValueError(
                 "BandEqualizedReconstruction filters windows, not normalized patches"
@@ -248,7 +255,6 @@ class BandEqualizedReconstruction(Reconstruction):
 
 class BandEqualizedReconstructionModule(ReconstructionModule):
     edges: torch.Tensor
-    gains: torch.Tensor
 
     def __init__(
         self,
@@ -261,7 +267,6 @@ class BandEqualizedReconstructionModule(ReconstructionModule):
         self.n_channels = n_channels
         self.frequency = frequency
         self.register_buffer("edges", torch.tensor(config.edges), persistent=False)
-        self.register_buffer("gains", torch.tensor(config.gains), persistent=False)
 
     def loss(
         self, out: TargetOutput, outputs: tp.Mapping[str, TargetOutput]
@@ -273,11 +278,13 @@ class BandEqualizedReconstructionModule(ReconstructionModule):
         pred = out["target"].new_zeros(out["target"].shape)
         pred[mask] = out["pred"].to(pred.dtype)
         target_mask = out["target_mask"]
+        target = out["target"][full]
+        gains = equal_band_gains(self._windows(target), self.edges, self.frequency)
         selected = self.select(
             {
                 **out,
-                "pred": self._filter(pred[full])[mask[full]],
-                "target": self._filter(out["target"][full]),
+                "pred": self._filter(pred[full], gains)[mask[full]],
+                "target": self._filter(target, gains),
                 "mask": mask[full],
                 "target_mask": None if target_mask is None else target_mask[full],
             }
@@ -287,15 +294,18 @@ class BandEqualizedReconstructionModule(ReconstructionModule):
         pred, target, _ = selected
         return TargetLoss(self.loss_fn(pred, target), full.float().mean(), pred, target)
 
-    def _filter(self, tokens: torch.Tensor) -> torch.Tensor:
-        """Tokens ``(windows, n_tokens, channels * samples)``, their windows filtered."""
+    def _windows(self, tokens: torch.Tensor) -> torch.Tensor:
+        """Windows ``(windows, channels, time)`` of tokens ``(windows, n_tokens, channels * samples)``."""
         if tokens.ndim != 3:
             raise ValueError(
                 f"BandEqualizedReconstruction needs tokens along time, got {tuple(tokens.shape)}"
             )
-        windows = tokens.unflatten(-1, (self.n_channels, -1)).transpose(1, 2)
-        filtered = band_scale(windows.flatten(2), self.edges, self.gains, self.frequency)
-        return filtered.unflatten(-1, windows.shape[2:]).transpose(1, 2).flatten(2)
+        return tokens.unflatten(-1, (self.n_channels, -1)).transpose(1, 2).flatten(2)
+
+    def _filter(self, tokens: torch.Tensor, gains: torch.Tensor) -> torch.Tensor:
+        """Tokens ``(windows, n_tokens, channels * samples)``, their windows filtered."""
+        filtered = band_scale(self._windows(tokens), self.edges, gains, self.frequency)
+        return filtered.unflatten(-1, (tokens.shape[1], -1)).transpose(1, 2).flatten(2)
 
 
 class Codes(Reconstruction):
