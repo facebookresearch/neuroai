@@ -280,7 +280,9 @@ class ChunkEvents(EventsTransform):
                 f"event_type_to_split_by={self.event_type_to_split_by!r} requires a "
                 "'split' column in the events (e.g. from a split transform)"
             )
-        chunked = [self._chunk_timeline(df) for _, df in events.groupby("timeline")]
+        chunked = [
+            self._chunk_timeline(df) for _, df in events.groupby("timeline", sort=False)
+        ]
         return pd.concat(chunked).reset_index(drop=True)
 
     def _chunk_timeline(self, df: pd.DataFrame) -> pd.DataFrame:
