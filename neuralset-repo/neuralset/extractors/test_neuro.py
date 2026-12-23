@@ -2330,6 +2330,24 @@ def test_fmri_smoothing(test_data_path: Path) -> None:
     assert np.std(data_smooth) < np.std(data_raw), "Smoothing should reduce variance"
 
 
+def test_spikes_extractor_rebins_pre_binned_data() -> None:
+    counts = np.array([[0.0, 1.0, 2.0, 0.0, 3.0, 1.0, 0.0, 0.0, 4.0, 1.0]])
+    rate = np.sin(np.linspace(0.0, 3.0, 10))[None]  # not counts: resampled
+    raw = mne.io.RawArray(np.vstack([counts, rate]), mne.create_info(2, 200.0, "misc"))
+    rebin = ns.extractors.SpikesExtractor._rebin
+    np.testing.assert_array_equal(rebin(raw, 200.0), raw.get_data())
+    out = rebin(raw, 50.0)  # 4 bins a bin; the last 2, half a bin, are cut
+    assert out.shape == (2, 2)  # mne's length, round(10 / 4) = 2
+    np.testing.assert_array_equal(out[0], [3.0, 4.0])
+    expected = raw.copy().pick([1]).resample(50.0, verbose=False).get_data()[0]
+    np.testing.assert_allclose(out[1], expected)
+    counts_only = mne.io.RawArray(counts, mne.create_info(1, 200.0, "misc"))
+    np.testing.assert_array_equal(rebin(counts_only, 100.0), [[1.0, 2.0, 4.0, 0.0, 5.0]])
+    for sfreq in (400.0, 75.0):  # finer bins than the data's; bins that do not tile
+        with pytest.raises(ValueError):
+            rebin(counts_only, sfreq)
+
+
 def test_spikes_extractor(tmp_path: Path) -> None:
     n_units = 5
     sfreq = 50.0

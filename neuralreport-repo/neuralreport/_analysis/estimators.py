@@ -709,8 +709,7 @@ class TimeGen(_SegmentEstimator):
         cells: dict[tuple, np.ndarray] = {}
         with _array_namespace(time_resolved) as xp:
             for train_time, test_times, model in self._fitted:
-                # numpy or torch arrays, per xp (Metric takes one or the other)
-                preds: tp.Any = self._predict_one(
+                preds = self._predict_one(
                     model,
                     time_resolved,
                     static,
@@ -726,11 +725,13 @@ class TimeGen(_SegmentEstimator):
                         static[:, :, None], (*static.shape, len(test_times))
                     )
                 for test_shift in self.test_shifts:
-                    y_shift: tp.Any = xp.roll(y_true_full, test_shift, axis=0)[test_idx]
+                    y_shift = xp.roll(y_true_full, test_shift, axis=0)[test_idx]
                     for query in self._test_queries():
                         qsel = _query_positions(events, test_idx, query)
                         for j, tt in enumerate(test_times):
-                            raw = self.scoring(preds[qsel, :, j], y_shift[qsel, :, j])
+                            # arrays or tensors alike (xp): no single T for mypy
+                            scoring = tp.cast(tp.Any, self.scoring)
+                            raw = scoring(preds[qsel, :, j], y_shift[qsel, :, j])
                             s = np.atleast_1d(
                                 np.asarray(_convert_to_numpy(raw, xp), dtype=float)
                             )
