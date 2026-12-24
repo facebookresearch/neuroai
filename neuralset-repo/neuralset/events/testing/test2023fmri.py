@@ -53,30 +53,7 @@ class Test2023Fmri(study.Study):
         return nibabel.load(nii)
 
     def _load_timeline_events(self, timeline: dict[str, tp.Any]) -> pd.DataFrame:
-        sentences = "hello world. the quick brown fox. they quit. good bye."
-
-        events = []
-        start = 1.0
-        splits = ["train", "test", "val"]
-        for sid, sentence in enumerate(sentences.split(".")):
-            if not sentence:
-                continue
-            sentence += "."
-            for word in sentence.split():
-                events.append(
-                    dict(
-                        start=start,
-                        text=word,
-                        duration=len(word) / 30,
-                        type="Word",
-                        language="english",
-                        modality="heard",
-                        split=splits[sid % 3],
-                        sentence=sentence,
-                    )
-                )
-                start += 0.5
-            start += 2.0
+        events = word_events()
         loader = study.SpecialLoader(method=self._load_raw, timeline=timeline)
         events.append(
             {
@@ -165,7 +142,7 @@ class Fake2025Fmri(study.Study):
             while start_i < audio.shape[0] - len(tone):
                 audio[start_i : start_i + len(tone), 0] += tone
                 start_i += int(fps * min(5, max(0.5, start_i / fps * 0.25)))
-                audio /= np.max(np.abs(audio))
+            audio /= np.max(np.abs(audio))
             # atomic write: concurrent timeline workers race on shared path
             with exca.utils.temporary_save_path(fp) as tmp:
                 scipy.io.wavfile.write(tmp, fps, audio)
@@ -189,7 +166,7 @@ class Fake2025Fmri(study.Study):
                 words.append(w)
                 start += (k + 1) * 0.2
         start = min(e.start for e in words)
-        dur = max(e.start + e.duration for e in words)
+        dur = max(e.start + e.duration for e in words) - start
         text = etypes.Text(text=" ".join(sentences), start=start, duration=dur, **kwargs)
         events.extend(words + [text])
         # IMAGES
@@ -203,6 +180,34 @@ class Fake2025Fmri(study.Study):
             start += dur + rng.uniform(0, 5)
         out = pd.DataFrame([e.to_dict() for e in events])
         return out.drop(columns=["timeline", "subject"])
+
+
+def word_events() -> list[dict[str, tp.Any]]:
+    """Word events of 4 sentences from 1 s, the sentences in train, test, val, train."""
+    sentences = "hello world. the quick brown fox. they quit. good bye."
+    events = []
+    start = 1.0
+    splits = ["train", "test", "val"]
+    for sid, sentence in enumerate(sentences.split(".")):
+        if not sentence:
+            continue
+        sentence += "."
+        for word in sentence.split():
+            events.append(
+                dict(
+                    start=start,
+                    text=word,
+                    duration=len(word) / 30,
+                    type="Word",
+                    language="english",
+                    modality="heard",
+                    split=splits[sid % 3],
+                    sentence=sentence,
+                )
+            )
+            start += 0.5
+        start += 2.0
+    return events
 
 
 def generate_images(num: int, folder: Path) -> list[Path]:
@@ -264,20 +269,9 @@ def generate_fmri(events) -> tp.Any:
         else:
             raise NotImplementedError(f"Unsupported event {event!r}")
         # create a mask for this type
-        mask: np.ndarray | None = None
-        for label in type_labels[event.type]:
-            tmp = atlas_inds == label_ind[label]
-            assert tmp.sum(), f"Missing data for label {label!r}"
-            if not tmp.any():
-                raise RuntimeError(f"Something went wrong for label {label!r}")
-            if mask is None:
-                mask = tmp
-            else:
-                mask |= tmp
-        if mask is None:
-            raise RuntimeError(f"Something went wrong for event {event!r} (no mask)")
-        if not mask.any():
-            raise RuntimeError(f"Something went wrong for type {event.type!r}")
+        mask = np.isin(
+            atlas_inds, [label_ind[label] for label in type_labels[event.type]]
+        )
         # generate the data for the event
         if key not in record:
             record[key] = rng.uniform(size=mask.sum())

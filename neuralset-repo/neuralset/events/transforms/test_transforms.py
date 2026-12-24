@@ -1135,6 +1135,10 @@ def test_sklearn_split() -> None:
     output = _transf.SklearnSplit(test_split_ratio=0.1, **kw)(events)
     assert set(output["split"]) == {"train", "val", "test"}
     assert output.split.value_counts().to_dict() == {"train": 14, "val": 4, "test": 2}
+    output = _transf.SklearnSplit(test_split_ratio=0.0, **kw)(events)
+    assert output.split.value_counts().to_dict() == {"train": 16, "val": 4}
+    splitter = _transf.SklearnSplit(**kw | dict(valid_split_ratio=0, test_split_ratio=1))
+    assert splitter(events).split.value_counts().to_dict() == {"test": 20}
     # stratified split
     events["label"] = events.index // 10
     output = _transf.SklearnSplit(test_split_ratio=0.2, stratify_by="label", **kw)(events)

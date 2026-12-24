@@ -3276,8 +3276,6 @@ class HrfConvolve(BaseExtractor):
 
     event_types: str | tuple[str, ...] = "Event"
     extractor: BaseExtractor
-    offset: float = 0
-    duration: pydantic.PositiveFloat | None = None
     frequency: pydantic.PositiveFloat
     infra: MapInfra = MapInfra(keep_in_ram=True)
     aggregation: tp.Literal["mean"] = "mean"
@@ -3306,7 +3304,8 @@ class HrfConvolve(BaseExtractor):
             timelines_dict[event.timeline].append(event)
         timelines = list(timelines_dict.values())
         self._get_data(timelines)  # computes and caches every timeline
-        self.extract(timelines[0], 0, duration=0.001, trigger=timelines[0][0])  # shape
+        event = timelines[0][0]
+        self.extract(timelines[0], event.start, duration=0.001, trigger=event)  # shape
 
     @infra.apply(item_uid=lambda tl_events: tl_events[0].timeline)
     def _get_data(self, timelines: list[list[etypes.Event]]) -> tp.Iterator[TimedArray]:

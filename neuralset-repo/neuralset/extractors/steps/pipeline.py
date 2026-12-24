@@ -73,10 +73,7 @@ class EventSelector(base.BaseModel):
         if len(timelines := {event.timeline for event in events}) > 1:
             raise ValueError(f"Multiple timelines {timelines} in events: {events}")
         stop = start + duration
-        overlapping = [
-            e for e in events if e.start < stop and e.start + e.duration > start
-        ]
-        events = overlapping or events  # raw-data events (Meg, Fmri) off-range: zero-fill
+        events = [e for e in events if e.start < stop and e.start + e.duration > start]
         return events[:1] if self.aggregation == "first" else events
 
 
@@ -155,8 +152,8 @@ class BaseStepExtractor(BaseExtractor, base.Step):
         return True  # a single step has no segment phase
 
     def _exclude_from_cache_uid(self) -> list[str]:
-        # static, so frequency only broadcasts the cached value
-        return super()._exclude_from_cache_uid() + ["frequency", "select"]
+        # static: frequency broadcasts; select (event_types) picks events, not values
+        return super()._exclude_from_cache_uid() + ["frequency", "select", "event_types"]
 
     def _exca_uid_dict_override(self) -> dict[str, tp.Any] | None:
         # identity = own config, not the Scope's
