@@ -8,6 +8,7 @@
 
 import functools
 import logging
+import re
 import typing as tp
 
 import numpy as np
@@ -94,7 +95,9 @@ class NtAxon(BaseBrainDecodeModel):
         if chs_info is None:
             raise ValueError("NtAxon places electrodes by name: it needs channel names.")
         names = [ch["ch_name"] for ch in remap_chs_info(chs_info, self.channel_mapping)]
-        pairs = [parse_bipolar_name(name) for name in names]
+        # without the suffixes braindecode ignores: C3-M2-REF is C3-M2
+        bare = [re.sub(r"(?i)-(ref|le|ar)$", "", name.strip()) for name in names]
+        pairs = [parse_bipolar_name(name) for name in bare]
         sites = [
             pair[0] if pair and pair[1].upper() in EAR_REFERENCES else name
             for name, pair in zip(names, pairs)

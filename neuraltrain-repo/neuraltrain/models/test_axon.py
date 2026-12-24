@@ -30,22 +30,23 @@ except ImportError:
 @pytest.mark.parametrize("encoder_only", [False, True])
 def test_build(encoder_only: bool) -> None:
     names = ["cz", "EEG Fp1", "T3", "C3-C4", "E55", "STI 014", "EEG 001"]
-    names += ["O1-M2", "EEG F4-A1"]  # ear or mastoid reference: first electrode
+    # ear or mastoid reference: first electrode
+    names += ["O1-M2", "EEG F4-A1", "C4-M1-REF"]
     model: tp.Any = NtAxon(kwargs=_TINY_KWARGS, channel_mapping={"EEG 001": "Fp2"}).build(
         n_spatial_locations=len(names),
         n_temporal_samples=_N_TIMES,
         n_outputs=None if encoder_only else 3,
         chs_info=[{"ch_name": name} for name in names],
     )
-    assert model.channel_indices.tolist() == [0, 1, 2, 3, 4, 6, 7, 8]
+    assert model.channel_indices.tolist() == [0, 1, 2, 3, 4, 6, 7, 8, 9]
     bank = _position_bank()
     expected = [bank["Cz"], bank["Fp1"], bank["T7"], (bank["C3"] + bank["C4"]) / 2]
-    expected += [bank["E55"], bank["Fp2"], bank["O1"], bank["F4"]]
+    expected += [bank["E55"], bank["Fp2"], bank["O1"], bank["F4"], bank["C4"]]
     locs = [ch["loc"][:3] for ch in model.model.chs_info]
     np.testing.assert_allclose(locs, expected)
     with torch.no_grad():
         out = model(torch.randn(2, len(names), _N_TIMES))
-    assert out.shape == ((2, 8, 2, 16) if encoder_only else (2, 3))
+    assert out.shape == ((2, 9, 2, 16) if encoder_only else (2, 3))
 
 
 def test_build_errors() -> None:
