@@ -22,6 +22,11 @@ braindecode places a channel without a digitized position; bipolar ``A-B``
 channels sit at the midpoint of ``A`` and ``B``, or at ``A`` when ``B`` is an ear or
 mastoid.  Channels that cannot be placed are dropped.
 
+Notes
+~~~~~
+
+AXON runs by name only: ``-m all`` and ``-m all_fm`` leave it out.
+
 Known limitations
 ~~~~~~~~~~~~~~~~~
 

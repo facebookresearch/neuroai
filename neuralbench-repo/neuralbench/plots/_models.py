@@ -1014,8 +1014,7 @@ MODELS: list[ModelEntry] = [
         year=2026,
         release="2026-09-08",
         bibtex="jain2026axon",
-        config_name="NtAxon",
-        cli_name="axon",
+        config_name="NtAxon",  # no cli_name: run with -m axon, not in -m all
         variant="Base",
         pretrain_strategy="Masked autoencoding",
         pretrain_data="TUEG + I-CARE + 2 private sets",
@@ -1026,7 +1025,6 @@ MODELS: list[ModelEntry] = [
         pretraining_overlap=_PT_TUEG,
         builder=_build_axon,
         backbone_subtract=("final_layer",),
-        eeg_only=True,
     ),
     ModelEntry(
         name="Jung-MAE",
