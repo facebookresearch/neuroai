@@ -14,6 +14,7 @@ from copy import copy
 
 import torch
 from lightning.pytorch.loggers import WandbLogger
+from torch.nn import functional as F
 from torch.utils.data import DataLoader
 from torchinfo import summary
 
@@ -25,7 +26,7 @@ from neuraltrain.models.base import (
     BaseModelConfig,
     BrainModelBuildContext,
 )
-from neuraltrain.models.common import ChannelMerger
+from neuraltrain.models.common import ChannelMerger, SubjectLayers
 from neuraltrain.utils import StandardScaler
 
 from . import data
@@ -98,6 +99,11 @@ def build_dummy_batch(
         dummy_batch["channel_positions"] = batch.data["channel_positions"][:1].to("cpu")
     if ch_names is not None and "ch_names" in forward_sig.parameters:
         dummy_batch["ch_names"] = ch_names
+    adapter = (
+        downstream_model_wrapper.channel_adapter_config
+        if downstream_model_wrapper is not None
+        else None
+    )
     for name in data.CHANNEL_FEATURES:
         param = forward_sig.parameters.get(name)
         if param is None:
@@ -109,16 +115,11 @@ def build_dummy_batch(
                     f"but the task extracts none; set data.{name}"
                 )
             continue
-        n_adapted = (
-            downstream_model_wrapper.n_adapter_target_channels
-            if downstream_model_wrapper is not None
-            else None
-        )
-        if n_adapted is not None:
+        if adapter is not None:
             raise ValueError(
                 f"forward() of {type(brain_model).__name__} reads {name}, one entry "
-                f"per dataset channel, but the channel adapter mixes the channels "
-                f"into {n_adapted} virtual ones; unset data.{name} or the adapter"
+                f"per dataset channel, but the channel adapter mixes the channels; "
+                f"unset data.{name} or the adapter"
             )
         dummy_batch[name] = batch.data[name][:1].to("cpu")
     param = forward_sig.parameters.get("sample_times")
@@ -131,12 +132,9 @@ def build_dummy_batch(
                 "but the task extracts none; set data.sample_times"
             )
 
-    # ChannelMerger-based adapters need channel_positions and subject_ids
-    # even if the inner model doesn't require them.
-    if downstream_model_wrapper is not None and isinstance(
-        downstream_model_wrapper.channel_adapter_config, ChannelMerger
-    ):
-        if "channel_positions" not in dummy_batch:
+    # inputs of the adapter itself, even if the inner model doesn't require them
+    if isinstance(adapter, (ChannelMerger, SubjectLayers)):
+        if isinstance(adapter, ChannelMerger) and "channel_positions" not in dummy_batch:
             dummy_batch["channel_positions"] = batch.data["channel_positions"][:1].to(
                 "cpu"
             )
@@ -282,6 +280,12 @@ def build_brain_model(
         n_outputs = feat.shape[1]
     else:
         n_outputs = feat.shape[-1]
+    # a target binned flat over time: its bins (n_outputs = bins x outputs per bin),
+    # for the models that read it; None for any other target
+    target_extractor = getattr(train_loader.dataset, "extractors", {}).get("target")
+    target_bins: int | None = None
+    if isinstance(target_extractor, ns.extractors.TimeAggregatedExtractor):
+        target_bins = target_extractor.n_groups_concat
 
     # the data's rate and channel names, for the models reading them (CoSpectra, LaBraM)
     frequency: float | None = None
@@ -317,6 +321,7 @@ def build_brain_model(
             mesh = mesh_attr.name if hasattr(mesh_attr, "name") else str(mesh_attr)
 
     dataset_ch_names = ch_names  # the adapter's input, for its name-matched init
+    n_dataset_channels = int(n_spatial_locations)  # the widest recording's
     # an adapter sets the width the model sees, of channels without names
     if downstream_model_wrapper is not None:
         adapter_target = downstream_model_wrapper.n_adapter_target_channels
@@ -420,6 +425,7 @@ def build_brain_model(
             frequency=frequency,
             ch_names=ch_names,
             mesh=mesh,
+            target_bins=target_bins,
             ctc_blank_idx=ctc_blank_idx,
             log_rate_targets=log_rate_targets,
             load_targets=_load_targets,
@@ -434,6 +440,7 @@ def build_brain_model(
             frequency=frequency,
             ch_names=ch_names,
             mesh=mesh,
+            target_bins=target_bins,
         )
     brain_model = brain_model_config.build_from_context(ctx)
 
@@ -441,6 +448,11 @@ def build_brain_model(
     dummy_batch, input_name = build_dummy_batch(
         brain_model, batch, downstream_model_wrapper, ch_names
     )
+    if downstream_model_wrapper is not None and isinstance(
+        downstream_model_wrapper.channel_adapter_config, SubjectLayers
+    ):  # sized on the dummy batch, which must be as wide as the widest recording
+        n_missing = n_dataset_channels - dummy_batch[input_name].shape[1]
+        dummy_batch[input_name] = F.pad(dummy_batch[input_name], (0, 0, 0, n_missing))
     init_lazy_layers(brain_model, dummy_batch, input_name, downstream_model_wrapper)
 
     # 3) Load pretrained weights

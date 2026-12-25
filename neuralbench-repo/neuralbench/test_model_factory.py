@@ -14,6 +14,7 @@ from torch import nn
 
 import neuralset as ns
 from neuraltrain.models.base import BaseBrainModelConfig
+from neuraltrain.models.common import SubjectLayers, SubjectLayersModel
 from neuraltrain.utils import StandardScaler
 
 from . import baselines
@@ -21,6 +22,7 @@ from . import model_factory as _model_factory
 from .data import Data
 from .model_factory import build_brain_model
 from .modules import ChannelProjection, DownstreamWrapper
+from .pl_module import BrainModule
 from .transforms import ChannelSubsetDataset
 
 
@@ -115,12 +117,13 @@ def test_build_brain_model_feeds_channel_features_to_a_model_that_reads_them(
     assert seen is not None, "the init pass ran without channel_types"
     torch.testing.assert_close(seen, next(iter(loader)).data["channel_types"][:1])
 
-    adapter = ChannelProjection(n_target_channels=2, max_norm=None)
-    with pytest.raises(ValueError, match="mixes the channels into 2"):
-        build(
-            downstream_model_wrapper=DownstreamWrapper(channel_adapter_config=adapter),
-            train_loader=loader,
-        )
+    for adapter in (
+        ChannelProjection(n_target_channels=2),
+        SubjectLayers(n_output_channels=2),
+    ):
+        wrapper = DownstreamWrapper(channel_adapter_config=adapter)
+        with pytest.raises(ValueError, match="adapter mixes the channels"):
+            build(downstream_model_wrapper=wrapper, train_loader=loader)
     no_types = build_data(seed=0).prepare()["train"]
     with pytest.raises(ValueError, match="set data.channel_types"):
         build(downstream_model_wrapper=None, train_loader=no_types)
@@ -163,6 +166,47 @@ def test_build_brain_model_channel_names(build_data: Callable[..., Data]) -> Non
         "the dataset channel names (the adapter's input) did not reach the adapter: "
         "its identity init is not the identity"
     )
+
+
+def test_build_brain_model_projects_each_window_with_its_subject_s_weights(
+    build_data: Callable[..., Data], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    neuro = {"name": "MneRaw", "event_types": "Eeg", "channel_order": "per_recording"}
+    loader = build_data(seed=0, neuro=neuro).prepare()["train"]
+    batch = next(iter(loader))
+    x, subjects = batch.data["neuro"], batch.data["subject_id"]
+    assert len(subjects.unique()) > 1, "fixture no longer mixes subjects"
+    # a recording with 2 channels more than this batch's
+    n_channels = x.shape[1] + 2
+    extractor = loader.dataset.extractors["neuro"]  # type: ignore[attr-defined]
+    monkeypatch.setattr(type(extractor), "_max_channel_slots", lambda _: n_channels)
+
+    adapter = SubjectLayers(n_subjects=3, n_output_channels=5)
+    _RECORDED_N_SPATIAL.clear()
+    model, _, _, returned = build_brain_model(
+        brain_model_config=_WidthRecorderConfig(),
+        downstream_model_wrapper=DownstreamWrapper(channel_adapter_config=adapter),
+        pretrained_weights_fname=None,
+        train_loader=loader,
+    )
+
+    layer = model.channel_adapter
+    assert isinstance(layer, SubjectLayersModel)
+    assert layer.weights.shape == (3, n_channels, 5)
+    assert _RECORDED_N_SPATIAL == [5] and returned is None
+    adapted = []
+    layer.register_forward_hook(lambda *args: adapted.append(args[-1]))
+    BrainModule(
+        model=model,
+        loss=nn.MSELoss(),
+        metrics={},
+        lightning_optimizer_config=tp.cast(tp.Any, None),
+    ).model_forward(batch)
+    weights = layer.weights[subjects.flatten(), : x.shape[1]]
+    assert layer.bias is not None
+    expected = torch.einsum("bct,bcd->bdt", x, weights)
+    expected = expected + layer.bias[subjects.flatten()][..., None]
+    torch.testing.assert_close(adapted[0], expected)
 
 
 _RECORDED_N_SPATIAL: list[int] = []
@@ -235,6 +279,49 @@ def test_build_brain_model_sizes_head_from_dense_target_channel_axis(
         f"(the window is {n_times} samples long): a dense target is channel-major"
     )
     assert model(batch.data["neuro"]).shape == batch.data["neuro"].shape
+
+
+_RECORDED_TARGET_BINS: list[int | None] = []
+
+
+class _RecordTargetBins(BaseBrainModelConfig):
+    """Config recording the target bins the factory derives from the target."""
+
+    def build(
+        self, n_spatial_locations: int, target_bins: int | None = None
+    ) -> nn.Module:
+        _RECORDED_TARGET_BINS.append(target_bins)
+        return nn.Identity()
+
+
+@pytest.mark.parametrize(
+    ("target", "expected"),
+    [
+        (None, None),  # the fixture's label, one per window
+        (
+            {
+                "name": "TimeAggregatedExtractor",
+                "n_groups_concat": 5,
+                "extractor": {"name": "MneRaw", "event_types": "Eeg"},
+            },
+            5,
+        ),
+    ],
+)
+def test_build_brain_model_gives_the_target_bins(
+    build_data: Callable[..., Data],
+    target: dict[str, tp.Any] | None,
+    expected: int | None,
+) -> None:
+    loader = build_data(seed=0, target=target).prepare()["train"]
+    _RECORDED_TARGET_BINS.clear()
+    build_brain_model(
+        brain_model_config=_RecordTargetBins(),
+        downstream_model_wrapper=None,
+        pretrained_weights_fname=None,
+        train_loader=loader,
+    )
+    assert _RECORDED_TARGET_BINS == [expected]
 
 
 def test_build_brain_model_streams_channel_reduced_fit_data(

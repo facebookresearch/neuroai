@@ -19,7 +19,8 @@ def test_plugin_model_entries(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -
         (tmp_path / plugin).mkdir()
         (tmp_path / plugin / "__init__.py").write_text("", encoding="utf8")
     (tmp_path / "nb_plugin_with_models" / "model_entries.py").write_text(
-        "MODEL_ENTRIES = [dict(name='Fake', family='foundation', device='meg')]\n",
+        "MODEL_ENTRIES = [dict(name='Fake', family='foundation', device='meg')]\n"
+        "HANDCRAFTED_BASELINES = {'meg': {'image': 'fake_ridge'}}\n",
         encoding="utf8",
     )
     monkeypatch.syspath_prepend(str(tmp_path))
@@ -34,6 +35,7 @@ def test_plugin_model_entries(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -
     assert [(e.name, e.family, e.device) for e in entries] == [
         ("Fake", "foundation", "meg")
     ]
+    assert _models.plugin_handcrafted_baselines() == {"meg": {"image": "fake_ridge"}}
 
 
 def test_insert_by_year() -> None:

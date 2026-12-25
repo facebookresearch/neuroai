@@ -99,10 +99,14 @@ class BrainModule(pl.LightningModule):
         inner_model = model
         has_preprocessor = False
         adapter_needs_positions = False
+        adapter_needs_subject = False
         if isinstance(model, DownstreamWrapperModel):
             has_preprocessor = model.preprocessor is not None
             adapter_needs_positions = (
                 model.channel_adapter is not None and model._adapter_needs_positions
+            )
+            adapter_needs_subject = (
+                adapter_needs_positions or model._adapter_needs_subject
             )
             inner_model = model.wrapped_model
         # PeftModel.forward is a (*args, **kwargs) delegator: unwrap for the real signature
@@ -110,7 +114,7 @@ class BrainModule(pl.LightningModule):
         forward_sig = inspect.signature(sig_model.forward)
         self._input_name = list(forward_sig.parameters.keys())[0]
         self._requires_subject = (
-            "subject_ids" in forward_sig.parameters or adapter_needs_positions
+            "subject_ids" in forward_sig.parameters or adapter_needs_subject
         )
         positions = forward_sig.parameters.get("channel_positions")
         self._requires_channel_positions = (

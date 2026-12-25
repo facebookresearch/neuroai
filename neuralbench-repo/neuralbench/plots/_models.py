@@ -17,6 +17,7 @@ import importlib.metadata
 import importlib.util
 import json
 import logging
+import types
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -114,7 +115,7 @@ class ModelEntry:
 
     name: str
     family: Literal["classic", "foundation"]
-    device: Literal["eeg", "meg", "fmri", "emg", "ieeg", "fnirs"]
+    device: Literal["eeg", "meg", "fmri", "emg", "ieeg", "fnirs", "spikes"]
     bibtex: str | None = None
     year: int | None = None
     release: str | None = None
@@ -1073,6 +1074,20 @@ MODELS: list[ModelEntry] = [
 ]
 
 
+def _plugin_entry_modules() -> list[types.ModuleType]:
+    """The ``model_entries`` module of each ``neuralbench.tasks`` plugin that has one."""
+    modules: list[types.ModuleType] = []
+    for ep in importlib.metadata.entry_points(group="neuralbench.tasks"):
+        name = f"{ep.value}.model_entries"
+        try:
+            if importlib.util.find_spec(name) is None:
+                continue
+            modules.append(importlib.import_module(name))
+        except ImportError:
+            logger.warning("Failed to import plugin model entries: %s", name)
+    return modules
+
+
 def _plugin_model_entries() -> list[ModelEntry]:
     """Collect the model entries shipped by ``neuralbench.tasks`` plugins.
 
@@ -1080,18 +1095,21 @@ def _plugin_model_entries() -> list[ModelEntry]:
     entry-point package, whose ``MODEL_ENTRIES`` lists :class:`ModelEntry`
     keyword dicts (plain dicts, so the plugin never imports this module).
     """
-    entries: list[ModelEntry] = []
-    for ep in importlib.metadata.entry_points(group="neuralbench.tasks"):
-        name = f"{ep.value}.model_entries"
-        try:
-            if importlib.util.find_spec(name) is None:
-                continue
-            module = importlib.import_module(name)
-        except ImportError:
-            logger.warning("Failed to import plugin model entries: %s", name)
-            continue
-        entries.extend(ModelEntry(**kwargs) for kwargs in module.MODEL_ENTRIES)
-    return entries
+    return [
+        ModelEntry(**kwargs)
+        for module in _plugin_entry_modules()
+        for kwargs in module.MODEL_ENTRIES
+    ]
+
+
+def plugin_handcrafted_baselines() -> dict[str, dict[str, str]]:
+    """``{device: {task: sklearn pipeline}}`` of the plugins' own pipelines, from the
+    optional ``HANDCRAFTED_BASELINES`` of their ``model_entries`` modules."""
+    baselines: dict[str, dict[str, str]] = {}
+    for module in _plugin_entry_modules():
+        for device, by_task in getattr(module, "HANDCRAFTED_BASELINES", {}).items():
+            baselines.setdefault(device, {}).update(by_task)
+    return baselines
 
 
 def _insert_by_year(models: list[ModelEntry], entry: ModelEntry) -> None:

@@ -17,7 +17,7 @@ import pydantic
 import torch
 from torch import nn
 
-from neuraltrain.models.common import ChannelMerger, Mlp
+from neuraltrain.models.common import ChannelMerger, Mlp, SubjectLayers
 from neuraltrain.models.preprocessor import OnTheFlyPreprocessor
 
 from . import utils
@@ -491,11 +491,12 @@ class DownstreamWrapper(pydantic.BaseModel):
     on_the_fly_preprocessor : OnTheFlyPreprocessor | None, optional
         On-the-fly preprocessing applied to the input before the model forward pass.
         Typically model-specific (e.g. QuantileAbsScaler for BIOT). Default is None.
-    channel_adapter_config : ChannelMerger | ChannelProjection | None, optional
+    channel_adapter_config : ChannelMerger | ChannelProjection | SubjectLayers | None
         Configuration for a channel adapter that projects from arbitrary input
         channels to a fixed number of target channels.  Supply a ``ChannelMerger``
-        for position-based spatial attention, or a ``ChannelProjection`` for a
-        simple Conv1d(kernel_size=1) linear mixing.  Default is None.
+        for position-based spatial attention, a ``ChannelProjection`` for a
+        simple Conv1d(kernel_size=1) linear mixing, or ``SubjectLayers`` for one
+        linear mixing per subject.  Default is None.
     preprocess_after_adapter : bool, optional
         If True, ``on_the_fly_preprocessor`` runs on the channel adapter's output
         instead of its input, e.g. when the model expects scaling of the derived
@@ -565,7 +566,9 @@ class DownstreamWrapper(pydantic.BaseModel):
 
     model_config = pydantic.ConfigDict(extra="forbid")
     on_the_fly_preprocessor: OnTheFlyPreprocessor | None = None
-    channel_adapter_config: ChannelMerger | ChannelProjection | None = None
+    channel_adapter_config: ChannelMerger | ChannelProjection | SubjectLayers | None = (
+        None
+    )
     preprocess_after_adapter: bool = False
     model_output_key: str | int | None = None
     layers_to_freeze: list[str] | None = None
@@ -583,6 +586,8 @@ class DownstreamWrapper(pydantic.BaseModel):
         """Target channel count of the adapter, or ``None`` if no adapter is configured."""
         if self.channel_adapter_config is None:
             return None
+        if isinstance(self.channel_adapter_config, SubjectLayers):
+            return self.channel_adapter_config.n_output_channels
         if isinstance(self.channel_adapter_config, ChannelMerger):
             return self.channel_adapter_config.n_virtual_channels
         return self.channel_adapter_config.n_target_channels
@@ -594,6 +599,12 @@ class DownstreamWrapper(pydantic.BaseModel):
             raise ValueError(
                 "Only one of layers_to_freeze and layers_to_unfreeze can be specified at once."
             )
+
+        if (
+            isinstance(self.channel_adapter_config, SubjectLayers)
+            and self.channel_adapter_config.n_output_channels is None
+        ):
+            raise ValueError("A SubjectLayers adapter requires n_output_channels.")
 
         if self.preprocess_after_adapter and (
             self.on_the_fly_preprocessor is None or self.channel_adapter_config is None
@@ -643,10 +654,14 @@ class DownstreamWrapper(pydantic.BaseModel):
         x = dummy_batch[input_key]
         channel_adapter: nn.Module | None = None
         adapter_needs_positions = False
+        adapter_needs_subject = False
         if self.channel_adapter_config is not None:
             if isinstance(self.channel_adapter_config, ChannelMerger):
                 channel_adapter = self.channel_adapter_config.build()
                 adapter_needs_positions = True
+            elif isinstance(self.channel_adapter_config, SubjectLayers):
+                channel_adapter = self.channel_adapter_config.build(x.shape[1])
+                adapter_needs_subject = True
             else:
                 channel_adapter = self.channel_adapter_config.build(
                     x.shape[1], input_channel_names=input_channel_names
@@ -662,6 +677,8 @@ class DownstreamWrapper(pydantic.BaseModel):
                     )
                     ch_pos = dummy_batch.get("channel_positions")
                     x_adapted = channel_adapter(x, subject_ids, ch_pos)
+                elif adapter_needs_subject:
+                    x_adapted = channel_adapter(x, dummy_batch["subject_ids"])
                 else:
                     x_adapted = channel_adapter(x)
                 model_batch = {input_key: x_adapted}
@@ -684,6 +701,7 @@ class DownstreamWrapper(pydantic.BaseModel):
             preprocessor=preprocessor,
             channel_adapter=channel_adapter,
             adapter_needs_positions=adapter_needs_positions,
+            adapter_needs_subject=adapter_needs_subject,
             preprocess_after_adapter=self.preprocess_after_adapter,
             model_output_key=self.model_output_key,
             wrapper_n_outputs=n_outputs,
@@ -789,6 +807,7 @@ class DownstreamWrapperModel(nn.Module):
         preprocessor: nn.Module | None = None,
         channel_adapter: nn.Module | None = None,
         adapter_needs_positions: bool = False,
+        adapter_needs_subject: bool = False,
         preprocess_after_adapter: bool = False,
         layers_to_freeze: list[str] | None = None,
         layers_to_unfreeze: list[str] | None = None,
@@ -805,6 +824,7 @@ class DownstreamWrapperModel(nn.Module):
         self.preprocessor = preprocessor
         self.channel_adapter = channel_adapter
         self._adapter_needs_positions = adapter_needs_positions
+        self._adapter_needs_subject = adapter_needs_subject
         self._preprocess_after_adapter = preprocess_after_adapter
         self.wrapped_model = model
         self.model_output_key = model_output_key
@@ -959,6 +979,8 @@ class DownstreamWrapperModel(nn.Module):
             )
             ch_pos = kwargs.get("channel_positions")
             x = self.channel_adapter(x, subject_ids, ch_pos)
+        elif self._adapter_needs_subject:
+            x = self.channel_adapter(x, kwargs["subject_ids"])
         else:
             x = self.channel_adapter(x)
         return {**kwargs, input_key: x}

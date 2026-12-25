@@ -222,13 +222,10 @@ def _device_space_paths(device: str) -> dict[str, Path]:
     return _yaml_by_stem(root / device / "spaces" for root in _all_defaults_roots())
 
 
-def _resolve_device_default_path(device: str) -> Path | None:
-    """The first ``<root>/<device>/config.yaml``, ``None`` if no root has one."""
-    for root in _all_defaults_roots():
-        candidate = root / device / "config.yaml"
-        if candidate.exists():
-            return candidate
-    return None
+def _device_default_paths(device: str) -> list[Path]:
+    """Every root's ``<root>/<device>/config.yaml``, neuralbench's own first."""
+    paths = (root / device / "config.yaml" for root in _all_defaults_roots())
+    return [path for path in paths if path.exists()]
 
 
 def _build_suites() -> dict[str, dict[str, Path]]:
@@ -257,12 +254,12 @@ def load_suite(device: str, name: str) -> dict[str, tp.Any]:
 
 
 def load_default_config(device: str) -> dict[str, tp.Any]:
-    """``defaults/config.yaml`` overlaid with *device*'s defaults if any: the config
-    ``run_benchmark`` starts from, before task / model / dataset / grid overrides."""
+    """``defaults/config.yaml`` overlaid with *device*'s defaults, neuralbench's then the
+    plugins': the config ``run_benchmark`` starts from, before task / model / dataset /
+    grid overrides."""
     config = exca.ConfDict(load_yaml_config(DEFAULTS_DIR / "config.yaml"))
-    device_path = _resolve_device_default_path(device)
-    if device_path is not None:
-        config.update(load_yaml_config(device_path))
+    for path in _device_default_paths(device):
+        config.update(load_yaml_config(path))
     return dict(config)
 
 
@@ -504,6 +501,7 @@ def _dataset_label(device: str, task: str, dataset: str) -> str:
 # ---------------------------------------------------------------------------
 
 from neuralbench.plots._models import MODELS as _REGISTRY_MODELS  # noqa: E402
+from neuralbench.plots._models import plugin_handcrafted_baselines  # noqa: E402
 
 
 def _cli_names(*, family: str, device: str) -> list[str]:
@@ -535,6 +533,7 @@ _EEG_FMS_ON_MEG: frozenset[str] = frozenset({"reve"})
 # Baselines: ``dummy`` predicts from the training targets alone (most frequent class,
 # mean value); ``chance`` is the device's default network left untrained (lr 0, one
 # batch); each task runs one of the sklearn pipelines (``feature_based_baseline``).
+_PLUGIN_BASELINES = plugin_handcrafted_baselines()
 SKLEARN_BASELINE_MODELS: frozenset[str] = frozenset(
     {
         "xdawn_ts_lr",
@@ -546,6 +545,7 @@ SKLEARN_BASELINE_MODELS: frozenset[str] = frozenset(
         "channel_mean_ridge",
         "spectrogram_mean_lr",
         "spectrogram_mean_ridge",
+        *(m for by_task in _PLUGIN_BASELINES.values() for m in by_task.values()),
     }
 )
 BASELINE_MODELS: list[str] = [
@@ -601,6 +601,8 @@ DEVICE_CLASSIC_MODELS: dict[str, list[str]] = {
         "simpleconv_time_agg",
         *_cli_names(family="classic", device="fnirs"),
     ],
+    # not the EEG ones, which expect EEG channels, not sorted units
+    "spikes": _cli_names(family="classic", device="spikes"),
 }
 DEVICE_FM_MODELS: dict[str, list[str]] = {
     "eeg": FM_MODELS,
@@ -612,6 +614,8 @@ DEVICE_FM_MODELS: dict[str, list[str]] = {
     "fnirs": _cli_names(family="foundation", device="fnirs"),
     # none: the EEG ones fail pose's config and give no per-frame output for typing's CTC
     "emg": _cli_names(family="foundation", device="emg"),
+    # none: the EEG ones expect EEG channels, not sorted units
+    "spikes": _cli_names(family="foundation", device="spikes"),
 }
 # Per-device baselines (the EEG list holds them all).
 DEVICE_BASELINE_MODELS: dict[str, list[str]] = {
@@ -769,6 +773,8 @@ FEATURE_BASED_BY_DEVICE_TASK: dict[str, dict[str, str]] = {
         "neuroprobe": "spectrogram_mean_lr",
     },
 }
+for _device, _by_task in _PLUGIN_BASELINES.items():
+    FEATURE_BASED_BY_DEVICE_TASK.setdefault(_device, {}).update(_by_task)
 
 
 # ---------------------------------------------------------------------------

@@ -131,6 +131,18 @@ def test_subject_layers_dropout(
     assert layer.weights.shape[0] == n_subjects + 1
 
 
+@pytest.mark.parametrize(
+    "config_cls", [common.SubjectLayers, common.LowRankSubjectLayers]
+)
+def test_subject_layers_take_their_output_channels_once(config_cls) -> None:
+    x, subjects = torch.randn(2, 6, 10), torch.tensor([0, 1])
+    assert config_cls(n_output_channels=5).build(6)(x, subjects).shape == (2, 5, 10)
+    assert config_cls().build(6, 5)(x, subjects).shape == (2, 5, 10)
+    for config, args in ((config_cls(), (6,)), (config_cls(n_output_channels=5), (6, 4))):
+        with pytest.raises(ValueError, match="either as n_output_channels or to build"):
+            config.build(*args)
+
+
 @pytest.mark.parametrize("shared_rank", [None, 3])
 @pytest.mark.parametrize("mode", ["gather", "for_loop"])
 @pytest.mark.parametrize("average_subjects", [False, True])

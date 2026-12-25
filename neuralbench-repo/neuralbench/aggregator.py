@@ -192,7 +192,7 @@ class BenchmarkAggregator(ns.BaseModel):
         "ClipLoss": "test/full_retrieval/inv_norm_rank_mean",
         "DistributedClipLoss": "test/full_retrieval/inv_norm_rank_mean",  # multi-GPU
         "CTCLoss": "test/CER",  # currently emg/typing only
-        "PoissonNLLLoss": "test/bits_per_spike",  # spikes/co_smoothing, forward_prediction
+        "PoissonNLLLoss": "test/bits_per_spike",  # spike counts
     }
 
     def prepare(self) -> None:
