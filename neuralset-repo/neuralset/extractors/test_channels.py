@@ -24,10 +24,13 @@ from mne._fiff.tag import (  # type: ignore[import-untyped]
 import neuralset as ns
 from neuralset.events import etypes
 from neuralset.extractors.channels import (
+    FnirsChannelFeatures,
+    _landmark_head_trans,
     _lateral_labels,
     _parse_ch_regions,
     _parse_ch_types_unknown,
     fsaverage_head_to_mni,
+    fsaverage_scalp,
 )
 from neuralset.extractors.neuro import (
     ChannelOrder,
@@ -482,7 +485,7 @@ def test_channel_positions_mni_frame_validation() -> None:
             n_spatial_dims=2, normalize=None, coord_frame="mni"
         )
     with pytest.raises(ValueError, match="normalize=None"):  # center_and_scale default
-        ns.extractors.MegChannelPositions(coord_frame="mni")
+        ns.extractors.MegChannelFeatures(coord_frame="mni")
 
 
 def _meg_timed_array(dev_head_t: np.ndarray | None) -> tuple[MneTimedArray, np.ndarray]:
@@ -499,7 +502,7 @@ def _meg_timed_array(dev_head_t: np.ndarray | None) -> tuple[MneTimedArray, np.n
     return MneTimedArray.from_native(raw), locs
 
 
-def test_meg_channel_positions(tmp_path: Path) -> None:
+def test_meg_channel_features(tmp_path: Path) -> None:
     trans = mne.transforms.rotation(x=0.3, y=-0.2, z=0.4) @ mne.transforms.translation(
         x=0.004, y=0.017, z=0.051
     )
@@ -532,8 +535,8 @@ def test_meg_channel_positions(tmp_path: Path) -> None:
         np.testing.assert_allclose(
             positions._compute_positions(ta)[:2], expected[:2, :3], rtol=1e-6
         )
-        extractor = ns.extractors.MegChannelPositions(**kwargs)
-        features = extractor._compute_positions(ta)
+        extractor = ns.extractors.MegChannelFeatures(**kwargs)
+        features = extractor._per_recording(mock.Mock(), ta)
         assert features.shape == (3, extractor.N_FEATURES)
         # position, mag coil normal ez or grad direction ex, then the coil one-hot
         np.testing.assert_allclose(
@@ -544,10 +547,10 @@ def test_meg_channel_positions(tmp_path: Path) -> None:
         np.testing.assert_array_equal(features[:2, 6:], [[1, 0], [0, 1]])
         assert (features[2] == extractor.INVALID_VALUE).all()
     with pytest.raises(ValueError, match="min_max"):
-        ns.extractors.MegChannelPositions(normalize="min_max")
+        ns.extractors.MegChannelFeatures(normalize="min_max")
 
 
-def test_meg_channel_positions_coil_type() -> None:
+def test_meg_channel_features_coil_type() -> None:
     FIFF = mne.io.constants.FIFF
     coils = {  # MNE type, FIFF coil, magnetometer by coil type
         "MEG 0111": ("mag", FIFF.FIFFV_COIL_VV_MAG_T3, True),
@@ -563,46 +566,47 @@ def test_meg_channel_positions_coil_type() -> None:
         ch["coil_type"] = coil
     raw = mne.io.RawArray(np.zeros((len(coils), 10)), info, verbose=False)
     ta = MneTimedArray.from_native(raw)
-    extractor = ns.extractors.MegChannelPositions(
+    extractor = ns.extractors.MegChannelFeatures(
         neuro=ns.extractors.MegExtractor(),
         coord_frame="device",
         coil_class_source="coil_type",
     )
     expected = [is_mag for _, _, is_mag in coils.values()]
-    assert (extractor._compute_positions(ta)[:, 6] == 1).tolist() == expected
+    assert (extractor._per_recording(mock.Mock(), ta)[:, 6] == 1).tolist() == expected
     del ta.header["ch_coil_types"]  # a cache written before the header kept them
     event = mock.Mock(read=mock.Mock(return_value=raw))
     assert (extractor._per_recording(event, ta)[:, 6] == 1).tolist() == expected
 
 
-def test_meg_channel_positions_without_dev_head_t(
+def test_meg_channel_features_without_dev_head_t(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr("neuralset.utils.ISSUED_WARNINGS", set())
     ta, _ = _meg_timed_array(None)
     neuro = ns.extractors.MegExtractor()
-    device = ns.extractors.MegChannelPositions(neuro=neuro, coord_frame="device")
-    head = ns.extractors.MegChannelPositions(neuro=neuro)
-    expected = device._compute_positions(ta)
+    device = ns.extractors.MegChannelFeatures(neuro=neuro, coord_frame="device")
+    head = ns.extractors.MegChannelFeatures(neuro=neuro)
+    event = mock.Mock()
+    expected = device._per_recording(event, ta)
     with pytest.warns(UserWarning, match="without dev_head_t"):
-        torch.testing.assert_close(head._compute_positions(ta), expected)
+        torch.testing.assert_close(head._per_recording(event, ta), expected)
     # MNI: no position; unknown_recordings: 0 and the coil class, no direction
     monkeypatch.setattr("neuralset.utils.ISSUED_WARNINGS", set())
     kwargs: dict[str, tp.Any] = dict(neuro=neuro, normalize=None, coord_frame="mni")
-    invalid = ns.extractors.MegChannelPositions.INVALID_VALUE
+    invalid = ns.extractors.MegChannelFeatures.INVALID_VALUE
     with pytest.warns(UserWarning, match="without dev_head_t"):
-        features = ns.extractors.MegChannelPositions(**kwargs)._compute_positions(ta)
+        features = ns.extractors.MegChannelFeatures(**kwargs)._per_recording(event, ta)
     assert (features == invalid).all()
-    unknown = ns.extractors.MegChannelPositions(unknown_recordings=True, **kwargs)
-    features = unknown._compute_positions(ta)
+    unknown = ns.extractors.MegChannelFeatures(unknown_recordings=True, **kwargs)
+    features = unknown._per_recording(event, ta)
     np.testing.assert_array_equal(features[:2, :6], 0.0)
     np.testing.assert_array_equal(features[:2, 6:], [[1.0, 0.0], [0.0, 1.0]])
     assert (features[2] == invalid).all()  # misc channel: padding
 
     del ta.header["dev_head_t"]
-    torch.testing.assert_close(device._compute_positions(ta), expected)
+    torch.testing.assert_close(device._per_recording(event, ta), expected)
     with pytest.raises(ValueError, match="no dev_head_t"):
-        head._compute_positions(ta)
+        head._per_recording(event, ta)
 
 
 def test_channel_regions_code_both_hemispheres_of_a_bare_label() -> None:
@@ -625,3 +629,68 @@ def test_parse_ch_types_unknown() -> None:
     assert not _parse_ch_types_unknown("resting state")
     with pytest.raises(ValueError, match="expected a bool"):
         _parse_ch_types_unknown(json.dumps({"ch_types_unknown": "yes"}))
+
+
+@pytest.mark.parametrize("unit", [1.0, 1e6])  # SNIRF landmarks read 1e6 x too large
+@pytest.mark.parametrize("x", [1, -1])  # -1: a left-handed frame
+def test_fnirs_landmarks_give_mni_positions(unit: float, x: int) -> None:
+    nasion, lpa, rpa = np.array([[0, 0.1, 0], [-0.08 * x, 0, 0], [0.08 * x, 0, 0]]) * unit
+    info = mne.create_info(["S1_D1 hbo"], 10.0, "hbo")
+    montage = mne.channels.make_dig_montage(
+        nasion=nasion, lpa=lpa, rpa=rpa, coord_frame="unknown"
+    )
+    with info._unlock():
+        info["dig"] = montage.dig
+    head = np.array([[0.0, 0.09, 0.05], [0.05, 0.0, 0.09]])
+
+    event = mock.Mock(read=mock.Mock(return_value=mock.Mock(info=info)))
+    mni = FnirsChannelFeatures._to_mni("landmarks", head * [x, 1, 1], event)
+
+    expected = mne.transforms.apply_trans(fsaverage_head_to_mni(), head)
+    np.testing.assert_allclose(mni, expected, atol=1e-6)
+
+
+def test_fnirs_landmarks_in_another_unit_raise() -> None:
+    dig = [{"ident": i, "kind": 1, "r": np.full(3, 0.3 * i)} for i in (1, 2, 3)]
+    points = np.array([[0.0, 0.09, 0.05], [0.05, 0.0, 0.09]])
+    with pytest.raises(ValueError, match="times the channel positions"):
+        _landmark_head_trans(dig, points)
+    with pytest.raises(ValueError, match="no nasion"):
+        _landmark_head_trans(None, points)
+
+
+def test_ieeg_and_fnirs_channel_features() -> None:
+    unknown = ns.extractors.ChannelPositions.INVALID_VALUE
+    points = fsaverage_scalp().data[[0, 5000]]
+
+    def rows(extractor: ns.extractors.ChannelPositions, kind: str) -> np.ndarray:
+        info = mne.create_info(["A1", "A2"], 10.0, kind)
+        info["description"] = json.dumps({"ch_regions": {"A1": "ctx-lh-insula"}})
+        for ch, point in zip(info["chs"], points):
+            ch["loc"][:3] = point
+        raw = mne.io.RawArray(np.zeros((2, 10)), info, verbose=False)
+        event = mock.Mock(read=mock.Mock(return_value=raw), extra={"study": "S"})
+        return extractor._per_recording(event, MneTimedArray.from_native(raw)).numpy()
+
+    ieeg = ns.extractors.IeegChannelFeatures()
+    seeg = ns.extractors.ChannelType.CH_TYPES.index("seeg")
+    ids = [[ieeg.atlas.index("ctx-lh-insula"), unknown, seeg], [unknown, unknown, seeg]]
+    np.testing.assert_allclose(rows(ieeg, "seeg"), np.c_[points, ids], rtol=1e-6)
+    for frames, expected in (({"mni": ["S"]}, points), ({"mni": ["Other"]}, points * 0)):
+        fnirs = FnirsChannelFeatures(frames=frames)  # type: ignore[arg-type]
+        expected = np.c_[expected, np.full((2, 3), unknown)]
+        np.testing.assert_allclose(rows(fnirs, "hbo"), expected, rtol=1e-6)
+    with pytest.raises(ValueError, match="one position per channel"):
+        FnirsChannelFeatures(include_optodes=True)
+
+
+@pytest.mark.parametrize(
+    "former, name",
+    [
+        ("MegChannelPositions", "MegChannelFeatures"),
+        ("ChannelFeatures", "IeegChannelFeatures"),
+    ],
+)
+def test_channel_features_load_from_their_former_names(former: str, name: str) -> None:
+    extractor = ns.extractors.BaseExtractor(name=former)  # type: ignore[call-arg]
+    assert isinstance(extractor, getattr(ns.extractors, name))

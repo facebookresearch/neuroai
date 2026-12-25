@@ -22,7 +22,7 @@ Channel handling
 ~~~~~~~~~~~~~~~~
 
 ``NtMegXl`` runs braindecode's :class:`~braindecode.models.MEGXL` on each
-sample's own sensors: it reads :class:`~neuralset.extractors.MegChannelPositions`
+sample's own sensors: it reads :class:`~neuralset.extractors.MegChannelFeatures`
 (device-frame position, direction, coil class) as its ``channel_positions``,
 centered and scaled per sample, and masks channels without a position out of
 the channel attention.  As in pretraining, a coil is a magnetometer when its

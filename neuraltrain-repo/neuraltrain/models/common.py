@@ -25,9 +25,9 @@ from torchvision.ops import MLP
 from . import base as model_base
 
 INVALID_POS_VALUE = -0.1  # See ns.extractors.ChannelPositions.INVALID_VALUE
-# ns.extractors.MegChannelPositions: position (3), direction (3), coil class one-hot
-MEG_COIL_CLASSES = ("mag", "grad")  # MegChannelPositions.COIL_CLASSES
-MEG_POSITION_FEATURES = 3 + 3 + len(MEG_COIL_CLASSES)  # MegChannelPositions.N_FEATURES
+# ns.extractors.MegChannelFeatures: position (3), direction (3), coil class one-hot
+MEG_COIL_CLASSES = ("mag", "grad")  # MegChannelFeatures.COIL_CLASSES
+MEG_POSITION_FEATURES = 3 + 3 + len(MEG_COIL_CLASSES)  # MegChannelFeatures.N_FEATURES
 # ns.extractors.ChannelType: index of each channel's MNE type in CHANNEL_TYPES, else -1
 CHANNEL_TYPES = ("eeg", "ecog", "seeg", "dbs", "mag", "grad", "eog", "ecg", "emg", "misc")
 INVALID_CHANNEL_TYPE = -1  # ChannelType.INVALID_VALUE
@@ -615,7 +615,7 @@ class ChannelMerger(model_base.BaseBrainModelConfig):
     n_extra_features :
         Number of per-channel features after the coordinates in ``positions``, appended
         to their Fourier embedding, e.g. the direction and coil class of
-        ``ns.extractors.MegChannelPositions``, which tell apart the co-located channels
+        ``ns.extractors.MegChannelFeatures``, which tell apart the co-located channels
         of a Neuromag triplet.
     subject_layer :
         Optional per-subject projection of Fourier embeddings to attention scores. Its
@@ -804,7 +804,7 @@ class ChannelMergerModel(nn.Module):
             If shape is (B, C, 4), the additional two coordinates per channel indicate the
             position of the reference electrode. See `ns.extractors.ChannelPositions`.
             ``n_extra_features`` more columns follow, e.g. the sensor direction and coil
-            class of `ns.extractors.MegChannelPositions`.
+            class of `ns.extractors.MegChannelFeatures`.
         """
         weights = self._get_weights(subject_ids, positions, meg.device)
         out = weights @ meg

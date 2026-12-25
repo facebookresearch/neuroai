@@ -58,14 +58,14 @@ class _MegXlEncoder(nn.Module):
         self.model = model
 
     def forward(self, meg: torch.Tensor, channel_positions: torch.Tensor) -> torch.Tensor:
-        """``(B, C, T)`` at 50 Hz and ``MegChannelPositions(coil_class_source=
+        """``(B, C, T)`` at 50 Hz and ``MegChannelFeatures(coil_class_source=
         "coil_type")`` rows to ``(B, C, ceil(T / 12), latent_dim)`` features."""
         from braindecode.models.megxl import _fourier_features  # heavy
 
         m = self.model
         if channel_positions.shape[-1] != 8:
             raise ValueError(
-                f"MEG-XL takes MegChannelPositions rows (8 features), got shape "
+                f"MEG-XL takes MegChannelFeatures rows (8 features), got shape "
                 f"{tuple(channel_positions.shape)}."
             )
         valid = (channel_positions != INVALID_POS_VALUE).any(dim=-1)

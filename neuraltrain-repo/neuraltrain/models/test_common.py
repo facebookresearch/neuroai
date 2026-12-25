@@ -13,7 +13,7 @@ import torch
 from torch import nn
 from torchvision.ops import MLP
 
-from neuralset.extractors import ChannelPositions, ChannelType, MegChannelPositions
+from neuralset.extractors import ChannelPositions, ChannelType, MegChannelFeatures
 
 from . import common
 
@@ -563,8 +563,8 @@ def test_channel_merger_embed_ref_auto_pad(fake_meg: torch.Tensor) -> None:
 
 
 def test_meg_sensor_layout_matches_neuralset() -> None:
-    assert common.MEG_COIL_CLASSES == MegChannelPositions.COIL_CLASSES
-    assert common.MEG_POSITION_FEATURES == MegChannelPositions.N_FEATURES
+    assert common.MEG_COIL_CLASSES == MegChannelFeatures.COIL_CLASSES
+    assert common.MEG_POSITION_FEATURES == MegChannelFeatures.N_FEATURES
     assert common.CHANNEL_TYPES == ChannelType.CH_TYPES
     assert common.INVALID_CHANNEL_TYPE == ChannelType.INVALID_VALUE
 

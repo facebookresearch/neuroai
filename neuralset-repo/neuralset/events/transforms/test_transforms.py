@@ -1180,6 +1180,137 @@ def _subject_words(subjects: list[str]) -> pd.DataFrame:
     )
 
 
+@pytest.fixture
+def phoneme_events() -> pd.DataFrame:
+    phonemes = [("blu", "t"), ("blublu", "t"), ("blublu", "u"), ("blublublu", "v")]
+    rows = [
+        dict(type="Phoneme", start=float(i), duration=1.0, text=text, timeline=timeline)
+        for i, (timeline, text) in enumerate(phonemes)
+    ]
+    rows.append(dict(type="Word", start=0.0, duration=1.0, text="table", timeline="blu"))
+    return ns.events.standardize_events(pd.DataFrame(rows))
+
+
+def test_predefined_train_test_split(phoneme_events: pd.DataFrame) -> None:
+    transform = _transf.PredefinedSplit(
+        event_type="Phoneme",
+        test_split_query="(type == 'Phoneme') & (text == 't')",
+        col_name="split",
+        valid_split_by="timeline",
+        valid_split_ratio=0.5,
+        valid_random_state=33,
+    )
+    new_events = transform(phoneme_events.assign(split="existing"))
+    assert len(new_events) == len(phoneme_events)
+    phonemes = new_events[new_events.type == "Phoneme"]
+    assert phonemes.loc[phonemes.split == "test", "text"].tolist() == ["t", "t"]
+    assert phonemes.loc[phonemes.split == "val", "timeline"].tolist() == ["blublublu"]
+    assert set(phonemes.split) == {"train", "val", "test"}
+    others = new_events[new_events.type != "Phoneme"]
+    assert (others.split == "existing").all(), "only event_type is split"
+
+
+def test_predefined_split_valid_query_overrides_the_random_draw(
+    phoneme_events: pd.DataFrame,
+) -> None:
+    transform = _transf.PredefinedSplit(
+        event_type="Phoneme",
+        test_split_query="text == 't'",
+        valid_split_query="timeline == 'blublublu'",
+    )
+    new_events = transform(phoneme_events)
+    phonemes = new_events[new_events.type == "Phoneme"]
+    assert (phonemes.loc[phonemes.split == "test", "text"] == "t").all()
+    held = phonemes[phonemes.text != "t"]
+    assert (held.split == "val").eq(held.timeline == "blublublu").all()
+    with pytest.raises(ValueError, match="selects no training events"):
+        _transf.PredefinedSplit(
+            test_split_query="text == 't'", valid_split_query="text == 't'"
+        )(phoneme_events)
+
+
+@pytest.fixture
+def chronological_events() -> pd.DataFrame:
+    """Two timelines of 100 Word events at 1 Hz, plus one spanning Ieeg row, shuffled
+    against splits reading the row order rather than ``start``."""
+    rows = []
+    for timeline in ("tl_a", "tl_b"):
+        rows.append(
+            dict(
+                type="Ieeg",
+                start=0.0,
+                duration=100.0,
+                frequency=100.0,
+                filepath=":.fif",
+                subject=timeline,
+                timeline=timeline,
+            )
+        )
+        rows += [
+            dict(
+                type="Word",
+                start=float(i),
+                duration=0.3,
+                text=f"w{i}",
+                timeline=timeline,
+            )
+            for i in range(100)
+        ]
+    events = pd.DataFrame(rows).sample(frac=1.0, random_state=0).reset_index(drop=True)
+    return ns.events.standardize_events(events)
+
+
+@pytest.mark.parametrize("fold,train_after", [(0, 0), (2, 40)])
+def test_chronological_split_layout(
+    chronological_events: pd.DataFrame, fold: int, train_after: int
+) -> None:
+    new_events = _transf.ChronologicalSplit(fold=fold)(chronological_events)
+    held_out = ["val"] * 5 + ["test"] * 10 + ["val"] * 5
+    expected = ["train"] * (80 - train_after) + held_out + ["train"] * train_after
+    words = new_events[new_events.type == "Word"]
+    for _, group in words.groupby("timeline"):
+        assert list(group.sort_values("start").split) == expected
+
+
+def test_chronological_split_rejections(chronological_events: pd.DataFrame) -> None:
+    with pytest.raises(ValueError, match="too few to cut"):
+        _transf.ChronologicalSplit()(
+            chronological_events[chronological_events.start < 5.0]
+        )
+    words = chronological_events.type == "Word"
+    silent = words & chronological_events.start.between(38.0, 62.0)
+    chronological_events["code"] = None
+    chronological_events.loc[words, "code"] = "speech"
+    chronological_events.loc[silent, "code"] = "pause"
+    # fold 2 holds out 40-60%, inside the pause
+    with pytest.raises(
+        ValueError, match=r"fold 2's held-out window lacks code \['speech'\]"
+    ):
+        _transf.ChronologicalSplit(fold=2, stratify_by="code")(chronological_events)
+
+
+def test_chronological_split_val_only_per_block(
+    chronological_events: pd.DataFrame,
+) -> None:
+    # labels in two blocks of 50 per timeline; tl_b already held out as test
+    words = chronological_events.type == "Word"
+    chronological_events.loc[words, "code"] = chronological_events.start[words] // 50
+    events = _transf.PredefinedSplit(
+        event_type="Word", test_split_query="timeline == 'tl_b'", valid_split_by=None
+    )(chronological_events)
+    new_events = _transf.ChronologicalSplit(
+        group_by=["timeline", "code"],
+        query="split == 'train'",
+        valid_split_ratio=0.2,
+        test_split_ratio=0.0,
+        stratify_by="code",
+    )(events)
+    split_words = new_events[new_events.type == "Word"]
+    assert (split_words.loc[split_words.timeline == "tl_b", "split"] == "test").all()
+    for _, block in split_words[split_words.timeline == "tl_a"].groupby("code"):
+        assert list(block.sort_values("start").split) == ["train"] * 40 + ["val"] * 10
+
+
 def test_deterministic_split() -> None:
     subjects = [f"Study2025/{i:03d}" for i in range(500)]
     splitter = _transf.DeterministicSplit(split_by="subject", test_split_ratio=0.2)

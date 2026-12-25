@@ -4,6 +4,7 @@
 # This source code is licensed under the license found in the
 # LICENSE file in the root directory of this source tree.
 
+import copy
 import json
 from pathlib import Path
 
@@ -65,6 +66,18 @@ def test_older_checkpoints_load_their_tied_modalities() -> None:
             encoder.upgrade_config(config)["brain_model_config"]["tied_modalities"]
             == groups
         )
+
+
+def test_a_release_drops_its_former_fields(tmp_path: Path) -> None:
+    pos_embed = {"name": "MegSensorEmbeddings", "encoding": "xyz"}
+    space = {"name": "NonOverlapping", "dim": 1, "pos_embed": pos_embed}
+    expected = _config("PretrainedModel", space)
+    released = copy.deepcopy(expected)
+    tokenizer = released["brain_model_config"]["tokenizers"]["fnirs"]
+    tokenizer.update(loss={"name": "MSELoss"}, quantizer=None, target_normalization=True)
+    tokenizer["patchifiers"]["space"]["pos_embed"]["n_name_buckets"] = 4096
+    (tmp_path / "config.json").write_text(json.dumps(released), "utf8")
+    assert encoder.read_release_config(tmp_path) == expected
 
 
 def test_a_release_rebuilds_the_model_of_its_checkpoint(tmp_path: Path) -> None:

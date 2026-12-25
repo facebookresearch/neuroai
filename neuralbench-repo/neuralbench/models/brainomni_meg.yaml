@@ -20,7 +20,7 @@ data:
     scale_factor: null  # SI units, as the released std floors assume
     clamp: null
   channel_positions:
-    name: MegChannelPositions
+    name: MegChannelFeatures
     coord_frame: device  # as in pretraining
     normalize: null  # NtBrainOmni centers and rescales positions itself
 brain_model_config:

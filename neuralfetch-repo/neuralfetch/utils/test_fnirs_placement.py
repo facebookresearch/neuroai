@@ -9,7 +9,7 @@ import numpy as np
 import pytest
 
 from neuralfetch.utils import fnirs_placement as fp
-from neuralset.extractors.channels import fsaverage_head_to_mni
+from neuralset.extractors import channels
 
 SITES = mne.channels.make_standard_montage("colin27_1005").get_positions()["ch_pos"]
 
@@ -47,7 +47,7 @@ def test_flat_drawings_at_their_anchors() -> None:
     mids, sources, detectors = fp.Placement(anchors=("Cz",)).positions(
         _locs(drawing), _keys(len(drawing))
     )
-    assert fp.fsaverage_scalp().query(mids)[0].max() < 1e-6
+    assert channels.fsaverage_scalp().query(mids)[0].max() < 1e-6
     assert _near(mids, "Cz")
     # the drawing's geometry along the scalp: neighbors ~30 mm apart, x to the right
     assert 0.025 < np.linalg.norm(mids[1] - mids[0]) < 0.035 and mids[1, 0] > mids[0, 0]
@@ -176,12 +176,12 @@ def test_published_channel_coordinates_replace_a_drawing() -> None:
     )
     # a cortex frame: on the nearest scalp point
     cortex = fp.Placement(frame="mni_cortex", coordinates=table).positions(locs, keys)[0]
-    assert fp.fsaverage_scalp().query(cortex)[0].max() < 1e-6
+    assert channels.fsaverage_scalp().query(cortex)[0].max() < 1e-6
 
 
 def test_mni152_coordinates_move_to_mni305() -> None:
     points = np.array([SITES[name] for name in ("C3", "C4", "Oz")])
-    moved = np.linalg.norm(fp.mni152_to_mni305(points) - points, axis=1)
+    moved = np.linalg.norm(channels.mni152_to_mni305(points) - points, axis=1)
     assert ((0.001 < moved) & (moved < 0.004)).all()  # FreeSurfer's affine: a few mm
 
 
@@ -199,7 +199,7 @@ def test_place_writes_the_head_frame_of_fsaverage() -> None:
     raw = fp.place(_raw(_locs(drawing)), fp.Placement(anchors=("Cz",)))
     expected = fp.Placement(anchors=("Cz",)).positions(_locs(drawing), _keys(12))
     locs = np.array([ch["loc"] for ch in raw.info["chs"]])[::2]  # one per pair
-    to_mni = fsaverage_head_to_mni()
+    to_mni = channels.fsaverage_head_to_mni()
     for column, points in zip((0, 3, 6), expected):
         mni = mne.transforms.apply_trans(to_mni, locs[:, column : column + 3])
         np.testing.assert_allclose(mni, points, atol=1e-9)

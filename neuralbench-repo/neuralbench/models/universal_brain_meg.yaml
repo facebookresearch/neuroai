@@ -20,7 +20,7 @@ data:
     apply_sss: maxshield
     allow_maxshield: true
   channel_positions:
-    name: MegChannelPositions
+    name: MegChannelFeatures
     event_types: Meg
     layout_or_montage_name: null
     n_spatial_dims: 3

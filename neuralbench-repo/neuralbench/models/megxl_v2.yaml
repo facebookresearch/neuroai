@@ -19,7 +19,7 @@ data:
     clamp: null
   channel_positions:
     # position, direction and coil class (MEG-XL's magnetometer flag)
-    name: MegChannelPositions
+    name: MegChannelFeatures
     coil_class_source: coil_type  # 4D, OPM magnetometers apart from CTF, KIT axial grads
     coord_frame: device  # as in pretraining
     normalize: null  # NtMegXl centers and rescales positions itself

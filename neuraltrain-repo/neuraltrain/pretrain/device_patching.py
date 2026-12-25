@@ -652,9 +652,9 @@ class SourceDetectorPairs(patching.Patchifier):
     channels: one pair per patch (``pairs_per_patch=1``), or groups of nearby pairs.
 
     Channels ``2i`` and ``2i + 1`` must be the HbO and HbR channels of pair ``i``,
-    which share its position, as :class:`.extractors.PairedFnirsExtractor` lays them
-    out (under either ``channel_order``); pairs whose channels disagree on their
-    position raise. A patch holds both, so a token reads the two chromophores of a
+    which share its position, as :class:`~neuralset.extractors.PairedFnirsExtractor`
+    lays them out (under either ``channel_order``); pairs whose channels disagree on
+    their position raise. A patch holds both, so a token reads the two chromophores of a
     location, as a fMRI patch reads its voxels, and needs no chromophore embedding.
 
     With ``pairs_per_patch > 1``, each recording's valid pairs are grouped as
@@ -663,7 +663,7 @@ class SourceDetectorPairs(patching.Patchifier):
     still-unassigned pairs, a patch holding the anchor's channels then those of
     its neighbors by distance; the remainder pairs are dropped. The grouping
     depends on the recording's positions only (their first three columns, xyz, when
-    they carry more, as ``ChannelFeatures`` rows), and recordings with fewer patches
+    they carry more, as ``IeegChannelFeatures`` rows), and recordings with fewer patches
     than the widest of the batch get padding patches, of invalid positions.
     """
 

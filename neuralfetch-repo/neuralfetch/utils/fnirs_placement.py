@@ -12,7 +12,7 @@ class, with its sources) writes the placed 3-D positions into its recordings
 MNE's head frame of fsaverage (MNI305 moved by the inverse of
 :func:`~neuralset.extractors.channels.fsaverage_head_to_mni`, the frame of digitized
 recordings), with fsaverage's fiducials. So every reader takes the same positions:
-``ChannelPositions(coord_frame="head")`` as they are, neuraltrain.pretrain's
+``ChannelPositions(coord_frame="head")`` as they are, neuralset's
 ``FnirsChannelFeatures`` through its ``"head"`` frame (back to MNI305).
 
 Placements (:class:`Placement`): a drawing placed on fsaverage's scalp at the 10-05
@@ -35,21 +35,10 @@ import numpy as np
 from scipy import spatial
 from scipy.cluster import hierarchy
 
-from neuralset.extractors.channels import fsaverage_head_to_mni
+from neuralset.extractors import channels
 
 logger = logging.getLogger(__name__)
 
-#: FreeSurfer's published MNI152 -> MNI305 (fsaverage) affine (mm)
-MNI152_TO_MNI305 = np.array(
-    [
-        [1.0022, 0.0071, -0.0177, 0.0528],
-        [-0.0146, 0.9990, 0.0027, -1.5519],
-        [0.0129, 0.0094, 1.0027, -1.2012],
-        [0.0, 0.0, 0.0, 1.0],
-    ]
-)
-#: frames of per-channel coordinates on the cortex (moved to the nearest scalp point)
-CORTEX_FRAMES = ("mni_cortex", "mni152_cortex")
 #: loader argument of a placed study's recordings (its events' cache key)
 PLACEMENT_VERSION = "v1"
 _FSAVERAGE = Path(mne.__file__).parent / "data" / "fsaverage"
@@ -61,7 +50,7 @@ class Placement:
 
     ``anchors``: 10-05 sites (:func:`anchored`); ``patches``: anchor -> optodes of
     the patch placed there as drawn; ``coordinates``: pair (``S1_D2``) -> MNI
-    coordinates (mm) in ``frame`` (``"mni"``, or a :data:`CORTEX_FRAMES` one);
+    coordinates (mm) in ``frame`` (``"mni"``, or a ``CORTEX_FRAMES`` one);
     ``optodes``: published optode positions (mm, any frame), for the source ->
     detector vectors; ``recorded_frame``: ``"mni"`` for a study whose 3-D recordings
     are MNI305 already (its flat ones placed)."""
@@ -131,8 +120,8 @@ class Placement:
         mids = mids.reshape(-1, 3)
         known = np.isfinite(mids).all(axis=1)
         if self.frame == "mni152_cortex":
-            mids[known] = mni152_to_mni305(mids[known])
-        if self.frame in CORTEX_FRAMES:
+            mids[known] = channels.mni152_to_mni305(mids[known])
+        if self.frame in channels.CORTEX_FRAMES:
             mids[known] = on_scalp(mids[known])
         return mids
 
@@ -148,7 +137,7 @@ def place(raw: tp.Any, placement: Placement) -> tp.Any:
     chs = [raw.info["chs"][i] for i in picks]
     locs = np.array([ch["loc"] for ch in chs], dtype=np.float64)
     keys = [ch["ch_name"].split(" ")[0] for ch in chs]  # S1_D2 760: S1_D2
-    to_head = np.linalg.inv(fsaverage_head_to_mni())
+    to_head = np.linalg.inv(channels.fsaverage_head_to_mni())
     points = [
         mne.transforms.apply_trans(to_head, p) for p in placement.positions(locs, keys)
     ]
@@ -164,7 +153,7 @@ def place(raw: tp.Any, placement: Placement) -> tp.Any:
 def _fsaverage_fiducials() -> list:
     """fsaverage's nasion and preauricular points in MNE's head frame (dig points)."""
     fiducials, _ = mne.io.read_fiducials(_FSAVERAGE / "fsaverage-fiducials.fif")
-    to_head = np.linalg.inv(fsaverage_head_to_mni())
+    to_head = np.linalg.inv(channels.fsaverage_head_to_mni())
     named = {
         {1: "lpa", 2: "nasion", 3: "rpa"}[point["ident"]]: mne.transforms.apply_trans(
             to_head, point["r"]
@@ -175,22 +164,10 @@ def _fsaverage_fiducials() -> list:
 
 
 @functools.cache
-def fsaverage_scalp() -> spatial.cKDTree:
-    """KD-tree of points about 1 mm apart on fsaverage's scalp (MNE's
-    ``fsaverage-head.fif``, MNI305 in meters)."""
-    surface = mne.read_bem_surfaces(_FSAVERAGE / "fsaverage-head.fif", verbose=False)[0]
-    corners = surface["rr"][surface["tris"]]  # shape: (triangles, 3, 3)
-    steps = 9  # edges of ~9 mm
-    grid = [(i, j, steps - i - j) for i in range(steps + 1) for j in range(steps + 1 - i)]
-    weights = np.array(grid) / steps  # barycentric
-    return spatial.cKDTree(np.einsum("wk,tkd->twd", weights, corners).reshape(-1, 3))
-
-
-@functools.cache
 def scalp_sphere() -> tuple[np.ndarray, float]:
     """Center and radius (m) of the sphere fitted to fsaverage's scalp above its
     preauricular points (MNI z > -40 mm)."""
-    points = fsaverage_scalp().data
+    points = channels.fsaverage_scalp().data
     points = points[points[:, 2] > -0.04]
     # |p|^2 = 2 c.p + (r^2 - |c|^2), linear in c and the constant
     design = np.c_[2 * points, np.ones(len(points))]
@@ -201,13 +178,8 @@ def scalp_sphere() -> tuple[np.ndarray, float]:
 
 def on_scalp(points: np.ndarray) -> np.ndarray:
     """The points of fsaverage's scalp nearest to ``points`` (MNI305, m)."""
-    tree = fsaverage_scalp()
+    tree = channels.fsaverage_scalp()
     return tree.data[tree.query(points)[1]]
-
-
-def mni152_to_mni305(points: np.ndarray) -> np.ndarray:
-    """``(n, 3)`` MNI152 points (m) in MNI305 (:data:`MNI152_TO_MNI305`, in mm)."""
-    return mne.transforms.apply_trans(MNI152_TO_MNI305, points * 1000) / 1000
 
 
 def located(points: np.ndarray) -> np.ndarray:

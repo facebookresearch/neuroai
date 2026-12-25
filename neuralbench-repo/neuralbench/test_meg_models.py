@@ -6,6 +6,8 @@
 
 """The MEG model YAMLs, on the neuraltrain classes they build."""
 
+from unittest import mock
+
 import mne
 import numpy as np
 import pytest
@@ -57,15 +59,14 @@ def test_megxl_bench_config_feeds_the_model(model: str) -> None:
     assert data.channel_positions is not None
     assert isinstance(data.neuro, ns.extractors.MegExtractor)
     extractor = data.channel_positions.build(data.neuro)  # as in Data.prepare
-    assert isinstance(extractor, ns.extractors.MegChannelPositions)
+    assert isinstance(extractor, ns.extractors.MegChannelFeatures)
     assert extractor.coord_frame == "device" and extractor.normalize is None
     assert extractor.coil_class_source == "coil_type"
 
     info = _info("4d", 4)
     raw = mne.io.RawArray(np.zeros((4, 10)), info, verbose=False)
-    positions = extractor._compute_positions(
-        ns.extractors.neuro.MneTimedArray.from_native(raw)
-    )[None]
+    ta = ns.extractors.neuro.MneTimedArray.from_native(raw)
+    positions = extractor._per_recording(mock.Mock(), ta)[None]
     assert (positions[..., 6] == 1).all(), "4D Magnes magnetometers"
     assert _tiny()(torch.randn(1, 4, 25), positions).shape == (1, 4, 3, 32)
 
