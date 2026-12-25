@@ -243,8 +243,10 @@ def test_static_and_batched_step_extractors() -> None:
     events = [
         etypes.Stimulus(start=start, duration=1.0, timeline="t") for start in (1.0, 2.0)
     ]
-    select: tp.Any = {"aggregation": "sum"}
+    select: tp.Any = {"types": "Stimulus", "aggregation": "sum"}
     pulse = StepPulse(select=select)
     assert torch.equal(pulse(events, start=0.0, duration=4.0), torch.tensor([2.0]))
+    with pytest.raises(ValueError, match="overlapping"):
+        pulse(events, start=5.0, duration=4.0)
     values = list(_BatchedPulse().phases.event.run_many(events))
     assert [value.item() for value in values] == [1.0, 2.0]

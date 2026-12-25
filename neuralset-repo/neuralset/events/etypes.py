@@ -46,10 +46,6 @@ class Image(BaseDataEvent):
     PIL.Image
         RGB PIL Image object when :code:`read()` is called
 
-    Warnings
-    --------
-    Image events with duration <= 0 will be logged as ignored
-
     Examples
     --------
     .. code-block:: python
@@ -67,11 +63,6 @@ class Image(BaseDataEvent):
         import PIL.Image  # noqa
 
         return PIL.Image.open(self.filepath).convert("RGB")
-
-    def model_post_init(self, log__: tp.Any) -> None:
-        super().model_post_init(log__)
-        if self.duration <= 0:
-            logger.info("Image event has null duration and will be ignored.")
 
 
 class Audio(BaseSplittableEvent):
@@ -693,7 +684,6 @@ class MneRaw(BaseSplittableEvent):
         return float("nan") if v == "auto" else v
 
     def model_post_init(self, log__: tp.Any) -> None:
-        self.subject = self.subject
         if self._missing_duration_or_frequency() or pd.isna(self.start):
             raw = self.read()
             self.frequency = Frequency(raw.info["sfreq"])
@@ -803,7 +793,6 @@ class Spikes(BaseDataEvent):
     subject: StrCast = ""
 
     def model_post_init(self, log__: tp.Any) -> None:
-        self.subject = self.subject
         if self._missing_duration_or_frequency():
             msg = "Spikes requires `frequency` and `duration` to be non-zero (Hz) "
             msg += f"to support time-to-sample cropping. Got {self.frequency} and {self.duration}."

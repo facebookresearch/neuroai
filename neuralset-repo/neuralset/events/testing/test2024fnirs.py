@@ -12,6 +12,7 @@ import numpy as np
 import pandas as pd
 
 from neuralset.events import study
+from neuralset.events.testing.test2023fmri import word_events
 
 
 class Test2024Fnirs(study.Study):
@@ -51,7 +52,6 @@ class Test2024Fnirs(study.Study):
             sfreq = 10.0
             n_times = int(sfreq * 5 * 60)
             info = mne.create_info(ch_names, sfreq=sfreq, ch_types=ch_types)
-            np.random.seed(0)
             data = np.ones((len(ch_names), 1)) * np.arange(n_times)[None, :] / sfreq
             raw = mne.io.RawArray(data, info, verbose=False)
 
@@ -63,29 +63,7 @@ class Test2024Fnirs(study.Study):
         return mne.io.read_raw_fif(fname)
 
     def _load_timeline_events(self, timeline: dict[str, tp.Any]) -> pd.DataFrame:
-        sentences = "hello world. the quick brown fox. they quit. good bye."
-
-        events = []
-        start = 1.0
-        splits = ["train", "test", "val"]
-        for sid, sentence in enumerate(sentences.split(".")):
-            if not sentence:
-                continue
-            sentence += "."
-            for word in sentence.split():
-                events.append(
-                    dict(
-                        start=start,
-                        text=word,
-                        duration=len(word) / 30,
-                        type="Word",
-                        language="english",
-                        modality="heard",
-                        split=splits[sid % 3],
-                    )
-                )
-                start += 0.5
-            start += 2.0
+        events = word_events()
         info = study.SpecialLoader(method=self._load_raw, timeline=timeline).to_json()
         events.append({"type": "Fnirs", "filepath": info, "start": 0})
         return pd.DataFrame(events)

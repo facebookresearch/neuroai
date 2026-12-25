@@ -103,26 +103,23 @@ def plot_events(events: pd.DataFrame) -> tp.Any:
                     f"duration: {row['duration']:.2f}s" + (f"<br>{lbl}" if lbl else "")
                 )
 
-            for start, dur, label, hover in zip(
-                spans["start"], spans["duration"], labels, hovers
-            ):
-                fig.add_trace(
-                    go.Bar(
-                        x=[dur],
-                        y=[etype],
-                        base=[start],
-                        orientation="h",
-                        marker_color=colors[i],
-                        text=label or None,
-                        textposition="inside",
-                        insidetextanchor="middle",
-                        textfont_size=9,
-                        hovertext=hover,
-                        hoverinfo="text",
-                        showlegend=False,
-                        width=0.6,
-                    )
+            fig.add_trace(
+                go.Bar(
+                    x=spans["duration"],
+                    y=[etype] * len(spans),
+                    base=spans["start"],
+                    orientation="h",
+                    marker_color=colors[i],
+                    text=labels,
+                    textposition="inside",
+                    insidetextanchor="middle",
+                    textfont_size=9,
+                    hovertext=hovers,
+                    hoverinfo="text",
+                    showlegend=False,
+                    width=0.6,
                 )
+            )
 
         if len(points):
             fig.add_trace(

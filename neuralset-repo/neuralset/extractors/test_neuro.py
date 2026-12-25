@@ -2138,7 +2138,7 @@ def test_hrf() -> None:
                 dict(
                     type="Word",
                     text=sentence[i],
-                    start=i,
+                    start=i + 1,
                     duration=i + 1,
                     timeline=timeline,
                 )

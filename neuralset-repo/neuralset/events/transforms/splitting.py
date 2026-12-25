@@ -252,28 +252,13 @@ class SklearnSplit(EventsTransform):
         # by value, not appearance: reordering the events must not reshuffle splits
         groups = groups.sort_values(self.split_by, key=_sort_key, kind="stable")
 
-        inds_train_valid, inds_test = train_test_split(
-            groups.index,
-            test_size=self.test_split_ratio,
-            random_state=self.test_random_state,
-            shuffle=True,
-            stratify=groups[self.stratify_by] if self.stratify_by is not None else None,
+        inds_train_valid, inds_test = self._draw(
+            groups, self.test_split_ratio, self.test_random_state
         )
-        groups_train_valid = groups.loc[inds_train_valid]
-
-        adjusted_valid_split_ratio = self.valid_split_ratio / (
-            1.0 - self.test_split_ratio
-        )
-        inds_train, inds_valid = train_test_split(
-            groups_train_valid.index,
-            test_size=adjusted_valid_split_ratio,
-            random_state=self.valid_random_state,
-            shuffle=True,
-            stratify=(
-                groups_train_valid[self.stratify_by]
-                if self.stratify_by is not None
-                else None
-            ),
+        remaining = 1.0 - self.test_split_ratio
+        valid_ratio = self.valid_split_ratio / remaining if remaining > 0 else 0.0
+        inds_train, inds_valid = self._draw(
+            groups.loc[inds_train_valid], valid_ratio, self.valid_random_state
         )
 
         split_mapping = {
@@ -283,6 +268,23 @@ class SklearnSplit(EventsTransform):
         }
         events["split"] = events[self.split_by].map(split_mapping)
         return events
+
+    def _draw(
+        self, groups: pd.DataFrame, ratio: float, random_state: int
+    ) -> tuple[pd.Index, pd.Index]:
+        """Indices of the kept and of the drawn groups, a ``ratio`` of them drawn."""
+        if ratio == 0:
+            return groups.index, groups.index[:0]
+        if ratio == 1:
+            return groups.index[:0], groups.index
+        stratify = None if self.stratify_by is None else groups[self.stratify_by]
+        return train_test_split(
+            groups.index,
+            test_size=ratio,
+            random_state=random_state,
+            shuffle=True,
+            stratify=stratify,
+        )
 
 
 class DeterministicSplit(EventsTransform):

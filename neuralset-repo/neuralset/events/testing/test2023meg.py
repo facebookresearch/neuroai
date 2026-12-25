@@ -68,12 +68,12 @@ class Test2023Meg(study.Study):
             ch_types = ["mag"] * (n_chans - 2) + ["grad", "misc"]
             info = mne.create_info(ch_names, sfreq=sfreq, ch_types=ch_types)
 
+            np.random.seed(0)
             locs = np.random.rand(n_chans, 3)
             for i, loc in enumerate(locs):
                 if ch_names[i] != "INVALID_CHANNEL":
                     info["chs"][i]["loc"][:3] = loc
 
-            np.random.seed(0)
             data = np.ones((n_chans, 1)) * np.arange(n_times)[None, :] / sfreq
             raw = mne.io.RawArray(data, info, verbose=False)
             fif.parent.mkdir(parents=True, exist_ok=True)
