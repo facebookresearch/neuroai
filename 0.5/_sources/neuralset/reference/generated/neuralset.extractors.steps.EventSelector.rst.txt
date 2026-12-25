@@ -1,0 +1,14 @@
+﻿.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`
+
+neuralset.extractors.steps.EventSelector
+========================================
+
+.. currentmodule:: neuralset.extractors.steps
+
+.. autopydantic_model:: EventSelector
+
+.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`

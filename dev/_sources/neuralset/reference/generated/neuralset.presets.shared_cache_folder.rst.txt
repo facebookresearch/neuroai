@@ -1,0 +1,14 @@
+﻿.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`
+
+neuralset.presets.shared\_cache\_folder
+=======================================
+
+.. currentmodule:: neuralset.presets
+
+.. autofunction:: shared_cache_folder
+
+.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`

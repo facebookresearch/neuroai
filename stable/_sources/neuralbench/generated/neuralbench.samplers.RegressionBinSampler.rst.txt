@@ -1,0 +1,14 @@
+﻿.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference </neuralbench/api>`
+
+neuralbench.samplers.RegressionBinSampler
+=========================================
+
+.. currentmodule:: neuralbench.samplers
+
+.. autopydantic_model:: RegressionBinSampler
+
+.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference </neuralbench/api>`

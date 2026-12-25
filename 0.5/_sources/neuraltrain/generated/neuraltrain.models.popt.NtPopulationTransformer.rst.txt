@@ -1,0 +1,14 @@
+﻿.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`
+
+neuraltrain.models.popt.NtPopulationTransformer
+===============================================
+
+.. currentmodule:: neuraltrain.models.popt
+
+.. autopydantic_model:: NtPopulationTransformer
+
+.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`

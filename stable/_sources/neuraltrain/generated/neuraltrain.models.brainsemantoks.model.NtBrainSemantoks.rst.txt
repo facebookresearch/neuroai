@@ -1,0 +1,14 @@
+﻿.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`
+
+neuraltrain.models.brainsemantoks.model.NtBrainSemantoks
+========================================================
+
+.. currentmodule:: neuraltrain.models.brainsemantoks.model
+
+.. autopydantic_model:: NtBrainSemantoks
+
+.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`

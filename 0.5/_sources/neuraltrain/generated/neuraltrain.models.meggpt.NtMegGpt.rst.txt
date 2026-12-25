@@ -1,0 +1,14 @@
+﻿.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`
+
+neuraltrain.models.meggpt.NtMegGpt
+==================================
+
+.. currentmodule:: neuraltrain.models.meggpt
+
+.. autopydantic_model:: NtMegGpt
+
+.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`

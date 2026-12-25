@@ -1,0 +1,14 @@
+﻿.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`
+
+neuraltrain.models.fnirs.GeoNirs
+================================
+
+.. currentmodule:: neuraltrain.models.fnirs
+
+.. autopydantic_model:: GeoNirs
+
+.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`

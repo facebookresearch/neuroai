@@ -1,0 +1,14 @@
+﻿.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference </neuralbench/api>`
+
+neuralbench.transforms.CropTimelines
+====================================
+
+.. currentmodule:: neuralbench.transforms
+
+.. autopydantic_model:: CropTimelines
+
+.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference </neuralbench/api>`

@@ -1,0 +1,14 @@
+﻿.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`
+
+neuraltrain.pretrain.quantization.ResidualQuantizer
+===================================================
+
+.. currentmodule:: neuraltrain.pretrain.quantization
+
+.. autopydantic_model:: ResidualQuantizer
+
+.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`

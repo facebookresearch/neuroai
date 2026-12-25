@@ -1,0 +1,14 @@
+﻿.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`
+
+neuraltrain.pretrain.sampling.Sampling
+======================================
+
+.. currentmodule:: neuraltrain.pretrain.sampling
+
+.. autopydantic_model:: Sampling
+
+.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`

@@ -1,0 +1,14 @@
+﻿.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`
+
+neuraltrain.models.steegformer.NtSteegformer
+============================================
+
+.. currentmodule:: neuraltrain.models.steegformer
+
+.. autopydantic_model:: NtSteegformer
+
+.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`

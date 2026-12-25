@@ -1,0 +1,14 @@
+﻿.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`
+
+neuralfetch.bids.BidsIeeg
+=========================
+
+.. currentmodule:: neuralfetch.bids
+
+.. autopydantic_model:: BidsIeeg
+
+.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`

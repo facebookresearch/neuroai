@@ -1,0 +1,14 @@
+﻿.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`
+
+neuralset.segments.find\_incomplete\_segments
+=============================================
+
+.. currentmodule:: neuralset.segments
+
+.. autofunction:: find_incomplete_segments
+
+.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`

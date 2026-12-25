@@ -1,0 +1,14 @@
+﻿.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`
+
+neuralset.extractors.channels.FnirsChannelFeatures
+==================================================
+
+.. currentmodule:: neuralset.extractors.channels
+
+.. autopydantic_model:: FnirsChannelFeatures
+
+.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`

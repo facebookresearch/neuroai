@@ -1,0 +1,14 @@
+﻿.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`
+
+neuraltrain.pretrain.segmenter.DeviceSegmenter
+==============================================
+
+.. currentmodule:: neuraltrain.pretrain.segmenter
+
+.. autopydantic_model:: DeviceSegmenter
+
+.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`

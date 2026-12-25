@@ -1,0 +1,14 @@
+﻿.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`
+
+neuralfetch.download.S3
+=======================
+
+.. currentmodule:: neuralfetch.download
+
+.. autopydantic_model:: S3
+
+.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`

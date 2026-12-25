@@ -1,0 +1,14 @@
+﻿.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`
+
+neuralset.extractors.meta.ContinuousPCA
+=======================================
+
+.. currentmodule:: neuralset.extractors.meta
+
+.. autopydantic_model:: ContinuousPCA
+
+.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`

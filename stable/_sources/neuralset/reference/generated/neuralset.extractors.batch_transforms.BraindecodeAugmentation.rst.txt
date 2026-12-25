@@ -1,0 +1,14 @@
+﻿.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`
+
+neuralset.extractors.batch\_transforms.BraindecodeAugmentation
+==============================================================
+
+.. currentmodule:: neuralset.extractors.batch_transforms
+
+.. autopydantic_model:: BraindecodeAugmentation
+
+.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`

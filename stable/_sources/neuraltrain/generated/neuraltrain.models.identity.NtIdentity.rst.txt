@@ -1,0 +1,14 @@
+﻿.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`
+
+neuraltrain.models.identity.NtIdentity
+======================================
+
+.. currentmodule:: neuraltrain.models.identity
+
+.. autopydantic_model:: NtIdentity
+
+.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`

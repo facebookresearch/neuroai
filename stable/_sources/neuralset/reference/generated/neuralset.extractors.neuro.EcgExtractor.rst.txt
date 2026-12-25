@@ -1,0 +1,14 @@
+﻿.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`
+
+neuralset.extractors.neuro.EcgExtractor
+=======================================
+
+.. currentmodule:: neuralset.extractors.neuro
+
+.. autopydantic_model:: EcgExtractor
+
+.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`

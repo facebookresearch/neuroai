@@ -1,0 +1,14 @@
+﻿.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`
+
+neuralset.extractors.channels.MegChannelFeatures
+================================================
+
+.. currentmodule:: neuralset.extractors.channels
+
+.. autopydantic_model:: MegChannelFeatures
+
+.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`

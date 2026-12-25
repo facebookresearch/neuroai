@@ -1,0 +1,14 @@
+﻿.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference </neuralbench/api>`
+
+neuralbench.samplers.BaseSampler
+================================
+
+.. currentmodule:: neuralbench.samplers
+
+.. autopydantic_model:: BaseSampler
+
+.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference </neuralbench/api>`

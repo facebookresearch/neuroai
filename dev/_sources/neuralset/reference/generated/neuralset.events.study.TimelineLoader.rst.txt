@@ -1,0 +1,14 @@
+﻿.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`
+
+neuralset.events.study.TimelineLoader
+=====================================
+
+.. currentmodule:: neuralset.events.study
+
+.. autopydantic_model:: TimelineLoader
+
+.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`

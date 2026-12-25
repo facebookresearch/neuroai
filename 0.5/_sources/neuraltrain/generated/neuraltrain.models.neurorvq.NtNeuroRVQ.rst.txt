@@ -1,0 +1,14 @@
+﻿.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`
+
+neuraltrain.models.neurorvq.NtNeuroRVQ
+======================================
+
+.. currentmodule:: neuraltrain.models.neurorvq
+
+.. autopydantic_model:: NtNeuroRVQ
+
+.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`
