@@ -14,6 +14,7 @@ import torch.nn as nn
 
 from .base import BaseBrainDecodeModel, RequiredBuildField
 from .common import (
+    EAR_REFERENCES,
     INVALID_POS_VALUE,
     parse_bipolar_name,
     remap_chs_info,
@@ -159,11 +160,7 @@ class NtReve(BaseBrainDecodeModel):
             pair = parse_bipolar_name(name)
             ends = [by_upper.get(n.upper()) for n in pair or ()]
             # a scalp pair at its midpoint (authors' position_utils); ear/mastoid refs: anode
-            if (
-                pair
-                and pair[1].upper() not in {"M1", "M2", "A1", "A2"}
-                and None not in ends
-            ):
+            if pair and pair[1].upper() not in EAR_REFERENCES and None not in ends:
                 return bank.embedding[[bank.mapping[n] for n in ends]].mean(0)
             return None
 

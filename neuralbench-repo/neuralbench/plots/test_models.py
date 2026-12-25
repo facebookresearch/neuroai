@@ -70,6 +70,14 @@ def test_model_entry_matches_its_config(entry: _models.ModelEntry) -> None:
         assert spaces <= set(registry._device_space_paths("fmri"))
 
 
+def test_axon_runs_by_name_only() -> None:
+    assert "axon" in registry.ALL_MODELS
+    assert not any("axon" in m for m in registry.DEVICE_FM_MODELS.values())
+    config = registry.load_model_config("axon")
+    entry = _models.lookup_by_name("AXON")
+    assert entry is not None and entry.config_name == config["brain_model_config"]["name"]
+
+
 @pytest.mark.parametrize("entry", _models._UNIVERSAL_BRAIN_MODELS, ids=lambda e: e.name)
 def test_universal_brain_entry_names_its_yaml_results(entry: _models.ModelEntry) -> None:
     path = registry._resolve_model_config_path(f"universal_brain_{entry.device}")

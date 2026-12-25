@@ -242,6 +242,14 @@ Foundation models
 
    NtReve
 
+.. currentmodule:: neuraltrain.models.axon
+
+.. autosummary::
+   :toctree: generated/
+   :nosignatures:
+
+   NtAxon
+
 .. currentmodule:: neuraltrain.models.luna
 
 .. autosummary::

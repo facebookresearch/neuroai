@@ -69,7 +69,8 @@ def _devices(cli: str) -> tuple[str, ...]:
 def _entry(cli: str) -> tp.Any:
     from neuralbench.plots import _models
 
-    name = _config(cli).get("brain_model_name")
+    config = _config(cli)
+    name = config.get("brain_model_name") or config.get("brain_model_config.name")
     entry = _models.lookup_by_cli_name(cli) or next(
         (m for m in _models.MODELS if m.cli_name is None and m.config_name == name), None
     )

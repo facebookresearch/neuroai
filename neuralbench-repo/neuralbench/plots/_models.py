@@ -325,6 +325,14 @@ def _build_luna() -> torch.nn.Module:
     )
 
 
+def _build_axon() -> torch.nn.Module:
+    import braindecode.models as bdm
+
+    return bdm.AXON(
+        n_chans=1, chs_info=[{"ch_name": "Cz"}], n_times=_REPR_N_TIMES, n_outputs=2
+    )
+
+
 # ---------------------------------------------------------------------------
 # Pretraining corpora (ModelEntry.pretraining_overlap), checked against each paper
 # ---------------------------------------------------------------------------
@@ -998,6 +1006,25 @@ MODELS: list[ModelEntry] = [
         pretrain_n_hours=60000,
         pretraining_overlap=_PT_REVE,
         builder=_build_reve,
+        backbone_subtract=("final_layer",),
+    ),
+    ModelEntry(
+        name="AXON",
+        family="foundation",
+        device="eeg",
+        year=2026,
+        release="2026-09-08",
+        bibtex="jain2026axon",
+        config_name="NtAxon",  # no cli_name: run with -m axon, not in -m all
+        variant="Base",
+        pretrain_strategy="Masked autoencoding",
+        pretrain_data="TUEG + I-CARE + 2 private sets",
+        architecture="Transformer",
+        pretrain_n_subjects=21000,  # paper Table 5 (TUEG, I-CARE rounded)
+        pretrain_n_hours=61000,
+        # all of TUEG; I-CARE and its two internal sets are in no NeuralBench task
+        pretraining_overlap=_PT_TUEG,
+        builder=_build_axon,
         backbone_subtract=("final_layer",),
     ),
     ModelEntry(
