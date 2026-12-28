@@ -7,8 +7,7 @@ Only what users notice: breaking changes (with what to change), notable features
 ### neuralset
 
 - **Breaking:** Samples are half-open bins `[start + k/f, start + (k+1)/f)` filled by midpoint: outputs can move by one sample at window edges (#470, 473).
-- Audio features resample with torchaudio: far less memory at drift-corrected rates (8.9 to 1.1 GB on a 9-minute file); their caches are recomputed (#499).
-- LBP image features read images as RGB instead of BGR, so their values change (#499).
+- Audio features are resampled with torchaudio (less memory at drift-corrected rates); their caches are recomputed (#499).
 
 ### neuralbench
 
