@@ -4,6 +4,8 @@
 # This source code is licensed under the license found in the
 # LICENSE file in the root directory of this source tree.
 
+import subprocess
+import sys
 import time
 import typing as tp
 from types import SimpleNamespace
@@ -526,3 +528,10 @@ def test_trainer_devices(gpus: int | None, is_test: bool, expected: dict) -> Non
     assert devices == expected
     if gpus == 0:  # Lightning rejected devices=0 on the CPU accelerator
         pl.Trainer(logger=False, enable_checkpointing=False, **devices)
+
+
+def test_main_imports_without_resource() -> None:
+    """``resource`` is Unix-only: importing ``neuralbench.main`` must not need it.
+    In a subprocess, so that no test sees a second copy of the module."""
+    code = "import sys; sys.modules['resource'] = None; import neuralbench.main"
+    subprocess.run([sys.executable, "-c", code], check=True)
