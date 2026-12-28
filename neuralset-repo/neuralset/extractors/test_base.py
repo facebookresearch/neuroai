@@ -76,6 +76,11 @@ def test_dynamic_feature() -> None:
     assert np.array_equal(out, [[0, 0, 0, 0]]), "segment not overlapping the event"
     with pytest.raises(ValueError, match=r"No .*Word.* overlapping \[-4.0, 0.0\)"):
         base.Pulse(frequency=1.0, event_types="Word")(event, start=-4.0, duration=4.0)
+    instant = ns.events.Event.from_dict(event | {"duration": 0.0})
+    pulse = base.Pulse(frequency=1.0, event_types="Word")
+    pulse.prepare([instant])
+    out = pulse(instant, start=0.0, duration=4.0)
+    assert np.array_equal(out, [[1, 0, 0, 0]]), "null duration, at the segment start"
     event2 = dict(event)
     event2["duration"] = 1.0
     out = extractor(event2, start=0.0, duration=4.0)
