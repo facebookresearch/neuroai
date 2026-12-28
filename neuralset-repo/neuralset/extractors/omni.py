@@ -146,7 +146,7 @@ class QwenOmni(BaseExtractor, hf.HuggingFaceMixin, _ContextMixin):
 
     event_types: str | tuple[str, ...] = ("Video", "Audio", "Image")
     requirements: tp.ClassVar[tuple[str, ...]] = (
-        "transformers>=5.20",
+        "transformers>=5.23",
         "julius>=0.2.7",
         "pillow>=9.2.0",
     )
@@ -422,13 +422,15 @@ class QwenOmni(BaseExtractor, hf.HuggingFaceMixin, _ContextMixin):
             media_inputs["videos_kwargs"] = {
                 "fps": self.fps,
                 "do_sample_frames": False,
-                "use_audio_in_video": with_audio,
                 "size": {
                     "shortest_edge": min(128 * 28 * 28, self.max_pixels),
                     "longest_edge": self.max_pixels,
                 },
                 "cap_pixels_per_frame": False,
             }
+            if with_audio:
+                media_inputs["load_audio_from_video"] = True
+                media_inputs["audio_from_video_indices"] = [0]
         inputs = self.processor(
             text=self._prompt("video" if with_video else "audio"),
             return_tensors="pt",
