@@ -248,5 +248,8 @@ def test_static_and_batched_step_extractors() -> None:
     assert torch.equal(pulse(events, start=0.0, duration=4.0), torch.tensor([2.0]))
     with pytest.raises(ValueError, match="overlapping"):
         pulse(events, start=5.0, duration=4.0)
+    events2 = [etypes.Stimulus(start=s, duration=0.1, timeline="t") for s in (1.8, 1.9)]
+    out = pulse(events2, start=1.9, duration=0.1)
+    assert torch.equal(out, torch.tensor([1.0])), f"{1.8 + 0.1=}: read past its end"
     values = list(_BatchedPulse().phases.event.run_many(events))
     assert [value.item() for value in values] == [1.0, 2.0]

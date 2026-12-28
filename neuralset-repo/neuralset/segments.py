@@ -30,6 +30,8 @@ from neuralset.events.etypes import Event
 
 logger = logging.getLogger(__name__)
 
+_OVERLAP_TOL = 1e-6  # s, float noise on summed event times
+
 
 # ---------------------------------------------------------------------------
 # _EventStore
@@ -41,9 +43,9 @@ class _EventBucket:
     """Sorted arrays for one event-type group within a timeline."""
 
     starts: np.ndarray  # sorted event start times
-    stops: np.ndarray  # start + duration (parallel to starts)
+    stops: np.ndarray  # start + max(duration - tol, tol) (parallel to starts)
     events: list[Event]  # parallel to starts/stops
-    max_dur: float  # max(duration) in this bucket
+    max_dur: float  # max(stop - start) in this bucket
     type: str  # "": the merged small types
 
     @classmethod
@@ -76,12 +78,13 @@ class _EventBucket:
             typed.sort(key=lambda e: e.start)
             starts = np.array([e.start for e in typed])
             durations = np.array([e.duration for e in typed])
+            extents = np.maximum(durations - _OVERLAP_TOL, _OVERLAP_TOL)
             buckets.append(
                 cls(
                     starts=starts,
-                    stops=starts + durations,
+                    stops=starts + extents,
                     events=typed,
-                    max_dur=float(durations.max()) if len(durations) else 0.0,
+                    max_dur=float(extents.max()),
                     type=typ,
                 )
             )
@@ -182,11 +185,12 @@ class _EventStore:
     # --- public lookup ------------------------------------------------------
 
     def overlapping(self, start: float, duration: float, timeline: str) -> list[Event]:
-        """Events overlapping [start, start + duration) on *timeline*."""
+        """Events overlapping [start, start + duration) on *timeline*, up to float
+        noise; a null duration overlaps what starts with it."""
         buckets = self._timeline_index.get(timeline)
         if buckets is None:
             return []
-        stop = start + duration
+        stop = start + max(duration - _OVERLAP_TOL, _OVERLAP_TOL)
         result: list[Event] = []
         for bucket in buckets:
             result.extend(bucket.overlapping(start, stop))
@@ -429,8 +433,9 @@ class SegmentList(tp.Sequence[Segment]):
         for lo, hi in itertools.pairwise([0, *bounds.tolist(), len(codes)]):
             idx = slice(lo, hi) if order is None else order[lo:hi]
             starts = self.starts[idx]
+            stops = starts + np.maximum(self.durations[idx] - _OVERLAP_TOL, _OVERLAP_TOL)
             buckets = self.store._timeline_index[self.store.timelines[codes[lo]]]
-            yield buckets, starts, starts + self.durations[idx], idx
+            yield buckets, starts, stops, idx
 
     def __getstate__(self) -> dict[str, tp.Any]:
         return {**self.__dict__, "store": self.store._id}

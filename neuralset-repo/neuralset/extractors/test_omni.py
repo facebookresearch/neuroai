@@ -6,11 +6,15 @@
 
 import itertools
 import types
+import typing as tp
+from pathlib import Path
 
 import numpy as np
 import pytest
 import torch
+import transformers
 
+from . import hf
 from .omni import QwenOmni, _media_tokens, _round, _windows
 
 
@@ -79,6 +83,30 @@ def test_media_tokens() -> None:
     assert out.shape == (2, n_audio, 1, 3)
     expected = (1000 + torch.arange(n_audio))[:, None].float()
     torch.testing.assert_close(out[..., 0], expected + layer_offsets[:, :, 0, None])
+
+
+class _FakeThinker(torch.nn.Module):
+    config = types.SimpleNamespace(video_token_id=151656, audio_token_id=151646)
+
+    def forward(self, input_ids: torch.Tensor, **_: tp.Any) -> types.SimpleNamespace:
+        return types.SimpleNamespace(hidden_states=[torch.zeros(*input_ids.shape, 8)] * 3)
+
+
+def test_embed_window_with_soundtrack(tmp_path: Path) -> None:
+    name = "Qwen/Qwen2.5-Omni-3B"
+    with hf.HuggingFaceMixin.no_snapshot_download():
+        extractor = QwenOmni(model_name=name)
+    try:
+        processor = transformers.AutoProcessor.from_pretrained(name, cache_dir=tmp_path)
+    except OSError:
+        pytest.skip("Hugging Face unreachable")
+    extractor._processor = processor
+    extractor._model = _FakeThinker()
+    frames = np.zeros((8, 224, 224, 3), dtype=np.uint8)
+    wav = np.zeros(4 * 16_000, dtype=np.float32)
+    video, audio = extractor._embed_window(frames, wav)
+    assert video.shape == (3, 8, 4), "4 s at 1 video step per second"
+    assert audio.shape == (3, 8, 100), "4 s at 25 audio tokens per second"
 
 
 @pytest.mark.parametrize("missing", [None, "video", "audio"])

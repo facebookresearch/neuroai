@@ -296,17 +296,18 @@ def test_varying_durations_in_bucket() -> None:
         dict(type="Word", start=float(i), duration=0.1, text=f"w{i}", timeline="tl")
         for i in range(n)
     ]
-    rows.append(dict(type="Word", start=5.0, duration=50.0, text="long", timeline="tl"))
+    others = [(5.0, 50.0), (40.3, 0.0), (39.6, 0.7)]  # long, null, ending at 40.3 + 7e-15
+    rows += [rows[0] | dict(start=start, duration=dur) for start, dur in others]
     df = standardize_events(pd.DataFrame(rows))
     store = seg._EventStore.from_dataframe(df)
-    found = store.overlapping(start=40.0, duration=5.0, timeline="tl")
+    found = store.overlapping(start=40.3, duration=5.0, timeline="tl")
     found_starts = {e.start for e in found}
     assert 5.0 in found_starts, "the long event, through the max_dur window"
-    assert 0.0 not in found_starts, "in the widened window, not in [40, 45)"
+    assert 0.0 not in found_starts, "in the widened window, not in [40.3, 45.3)"
     expected = {
         (r.start, r.duration)  # type: ignore
         for r in df.itertuples()
-        if r.start < 45.0 and r.start + r.duration > 40.0  # type: ignore
+        if r.start == 40.3 or (r.start < 45.3 and r.start + r.duration > 40.3 + 1e-6)  # type: ignore
     }
     actual = {(e.start, e.duration) for e in found}
     assert actual == expected
