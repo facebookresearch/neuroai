@@ -75,6 +75,8 @@ def compute_study_info(name: str, folder: str | Path) -> dict[str, tp.Any]:
         num_events_in_query=len(events),
         event_types_in_query=set(events["type"].unique()),
     )
+    if query != default_query:
+        actual["query"] = query
     # Read first Fmri/MneRaw event for data_shape / frequency.
     types = ev.etypes.EventTypesHelper(["Fmri", "MneRaw"]).names
     matching = events.loc[events.type.isin(types)]
@@ -163,9 +165,7 @@ def _repr_val(val: tp.Any) -> str:
 def format_study_info(actual: dict[str, tp.Any]) -> str:
     """Return a formatted ``StudyInfo(...)`` string from computed values."""
     parts = [
-        f"{f}={_repr_val(actual[f])}"
-        for f in base.StudyInfo.model_fields
-        if f != "query" and f in actual
+        f"{f}={_repr_val(actual[f])}" for f in base.StudyInfo.model_fields if f in actual
     ]
     code = f"StudyInfo({', '.join(parts)})"
     result = subprocess.run(
