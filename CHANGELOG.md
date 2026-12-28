@@ -6,8 +6,8 @@ Only what users notice: breaking changes (with what to change), notable features
 
 ### neuralset
 
-- `QwenOmni` reads videos with a soundtrack again on transformers 5.23+, which it now requires (#496).
 - **Breaking:** Samples are half-open bins `[start + k/f, start + (k+1)/f)` filled by midpoint: outputs can move by one sample at window edges (#470, 473).
+- `QwenOmni` reads videos with a soundtrack again on transformers 5.23+, which it now requires (#496).
 
 ## [0.5.0] - 2026-12-09
 
