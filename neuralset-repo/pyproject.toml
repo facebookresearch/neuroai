@@ -18,6 +18,7 @@ dependencies = [
   "nibabel>=5.1.0,<5.5",  # 5.5 rejects HCP-YA's CIFTI headers
   "tqdm>=4.65.0",
   "exca>=0.6.2,<=0.6.4",
+  "submitit",
   "rapidfuzz",
   "packaging",
   "pyyaml",
@@ -44,7 +45,6 @@ neuralset = "neuralset.events.testing"
     ]
     all = [
         "neuralset[tutorials]",
-        "julius",
         "moviepy>=2.2.1",
         "torchvision",
         "torchaudio",
@@ -112,7 +112,7 @@ namespaces = false  # to disable scanning PEP 420 namespaces (true by default)
   disable_error_code = ['override']
 [[tool.mypy.overrides]]
   module = ['pytest', 'mne', 'mne.io', 'torchvision',
-  'julius', 'spacy', 'spacy.cli',
+  'spacy', 'spacy.cli',
   'wordfreq', 'transformers', 'moviepy', 'moviepy.*', 'torchvision.*',
   'torchaudio', 'cloudpickle', 'sklearn.*',
   'scipy.*', 'skimage.*', 'nilearn.*', 'bids', 'templateflow', 'templateflow.*',

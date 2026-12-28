@@ -357,14 +357,20 @@ def test_bart() -> None:
 def test_llm_pretrained() -> None:
     word = etypes.Word(text="Hello", start=0, duration=1, timeline="foo")
     device: tp.Literal["cuda", "cpu"] = "cuda" if torch.cuda.is_available() else "cpu"
-    outputs = [
-        text.HuggingFaceWord(aggregation="sum", device=device, pretrained=pretrained)(
-            word, 0, 1
+    outputs = []
+    for pretrained in [True, False, False]:
+        extractor = text.HuggingFaceWord(
+            aggregation="sum",
+            device=device,
+            pretrained=pretrained,
+            hf_config={"model_kwargs": {"revision": "main"}},  # type: ignore
         )
-        for pretrained in [True, False]
-    ]
+        extractor.infra.keep_in_ram = False
+        torch.rand(1)  # another random state, as in another job
+        outputs.append(extractor(word, 0, 1))
     with pytest.raises(AssertionError):
         np.testing.assert_array_almost_equal(outputs[0], outputs[1])
+    np.testing.assert_array_equal(outputs[1], outputs[2], "other random weights")
 
 
 def test_batched_output_excludes_pads() -> None:

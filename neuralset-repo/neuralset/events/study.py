@@ -563,11 +563,13 @@ class Study(patterns.Scatter, base.Step):  # type: ignore[misc]
         out = self._add_fmri_derivatives(timeline, self._load_timeline_events(timeline))
         if self.exclude_events is not None:
             names = etypes.EventTypesHelper(self.exclude_events).names
-            out = out.loc[~out.type.isin(names)].copy()
+            out = out.loc[~out.type.isin(names)]
         # Core columns are always overwritten
-        out.loc[:, "subject"] = f"{cls_name}/{timeline['subject']}"
-        out.loc[:, "timeline"] = self._to_timeline_string(timeline)
-        out.loc[:, "study"] = cls_name
+        out = out.assign(
+            subject=f"{cls_name}/{timeline['subject']}",
+            timeline=self._to_timeline_string(timeline),
+            study=cls_name,
+        )
         # Extra columns from timeline dict: conflict-check then set
         extra: dict[str, str] = {}
         for key, value in timeline.items():
@@ -578,7 +580,7 @@ class Study(patterns.Scatter, base.Step):  # type: ignore[misc]
                 extra.setdefault(entity, utils.BIDS_ENTITY_DEFAULT)
         for col, value in extra.items():
             if col not in out.columns:
-                out.loc[:, col] = value
+                out[col] = value
             elif (out[col].astype(str) == value).all():
                 warnings.warn(
                     f"Column '{col}' from timeline dict already exists "
@@ -591,7 +593,7 @@ class Study(patterns.Scatter, base.Step):  # type: ignore[misc]
                 col in utils.BIDS_ENTITIES
                 and (out[col].astype(str) == utils.BIDS_ENTITY_DEFAULT).all()
             ):
-                out.loc[:, col] = value
+                out[col] = value
             else:
                 raise ValueError(
                     f"Column '{col}' from timeline dict already exists "
@@ -694,7 +696,7 @@ class Study(patterns.Scatter, base.Step):  # type: ignore[misc]
         tls = self._all_timelines()
         out = pd.DataFrame(tls)
         out["subject"] = out["subject"].apply(lambda x: f"{name}/{x}")
-        out.loc[:, "timeline"] = [self._to_timeline_string(tl) for tl in tls]
+        out["timeline"] = [self._to_timeline_string(tl) for tl in tls]
         out = out.sort_values("subject", kind="stable")
         if apply_query and self.query is not None:
             out = utils.query_with_index(out, self.query)
