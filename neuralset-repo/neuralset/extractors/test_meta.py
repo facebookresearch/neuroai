@@ -363,9 +363,10 @@ def test_tostatic(tmp_path: Path):
     mel: tp.Any = dict(name="MelSpectrum")
 
     feat = ns.extractors.meta.ToStatic(extractor=mel)
-    trigger = etypes.Word(start=6.0, duration=0.01, timeline="x", text="y")
-    out = feat([event], start=5.0, duration=2.0, trigger=trigger)
-    assert out.ndim == 1
+    for start in (event.start, 6.0):
+        trigger = etypes.Word(start=start, duration=0.01, timeline="x", text="y")
+        out = feat([event], start=start - 1.0, duration=2.0, trigger=trigger)
+        assert out.ndim == 1
 
     # outside segment duration
     with pytest.raises(RuntimeError):

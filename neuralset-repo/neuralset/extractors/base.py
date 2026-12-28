@@ -19,12 +19,11 @@ from neuralset import base, utils
 from neuralset.base import Frequency as Frequency
 from neuralset.base import TimedArray as TimedArray
 from neuralset.events import Event, EventTypesHelper, etypes
-from neuralset.segments import SegmentList
+from neuralset.segments import _OVERLAP_TOL, SegmentList
 
 from . import batch_transforms
 
 logger = logging.getLogger(__name__)
-_OVERLAP_TOL = 1e-6  # s, float noise on summed event times
 _PICKERS = ("trigger", "first", "middle", "last")  # aggregations keeping one event
 
 
@@ -424,7 +423,10 @@ class BaseExtractor(base.NamedModel, base._Module):
         if self.aggregation != "trigger":
             lo, hi = start + _OVERLAP_TOL, start + duration - _OVERLAP_TOL
             ns_events = [
-                e for e in ns_events if e.start < hi and e.start + e.duration > lo
+                e
+                for e in ns_events
+                if abs(e.start - start) < _OVERLAP_TOL  # whatever the durations, even 0
+                or (e.start < hi and e.start + e.duration > lo)
             ]
 
         if self.aggregation in ("first", "trigger"):

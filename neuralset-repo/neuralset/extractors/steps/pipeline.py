@@ -14,7 +14,7 @@ from exca import steps
 from neuralset import base
 from neuralset.events import etypes, eventquery
 from neuralset.extractors import batch_transforms
-from neuralset.extractors.base import BaseExtractor
+from neuralset.extractors.base import _OVERLAP_TOL, BaseExtractor
 
 from . import base as stepbase
 from .scope import Scope
@@ -72,8 +72,13 @@ class EventSelector(base.BaseModel):
             return events
         if len(timelines := {event.timeline for event in events}) > 1:
             raise ValueError(f"Multiple timelines {timelines} in events: {events}")
-        stop = start + duration
-        events = [e for e in events if e.start < stop and e.start + e.duration > start]
+        lo, hi = start + _OVERLAP_TOL, start + duration - _OVERLAP_TOL
+        events = [
+            e
+            for e in events
+            if abs(e.start - start) < _OVERLAP_TOL  # whatever the durations, even 0
+            or (e.start < hi and e.start + e.duration > lo)
+        ]
         return events[:1] if self.aggregation == "first" else events
 
 
