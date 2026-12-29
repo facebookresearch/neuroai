@@ -1,0 +1,68 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
+# Which of three cartoon clips is on screen (Nm000887; Bizzego et al. 2022,
+# parent-child dyads watching together): each video run plays the three ~70 s
+# clips back to back, in an order counterbalanced across dyads (all six orders
+# occur). Codes 1-3 as in the release's Conditions/*.evt. Windows of 30 s every
+# 10 s inside each clip, from 10 s after its onset (the previous clip's
+# hemodynamic tail) to 70 s.
+
+
+# Unvalidated (pilot, 3 seeds, 22 test participants): covariance 0.38, GeoNIRS
+# linear probe 0.36, EEGNet 0.35, mean / slope 0.34, fNIRSNet 0.34 (chance 1/3;
+# the chance model 0.34 +- 0.09).
+
+data:
+  study:
+    source:
+      name: Nm000887
+    select_clips:
+      name: QueryEvents
+      query: "task == 'video' and (type == 'Fnirs' or description.isin(['1', '2', '3']))"
+    drop_no_positions:
+      # 10 video recordings have no optode positions (the NIRx raw sets without a
+      # .nirs export), so no source-detector distance for Beer-Lambert; p051's
+      # events put clips 2 and 3 at the same onset. These are also the 19 files whose
+      # probe lists 8 detectors instead of 7 (no optode labels); every kept file has
+      # the same 8 x 7 probe and the same 20 index pairs, so no channel slot changes
+      # optode across recordings
+      name: QueryEvents
+      query: "subject.str.split('/').str[-1] not in ['p035', 'p051', 'p116', 'p117', 'p118', 'p119', 'p120', 'p121', 'p122', 'p123', 'p124']"
+    clip_span:
+      name: OffsetEvents
+      query: "type == 'Stimulus'"
+      start_offset: 10.0
+      end_offset_from_start: 70.0
+    split:
+      name: SklearnSplit
+      split_by: subject
+      valid_split_ratio: 0.2
+      test_split_ratio: 0.2
+      valid_random_state: 33
+      test_random_state: 33
+  target:
+    =replace=: true
+    name: LabelEncoder
+    event_types: Stimulus
+    event_field: description
+    return_one_hot: true
+    aggregation: trigger
+  trigger_event_type: Stimulus
+  start: 0.0
+  duration: 30.0
+  stride: 10.0
+  stride_drop_incomplete: true
+  summary_columns: [description]
+brain_model_output_size: &brain_model_output_size 3
+trainer_config.monitor: val/bal_acc
+trainer_config.mode: max
+loss:
+  name: CrossEntropyLoss
+  kwargs:
+    label_smoothing: 0.1
+metrics: !!python/object/apply:neuralbench.metric_configs.get_classification_metric_configs
+  - *brain_model_output_size

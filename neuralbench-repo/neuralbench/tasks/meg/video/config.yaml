@@ -1,0 +1,72 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
+# meg/video: retrieve the viewed clip's V-JEPA 2 embedding among clips of
+# held-out action classes. MEG counterpart of eeg/video.
+
+data:
+  study:
+    source:
+      name: Zhang2026LargeMeg
+      # caches without it lack the Video events
+      version: "1"
+    # pipeline step because ``-d`` overwrites a query
+    filter_videos:
+      name: QueryEvents
+      query: "type in ['Meg', 'Video']"
+    # held-out action classes: test clips show actions never seen in training
+    split:
+      name: SklearnSplit
+      split_by: class_name
+      valid_split_ratio: 0.2
+      test_split_ratio: 0.2
+      valid_random_state: 33
+      test_random_state: 33
+  target:
+    =replace=: true
+    name: TimeAggregatedExtractor
+    time_aggregation: mean
+    extractor:
+      name: HuggingFaceVideo
+      model_name: "facebook/vjepa2-vitl-fpc64-256"
+      frequency: 4
+      num_frames: 64  # matches the fpc64 checkpoint (64 frames per clip)
+      context: {duration: 0.25, overlap: 0}  # one window per output sample
+      aggregation: trigger
+      infra:
+        cluster: !!python/name:neuralbench.config_manager.CLUSTER
+        keep_in_ram: false
+        slurm_partition: !!python/name:neuralbench.config_manager.SLURM_PARTITION
+        slurm_account: !!python/name:neuralbench.config_manager.SLURM_ACCOUNT
+        slurm_qos: !!python/name:neuralbench.config_manager.SLURM_EXTRACTOR_QOS
+        folder: !!python/name:neuralbench.config_manager.CACHE_DIR
+        cpus_per_task: !!python/name:neuralbench.config_manager.N_CPUS
+  trigger_event_type: Video
+  group_ids:
+    stimulus_id:
+      name: LabelEncoder
+      event_types: Video
+      event_field: filepath
+      aggregation: trigger
+  # the 2.000 s clip, at a 3.000 s SOA: ending at clip offset, the window reaches
+  # neither the next trial nor the button press (1st percentile 2.109 s)
+  start: 0.0
+  duration: 2.0
+  drop_incomplete: true
+  summary_columns: [class_name, superclass_level1, stim_is_sports]
+brain_model_output_size: &brain_model_output_size 1024
+target_scaler:
+  dim: 1
+trainer_config.monitor: val/batch_inv_norm_rank_mean
+trainer_config.mode: max
+loss:
+  name: ClipLoss
+  norm_kind: y
+  temperature: false
+  symmetric: false
+metrics: !!python/object/apply:operator.add
+  - !!python/name:neuralbench.metric_configs.retrieval_metrics
+  - !!python/name:neuralbench.metric_configs.full_retrieval_metrics

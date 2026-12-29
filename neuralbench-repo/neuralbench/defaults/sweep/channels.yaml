@@ -1,0 +1,17 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
+# Channels kept: a ChannelSubset in the channel positions' batch transform keeps n
+# spatially uniform sensor sites of each recording, on every split. The sites are
+# picked on unnormalized 3D head-frame positions, so that every model gets the
+# same channels at a given n (transforms.with_channel_subset). An n beyond the
+# sites of a montage keeps all its positioned channels: the largest n, above the
+# sites of any montage (CTF: ~270, EGI 256 net: 257), is the near-clean anchor.
+label: channels kept
+log_x: true
+x: data.channel_positions.batch_transform.n
+data.channel_positions.batch_transform.name: [ChannelSubset]
+data.channel_positions.batch_transform.n: [2, 4, 8, 1024]

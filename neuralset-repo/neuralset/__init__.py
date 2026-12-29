@@ -12,7 +12,7 @@
 import exca as _exca
 from packaging.version import Version as _Version
 
-_XK_MIN = "0.5.20"
+_XK_MIN = "0.6.0"
 if _Version(_exca.__version__) < _Version(_XK_MIN):
     raise RuntimeError(f"neuralset requires exca>={_XK_MIN} (pip install -U exca)")
 

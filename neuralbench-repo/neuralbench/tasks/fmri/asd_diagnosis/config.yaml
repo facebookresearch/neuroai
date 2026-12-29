@@ -1,0 +1,61 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
+# Autism (ASD) vs typically developing controls from resting-state fMRI, as NB-MEG's
+# asd_diagnosis (ABIDE I: 1,102 participants, 17 sites in 24 cohorts, ages 6-64). Split by participant, 20%
+# test and 20% validation, as NB-MEG's participant tasks. TRs differ across sites (1.5-3 s). fMRIPrep's tree
+# has the MNI volume for 1,153 of the 1,163 runs and fsLR 91k for 1,152 of them.
+data:
+  study:
+    source:
+      name: DiMartino2014Autism
+    filter_fmri_space:
+      name: QueryEvents
+      query: 'type != "Fmri" or space == "MNI152NLin2009aSym"'
+    # hash of the participant ID: pretraining holds out the same test participants from any subset
+    split:
+      name: DeterministicSplit
+      split_by: subject
+      remove_regex: "^[^/]+/"
+      valid_split_ratio: 0.2
+      test_split_ratio: 0.2
+      valid_random_state: 33
+      test_random_state: 33
+  neuro:
+    infra:
+      keep_in_ram: false
+  target:
+    =replace=: true
+    name: LabelEncoder
+    event_types: Fmri
+    event_field: diagnosis
+    return_one_hot: true
+    aggregation: single
+    predefined_mapping: {Control: 0, ASD: 1}
+  trigger_event_type: Fmri
+  start: 0.0
+  duration: 14.0
+  stride: 14.0
+  summary_columns: [diagnosis, site]
+default_space: mni2fsaverage5
+available_spaces:
+  [mni2fsaverage4, mni2fsaverage5, mni2fsaverage6, mni2schaefer100, mni2difumo64,
+   mni2schaefer400x7_tians3_buckner7, schaefer400x17,
+   mni6_96, cifti2flat, fslr32k, mni2brainnetome246, schaefer400_tians3]
+compute_class_weights: true
+brain_model_output_size: &brain_model_output_size 2
+trainer_config.monitor: val/bal_acc
+trainer_config.mode: max
+loss:
+  name: CrossEntropyLoss
+  kwargs:
+    label_smoothing: 0.1
+metrics: !!python/object/apply:operator.add
+  - !!python/object/apply:neuralbench.metric_configs.get_classification_metric_configs
+    - *brain_model_output_size
+  # one vote per recording (some participants have two rest runs)
+  - !!python/object/apply:neuralbench.metric_configs.get_timeline_metric_configs
+    - *brain_model_output_size

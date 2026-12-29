@@ -11,6 +11,7 @@ import mne
 import pandas as pd
 
 from neuralfetch import download
+from neuralfetch.utils.montage import set_template_montage
 from neuralset.events import study
 
 logger = logging.getLogger(__name__)
@@ -29,6 +30,12 @@ class Hinss2023Open(study.Study):
         - 29 participants
         - 3 sessions per participant, 8 task conditions per session
         - Paradigm: Passive BCI with cognitive tasks (PVT, Flanker, N-back, MATB)
+
+    Notes:
+        - Electrode positions come from MNE's 10-05 template, as the ``.set`` files
+          hold standard_1005's native coordinates without fiducials (the 3D-scan
+          positions of ``ses-*/chanlocs/get_chanlocs.txt``, sub-01 to sub-24, are
+          not used)
     """
 
     aliases: tp.ClassVar[tuple[str, ...]] = ("COG-BCI",)
@@ -98,7 +105,7 @@ class Hinss2023Open(study.Study):
         return filepath
 
     def iter_timelines(self):
-        for sub_id in self._SUBJECT_RUNS.keys():
+        for sub_id in self._SUBJECT_RUNS:
             for task in self._TASKS:
                 for ii in range(1, 4):
                     ses_id = f"ses-S{ii}"
@@ -128,25 +135,5 @@ class Hinss2023Open(study.Study):
         filepath = self._get_filepath(timeline)
         raw = mne.io.read_raw_eeglab(filepath, verbose=False)
         raw.set_channel_types({"ECG1": "ecg"})
-        # get_chanlocs files missing from sub-25 to sub-29
-        filepath_chs = filepath.parent / "chanlocs" / "get_chanlocs.txt"
-        if filepath_chs.exists():
-            df = pd.read_csv(
-                filepath_chs, sep=r"\s+", header=None, names=["ch_names", "X", "Y", "Z"]
-            )
-            fids = dict()
-            for ch_name, fid in [("nas", "nasion"), ("lhj", "lpa"), ("rhj", "rpa")]:
-                row = df.query(f"ch_names == '{ch_name}'")
-                fids[fid] = list(zip(row.X, row.Y, row.Z))[0]
-
-            idx = df["ch_names"].isin(("nas", "lhj", "rhj", "ECG1"))
-            chs = df[~idx]
-            ch_pos = dict(zip(chs["ch_names"], zip(chs.X, chs.Y, chs.Z)))
-
-            dig = mne.channels.make_dig_montage(
-                ch_pos, nasion=fids["nasion"], lpa=fids["lpa"], rpa=fids["rpa"]
-            )
-
-            raw.set_montage(dig)
-
+        set_template_montage(raw)
         return raw

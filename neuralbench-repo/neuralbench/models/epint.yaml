@@ -1,0 +1,31 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
+# EpiNT: per-contact Transformer on 3 s at 1024 Hz; NtEpiNT encodes 3 s at a time
+brain_model_name: NtEpiNT
+data:
+  neuro:
+    # the paper's preprocessing (Sec. 4.8), in µV
+    frequency: 512.0  # NtEpiNT resamples to the checkpoint's 1024 Hz
+    filter:
+      - 0.1  # for the float16 cache; the instance norm removes the mean anyway
+      - null
+    scaler: null
+    scale_factor: 1000000.0  # V -> µV
+    clamp: null
+brain_model_config:
+  =replace=: true
+  name: NtEpiNT
+  from_pretrained_name: braindecode/epint-pretrained
+downstream_model_wrapper:
+  channel_adapter_config: null  # each contact is encoded alone
+  lora_target_modules:
+    - w_q
+    - w_k
+    - w_v
+    - w_concat
+
+# Zhang et al. 2025: 512-dim, 6 layers, patch 256, ~19.2M params

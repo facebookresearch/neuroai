@@ -1,0 +1,31 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
+# Stoll2025Auditory plays two audiobooks at once; only the cued talker's words are
+# decoded. Every participant hears the same 64 s chapters, so splitting by chapter
+# keeps each held-out stretch of audio out of training.
+data:
+  study:
+    =replace=: true
+    source:
+      name: Stoll2025Auditory
+    attended_only:
+      name: QueryEvents
+      # dichotic02's EEG ends mid-trial at 4631.45 s; 3.0 s = segment end
+      query: >-
+        type == 'Eeg' or (attended == True and
+        (subject != 'Stoll2025Auditory/dichotic02' or start + 3.0 <= 4631.45))
+    preprocess_text:
+      name: TextPreprocessor
+      neuro_event_type: Eeg
+    split:
+      name: SklearnSplit
+      split_by: chapter
+      valid_split_ratio: 0.1
+      test_split_ratio: 0.1
+      valid_random_state: 33
+      test_random_state: 33
+  summary_columns: [text, chapter]

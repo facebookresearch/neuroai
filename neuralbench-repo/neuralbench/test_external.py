@@ -111,19 +111,20 @@ def test_instance_reloads_fresh_per_build(tmp_path: Path) -> None:
 def test_a_model_from_an_uninstalled_module_loads_without_that_module(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A worker gets neither the caller's ``sys.path`` nor its working directory."""
     (tmp_path / "user_fm.py").write_text(
         "from torch import nn\n\n"
         "class UserFm(nn.Module):\n"
         "    def forward(self, x, channel_positions):\n"
-        "        return x.mean(-1)\n"
+        "        return x.mean(-1)\n",
+        encoding="utf8",
     )
     monkeypatch.syspath_prepend(tmp_path)
     path, digest = save_instance(importlib.import_module("user_fm").UserFm(), tmp_path)
 
     del sys.modules["user_fm"]
     monkeypatch.undo()
-    assert importlib.util.find_spec("user_fm") is None
+    msg = "a worker gets neither the caller's sys.path nor its working directory"
+    assert importlib.util.find_spec("user_fm") is None, msg
 
     loaded = ExternalModel(pickle_path=str(path), digest=digest).build_from_context(
         context()

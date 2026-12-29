@@ -17,7 +17,7 @@ data:
     notch_filter:
       - 50.0
       - 60.0
-    baseline: [0.0, 0.2]
+    baseline: null
     scaler: RobustScaler
     clamp: 20.0
     allow_maxshield: true

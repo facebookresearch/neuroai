@@ -22,16 +22,21 @@ def _roundtrip(folder: Path, data: tp.Any, frequency: float) -> base.TimedArray:
     return ctx.load(info["content"])
 
 
-@pytest.mark.parametrize("shape", [(4, 500), (3, 3, 3, 20)])
-def test_float16_array_roundtrip(tmp_path: Path, shape: tuple[int, ...]) -> None:
+@pytest.mark.parametrize("shape,dc", [((4, 500), 5e-2), ((3, 3, 3, 20), 0.0)])
+def test_float16_array_roundtrip(
+    tmp_path: Path, shape: tuple[int, ...], dc: float
+) -> None:
     rng = np.random.default_rng(0)
-    data = (rng.standard_normal(shape) * 1e-5).astype(np.float32)  # Volts
+    signal = (rng.standard_normal(shape) * 1e-5).astype(np.float32)  # Volts
+    signal -= np.median(signal, -1, keepdims=True)
+    data = signal + np.float32(dc)  # DC-coupled when dc > 0
+    data[..., :2] -= np.float32(0.8 * dc)  # electrode pop, larger than half the DC
     data[0] = 0.0  # dead channel
 
     loaded = _roundtrip(tmp_path, quantize.Float16StoredArray(data), 100.0)
     on_disk = sum(p.stat().st_size for p in tmp_path.rglob("*.data"))
-    gains = 4 * data[..., 0].size
-    assert on_disk == data.nbytes // 2 + gains, "cache is not halved"
+    scales = 4 * data[..., 0].size * (2 if dc else 1)  # float32 gains, offsets if any
+    assert on_disk == data.nbytes // 2 + scales, "cache is not halved"
     assert loaded.data.dtype == np.float32, "storage must be invisible downstream"
 
     window = loaded.overlap(0.0, 0.05).data
@@ -43,18 +48,29 @@ def test_float16_array_roundtrip(tmp_path: Path, shape: tuple[int, ...]) -> None
 
     whole = np.asarray(loaded.data)
     assert np.all(whole[0] == 0), "dead channel is not exactly zero"
-    peaks = np.abs(data).max(-1, keepdims=True)
-    err = np.abs(whole - data).max(-1, keepdims=True) / np.where(peaks, peaks, 1.0)
-    assert err.max() < 5e-4, f"peak-relative error {err.max():.2e}"
+    err = np.abs(whole - data)[..., 2:].max() / np.abs(signal).max()
+    assert err < 1e-3, f"error {err:.2e} of the signal peak: DC not removed"
 
     again = _roundtrip(tmp_path / "again", loaded.data, 100.0)
     np.testing.assert_array_equal(np.asarray(again.data), whole, "re-dump is lossy")
 
 
-def test_float16_array_keeps_counts_exact(tmp_path: Path) -> None:
-    counts = np.tile(np.arange(2049, dtype=np.float32), (3, 1))  # 2**11 significand
+@pytest.mark.parametrize("baseline,modulus", [(0, 2049), (100, 7)])
+def test_float16_array_keeps_counts_exact(
+    tmp_path: Path, baseline: int, modulus: int
+) -> None:
+    counts = baseline + np.arange(2049, dtype=np.float32) % modulus  # 2**11 significand
+    counts = np.tile(counts, (3, 1))
+    counts[0, :3] = np.nan, np.inf, -np.inf  # must not skew the channel's scaling
     loaded = _roundtrip(tmp_path, quantize.Float16StoredArray(counts), 50.0)
     np.testing.assert_array_equal(np.asarray(loaded.data), counts)
+
+
+@pytest.mark.parametrize("scale", [1e-43, 3e38])  # float32 subnormals, near its max
+def test_float16_array_extreme_scales(tmp_path: Path, scale: float) -> None:
+    data = np.tile(np.linspace(0.5, 1, 50, dtype=np.float32) * np.float32(scale), (2, 1))
+    loaded = _roundtrip(tmp_path, quantize.Float16StoredArray(data), 50.0)
+    np.testing.assert_allclose(np.asarray(loaded.data), data, rtol=0.05)
 
 
 def test_float16_array_iadd(tmp_path: Path) -> None:

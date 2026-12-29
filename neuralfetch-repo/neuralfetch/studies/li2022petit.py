@@ -4,9 +4,12 @@
 # This source code is licensed under the license found in the
 # LICENSE file in the root directory of this source tree.
 
+import re
 import typing as tp
 import zipfile
+from pathlib import Path
 
+import nibabel
 import pandas as pd
 
 from neuralfetch import download
@@ -74,7 +77,6 @@ class Li2022Petit(study.Study):
     }
 
     @misc{li2024petit,
-        url = {https://openneuro.org/datasets/ds003643/versions/2.0.5/}
         author={Jixing Li and John Hale and Christophe Pallier},
         title={"Le Petit Prince: A multilingual fMRI corpus using ecological stimuli"},
         year={2024},
@@ -83,6 +85,7 @@ class Li2022Petit(study.Study):
         url={https://openneuro.org/datasets/ds003643/versions/2.0.5/}
     }
     """
+    url: tp.ClassVar[str] = "https://openneuro.org/datasets/ds003643/versions/2.0.5"
     licence: tp.ClassVar[str] = "CC0-1.0"
     description: tp.ClassVar[str] = (
         "Le Petit Prince fMRI Corpus: 3T fMRI recordings from 112 participants "
@@ -96,16 +99,62 @@ class Li2022Petit(study.Study):
     _info: tp.ClassVar[study.StudyInfo] = study.StudyInfo(
         num_timelines=1008,
         num_subjects=112,
-        num_events_in_query=1757,
+        num_events_in_query=1760,
         event_types_in_query={"Fmri", "Audio", "Word", "Text"},
-        data_shape=(73, 90, 74, 283),
+        data_shape=(327684, 287),
         frequency=0.5,
-        fmri_spaces=("custom",),  # MNIColin27
+        fmri_spaces={"MNI152NLin6Asym", "MNIColin27", "fsLR", "fsaverage"},
     )
+
+    #: the release's preprocessed BOLD (MNIColin27)
+    RELEASE_TREE: tp.ClassVar[str] = "download/derivatives"
 
     def model_post_init(self, log__: tp.Any) -> None:
         super().model_post_init(log__)
-        self.version = "v3"
+        self.version = "v4"
+
+    def _bold_file(self, timeline: dict[str, tp.Any]) -> Path:
+        """The run's MNIColin27 BOLD in the release's ``derivatives``."""
+        tl = timeline
+        fmri_folder = self.path / self.RELEASE_TREE / tl["subject"] / "func"
+        if not fmri_folder.exists():
+            raise RuntimeError(f"Subject fmri folder does not exist: {fmri_folder}")
+        files = sorted(fmri_folder.glob("*_space-MNIColin27_desc-preproc_bold.nii.gz"))
+        if not files:
+            raise RuntimeError(f"No fMRI files found in {fmri_folder}")
+        # the run in the filename may differ from the section ("scanning issues or
+        # participants needing a break"): take the run index, else the first file
+        return files[tl["run"] - 1] if len(files) >= tl["run"] else files[0]
+
+    def _fmri_run(self, timeline: dict[str, tp.Any]) -> dict[str, tp.Any]:
+        """The BIDS entities of the run's MNIColin27 file, so that file and the trees under
+        ``derivatives/`` attach."""
+        tl = timeline
+        run = re.search(r"_run-(\d+)_", self._bold_file(tl).name)
+        entities = {
+            "subject": tl["subject"].removeprefix("sub-"),
+            "task": f"lpp{tl['lang']}",
+            "run": run.group(1) if run else f"{tl['run']:02d}",
+        }
+        return {"entities": entities, "start": 0.0, "frequency": 1.0 / self.TR_FMRI_S}
+
+    def _add_fmri_derivatives(
+        self, timeline: dict[str, tp.Any], events: pd.DataFrame
+    ) -> pd.DataFrame:
+        """The release's BOLD leaves out the 4 volumes acquired before the audio of the
+        English and Chinese runs (its first volume is the audio onset, time 0); the other
+        trees keep them, so their events start 4 TRs earlier and last 4 TRs longer."""
+        events = super()._add_fmri_derivatives(timeline, events)
+        fmri = events.type == "Fmri"
+        if not fmri.any():
+            return events
+        n_release = nibabel.load(self._bold_file(timeline)).shape[-1]  # type: ignore[attr-defined]
+        skipped = 0.0 if timeline["lang"] == "FR" else 4 * self.TR_FMRI_S
+        others = fmri & (events.derivatives_folder != self.RELEASE_TREE)
+        events.loc[fmri, "duration"] = n_release * self.TR_FMRI_S
+        events.loc[others, "start"] = -skipped
+        events.loc[others, "duration"] = n_release * self.TR_FMRI_S + skipped
+        return events
 
     def _download(self, overwrite: bool = False) -> None:
         """
@@ -255,22 +304,12 @@ class Li2022Petit(study.Study):
         # update text start/duration from sound start/duration
         events2[-1].update({x: events2[-2][x] for x in ["start", "duration"]})
 
-        # add fmri event
-        fmri_folder = dl / "derivatives" / tl["subject"] / "func"
-        if not fmri_folder.exists():
-            raise RuntimeError(f"Subject fmri folder does not exist: {fmri_folder}")
-        files = sorted(fmri_folder.glob("*_space-MNIColin27_desc-preproc_bold.nii.gz"))
-        if not files:
-            raise RuntimeError(f"No fMRI files found in {fmri_folder}")
-        # the run in the filename may be different ("scanning issues or participants needing a break")
-        # so this filename would have been incorrect:
-        # f"{tl['subject']}_task-lpp{tl['lang']}_run-{tl['run']:02d}_space-MNIColin27_desc-preproc_bold.nii.gz"
-        # Use run index if available, otherwise use sequential index
-        niifile = files[tl["run"] - 1] if len(files) >= tl["run"] else files[0]
-        freq = 1.0 / self.TR_FMRI_S
-        events2.append(dict(type="Fmri", start=0, filepath=str(niifile), frequency=freq))
+        # Fmri events: one per derivative file of the run (_fmri_run), the release's
+        # MNIColin27 BOLD included (download/derivatives)
         out = pd.concat([events, pd.DataFrame(events2)], ignore_index=True)
 
+        if "modality" in out.columns:  # all missing: float, which refuses strings
+            out["modality"] = out["modality"].astype(object)
         out.loc[out.type.isin(["Word", "Sentence", "Text"]), "modality"] = "heard"
 
         return out.reset_index(drop=True)
@@ -303,7 +342,7 @@ class Li2022PetitSample(Li2022Petit):
         event_types_in_query={"Audio", "Fmri", "Text", "Word"},
         data_shape=(73, 90, 74, 282),
         frequency=0.5,
-        fmri_spaces={"custom"},
+        fmri_spaces={"MNIColin27"},
     )
 
     # URL for the English transcript files (run 1 only)
@@ -352,11 +391,10 @@ class Li2022PetitSample(Li2022Petit):
             resp.raise_for_status()
             zip_path.write_bytes(resp.content)
         except Exception as e:
-            # Create placeholder with instructions if download fails
             raise RuntimeError(
                 f"Failed to download transcripts from {self._TRANSCRIPTS_URL}: {e}\n"
                 f"Please manually place English text files in {transcripts_dir}"
-            )
+            ) from e
 
     def iter_timelines(self) -> tp.Iterator[dict[str, tp.Any]]:
         """Yield only subject EN057, section 1."""

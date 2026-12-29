@@ -13,8 +13,6 @@ dispatcher registers each as an argparse subparser, so ``neuralfetch -h`` and
 their heavy imports inside ``run()`` so registering the subparsers stays cheap.
 """
 
-from __future__ import annotations
-
 import argparse
 import importlib
 import logging
