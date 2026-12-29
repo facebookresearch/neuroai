@@ -1,0 +1,51 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
+# Symmetrical vs asymmetrical displays in spatial visual working memory
+# (Nm000690, OSF z7kw3; Sztuka and Kühn 2025): each trial shows 2 or 4 shapes,
+# symmetrical or not, then a recall probe 2 s later; trials come every ~9 s
+# with the four conditions interleaved, and the task classifies whether the
+# display was symmetrical. Trigger: the probe, whose marker names the
+# condition. Window: 8 s, inside the next trial's start.
+
+# Unvalidated (pilot, 3 seeds, 8 test participants, 2,304 test windows): every
+# model at 0.50-0.52.
+
+data:
+  study:
+    source:
+      name: Nm000690
+    select_probes:
+      name: QueryEvents
+      query: "type == 'Fnirs' or description.isin(['Symmetry2', 'Symmetry4', 'Asymmetry2', 'Asymmetry4'])"
+    split:
+      name: SklearnSplit
+      split_by: subject
+      valid_split_ratio: 0.2
+      test_split_ratio: 0.2
+      valid_random_state: 33
+      test_random_state: 33
+  target:
+    =replace=: true
+    name: LabelEncoder
+    event_types: Stimulus
+    event_field: description
+    predefined_mapping: {Symmetry2: 0, Symmetry4: 0, Asymmetry2: 1, Asymmetry4: 1}
+    return_one_hot: true
+    aggregation: trigger
+  trigger_event_type: Stimulus
+  start: 0.0
+  duration: 8.0
+  summary_columns: [description]
+brain_model_output_size: &brain_model_output_size 2
+trainer_config.monitor: val/bal_acc
+trainer_config.mode: max
+loss:
+  name: CrossEntropyLoss
+  kwargs:
+    label_smoothing: 0.1
+metrics: !!python/object/apply:neuralbench.metric_configs.get_classification_metric_configs
+  - *brain_model_output_size

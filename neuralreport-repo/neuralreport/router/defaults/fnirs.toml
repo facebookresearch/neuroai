@@ -1,0 +1,14 @@
+# Default [neuro] front-end for fNIRS studies (sensor-based hemodynamic).
+
+extractor = "FnirsExtractor"
+frontend = "fnirs"
+frequency = "native"
+band = [0.01, 0.5]
+window = [-2.0, 15.0]
+# Device-aware video ChunkEvents durations (hemodynamic): the slow haemodynamic
+# response needs long clips, not the fast-device 2/1 s default baked into
+# video.toml. Absence means "use video.toml's default". See build._DEVICE_CHUNK.
+chunk_max_duration = 60.0
+chunk_min_duration = 30.0
+clamp = 5.0
+sensor_3d = true

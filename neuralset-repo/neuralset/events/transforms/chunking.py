@@ -5,12 +5,15 @@
 # LICENSE file in the root directory of this source tree.
 
 import typing as tp
+import warnings
 
 import numpy as np
 import pandas as pd
+import pydantic
 
 from .. import etypes as ev
 from ..study import EventsTransform
+from .utils import validate_event_types, validate_split_labels
 
 Tiling = tp.Literal["equal", "max"]
 
@@ -102,7 +105,7 @@ def _build_sections(
         return [_Section(e_start, e_stop)]
     freq = float(event.frequency)
     min_gap = 1.0 / freq if freq > 0 else 0.0
-    splits = rows.split.astype(str)
+    splits = validate_split_labels(rows).astype(str)
     boundaries = [e_start]
     for i in range(1, len(rows)):
         if splits.iloc[i] == splits.iloc[i - 1]:
@@ -127,8 +130,12 @@ def _build_sections(
 class ChunkEvents(EventsTransform):
     """Chunk long events into shorter events.
 
-    Typical use: keep long recordings under a deep-learning model's memory
-    budget (e.g. Wav2Vec).
+    Typical use: split long recordings at train/val/test boundaries
+    (``event_type_to_split_by``). Chunking Audio or Video without
+    ``event_type_to_split_by`` emits a ``FutureWarning``: bound an extractor's
+    memory on long events with its context windows instead (``context`` of audio
+    extractors), which cache features per whole event and keep context at the
+    window edges.
 
     Parameters
     ----------
@@ -160,9 +167,12 @@ class ChunkEvents(EventsTransform):
         accept up to 1 sample of mislabeling at split transitions with
         sub-sample silence gaps (e.g. coarse-TR Fmri); otherwise raise.
 
-    Invariants
-    ----------
-    - Every emitted chunk has ``duration >= min_duration``.
+    Notes
+    -----
+    Invariants:
+
+    - Every emitted chunk has ``duration >= min_duration`` (``"equal"``: up to one
+      sample less, from boundary snapping).
     - Every emitted chunk is label-homogeneous when ``event_type_to_split_by`` is set.
     - ``"equal"`` is lossless: concatenation reconstructs the input event.
     - ``"max"`` may silently drop sections/trailing pieces shorter than ``min_duration``.
@@ -220,9 +230,11 @@ class ChunkEvents(EventsTransform):
     tiling: Tiling = "max"
     allow_sample_leakage: bool = False
 
-    # Slack for sample-aligned float compares; absorbs float noise without
-    # masking real mismatches so long as ``event.frequency << 1 / tol``
-    # (i.e. tol << one sample period). Enforced per-event in ``_chunk_timeline``.
+    _check_event_types = pydantic.field_validator(
+        "event_type_to_chunk", "event_type_to_split_by"
+    )(validate_event_types)
+
+    # slack of sample-aligned float compares; needs frequency << 1 / tol (checked)
     _SAMPLE_GRID_TOL: tp.ClassVar[float] = 1e-6
 
     def model_post_init(self, log__: object) -> None:
@@ -247,11 +259,30 @@ class ChunkEvents(EventsTransform):
                 f"max_duration/2={self.max_duration / 2} for tiling='equal' "
                 f"so chunks always land in [min_duration, max_duration]"
             )
+        if self.event_type_to_split_by is None and self.event_type_to_chunk in (
+            "Audio",
+            "Video",
+        ):
+            warnings.warn(
+                f"ChunkEvents should only be used on {self.event_type_to_chunk} "
+                "events to split them at train/test boundaries "
+                "(event_type_to_split_by). To bound the memory of an extractor on "
+                "long events, use its context windows instead (context of audio "
+                "extractors): whole events are embedded in overlapping windows, so "
+                "their features are cached per event and keep context at the window "
+                "edges.",
+                FutureWarning,
+            )
 
     def _run(self, events: pd.DataFrame) -> pd.DataFrame:
         if self.event_type_to_split_by is not None and "split" not in events.columns:
-            raise RuntimeError("Events must have a split column")
-        chunked = [self._chunk_timeline(df) for _, df in events.groupby("timeline")]
+            raise RuntimeError(
+                f"event_type_to_split_by={self.event_type_to_split_by!r} requires a "
+                "'split' column in the events (e.g. from a split transform)"
+            )
+        chunked = [
+            self._chunk_timeline(df) for _, df in events.groupby("timeline", sort=False)
+        ]
         return pd.concat(chunked).reset_index(drop=True)
 
     def _chunk_timeline(self, df: pd.DataFrame) -> pd.DataFrame:
@@ -286,6 +317,7 @@ class ChunkEvents(EventsTransform):
             added.extend(
                 p.to_dict()
                 for p in pieces
-                if p.duration >= self.min_duration - self._SAMPLE_GRID_TOL
+                if self.tiling == "equal"  # lossless; tile() checked min_duration
+                or p.duration >= self.min_duration - self._SAMPLE_GRID_TOL
             )
         return pd.concat([df.drop(rows.index), pd.DataFrame(added)])

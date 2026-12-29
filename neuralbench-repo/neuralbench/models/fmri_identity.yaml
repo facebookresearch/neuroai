@@ -1,0 +1,16 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
+# surfaces and parcels only: NtIdentity takes (batch, regions, time), not volumes
+compatible_spaces:
+  [fsaverage4, fsaverage5, fsaverage6, mni2fsaverage4, mni2fsaverage5, mni2fsaverage6,
+   mni2schaefer100, mni2difumo64, fslr32k]
+brain_model_config:
+  =replace=: true
+  name: NtIdentity
+downstream_model_wrapper:
+  aggregation: mean  # one feature per region: its mean signal over the window
+  probe_config: linear

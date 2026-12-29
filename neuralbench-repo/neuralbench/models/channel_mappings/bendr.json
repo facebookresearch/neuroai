@@ -16,6 +16,8 @@
   "EEG 051": "P4",
 
   "EEG Fpz-Cz": "Fz",
+  "Fpz-Cz": "Fz",
+  "Pz-Oz": "Pz",
 
   "E9": "Fp2",
   "E11": "Fz",

@@ -8,15 +8,14 @@ data:
   study:
     source:
       name: Mne2013SampleEeg
+    # 1 s windows at a 0.7 s SOA overlap: val either side of test, none abuts train
     split:
-      name: SklearnSplit
-      split_by: _index
+      name: ChronologicalSplit
+      event_type: Stimulus
+      group_by: timeline
       valid_split_ratio: 0.2
       test_split_ratio: 0.2
-      valid_random_state: 33
-      test_random_state: 33
       stratify_by: description
-  neuro.baseline: [0.0, 0.2]
   channel_positions.layout_or_montage_name: null  # Use original channel positions
   target:
     =replace=: true
@@ -26,9 +25,10 @@ data:
     return_one_hot: true
     aggregation: trigger
   trigger_event_type: Stimulus
-  start: -0.2
+  start: 0.0
   duration: 1.0
   summary_columns: [description]
+# left / right ear, left / right visual field: the MNE sample's four stimuli
 brain_model_output_size: &brain_model_output_size 4
 trainer_config.monitor: val/bal_acc
 trainer_config.mode: max

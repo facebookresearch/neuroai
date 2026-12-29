@@ -28,7 +28,10 @@ def fake_meg():
         [6, True, {}, 4],
     ],
 )
-def test_simple_conv_shape(fake_meg, depth, use_merger, subject_layers, initial_linear):
+@pytest.mark.parametrize("transformer", [None, "TitanTransformer"])
+def test_simple_conv_shape(
+    fake_meg, depth, use_merger, subject_layers, initial_linear, transformer
+):
     batch_size, n_channels, n_times = fake_meg.shape
     n_out_channels = 6
 
@@ -37,6 +40,8 @@ def test_simple_conv_shape(fake_meg, depth, use_merger, subject_layers, initial_
         "depth": depth,
         "subject_layers_config": subject_layers,
         "initial_linear": initial_linear,
+        "transformer_config": transformer
+        and {"name": transformer, "heads": 2, "depth": 1, "pos_embed": "none"},
     }
     if not use_merger:
         config_kwargs["merger_config"] = None

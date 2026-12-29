@@ -1,8 +1,12 @@
+.. raw:: html
+
+   <p class="landing-logo-hero"><img class="only-light" src="https://dl.fbaipublicfiles.com/neuroai/site-media/logos/neuralset-on-light.svg" alt=""><img class="only-dark" src="https://dl.fbaipublicfiles.com/neuroai/site-media/logos/neuralset-on-dark.svg" alt=""></p>
+
 NeuralSet
 =========
 
 **NeuralSet** turns raw neural recordings and stimuli into PyTorch-ready
-datasets. 
+datasets.
 
 Quick install
 -------------
@@ -11,14 +15,14 @@ Quick install
 
    pip install neuralset
 
-Heavier dependencies (e.g. ``transformers`` for text/image/etc feature
-extraction) can be pre-installed with: 
+Some extractors need heavier dependencies (e.g. ``transformers`` for text
+and image models); install them all with:
 
 .. code-block:: bash
 
   pip install 'neuralset[all]'
 
-see :doc:`Installation <install>` for the full breakdown.
+See :doc:`Installation <install>` for the full breakdown.
 
 ----
 
@@ -52,11 +56,11 @@ Each tutorial walks through one building block of the NeuralSet pipeline.
            <a class="pipeline-sub-link" href="auto_examples/walkthrough/01_events.html">Tutorial</a>
          </div>
          <div class="pipeline-accordion-panel" id="acc-events">
-           <pre><code>from neuralset.events import Event
-   evt = Event(type="Word", start=1.0,
-               duration=0.3, timeline="sub-01")
-   print(evt)              # pydantic model
-   print(evt.model_dump()) # dict</code></pre>
+           <pre><code>from neuralset.events import etypes
+   word = etypes.Word(start=1.0, duration=0.3,
+                      timeline="sub-01", text="hello")
+   print(word)              # pydantic model
+   print(word.to_dict())    # dict</code></pre>
            <div class="accordion-footer"><a href="auto_examples/walkthrough/01_events.html">Open full tutorial &#x2192;</a></div>
          </div>
        </div>
@@ -133,7 +137,7 @@ Each tutorial walks through one building block of the NeuralSet pipeline.
            <a class="pipeline-sub-link" href="auto_examples/walkthrough/05_segmenter.html">Tutorial</a>
          </div>
          <div class="pipeline-accordion-panel" id="acc-segmenter">
-           <pre><code>segmenter = ns.dataloader.Segmenter(
+           <pre><code>segmenter = ns.Segmenter(
        start=-0.1, duration=0.5,
        trigger_query='type=="Word"',
        extractors=dict(meg=meg),
@@ -160,7 +164,7 @@ Each tutorial walks through one building block of the NeuralSet pipeline.
            <pre><code>chain = ns.Chain(steps=[
        ns.Study(name="Fake2025Meg",
                 path=ns.CACHE_FOLDER),
-       transforms.AddSentenceToWords(),
+       ns.events.transforms.AddSentenceToWords(),
    ])
    events = chain.run()</code></pre>
            <div class="accordion-footer"><a href="auto_examples/walkthrough/06_chains.html">Open full tutorial &#x2192;</a></div>
@@ -219,7 +223,7 @@ If you use NeuralSet in your research, please cite the
    :hidden:
    :caption: Reference
 
-   API <reference/reference>
+   API Reference <reference/reference>
    Philosophy <philosophy>
    Glossary <glossary>
    Contributing <extending/contributing.md>

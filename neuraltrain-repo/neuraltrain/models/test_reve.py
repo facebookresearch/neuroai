@@ -10,18 +10,18 @@ import braindecode.models
 import pytest
 import torch
 
-from .common import INVALID_POS_VALUE, resolve_with_anode_fallback
+from .common import INVALID_POS_VALUE, remap_chs_info, resolve_with_anode_fallback
 from .reve import NtReve, _ReveWrapper
 
 BANK_CH_NAMES = ["Fp1", "Fp2", "C3", "C4", "O1", "O2", "Fz", "Cz"]
 PRETRAINED_NAME = "brain-bzh/reve-base"
 
 _EMBED_DIM = 16
-_N_TIMES = 100
+_N_TIMES = 90
 _PATCH_SIZE = 50
 _PATCH_OVERLAP = 10
 _N_OUTPUTS = 2
-_N_PATCHES = 2  # unfold(size=50, step=40) on 100 samples gives 2 patches
+_N_PATCHES = 2  # unfold(size=50, step=40) tiles 90 samples into 2 patches
 
 _TINY_REVE_KWARGS = dict(
     embed_dim=_EMBED_DIM,
@@ -34,7 +34,6 @@ _TINY_REVE_KWARGS = dict(
 
 
 def _make_reve(ch_names: list[str], n_outputs: int = _N_OUTPUTS):
-    """Build a tiny from-scratch REVE model for the given channel names."""
     return braindecode.models.REVE(
         n_outputs=n_outputs,
         n_chans=len(ch_names),
@@ -44,14 +43,8 @@ def _make_reve(ch_names: list[str], n_outputs: int = _N_OUTPUTS):
     )
 
 
-# ---------------------------------------------------------------------------
-# _ReveWrapper
-# ---------------------------------------------------------------------------
-
-
 @pytest.mark.parametrize("encoder_only", [False, True])
 def test_wrapper_forward(encoder_only):
-    """Forward with and without channel subsetting, in both modes."""
     ch_all = ["Fp1", "Fp2", "C3", "C4"]
     ch_sub = ["Fp1", "C3"] if not encoder_only else ["Fp1", "C4"]
 
@@ -76,8 +69,9 @@ def test_wrapper_forward(encoder_only):
 
 @pytest.mark.parametrize("unplaced, n_kept", [(None, 4), (1, 3)])
 def test_wrapper_takes_positions_from_the_batch(unplaced, n_kept):
-    """Without a bank, the batch places the channels; unplaced ones are dropped."""
-    wrapper = _ReveWrapper(_make_reve(["Fp1", "Fp2", "C3", "C4"]), encoder_only=True)
+    wrapper = _ReveWrapper(
+        _make_reve(["Fp1", "Fp2", "C3", "C4"]), encoder_only=True
+    ).eval()
     positions = torch.rand(2, 4, 3) * 0.1
     if unplaced is not None:
         positions[:, unplaced] = INVALID_POS_VALUE
@@ -93,17 +87,16 @@ def test_wrapper_takes_positions_from_the_batch(unplaced, n_kept):
 
 @pytest.mark.parametrize("channel_indices, n_chans", [(None, 4), ([0, 3], 2)])
 def test_wrapper_prefers_the_bank_it_was_built_with(channel_indices, n_chans):
-    """A build that named every channel pins the coordinates REVE sees."""
     ch_names = ["Fp1", "Fp2", "C3", "C4"] if channel_indices is None else ["Fp1", "C4"]
     model = _make_reve(ch_names)
     bank = torch.rand(n_chans, 3) * 0.1
-    wrapper = _ReveWrapper(model, channel_indices, True, bank)
+    wrapper = _ReveWrapper(model, channel_indices, True, bank).eval()
 
     eeg = torch.randn(2, 4, _N_TIMES)
-    # The same model without a bank, handed the bank's coordinates by the batch.
+    # the same model without a bank, handed the bank's coordinates by the batch
     as_batch = torch.zeros(2, 4, 3)
     as_batch[:, channel_indices if channel_indices is not None else slice(None)] = bank
-    plain = _ReveWrapper(model, channel_indices, encoder_only=True)
+    plain = _ReveWrapper(model, channel_indices, encoder_only=True).eval()
 
     with torch.no_grad():
         out = wrapper(eeg, channel_positions=torch.rand(2, 4, 3) * 0.1)
@@ -113,31 +106,18 @@ def test_wrapper_prefers_the_bank_it_was_built_with(channel_indices, n_chans):
     assert torch.equal(out, expected), "the batch's coordinates beat the bank's"
 
 
-# ---------------------------------------------------------------------------
-# NtReve._remap_chs_info
-# ---------------------------------------------------------------------------
-
-
 def test_remap_chs_info():
-    """No-op without mapping; applies mapping when provided."""
-    cfg_plain = NtReve()
     chs = [{"ch_name": "C3"}, {"ch_name": "C4"}]
-    assert cfg_plain._remap_chs_info(chs) is chs
+    assert remap_chs_info(chs, None) is chs
 
-    cfg_mapped = NtReve(channel_mapping={"EEG 001": "Fp1", "EEG 002": "Fp2"})
-    result = cfg_mapped._remap_chs_info(
-        [{"ch_name": "EEG 001"}, {"ch_name": "EEG 002"}, {"ch_name": "Cz"}]
+    result = remap_chs_info(
+        [{"ch_name": "EEG 001"}, {"ch_name": "EEG 002"}, {"ch_name": "Cz"}],
+        {"EEG 001": "Fp1", "EEG 002": "Fp2"},
     )
     assert [ch["ch_name"] for ch in result] == ["Fp1", "Fp2", "Cz"]
 
 
-# ---------------------------------------------------------------------------
-# NtReve._bank_lookup (case folding) + shared anode fallback
-# ---------------------------------------------------------------------------
-
-
 def _make_mock_bank(names: list[str]):
-    """Create a minimal mock position bank with known embeddings."""
     bank = types.SimpleNamespace()
     bank.mapping = {n: i for i, n in enumerate(names)}
     bank.embedding = torch.randn(len(names), 3)
@@ -145,30 +125,70 @@ def _make_mock_bank(names: list[str]):
 
 
 @pytest.mark.parametrize(
-    "ch_name, bank_names, expected",
+    "ch_name, bank_names, expected, used_anode",
     [
-        ("Fp1", ["Fp1", "Cz"], "Fp1"),
-        ("FP1", ["Fp1", "Cz"], "Fp1"),
-        ("Fp1-F3", ["Fp1", "F3", "Cz"], "Fp1"),
-        ("FP1-F3", ["Fp1", "F3", "Cz"], "Fp1"),
-        ("Fp1-F3", ["F3", "Cz"], None),
-        ("BOGUS", ["Fp1", "Cz"], None),
+        ("Fp1", ["Fp1", "Cz"], ["Fp1"], False),
+        ("FP1", ["Fp1", "Cz"], ["Fp1"], False),
+        ("FP1-F3", ["Fp1", "F3", "Cz"], ["Fp1", "F3"], False),  # midpoint
+        ("Fp1-F3", ["Fp1", "Cz"], ["Fp1"], True),
+        ("C3-M2", ["C3", "M2", "Cz"], ["C3"], True),  # mastoid reference: anode
+        ("Fp1-F3", ["F3", "Cz"], None, False),
+        ("BOGUS", ["Fp1", "Cz"], None, False),
     ],
 )
-def test_bank_lookup_resolves_case_and_anode(ch_name, bank_names, expected):
+def test_bank_lookup_resolves_case_and_bipolar(ch_name, bank_names, expected, used_anode):
     bank = _make_mock_bank(bank_names)
-    position, used_anode = resolve_with_anode_fallback(ch_name, NtReve._bank_lookup(bank))
+    position, anode = resolve_with_anode_fallback(ch_name, NtReve._bank_lookup(bank))
     if expected is None:
         assert position is None, f"{ch_name!r} unexpectedly resolved in {bank_names}"
         return
-    assert position is not None, f"{ch_name!r} should resolve in {bank_names}"
-    assert torch.equal(position, bank.embedding[bank.mapping[expected]])
-    assert used_anode == ("-" in ch_name), "anode flag must mark bipolar resolution"
+    rows = bank.embedding[[bank.mapping[n] for n in expected]]
+    assert position is not None and torch.allclose(position, rows.mean(0))
+    assert anode == used_anode
 
 
-# ---------------------------------------------------------------------------
-# NtReve.build (with pretrained weights)
-# ---------------------------------------------------------------------------
+class _EchoPositions(torch.nn.Module):
+    def forward(self, eeg, pos=None, **kwargs):
+        return pos
+
+
+def test_wrapper_jitters_positions_in_training_only():
+    wrapper = _ReveWrapper(_EchoPositions())
+    positions = torch.rand(2, 4, 3) * 0.1
+    jittered = wrapper(torch.randn(2, 4, _N_TIMES), channel_positions=positions)
+    assert 0 < (jittered - positions).abs().max() < 0.02
+    assert torch.allclose(jittered[0] - positions[0], jittered[1] - positions[1])
+    wrapper.eval()
+    assert torch.equal(wrapper(torch.randn(2, 4, _N_TIMES), positions), positions)
+
+
+def test_wrapper_snaps_batch_positions_to_the_bank():
+    bank = torch.eye(3) * 0.1
+    wrapper = _ReveWrapper(_EchoPositions(), snap_bank=bank).eval()
+    snapped = wrapper(torch.randn(1, 2, _N_TIMES), bank[[2, 0]][None] + 0.01)
+    assert torch.equal(snapped, bank[[2, 0]][None])
+
+
+@pytest.mark.parametrize(
+    "ch_names, bank_placed",
+    [(["Fp1", "Fp2", "Cz", "BOGUS"], True), (["Fp1", "Fp2", "BOGUS"], False)],
+)
+def test_build_places_by_name_from_three_quarters(ch_names, bank_placed):
+    model = NtReve(kwargs=_TINY_REVE_KWARGS).build(
+        n_spatial_locations=len(ch_names),
+        n_temporal_samples=_N_TIMES,
+        n_outputs=_N_OUTPUTS,
+        chs_info=[{"ch_name": n} for n in ch_names],
+    )
+    assert (model.bank_positions is not None) == bank_placed
+    if bank_placed:
+        assert model.channel_indices.tolist() == [0, 1, 2]
+        return
+    assert model.channel_indices is None and model.model.n_chans == len(ch_names)
+    positions = torch.rand(2, len(ch_names), 3) * 0.1
+    with torch.no_grad():
+        out = model(torch.randn(2, len(ch_names), _N_TIMES), channel_positions=positions)
+    assert out.shape == (2, _N_OUTPUTS)
 
 
 def _pretrained_weights_available() -> bool:
@@ -189,49 +209,28 @@ requires_pretrained = pytest.mark.skipif(
 
 @requires_pretrained
 def test_build_pretrained():
-    """Build returns a wrapper in both classification and encoder-only modes."""
     cfg = NtReve(from_pretrained_name=PRETRAINED_NAME)
-
+    known = [{"ch_name": n} for n in BANK_CH_NAMES]
     model_cls = cfg.build(
-        n_spatial_locations=len(BANK_CH_NAMES),
+        n_spatial_locations=len(known),
         n_temporal_samples=400,
         n_outputs=2,
-        chs_info=[{"ch_name": n} for n in BANK_CH_NAMES],
+        chs_info=known,
     )
-    assert isinstance(model_cls, _ReveWrapper)
-    assert model_cls.encoder_only is False
-    assert model_cls.channel_indices is None
-
+    assert isinstance(model_cls, _ReveWrapper) and not model_cls.encoder_only
+    assert model_cls.channel_indices is None, "every channel known: no subsetting"
+    ch_names = BANK_CH_NAMES + ["BOGUS_CH"]
+    chs_info = [{"ch_name": n} for n in ch_names]
     model_enc = cfg.build(
-        n_spatial_locations=len(BANK_CH_NAMES),
-        n_temporal_samples=400,
-        n_outputs=None,
-        chs_info=[{"ch_name": n} for n in BANK_CH_NAMES],
-    )
-    assert isinstance(model_enc, _ReveWrapper)
-    assert model_enc.encoder_only is True
-
-    eeg = torch.randn(1, len(BANK_CH_NAMES), 400)
-    with torch.no_grad():
-        out = model_enc(eeg)
-    assert out.ndim == 3
-    assert out.shape[0] == 1
-
-
-@requires_pretrained
-def test_build_drops_unknown_channels():
-    """Channels not in the position bank are dropped and channel_indices is set."""
-    known = ["Fp1", "C3"]
-    unknown = ["BOGUS_CH"]
-    ch_names = known + unknown
-    cfg = NtReve(from_pretrained_name=PRETRAINED_NAME)
-    model = cfg.build(
         n_spatial_locations=len(ch_names),
         n_temporal_samples=400,
         n_outputs=None,
-        chs_info=[{"ch_name": n} for n in ch_names],
+        chs_info=chs_info,
     )
-
-    assert isinstance(model, _ReveWrapper)
-    assert model.channel_indices is not None
-    assert model.channel_indices.tolist() == [0, 1]
+    assert isinstance(model_enc, _ReveWrapper) and model_enc.encoder_only
+    assert model_enc.channel_indices is not None
+    kept = list(range(len(BANK_CH_NAMES)))
+    assert model_enc.channel_indices.tolist() == kept, "channels off the bank dropped"
+    with torch.no_grad():
+        out = model_enc(torch.randn(1, len(ch_names), 400))
+    assert out.ndim == 3 and out.shape[0] == 1

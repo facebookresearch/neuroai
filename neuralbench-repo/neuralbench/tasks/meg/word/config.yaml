@@ -1,0 +1,65 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
+# meg/word: retrieve the heard word's spaCy embedding among the test words.
+# Scored per word type (plots._constants.DEVICE_TASK_METRICS): per window, a
+# constant prediction near the frequent words outscores every model.  Default:
+# Armeni2022Ten, the cleanest dataset (3 participants, 10 sessions each).
+data:
+  study:
+    source:
+      name: Armeni2022Ten
+    preprocess_text:
+      name: TextPreprocessor
+      neuro_event_type: Meg
+    # whole sessions (chapters, heard by every subject): sentences interleaved
+    # across splits put windows straddling train and test sentences, and test
+    # words or sentences specific to an audio file its train windows reveal
+    split:
+      name: SklearnSplit
+      split_by: session
+      valid_split_ratio: 0.1
+      test_split_ratio: 0.1
+      valid_random_state: 33
+      test_random_state: 33
+  # static spaCy vectors, in the language of the study's Word events
+  target:
+    name: SpacyEmbedding
+    aggregation: trigger
+    infra:
+      cluster: !!python/name:neuralbench.config_manager.CLUSTER
+      keep_in_ram: true
+      timeout_min: 180
+      gpus_per_node: 1
+      cpus_per_task: 10
+      min_samples_per_job: 16
+  trigger_event_type: Word
+  group_ids:
+    stimulus_id:
+      name: LabelEncoder
+      event_types: Word
+      event_field: text
+      aggregation: trigger
+  # from word onset: the half-second before it holds the previous word, which
+  # in running speech hints at this one
+  start: 0.0
+  duration: 3.0
+  # words near a recording's end have no Meg event covering the full window
+  drop_incomplete: true
+  summary_columns: [text, sequence_id]
+brain_model_output_size: &brain_model_output_size 300
+target_scaler:
+  dim: 1
+trainer_config.monitor: val/batch_inv_norm_rank_mean
+trainer_config.mode: max
+loss:
+  name: ClipLoss
+  norm_kind: y
+  temperature: false
+  symmetric: false
+metrics: !!python/object/apply:operator.add
+  - !!python/name:neuralbench.metric_configs.retrieval_metrics
+  - !!python/name:neuralbench.metric_configs.full_retrieval_metrics_per_item

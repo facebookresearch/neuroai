@@ -1,0 +1,56 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
+# Rule-based vs information-integration category learning (Nm000638, OSF c3kav;
+# Qiu and Minda 2025): every participant learns a conjunctive-rule (CR) and an
+# information-integration (II) category structure of Gabor patches, one per
+# run, in counterbalanced order, and the task classifies which structure a 48 s
+# categorization block (24 two-second trials with feedback) comes from. Window:
+# the block's first 30 s (GeoNIRS takes at most 30 s). Control: the same labels
+# on the perceptual-control blocks of those runs (noisy 1/0 images, identical
+# in both), which must stay at chance.
+
+# Unvalidated (pilot, 3 seeds, 9 test participants, 30 s windows): every model
+# at chance (EEGNet 0.46, fNIRSNet 0.47, mean / slope 0.50, GeoNIRS linear probe
+# 0.52 +- 0.11; chance 0.45), as on the control blocks (0.49-0.52). The pipeline
+# reads the data: categorization vs fixation rest reaches GeoNIRS 0.64,
+# mean / slope 0.59, fNIRSNet 0.59.
+
+data:
+  study:
+    source:
+      name: Nm000638
+    select_categorisation:
+      name: QueryEvents
+      query: "type == 'Fnirs' or description == '1'"
+    split:
+      name: SklearnSplit
+      split_by: subject
+      valid_split_ratio: 0.2
+      test_split_ratio: 0.2
+      valid_random_state: 33
+      test_random_state: 33
+  target:
+    =replace=: true
+    name: LabelEncoder
+    event_types: Stimulus
+    event_field: task
+    predefined_mapping: {CR: 0, II: 1}
+    return_one_hot: true
+    aggregation: trigger
+  trigger_event_type: Stimulus
+  start: 0.0
+  duration: 30.0
+  summary_columns: [task]
+brain_model_output_size: &brain_model_output_size 2
+trainer_config.monitor: val/bal_acc
+trainer_config.mode: max
+loss:
+  name: CrossEntropyLoss
+  kwargs:
+    label_smoothing: 0.1
+metrics: !!python/object/apply:neuralbench.metric_configs.get_classification_metric_configs
+  - *brain_model_output_size

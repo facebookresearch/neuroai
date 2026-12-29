@@ -8,21 +8,13 @@ data:
   study:
     source:
       name: Riccio2013Attention
+    # 8 subjects spelling the same letters; 1 s windows at a 0.25 s SOA overlap
     split:
-      # Riccio2013Attention / BNCI2014_008: 8 subjects, single-session
-      # P300 speller (no run structure usable for a temporal hold-out).
-      # Cross-subject splitting with 8 subjects is unreliable, so we fall
-      # back to a stratified random event-level split.  Note: the 1 s
-      # epoch window is longer than the ~0.25 s SOA, so neighbouring
-      # windows overlap and a small amount of sample leakage across
-      # splits is unavoidable without shortening ``duration``.
-      name: SklearnSplit
-      split_by: _index
+      =replace=: true
+      name: ChronologicalSplit
+      event_type: Stimulus
+      group_by: timeline
       valid_split_ratio: 0.2
       test_split_ratio: 0.2
-      valid_random_state: 33
-      test_random_state: 33
       stratify_by: code
-  neuro.baseline: [0.0, 0.2]
-  start: -0.2
   duration: 1.0

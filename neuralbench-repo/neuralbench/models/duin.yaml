@@ -1,0 +1,36 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
+# Du-IN: its first layer mixes 10 contacts, so the merger narrows to 10 positions
+brain_model_name: NtDuIN
+data:
+  neuro:
+    # the paper's preprocessing; the device default's 50/60 Hz notch for its 50 Hz
+    frequency: 500.0  # NtDuIN resamples to the checkpoints' 1 kHz
+    filter:
+      - 0.5
+      - 200.0
+    scaler: StandardScaler
+    clamp: null
+    # no bipolar reference, though pretrained on one: it needs shafts, unlike ECoG
+brain_model_config:
+  =replace=: true
+  name: NtDuIN
+  from_pretrained_name: braindecode/duin-pretrained
+  from_pretrained_revision: 18241249ceb6a23fe048211a11f7daa8401861d4
+  # one subject's: the 12 encoders were pretrained apart, so their mean is no encoder
+  pretrained_filename: subj-001/mae/model.safetensors
+downstream_model_wrapper:
+  channel_adapter_config:
+    n_virtual_channels: 10  # the contacts ``spatial_projection`` reads
+  aggregation: flatten  # (n_patches, 160) tokens, as Du-IN's head reads
+  lora_target_modules:
+    - queries
+    - keys
+    - values
+    - projection
+
+# Zheng et al. NeurIPS 2024: 160-dim, 8 layers, ~4.2M params, 3 s at 1 kHz

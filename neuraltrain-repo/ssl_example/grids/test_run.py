@@ -54,7 +54,7 @@ def debug_config() -> dict:
             {
                 "name": "ChunkEvents",
                 "event_type_to_chunk": "Eeg",
-                "max_duration": 24.0,
+                "max_duration": 60.0,
                 "tiling": "equal",
             },
             # the extractor preprocesses every chunk asked of it, so dropping all
@@ -70,7 +70,7 @@ def debug_config() -> dict:
         ]
     ]
     # ten channels still exercise the per-channel position embedding, and the
-    # encoder tokenises channels independently, so this only shortens sequences
+    # encoder tokenizes channels independently, so this only shortens sequences
     config["data"]["segmenter"]["extractors"]["input"]["picks"] = tuple(  # type: ignore[index]
         f"EEG {i:03d}" for i in range(1, 11)
     )

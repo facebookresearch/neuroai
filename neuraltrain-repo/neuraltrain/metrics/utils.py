@@ -11,6 +11,43 @@ import typing as tp
 import pandas as pd
 import torch
 
+# per-output ranges, for zero_where_constant
+_RANGE_STATES = (
+    ("min_x", float("inf"), "min"),
+    ("max_x", float("-inf"), "max"),
+    ("min_y", float("inf"), "min"),
+    ("max_y", float("-inf"), "max"),
+)
+
+
+def add_range_states(metric: tp.Any, num_outputs: int) -> None:
+    """Register the per-output ranges of predictions and targets on *metric*."""
+    for name, fill, reduce_fx in _RANGE_STATES:
+        default = torch.full((num_outputs,), fill, device=metric.device)
+        metric.add_state(name, default=default, dist_reduce_fx=reduce_fx)
+
+
+def update_ranges(metric: tp.Any, preds: torch.Tensor, target: torch.Tensor) -> None:
+    """Widen *metric*'s ranges with a ``(B,)`` or ``(B, num_outputs)`` batch."""
+    preds, target = preds.reshape(len(preds), -1), target.reshape(len(target), -1)
+    metric.min_x = torch.minimum(metric.min_x, preds.amin(dim=0))
+    metric.max_x = torch.maximum(metric.max_x, preds.amax(dim=0))
+    metric.min_y = torch.minimum(metric.min_y, target.amin(dim=0))
+    metric.max_y = torch.maximum(metric.max_y, target.amax(dim=0))
+
+
+def zero_where_constant(metric: tp.Any, corrcoef: torch.Tensor) -> torch.Tensor:
+    """0 for the outputs whose predictions were constant and targets were not.
+
+    Their Pearson r is 0/0: torchmetrics returns NaN or, as it rescales the variances
+    by the (then rounding-sized) spread of the predictions, an arbitrary value (e.g.
+    0.05 for the Dummy baseline of a regression task). 0 is the score of an
+    uninformative prediction. Constant targets, or a single sample, keep the value
+    torchmetrics returns (NaN): r is undefined there whatever the predictions.
+    """
+    constant = (metric.max_x == metric.min_x) & (metric.max_y > metric.min_y)
+    return torch.where(constant.reshape(corrcoef.shape), 0.0, corrcoef)
+
 
 def agg_per_group(
     x: torch.Tensor,

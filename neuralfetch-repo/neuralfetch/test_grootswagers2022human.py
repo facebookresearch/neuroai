@@ -65,7 +65,10 @@ def test_test_split_comes_from_the_events(study: Grootswagers2022Human) -> None:
 def test_subject_without_validation_images(study: Grootswagers2022Human) -> None:
     events = study._load_timeline_events({"subject": "1"})
     eeg = events.query("type == 'Eeg'")["filepath"].item()
-    assert eeg.endswith("on003825/sub-01/eeg/sub-01_task-rsvp_eeg.vhdr")
+    assert str(study._raw_file("1")).endswith(
+        "on003825/sub-01/eeg/sub-01_task-rsvp_eeg.vhdr"
+    )
+    assert "_load_raw" in eeg
     images = events.query("type == 'Image'")
     assert images["split"].tolist() == ["train", "train"]
     assert images["is_test_category"].tolist() == [False, True]

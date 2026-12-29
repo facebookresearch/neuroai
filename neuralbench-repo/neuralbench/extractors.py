@@ -5,24 +5,184 @@
 # LICENSE file in the root directory of this source tree.
 
 
+import hashlib
 import typing as tp
 
 import numpy as np
 import torch
 
+import neuralbench.transforms  # noqa: F401  # registers SleepOnsetMarker
 import neuralset as ns
+from neuralset.base import TimedArray
+from neuralset.events import etypes
+from neuralset.events.utils import extract_events
+
+
+class TriggerChannelIeeg(ns.extractors.IeegExtractor):
+    """``IeegExtractor`` emitting, as ``(1, T)``, only the channel its trigger names.
+
+    For events detected on one contact of a multichannel recording, such as an
+    HFO.  The recording is preprocessed and cached whole, as by the parent.
+    The channel is looked up among its recording's, so ``channel_order:
+    per_recording`` holds a window to the recording's own channels rather than
+    every channel of the study.
+
+    Parameters
+    ----------
+    channel_field : str
+        Trigger field holding the name of an ``Ieeg`` channel.
+    """
+
+    channel_field: str = "channel"
+
+    def extract(
+        self,
+        events: tp.Any,
+        start: float,
+        duration: float,
+        trigger: tp.Any = None,
+    ) -> dict[str, torch.Tensor]:
+        out = super().extract(events, start, duration, trigger)
+        index = self._trigger_channel(events, start, duration, trigger)
+        return out if index is None else {k: v[index : index + 1] for k, v in out.items()}
+
+    def _trigger_channel(
+        self, events: tp.Any, start: float, duration: float, trigger: tp.Any
+    ) -> int | None:
+        """Row of the channel *trigger* names, ``None`` for the recording itself."""
+        if trigger is None:
+            raise ValueError(
+                f"{type(self).__name__} reads its channel off the trigger's "
+                f"{self.channel_field!r}, so it needs a trigger"
+            )
+        (event,) = (
+            [trigger] if isinstance(trigger, etypes.Event) else extract_events(trigger)
+        )
+        # ``prepare`` warms the cache with the recording itself as trigger
+        if isinstance(event, etypes.MneRaw):
+            return None
+        name = str(event._get_field_or_extra(self.channel_field))
+        recordings = self._get_relevant_events(
+            events, event, start=start, duration=duration
+        )
+        if not recordings:  # allow_missing: any row of the zero default
+            return 0
+        (recording,) = recordings
+        ch_names = next(self._get_data([tp.cast(etypes.MneRaw, recording)])).ch_names
+        if name not in ch_names:
+            # a name another recording has would otherwise give a zero signal
+            raise ValueError(
+                f"{event.type} at {event.start:.3f} s on {event.timeline!r} names "
+                f"channel {name!r}, absent from the {len(ch_names)} channels picked "
+                f"({self.picks}) in its recording; check the study's channel naming"
+            )
+        return self._get_channels(ch_names)[ch_names.index(name)]
+
+
+class _TriggerChannelRows:
+    """Mixin keeping, of a per-channel extractor's rows, the one channel
+    :class:`TriggerChannelIeeg` emits."""
+
+    _neuro: tp.Any
+
+    def extract(
+        self,
+        events: tp.Any,
+        start: float,
+        duration: float,
+        trigger: tp.Any = None,
+    ) -> dict[str, torch.Tensor]:
+        rows = super().extract(events, start, duration, trigger)  # type: ignore[misc]
+        if not isinstance(self._neuro, TriggerChannelIeeg):
+            raise ValueError(
+                f"{type(self).__name__} follows a TriggerChannelIeeg, got "
+                f"{type(self._neuro).__name__}; use its parent class instead"
+            )
+        index = self._neuro._trigger_channel(events, start, duration, trigger)
+        return (
+            rows if index is None else {k: v[index : index + 1] for k, v in rows.items()}
+        )
+
+
+class TriggerChannelPositions(_TriggerChannelRows, ns.extractors.ChannelPositions):
+    """``ChannelPositions`` of the one channel :class:`TriggerChannelIeeg` emits, as ``(1, D)``."""
+
+
+class TriggerChannelTypes(_TriggerChannelRows, ns.extractors.ChannelType):
+    """``ChannelType`` of the one channel :class:`TriggerChannelIeeg` emits, as ``(1,)``."""
+
+
+class TriggerChannelRegions(_TriggerChannelRows, ns.extractors.ChannelRegions):
+    """``ChannelRegions`` of the one channel :class:`TriggerChannelIeeg` emits, as
+    ``(1, MAX_CODES)``."""
+
+
+class TriggerChannelSpectra(_TriggerChannelRows, ns.extractors.ChannelSpectra):
+    """``ChannelSpectra`` of the one channel :class:`TriggerChannelIeeg` emits, as
+    ``(1, 2, n_bins)``."""
+
+
+_TRIGGER_CHANNEL_ROWS: dict[type, type] = {
+    ns.extractors.ChannelPositions: TriggerChannelPositions,
+    ns.extractors.ChannelType: TriggerChannelTypes,
+    ns.extractors.ChannelRegions: TriggerChannelRegions,
+    ns.extractors.ChannelSpectra: TriggerChannelSpectra,
+}
+
+
+def follow_trigger_channel(extractor: ns.extractors.BaseExtractor) -> tp.Any:
+    """*extractor*'s counterpart for the one channel :class:`TriggerChannelIeeg`
+    emits, e.g. :class:`TriggerChannelTypes` for a ``ChannelType``.
+
+    Models name per-channel features in their own config, which knows nothing
+    of a task's trigger channel.
+    """
+    if isinstance(extractor, _TriggerChannelRows):
+        return extractor
+    counterpart = _TRIGGER_CHANNEL_ROWS.get(type(extractor))
+    if counterpart is None:
+        raise ValueError(
+            f"{type(extractor).__name__} has no TriggerChannelIeeg counterpart, so "
+            f"its rows would not line up with the one channel emitted; pick from "
+            f"{[cls.__name__ for cls in _TRIGGER_CHANNEL_ROWS]}"
+        )
+    # model_dump keeps the discriminator whatever its exclude
+    return counterpart(**{**extractor.model_dump(), "name": counterpart.__name__})
+
+
+class PopulationSpikes(ns.extractors.SpikesExtractor):
+    """``SpikesExtractor`` emitting, as ``(1, T)``, its recording's units pooled.
+
+    For studies whose units never recur across recordings, where a per-unit
+    target would span the study-wide union of units.
+
+    Parameters
+    ----------
+    reduction : {"sum", "mean"}
+        ``"mean"`` gives a per-unit rate, comparable across recordings holding
+        different numbers of units; ``"sum"`` the total count.
+    """
+
+    reduction: tp.Literal["sum", "mean"] = "mean"
+
+    def _get_timed_array(
+        self, event: etypes.Spikes, start: float, duration: float
+    ) -> TimedArray:
+        timed = super()._get_timed_array(event, start, duration)
+        header = next(self._get_data([event])).header
+        assert header is not None
+        rows = timed.data[self._get_channels(header["ch_names"].split(","))]
+        pooled = rows.sum(0) if self.reduction == "sum" else rows.mean(0)
+        timed.data = pooled[None].astype(np.float32)
+        return timed
 
 
 class SleepOnsetTargetExtractor(ns.extractors.BaseStatic):
-    """Compute the time-to-N2-onset target dynamically from the segment's ``stop``.
-
-    Reads the absolute ``n2_onset`` timestamp from a ``SleepOnsetMarker``
-    event (emitted by :class:`~neuralbench.transforms.AddSleepOnsetTargets`)
-    and returns ``clip(n2_onset - segment.stop, 0, cap_s)``.  Computing the
-    target from the actual segment boundary -- rather than reading a value
-    baked into the event at transform time -- guarantees the label always
-    matches the EEG window being fed to the model, even if the segmenter's
-    ``duration`` or ``stride`` changes.
+    """Time to N2 onset of a segment, ``clip(n2_onset - segment.stop, 0, cap_s)``,
+    read off its ``SleepOnsetMarker``
+    (:class:`~neuralbench.transforms.AddSleepOnsetTargets`): computed from the
+    segment's own bounds, it matches the window whatever the segmenter's
+    ``duration`` and ``stride``.
 
     Parameters
     ----------
@@ -41,10 +201,6 @@ class SleepOnsetTargetExtractor(ns.extractors.BaseStatic):
     def prepare(self, obj: tp.Any) -> None:
         pass
 
-    def get_static(self, event: ns.events.Event) -> torch.Tensor:
-        """Unused: ``_get_timed_arrays`` is overridden to depend on the segment bounds."""
-        raise NotImplementedError
-
     def _get_timed_arrays(
         self, events: list[ns.events.Event], start: float, duration: float
     ) -> tp.Iterable[ns.base.TimedArray]:
@@ -52,10 +208,53 @@ class SleepOnsetTargetExtractor(ns.extractors.BaseStatic):
         for event in events:
             n2_onset = float(event._get_field_or_extra("n2_onset"))
             time_to_onset = np.clip(n2_onset - stop, 0.0, self.cap_s)
-            embedding = torch.tensor([time_to_onset], dtype=torch.float32)
             yield ns.base.TimedArray(
                 frequency=0,
                 duration=event.duration,
                 start=event.start,
-                data=embedding.numpy(),
+                data=np.array([time_to_onset], dtype=np.float32),
+            )
+
+
+class WindowStimulusId(ns.extractors.BaseStatic):
+    """Id of the moment of a continuous stimulus (``Audio``, ``Video``) a window shows.
+
+    Windows share an id when they show the same time of the same file, e.g.
+    two subjects watching one scene: the file the trigger plays, and the
+    trigger's ``offset`` plus the window's delay from the trigger, rounded to
+    ``decimals`` decimals of a second. Ids are hashes of
+    ``"<filepath>@<seconds>s"``, stable across processes.
+
+    With ``aggregation="first"``, the window is placed in the first continuous
+    event it overlaps instead of in its trigger: windows locked to a Word start
+    at a given time of the Audio, so each word token gets its own id.
+    """
+
+    event_types: str | tuple[str, ...] = ("Audio", "Video")
+    aggregation: tp.Literal["trigger", "first"] = "trigger"
+    decimals: int = 0
+
+    def prepare(self, obj: tp.Any) -> None:
+        pass
+
+    def _get_timed_arrays(
+        self, events: list[ns.events.Event], start: float, duration: float
+    ) -> tp.Iterable[ns.base.TimedArray]:
+        for event in events:
+            if not isinstance(event, etypes.BaseSplittableEvent):
+                raise ValueError(
+                    "WindowStimulusId needs a continuous trigger (Audio, Video) to "
+                    f"place a window within its file, got a {type(event).__name__} "
+                    f"at {event.start:.3f} s; identify it by text or filepath instead"
+                )
+            time = (
+                round(event.offset + start - event.start, self.decimals) + 0.0
+            )  # no -0.0
+            key = f"{event.filepath}@{time:.{max(self.decimals, 0)}f}s"
+            digest = hashlib.blake2b(key.encode(), digest_size=8).digest()
+            yield ns.base.TimedArray(
+                frequency=0,
+                duration=event.duration,
+                start=event.start,
+                data=np.array([int.from_bytes(digest, "little", signed=True)]),
             )

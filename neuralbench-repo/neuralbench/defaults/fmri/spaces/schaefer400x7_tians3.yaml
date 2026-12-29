@@ -1,0 +1,22 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
+# 91k fsLR grayordinates averaged into 450 parcels, Schaefer-400 in its 7-network order
+# (rows 1-400) then Tian-S3 (rows 401-450), the first rows of
+# mni2schaefer400x7_tians3_buckner7 (91k CIFTI has no Buckner-7 labels). HCP labels these
+# Fmri events "CIFTI", fMRIPrep-based studies "fsLR"; a task offers this space in
+# available_spaces.
+data:
+  study:
+    filter_fmri_space:
+      name: QueryEvents
+      query: 'type != "Fmri" or space in ["CIFTI", "fsLR"]'
+  neuro:
+    from_space: null
+    projection:
+      =replace=: true
+      name: CiftiParcelAverageProjector
+      atlas: schaefer400x7_tians3

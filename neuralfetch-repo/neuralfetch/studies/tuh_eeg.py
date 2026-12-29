@@ -33,9 +33,11 @@ Download Requirements:
 """
 
 import datetime
+import functools
 import logging
 import re
 import typing as tp
+from importlib.resources import files
 from pathlib import Path
 
 import mne
@@ -43,6 +45,7 @@ import numpy as np
 import pandas as pd
 
 from neuralfetch import utils
+from neuralfetch.utils.montage import set_bipolar_montage
 from neuralset.events import study
 from neuralset.events.etypes import CategoricalEvent
 from neuralset.events.study import _identify_study_subfolder
@@ -107,6 +110,29 @@ def _fix_ch_name(name: str) -> str:
         # "PG2": None,  # Same
     }.get(name, name)
     return name.replace("FP", "Fp").replace("Z", "z")
+
+
+#: Fields of the TUEG recording of a TUEV file, in ``harati2015tuev/tueg_recordings.csv``.
+_TUEG_FIELDS = ("session", "token_number", "date", "channel_configuration")
+
+
+@functools.cache
+def tuev_to_tueg() -> dict[tuple[str, str], dict[str, str]]:
+    """The TUEG (v2.0.1) recording of every TUEV (v2.0.0) file, by ``(split, file stem)``:
+    its ``subject`` and ``_TUEG_FIELDS``.
+
+    Matched on the signal (header candidates: sex, age, year and duration; then 24 s
+    of signal, correlation > 0.98): TUEV files are full-length copies of TUEG files,
+    re-quantized to 1 uV and sometimes resampled to 250 Hz. 6 short eval excerpts
+    have no match.
+    """
+    path = files("neuralfetch.studies") / "harati2015tuev" / "tueg_recordings.csv"
+    with path.open(encoding="utf8") as f:
+        table = pd.read_csv(f, dtype=str)
+    return {
+        (row["split"], row["stem"]): {k: row[k] for k in ("subject", *_TUEG_FIELDS)}
+        for row in table.to_dict("records")
+    }
 
 
 class _BaseTuhEeg(study.Study):
@@ -177,8 +203,8 @@ class _BaseTuhEeg(study.Study):
         raw = raw.drop_channels(to_drop)
         if to_drop:
             logger.info("Dropped %s unrecognized EEG channels: %s", len(to_drop), to_drop)
-        # XXX Double check whether this is necessary
-        raw = raw.set_montage(montage, on_missing="ignore")
+        # bipolar channels (e.g. FP1-F7) at their first electrode
+        set_bipolar_montage(raw, "standard_1005")
 
         return raw
 
@@ -187,9 +213,7 @@ class _BaseTuhEeg(study.Study):
         raw = self._fix_ch_names(raw)
         # Some files have an invalid measurement date; replacing by single date as we don't use
         # this information anyway
-        raw.info.set_meas_date(
-            datetime.datetime(2000, 1, 1, 0, 0, tzinfo=datetime.timezone.utc)
-        )
+        raw.info.set_meas_date(datetime.datetime(2000, 1, 1, 0, 0, tzinfo=datetime.UTC))
         return raw
 
     def _load_raw(self, timeline: dict[str, tp.Any]) -> mne.io.RawArray:
@@ -532,6 +556,15 @@ class Harati2015Tuev(_BaseTuhEeg):
     NOTE: In the original dataset, the labels are provided per channel, meaning the same event can
     appear multiple times. Here we merge events that appear on multiple channels into a single
     event to facilitate window-wise processing.
+
+    NOTE: Subjects are those of TUEG, of which TUEV files are copies. TUEV's own IDs
+    (``tuev_subject``) are not: its train IDs are re-lettered v0.6.1 IDs of other TUEG
+    patients, and its eval IDs are anonymized folders mixing patients. Each file was
+    matched to its TUEG recording on the signal (:func:`tuev_to_tueg`), given
+    by the ``tueg_*`` fields; the 6 eval excerpts without a match keep their folder
+    as subject, prefixed with ``eval``. Seen through TUEG: 5 patients have train and
+    eval files, and 37 TUEG recordings are each in two TUEV files (20 train, 17
+    eval pairs, identical signals).
     """
 
     # Class variables
@@ -555,7 +588,7 @@ class Harati2015Tuev(_BaseTuhEeg):
     """
     _info: tp.ClassVar[study.StudyInfo] = study.StudyInfo(
         num_timelines=518,
-        num_subjects=370,
+        num_subjects=345,
         num_events_in_query=19,
         event_types_in_query={"Eeg", "Artifact", "EpileptiformActivity"},
         data_shape=(23, 306500),
@@ -564,7 +597,8 @@ class Harati2015Tuev(_BaseTuhEeg):
 
     def model_post_init(self, log__: tp.Any) -> None:
         super().model_post_init(log__)
-        self.version = "v2"
+        # v3: TUEG subjects
+        self.version = "v3"
 
     def iter_timelines(self) -> tp.Iterator[dict[str, tp.Any]]:
         """Returns a generator of all recordings"""
@@ -574,15 +608,18 @@ class Harati2015Tuev(_BaseTuhEeg):
             for sub_dir in sorted(split_dir.iterdir()):
                 for file_path in sorted(sub_dir.rglob("*.edf")):
                     if split == "train":
-                        subject, token_number = file_path.stem.split("_")
+                        tuev_subject, token_number = file_path.stem.split("_")
                         label = None
                         session = None
                     elif split == "eval":
-                        label, subject, _, _ = file_path.stem.split("_")
+                        label, tuev_subject, _, _ = file_path.stem.split("_")
                         session = file_path.stem[9:]
                         token_number = None
+                    tueg = tuev_to_tueg().get((split, file_path.stem), {})
                     yield {
-                        "subject": subject,
+                        "subject": tueg.get("subject", f"eval{tuev_subject}"),  # TUEG's
+                        "tuev_subject": tuev_subject,  # the folder of the file
+                        **{f"tueg_{k}": tueg.get(k) for k in _TUEG_FIELDS},
                         "split": split,  # "train" | "eval"
                         "token_number": token_number,  # e.g. "t000", only for train split
                         "label": label,  # "bckg" | "gped" | "pled" | "spsw" | None
@@ -591,17 +628,19 @@ class Harati2015Tuev(_BaseTuhEeg):
 
     def _get_eeg_filename(self, timeline: dict[str, tp.Any]) -> str:
         tl = timeline
-        folder = self.path / "edf" / tl["split"] / tl["subject"]
+        subject = tl["tuev_subject"]
+        folder = self.path / "edf" / tl["split"] / subject
         if tl["split"] == "eval":
-            return str(folder / f"{tl['label']}_{tl['subject']}_{tl['session']}.edf")
-        return str(folder / f"{tl['subject']}_{tl['token_number']}.edf")
+            return str(folder / f"{tl['label']}_{subject}_{tl['session']}.edf")
+        return str(folder / f"{subject}_{tl['token_number']}.edf")
 
     def _get_rec_filename(self, timeline: dict[str, tp.Any]) -> str:
         tl = timeline
-        folder = self.path / "edf" / tl["split"] / tl["subject"]
+        subject = tl["tuev_subject"]
+        folder = self.path / "edf" / tl["split"] / subject
         if tl["split"] == "eval":
-            return str(folder / f"{tl['label']}_{tl['subject']}_{tl['session']}.rec")
-        return str(folder / f"{tl['subject']}_{tl['token_number']}.rec")
+            return str(folder / f"{tl['label']}_{subject}_{tl['session']}.rec")
+        return str(folder / f"{subject}_{tl['token_number']}.rec")
 
     def _load_timeline_events(
         self,
@@ -665,7 +704,9 @@ class Harati2015Tuev(_BaseTuhEeg):
             for t in sorted(data.stop, reverse=True):
                 stop_times -= set(np.linspace(t - 1, t - 0.1, 10).round(1))
 
-            for start_t, stop_t in zip(sorted(start_times), sorted(stop_times)):
+            for start_t, stop_t in zip(
+                sorted(start_times), sorted(stop_times), strict=True
+            ):
                 duration = stop_t - start_t
                 if duration <= 0:
                     msg = f"Duration should be strictly positive, got {duration}"
@@ -689,7 +730,7 @@ class HaratiAbhishaike2015Tuev(Harati2015Tuev):
 
     _info: tp.ClassVar[study.StudyInfo] = study.StudyInfo(
         num_timelines=518,
-        num_subjects=370,
+        num_subjects=345,
         num_events_in_query=634,
         event_types_in_query={"Eeg", "Artifact", "EpileptiformActivity"},
         data_shape=(23, 306500),

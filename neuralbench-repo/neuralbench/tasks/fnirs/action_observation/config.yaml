@@ -1,0 +1,55 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
+# Executing vs observing an action (easy and difficult versions of each), 4 s
+# trials, 5 s in the release (Li2020Brain, 21 participants); the control trials
+# are left out.
+
+data:
+  neuro:
+    distance_threshold: 0.012  # leaves out the short-separation pairs (8 mm), which read scalp blood flow rather than cortex
+  study:
+    source:
+      name: Li2020Brain
+    select_blocks:
+      name: QueryEvents
+      query: "type == 'Fnirs' or description in ['EasyExecution', 'DifficultExecution', 'EasyObservation', 'DifficultObservation']"
+    # 64 windows end past their recording: zero-filled otherwise
+    drop_windows_beyond_recording:
+      name: DropWindowsBeyondRecording
+      event_type: Stimulus
+      window_start: 0.0
+      window_duration: &window_duration 10.0
+      recording_type: Fnirs
+    split:
+      name: SklearnSplit
+      split_by: subject
+      valid_split_ratio: 0.2
+      test_split_ratio: 0.2
+      valid_random_state: 33
+      test_random_state: 33
+  target:
+    =replace=: true
+    name: LabelEncoder
+    event_types: Stimulus
+    event_field: description
+    predefined_mapping: {EasyObservation: 0, DifficultObservation: 0, EasyExecution: 1, DifficultExecution: 1}
+    return_one_hot: true
+    aggregation: trigger
+  trigger_event_type: Stimulus
+  start: 0.0
+  # block + hemodynamic rise; 45% hold <= 4 s of the next block (page: switch / repeat)
+  duration: *window_duration
+  summary_columns: [description]
+brain_model_output_size: &brain_model_output_size 2
+trainer_config.monitor: val/bal_acc
+trainer_config.mode: max
+loss:
+  name: CrossEntropyLoss
+  kwargs:
+    label_smoothing: 0.1
+metrics: !!python/object/apply:neuralbench.metric_configs.get_classification_metric_configs
+  - *brain_model_output_size

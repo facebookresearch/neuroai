@@ -1,0 +1,21 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
+# MNI volume averaged over the 457 parcels of the atlas distributed with the
+# Brain-Semantoks weights: Schaefer-400 in its 7-network order (rows 1-400), Tian-S3
+# (401-450) and Buckner-7 (451-457), in FSL's MNI152 (MNI152NLin6Asym) at 2 mm; a volume
+# in another MNI template is matched to it by world coordinates. The dataset picks the
+# volume with its `filter_fmri_space` study step (task config.yaml or
+# datasets/<Study>.yaml).
+data:
+  neuro:
+    from_space: null
+    projection:
+      =replace=: true
+      name: AtlasProjector
+      atlas: schaefer400x7_tians3_buckner7
+      # resample each scan onto the atlas grid, so that every scan keeps every parcel
+      resampling_target: labels

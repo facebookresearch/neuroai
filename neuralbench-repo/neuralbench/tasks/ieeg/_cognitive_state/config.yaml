@@ -1,0 +1,87 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
+# Which phase of a free-recall list a window is in: reading the list's words, the
+# arithmetic distractor, or recalling (RAM FR1, Herrema2024Fr1).  Each list runs
+# 12 words (1.6 s each), ~20 s of problems ("X + Y + Z", answers typed), then 30 s of
+# spoken recall after a tone and a row of asterisks, always in that order.  Each
+# window starts at an onset (word, problem, recall cue): the screen differs by phase,
+# as the stimuli of fmri/cognitive_state's tasks do.
+
+data:
+  study:
+    source:
+      name: Herrema2024Fr1
+    # a 1.5 s window, before speech or typing: encoding words; problems answered 2.5 s
+    # or more after onset (median 4.3 s), so the 2-3 key presses come after the window;
+    # recall periods whose first vocalization comes 2 s or more after the cue (52%),
+    # 0.5 s past the window, for articulation's lead
+    select_phases:
+      name: QueryEvents
+      query: >-
+        type == 'Ieeg' or (list_number >= 1
+        and ((type == 'Word' and trial_phase == 'encoding')
+        or (type == 'Text' and response_time >= 2.5)
+        or (type == 'Stimulus' and description == 'recall start'
+        and response_time >= 2.0)))
+    label_encoding:
+      name: CreateColumn
+      column: list_phase
+      query_row: "type == 'Word'"
+      query_value: encoding
+    label_arithmetic:
+      name: CreateColumn
+      column: list_phase
+      query_row: "type == 'Text'"
+      query_value: arithmetic
+      on_column_exists: ignore
+    label_recall:
+      name: CreateColumn
+      column: list_phase
+      query_row: "type == 'Stimulus'"
+      query_value: recall
+      on_column_exists: ignore
+    # by participant ID, without the study prefix, as the RAM memory datasets: a RAM
+    # participant is in the same split in every RAM study, so pretraining holds out one
+    # set of them
+    split:
+      name: DeterministicSplit
+      split_by: subject
+      remove_regex: "^[^/]+/"
+      valid_split_ratio: 0.2
+      test_split_ratio: 0.2
+      valid_random_state: 33
+      test_random_state: 33
+  target:
+    =replace=: true
+    name: LabelEncoder
+    event_types: [Word, Text, Stimulus]
+    event_field: list_phase
+    predefined_mapping:
+      encoding: 0
+      arithmetic: 1
+      recall: 2
+    return_one_hot: true
+    aggregation: trigger
+  trigger_event_type: [Word, Text, Stimulus]
+  start: 0.0
+  duration: 1.5
+  drop_incomplete: true  # windows past a recording's end
+  summary_columns: [list_phase, text]
+compute_class_weights: true  # ~76% encoding, 21% arithmetic, 3% recall windows
+# Universal Brain Model's LP-FT (313M parameters unfrozen) over these ~170k windows
+# outgrows the default 64 GB of host memory
+infra:
+  mem_gb: 160
+brain_model_output_size: &brain_model_output_size 3
+trainer_config.monitor: val/bal_acc
+trainer_config.mode: max
+loss:
+  name: CrossEntropyLoss
+  kwargs:
+    label_smoothing: 0.1
+metrics: !!python/object/apply:neuralbench.metric_configs.get_classification_metric_configs
+  - *brain_model_output_size

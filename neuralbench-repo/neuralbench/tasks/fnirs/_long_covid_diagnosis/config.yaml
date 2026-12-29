@@ -1,0 +1,44 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
+# Control vs post-COVID-19 condition.  Unvalidated: 9 patients vs 28 controls, so
+# a subject-level test split holds 2 patients and scores are noise.
+
+data:
+  study:
+    source:
+      name: MoralesCervantes2025Exploring
+    split:
+      name: SklearnSplit
+      split_by: subject
+      valid_split_ratio: 0.2
+      test_split_ratio: 0.2
+      valid_random_state: 33
+      test_random_state: 33
+      stratify_by: group
+  target:
+    =replace=: true
+    name: LabelEncoder
+    event_types: Fnirs
+    event_field: group
+    return_one_hot: true
+    aggregation: trigger
+  trigger_event_type: Fnirs
+  start: 0.0
+  duration: 30.0
+  stride: 30.0
+  stride_drop_incomplete: true
+  summary_columns: [group]
+compute_class_weights: true
+brain_model_output_size: &brain_model_output_size 2
+trainer_config.monitor: val/bal_acc
+trainer_config.mode: max
+loss:
+  name: CrossEntropyLoss
+  kwargs:
+    label_smoothing: 0.1
+metrics: !!python/object/apply:neuralbench.metric_configs.get_classification_metric_configs
+  - *brain_model_output_size

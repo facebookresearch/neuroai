@@ -1,0 +1,63 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
+# How well a participant recalls in a session: the fraction of its list words said
+# back in free recall (RAM FR1, Herrema2024Fr1; mean 0.25, sd 0.11), a regression
+# from the windows of the words on screen.  One label per session (recording),
+# scored on the mean of its windows' predictions.  Older participants recall less
+# (r = -0.22 over sessions): age alone predicts the test sessions at r = 0.19.
+
+data:
+  study:
+    source:
+      name: Herrema2024Fr1
+    # word-encoding windows only: the recall periods' vocalizations count the label;
+    # sessions of 10 lists (120 words) or more, 512 of 553, so that a label is
+    # measured to +-0.04
+    select_encoding:
+      name: QueryEvents
+      query: >-
+        (type == 'Ieeg' or (type == 'Word' and recalled.notna()))
+        and timeline.isin(timeline.where(type == 'Ieeg' and recall_lists >= 10))
+    # by participant ID, without the study prefix, as the RAM memory datasets: a RAM
+    # participant is in the same split in every RAM study, so pretraining holds out one
+    # set of them
+    split:
+      name: DeterministicSplit
+      split_by: subject
+      remove_regex: "^[^/]+/"
+      valid_split_ratio: 0.2
+      test_split_ratio: 0.2
+      valid_random_state: 33
+      test_random_state: 33
+  target:
+    =replace=: true
+    name: EventField
+    event_types: Ieeg
+    event_field: recall_rate
+    aggregation: single
+  trigger_event_type: Word
+  start: 0.0
+  duration: 1.6  # word on screen
+  drop_incomplete: true  # windows past a recording's end
+  summary_columns: [recall_rate]
+# Universal Brain Model's LP-FT (313M parameters unfrozen) over these ~120k windows
+# outgrows the default 64 GB of host memory
+infra:
+  mem_gb: 160
+brain_model_output_size: &brain_model_output_size 1
+target_scaler:
+  dim: 1
+trainer_config.monitor: val/pearsonr
+trainer_config.mode: max
+loss:
+  name: MSELoss
+metrics: !!python/object/apply:operator.add
+  - !!python/object/apply:neuralbench.metric_configs.get_regression_metric_configs
+    - *brain_model_output_size
+  # one prediction per session: the mean over its windows
+  - !!python/object/apply:neuralbench.metric_configs.get_timeline_regression_metric_configs
+    - *brain_model_output_size
