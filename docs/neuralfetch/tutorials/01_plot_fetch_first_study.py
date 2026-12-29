@@ -44,8 +44,9 @@ print(f"Subjects: {info.num_subjects}, timelines: {info.num_timelines}")
 # Sample studies are small subsets that download automatically.
 # They use the same API as full datasets — only the study name differs.
 #
-# Here we use ``Fake2025Meg`` which requires no download and
-# demonstrates the same events structure you'll see with real data.
+# Here we use ``Fake2025Meg``, built into NeuralSet on top of the MNE
+# sample data (downloaded by MNE on first run), with the same events
+# structure as real data.
 
 study = ns.Study(name="Fake2025Meg", path=ns.CACHE_FOLDER)
 events = study.run()
@@ -55,7 +56,7 @@ print()
 print(events[["type", "start", "duration", "subject"]].head(12).to_string())
 
 # %%
-# Visualise the timeline
+# Visualize the timeline
 # ----------------------
 
 import matplotlib.pyplot as plt
@@ -78,7 +79,7 @@ for i, t in enumerate(types):
 ax.set_yticks(range(len(types)))
 ax.set_yticklabels(types)
 ax.set_xlabel("Time (s)")
-ax.set_title("Fake2025Meg — event timeline (subject 0)")
+ax.set_title("Fake2025Meg — event timeline")
 ax.legend(loc="upper right")
 plt.tight_layout()
 plt.show()

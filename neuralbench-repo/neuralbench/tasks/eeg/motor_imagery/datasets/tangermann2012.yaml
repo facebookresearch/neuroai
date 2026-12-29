@@ -8,4 +8,9 @@ data:
   study:
     source:
       name: Tangermann2012Review
-brain_model_output_size: 4
+  start: 2.5  # 0.5 s after the cue (2 s into the trial), past its visual evoked response
+  duration: 3.0  # imagery ends 6 s into the trial (MOABB's interval)
+# left hand / right hand / feet / tongue: all of its classes
+brain_model_output_size: &brain_model_output_size 4
+metrics: !!python/object/apply:neuralbench.metric_configs.get_classification_metric_configs
+  - *brain_model_output_size

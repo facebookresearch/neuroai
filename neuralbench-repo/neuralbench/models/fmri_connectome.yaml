@@ -1,0 +1,20 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
+# R regions give R(R-1)/2 probe features: 101,025 on schaefer400_tians3's 450
+default_space: mni2schaefer100
+compatible_spaces: [mni2schaefer100, mni2difumo64, schaefer400_tians3]
+# no detrend, as the other parcel models: a z-score per region only
+data:
+  neuro:
+    cleaning:
+      detrend: false
+brain_model_config:
+  =replace=: true
+  name: NtConnectome
+downstream_model_wrapper:
+  aggregation: mean  # a single token: the correlation of every region pair
+  probe_config: linear

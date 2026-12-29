@@ -29,12 +29,10 @@ data:
   stride: 1.0
   stride_drop_incomplete: false
   summary_columns: [state]
-compute_class_weights: true
 brain_model_output_size: &brain_model_output_size 5
 trainer_config.monitor: val/f1_score_macro
 trainer_config.mode: max
 loss:
-  =replace=: true
   name: BCEWithLogitsLoss
 metrics: !!python/object/apply:neuralbench.metric_configs.get_classification_metric_configs
   - *brain_model_output_size

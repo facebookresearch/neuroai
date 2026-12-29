@@ -1,0 +1,45 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
+data:
+  neuro:
+    # as pretraining: 256 Hz, mV; mains notched (pretraining had no notch, but on HBN
+    # its 60 Hz is 55-82% of the input otherwise). Same extractor as BrainOmni.
+    frequency: 256.0
+    filter:  # one band on every task, where the paper's varies (0-38 Hz for MI)
+      - 0.1
+      - 96.0
+    notch_filter:
+      - 50.0
+      - 60.0
+    baseline: null
+    scaler: null
+    scale_factor: 1000.0  # V -> mV
+    clamp: null
+  channel_positions:
+    include_ref_eeg: false
+brain_model_config:
+  =replace=: true
+  name: NtEegpt
+  from_pretrained_name: braindecode/eegpt-pretrained
+  from_pretrained_revision: 317d19e65eef7fda4681430bca303e5f2d371629
+  kwargs:
+    n_chans: 62
+    patch_stride: 64  # non-overlapping, as pretrained (braindecode defaults to 32)
+    chan_proj_type: none
+    return_encoder_output: true
+downstream_model_wrapper:
+  channel_adapter_config:
+    n_target_channels: 19
+  aggregation: mean
+  # target_encoder.blocks.*.attn.{qkv,proj}; dotted so the patch-embed Conv2d is skipped
+  lora_target_modules:
+    - qkv
+    - attn.proj
+trainer_config:
+  precision: bf16-mixed  # needs an Ampere or newer GPU
+
+# Paper config (Wang et al., NeurIPS 2024): AdamW, OneCycleLR (max lr 4e-4), 100ep, batch 64, 4 summary tokens + Linear head, linear probe.

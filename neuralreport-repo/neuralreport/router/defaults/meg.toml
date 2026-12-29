@@ -1,0 +1,17 @@
+# Default [neuro] front-end for MEG studies (fast electrophysiology).
+
+extractor = "MegExtractor"
+frontend = "fast"
+frequency = 20.0
+# shared preset (shared cache), see neuralset.presets
+preset = "meg_100hz"
+clamp = 5.0
+evoked = true
+sensor_3d = true
+
+# `allow_maxshield`: MEGIN/Elekta recordings with Internal Active Shielding
+# (MaxShield) are not hard-rejected by the extractor. The flag is a no-op for
+# already-MaxFiltered data and is uid-excluded, so it does not affect cache identity.
+allow_maxshield = true
+
+# TODO: Add Maxwell filter when available

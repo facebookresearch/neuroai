@@ -1,0 +1,57 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
+# Multi-source interference task (Basu2021Closed): three digits shown, the odd
+# one reported by key press.  Reaction time of correct responses, on trials
+# without an electrical stimulation train.
+
+data:
+  study:
+    source:
+      name: Basu2021Closed
+    # one timeline per trial
+    select_trials:
+      name: QueryEvents
+      query: >-
+        timeline.isin(timeline.where(accuracy == 1))
+        and ~timeline.isin(timeline.where(description == 'electrical stimulation'))
+    # the ``type == 'Ieeg'`` arm keeps the device row
+    filter_reaction_time:
+      name: QueryEvents
+      query: >-
+        type == 'Ieeg' or (description in ['congruent', 'incongruent']
+        and reaction_time >= 0.15 and reaction_time <= 2.0)
+    split:
+      name: SklearnSplit
+      split_by: subject
+      valid_split_ratio: 0.2
+      test_split_ratio: 0.2
+      valid_random_state: 33
+      test_random_state: 33
+  neuro:
+    # a 0.1 Hz highpass needs a 33 s FIR, longer than the 6 s epoch
+    on_filter_too_long: drop
+  target:
+    =replace=: true
+    name: EventField
+    event_types: Stimulus
+    event_field: reaction_time
+    aggregation: trigger
+  trigger_event_type: Stimulus
+  # 0 to 2.0 s: contains the response of every kept trial
+  start: 0.0
+  duration: 2.0
+  drop_incomplete: true
+  summary_columns: [reaction_time]
+brain_model_output_size: &brain_model_output_size 1
+target_scaler:
+  dim: 1
+trainer_config.monitor: val/pearsonr
+trainer_config.mode: max
+loss:
+  name: MSELoss
+metrics: !!python/object/apply:neuralbench.metric_configs.get_regression_metric_configs
+  - *brain_model_output_size

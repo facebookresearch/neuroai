@@ -1,0 +1,15 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
+# The GeoNIRS benchmark's 1D-CNN baseline (Trakoolwilaiwan et al., 2018; its
+# DirectEventCNN1DClassifier), at the reference's sizes. It reads the HbO/HbR rows as
+# given, with no pairing: trained from scratch, any fixed channel order is equivalent.
+# Its inputs, GeoNIRS's preprocessing, have no band-pass; here it takes the fNIRS
+# default band-pass: unfiltered inputs let recording-level drift carry the label
+# (task_rest's Morales control).
+brain_model_config:
+  =replace=: true
+  name: FNIRSCNN1D

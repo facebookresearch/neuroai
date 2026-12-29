@@ -10,7 +10,9 @@
 Accou2024Sparrkulee: "subject == 'Accou2024Sparrkulee/001'"
 Albrecht2019Increased: "subject in ['Albrecht2019Increased/CC_EEG_s128_P', 'Albrecht2019Increased/CC_EEG_s130_P', 'Albrecht2019Increased/CC_EEG_s132_P', 'Albrecht2019Increased/CC_EEG_s134_P', 'Albrecht2019Increased/CC_EEG_s136_P', 'Albrecht2019Increased/CC_EEG_s149_N', 'Albrecht2019Increased/CC_EEG_s151_N', 'Albrecht2019Increased/CC_EEG_s153_N', 'Albrecht2019Increased/CC_EEG_s155_N', 'Albrecht2019Increased/CC_EEG_s157_N']"
 Allen2022Massive: "timeline_index < 4"
-Allen2022MassiveRaw: "timeline_index < 4"
+# visual_category train/val/test subjects (1, 4, 5); with five runs of subject 1, the train
+# split of _visual_category_within_subject (subjects 1 and 5 here) has all 24 classes.
+Allen2022MassiveRaw: "(subject_index == 0 and subject_timeline_index < 5) or (subject_index in [3, 4] and subject_timeline_index < 3)"
 Alvarez2022Haaglanden: "subject_index < 5"
 Brennan2019Hierarchical: "subject_index == 0"
 Broderick2018Electrophysiological: "subject_index == 0"
@@ -19,15 +21,21 @@ Chen2023Large: "subject_index < 5"
 Hebart2023ThingsBold: "timeline_index < 6"
 Hebart2023ThingsMeg: "timeline_index < 6"
 Dan2023Bids: "subject_index < 5"
+# splits by subject: 5 leaves every fold of the 0.2 / 0.2 split populated
+Detti2020Eeg: "subject_index < 5"
 Duan2026OmniIeeg: "timeline_index < 4"
 Duan2026OmniIeegHfo: "timeline_index < 100"
 Fuglsang2017Noise: "subject_index == 0"
+Getzmann2024Resting: "subject_index < 20"
 # All Ghassemi-backed tasks (sleep_stage, sleep_arousal, sleep_onset) filter to
 # the labeled "train" split. Test-split record IDs sort before training-split IDs
 # alphabetically, so the labeled training subjects are at the high indices -- hence
 # selecting subject_index > 1978 keeps the debug subset within the train split.
 Ghassemi2018You: "subject_index > 1978"
 Gifford2022Large: "timeline_index < 6"
+Gifford2026Large: "timeline_index < 6"
+# one ImageNet run of each of 5 subjects (each subject sees its own images)
+Gong2023Large: "subject_index < 5 & session == 'ses-imagenet01' & run == 'run-01'"
 Grootswagers2022Human: "subject_index < 5"
 Grootswagers2024Mapping: "subject_index < 5"
 Hamid2020Tuar: "subject_index < 10"
@@ -38,17 +46,21 @@ Hinss2023Open: "subject_index < 3"
 Hollenstein2018Zuco: "subject == 'Hollenstein2018Zuco/ZKH'"
 Interaxon2026Muse: "subject_index < 10"
 Kemp2000Analysis: "subject_index < 3"
+Kolodziej2021No: "subject in ['Kolodziej2021No/DiamSar-1', 'Kolodziej2021No/DiamSar-128', 'Kolodziej2021No/DiamSar-130', 'Kolodziej2021No/DiamSar-3', 'Kolodziej2021No/DiamSar-5', 'Kolodziej2021No/DiamSar-6', 'Kolodziej2021No/Nowowiejska-AF5264', 'Kolodziej2021No/Nowowiejska-AG8657', 'Kolodziej2021No/Nowowiejska-AI5386', 'Kolodziej2021No/Nowowiejska-BF4251', 'Kolodziej2021No/Nowowiejska-BL8970', 'Kolodziej2021No/Nowowiejska-ET8591']"
 Korczowski2019BrainBi2014A: "subject_index < 10"
 Kueper2024Eeg: null
 Lee2019EegErp: "subject_index < 5 & subject_timeline_index == 0"
 Lee2019EegSsvep: "subject_index < 10"
+# 3 of 5: the fewest that leave a subject in each fold of the 0.2/0.2 subject split
+Lin2025SomatomotorEeg: "subject_index < 3"
 Liu2022Comparing: "subject_index < 2"
-Liu2024Eeg2video: "subject_index == 1 and subject_timeline_index < 1"
 Lopez2017Tuab: "subject in ['Lopez2017Tuab/aaaaaaav', 'Lopez2017Tuab/aaaaaabn', 'Lopez2017Tuab/aaaaaalk', 'Lopez2017Tuab/aaaaaaaq', 'Lopez2017Tuab/aaaaaaat', 'Lopez2017Tuab/aaaaaacq', 'Lopez2017Tuab/aaaaaayx', 'Lopez2017Tuab/aaaaabdo']"
 # At least one subject from each diagnosis group in each split
 Miltiadous2023Dice: "subject in ['Miltiadous2023Dice/001', 'Miltiadous2023Dice/002', 'Miltiadous2023Dice/003', 'Miltiadous2023Dice/004', 'Miltiadous2023Dice/066', 'Miltiadous2023Dice/067', 'Miltiadous2023Dice/068', 'Miltiadous2023Dice/069', 'Miltiadous2023Dice/037', 'Miltiadous2023Dice/038', 'Miltiadous2023Dice/039', 'Miltiadous2023Dice/040']"
 # Single-subject dataset, no filtering needed
 Mne2013SampleEeg: null
+# splits by block: one participant gives all three folds
+Momenian2024PetitEeg: "subject_index == 0"
 Mumtaz2018Machine: "subject in ['Mumtaz2018Machine/H S1', 'Mumtaz2018Machine/H S2', 'Mumtaz2018Machine/H S3', 'Mumtaz2018Machine/H S4', 'Mumtaz2018Machine/H S5', 'Mumtaz2018Machine/MDD S1', 'Mumtaz2018Machine/MDD S2', 'Mumtaz2018Machine/MDD S3', 'Mumtaz2018Machine/MDD S4', 'Mumtaz2018Machine/MDD S5']"
 Nieuwland2018Large: "subject in ['Nieuwland2018Large/BIRM_1', 'Nieuwland2018Large/EDIN_1', 'Nieuwland2018Large/YORK_1']"
 Obeid2016Tueg: "timeline_index < 20"
@@ -56,15 +68,20 @@ Schalk2004Bci2000: "(subject_index < 10) or (subject_index > 96)"
 # Use a subject from each release
 Shirazi2024Hbn: "subject in ['Shirazi2024Hbn/sub-NDARAC904DMU', 'Shirazi2024Hbn/sub-NDARAB793GL3', 'Shirazi2024Hbn/sub-NDARAA948VFH', 'Shirazi2024Hbn/sub-NDARAC349YUC', 'Shirazi2024Hbn/sub-NDARAC350XUM', 'Shirazi2024Hbn/sub-NDARAB055BPR', 'Shirazi2024Hbn/sub-NDARAC462DZH', 'Shirazi2024Hbn/sub-NDARAA306NT2', 'Shirazi2024Hbn/sub-NDARAC589YMB', 'Shirazi2024Hbn/sub-NDARAA396TWZ', 'Shirazi2024Hbn/sub-NDARAB678VYW']"
 Singh2021Timing: "subject in ['Singh2021Timing/PD1025', 'Singh2021Timing/PD1795', 'Singh2021Timing/PD1285', 'Singh2021Timing/PD3565', 'Singh2021Timing/Control1025', 'Singh2021Timing/Control1155', 'Singh2021Timing/Control1285', 'Singh2021Timing/Control1415', 'Singh2021Timing/Control1035']"
+# One participant per experiment (diotic 1000 Hz, dichotic 500 Hz); dichotic02's
+# recording ends mid-trial
+Stoll2025Auditory: "subject in ['Stoll2025Auditory/diotic01', 'Stoll2025Auditory/dichotic02']"
 Levy2026NoninvasiveMeg: "subject_index == 0"
 Levy2026NoninvasiveEeg: "subject_index == 0"
 Sivakumar2024Emg2qwerty: "subject_index < 5"
 # No user spans all three splits: sub-60 trains, sub-166 is a validation user,
 # and sub-49 is a held-out test user with the user+stage recordings test keeps.
 Salter2024Emg2pose: "subject in ['Salter2024Emg2pose/49', 'Salter2024Emg2pose/60', 'Salter2024Emg2pose/166']"
+Wilson2023Eeg: "subject_index < 5"
 Xu2024Alljoined: "subject_index < 5"
 Xu2025Alljoined: "subject_index < 5"
 Zhang2024Chisco: "timeline_index < 8"
+Zhang2025LargeEeg: "subject_index < 5 & subject_timeline_index == 0"
 Zyma2019Electroencephalograms: "subject_index < 10"
 
 # MOABB datasets (moabb2025.py) -- <=5 subjects use null, others use subject_index < 5

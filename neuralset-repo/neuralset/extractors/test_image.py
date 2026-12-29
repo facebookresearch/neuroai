@@ -19,6 +19,8 @@ from exca import ConfDict
 import neuralset as ns
 from neuralset.events import etypes
 
+from .test_video import make_video_event
+
 
 def create_image(
     fp: Path, size: tuple[int, int] = (128, 128), coeff: float = 255
@@ -30,7 +32,6 @@ def create_image(
 
 
 def test_image(tmp_path: Path) -> None:
-    # A study is just a dataframe of events
     image_fps = [tmp_path / "images" / f"im{k}.jpg" for k in range(2)]
     for fp in image_fps:
         create_image(fp)
@@ -40,8 +41,6 @@ def test_image(tmp_path: Path) -> None:
     events["duration"] = 0.5
     events["timeline"] = "foo"
 
-    # For each event, we need to specify how these discrete events
-    # can be converted into a dense time series.
     extractor = ns.extractors.HuggingFaceImage(device="cpu")
     data = extractor(events, start=10.0, duration=0.5)
     (n_dims,) = data.shape
@@ -53,10 +52,7 @@ def test_image(tmp_path: Path) -> None:
         data = extractor(events, start=10.0, duration=0.5)
         (n_dims,) = data.shape
         assert data.max() > 0
-
-        # test prepare
         extractor.prepare(events)
-    # check uids
     uid_prefix = f"neuralset.extractors.image.HuggingFaceImage._get_data,{extractor.infra.version}/"
     assert extractor.infra.uid().startswith(uid_prefix)
     assert "name=HuggingFaceImage" in extractor.infra.uid()
@@ -73,6 +69,7 @@ def test_image(tmp_path: Path) -> None:
         "frequency",
         "imsize",
         "aggregation",
+        "batch_transform",
         "pretrained",
         "dtype",
         "cache_n_layers",
@@ -120,10 +117,7 @@ def cat_event(tmp_path: Path) -> tp.Iterator[etypes.Image]:
 
 
 class RecordedOutputs:
-    """Creates a callable from another callable with additional extractors:
-    - records the output at each call
-    - optionally overrides positional arguments
-    """
+    """Wraps a callable, overriding some of its arguments and recording its outputs."""
 
     def __init__(self, func: tp.Callable[..., tp.Any], **overrides: tp.Any) -> None:
         self._func = func
@@ -195,6 +189,7 @@ def test_openai_clip_layer(
     extractor = ns.extractors.HuggingFaceImage(
         device="cpu",
         model_name="openai/clip-vit-base-patch32",
+        layers=[0.5, 1.0],
         pretrained=pretrained,
         token_aggregation=token_aggregation,
         cache_n_layers=cache_n_layers,
@@ -219,7 +214,6 @@ def test_openai_clip_layer(
         assert 0.99 < probs[0, 0] < 1
     else:
         assert probs[0, 0] < 0.95
-    # output
     out = extractor.get_static(cat_event)
     if token_aggregation is None:
         assert out.shape == (50, 768)
@@ -232,10 +226,10 @@ def test_clip_versatile_diffusion(cat_event: etypes.Image, normalize: bool) -> N
     extractor = ns.extractors.ClipVersatileDiffusion(
         device="cpu",
         normalize=normalize,
+        model_name="openai/clip-vit-base-patch32",
     )
     latent = next(iter(extractor._get_data([cat_event])))
-    # CLS + 256 patches, ViT-L/14 projection dim
-    assert latent.shape == (257, 768)
+    assert latent.shape == (50, 512), "CLS + 49 patches, ViT-B/32 projection dim"
     cls_norm = np.linalg.norm(latent[0])
     if normalize:
         np.testing.assert_allclose(cls_norm, 1.0, rtol=1e-5, atol=1e-5)
@@ -264,9 +258,9 @@ def test_hf_dinov2(cat_event: etypes.Image) -> None:
     create_image(impath, coeff=0)
     empty_im_event = etypes.Image(filepath=impath, timeline="blublu", start=1, duration=1)
     latent2 = next(iter(extractor._get_data([empty_im_event])))
-    assert latent2.shape == latent.shape
+    assert latent2.shape == latent.shape, "an empty image must keep the latent shape"
 
-    # now check labels are correct with the appropriate classif model (hacky)
+    # labels from the matching classification model (hacky)
     extractor = ns.extractors.HuggingFaceImage(  # new cache
         device="cpu",
         model_name="facebook/dinov2-small-imagenet1k-1-layer",
@@ -279,7 +273,7 @@ def test_hf_dinov2(cat_event: etypes.Image) -> None:
     record = RecordedOutputs.as_mocked_method(extractor._full_predict)
     try:
         extractor._get_data([cat_event])
-    except:  # not the right output layer as we overrode the model
+    except:  # overridden model: not the expected output layer
         pass
     assert len(record.outputs) == 1
     pred = record.outputs[0]
@@ -288,8 +282,6 @@ def test_hf_dinov2(cat_event: etypes.Image) -> None:
 
 
 def test_image_and_video_event_types(tmp_path: Path) -> None:
-    from .test_video import make_video_event
-
     fps = [tmp_path / "images" / f"im{k}.jpg" for k in range(2)]
     for fp in fps:
         create_image(fp)
@@ -318,30 +310,25 @@ def test_image_and_video_event_types(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize("imsize", [None, 512])
-def test_hog(cat_event: etypes.Image, imsize: None | int) -> None:
-    pytest.importorskip("skimage")
-    extractor = ns.extractors.HOG(imsize=imsize)
-    features = extractor.get_static(cat_event)
-    assert len(features) == (149152 if imsize is None else 127008)
-    assert all(features >= 0.0)
-
-
-@pytest.mark.parametrize("imsize", [None, 512])
-def test_lbp(cat_event: etypes.Image, imsize: None | int) -> None:
-    pytest.importorskip("skimage")
-    pytest.importorskip("cv2")
-    extractor = ns.extractors.LBP(imsize=imsize)
-    features = extractor.get_static(cat_event)
-    assert len(features) == 10
-    assert all(features >= 0.0)
-
-
-@pytest.mark.parametrize("imsize", [None, 512])
-def test_color_histogram(cat_event: etypes.Image, imsize: None | int) -> None:
-    pytest.importorskip("cv2")
-    extractor = ns.extractors.ColorHistogram(imsize=imsize)
-    features = extractor.get_static(cat_event)
-    assert len(features) == 512
+@pytest.mark.parametrize(
+    "name,deps,lengths",
+    [
+        ("HOG", ("skimage",), (149152, 127008)),
+        ("LBP", ("skimage", "cv2"), (10, 10)),
+        ("ColorHistogram", ("cv2",), (512, 512)),
+    ],
+)
+def test_handcrafted_image_features(
+    cat_event: etypes.Image,
+    imsize: None | int,
+    name: str,
+    deps: tuple[str, ...],
+    lengths: tuple[int, int],
+) -> None:
+    for dep in deps:
+        pytest.importorskip(dep)
+    features = getattr(ns.extractors, name)(imsize=imsize).get_static(cat_event)
+    assert len(features) == lengths[imsize is not None]
     assert all(features >= 0.0)
 
 
@@ -352,13 +339,12 @@ def _get_rfft2d_output_dimension(
     height: int,
     width: int,
 ) -> int:
-    """Get the output of an RFFT2D latent based on the configuration."""
     k = 1 if (return_log_psd ^ return_angle) else 2
     return (
-        (1 if average_channels else 3)  # Number of image channels
-        * height  # Number of spectral components in first image dim
-        * (width // 2 + 1)  # Number of spectral components in second image dim
-        * k  # Account for "viewed-as-float" complex numbers
+        (1 if average_channels else 3)  # channels
+        * height  # spectral components, first image dim
+        * (width // 2 + 1)  # spectral components, second image dim (rfft)
+        * k  # 2: complex viewed as 2 floats, or log-PSD + angle
     )
 
 
@@ -395,7 +381,6 @@ def test_rfft2d(
             return_log_psd, return_angle, average_channels, width, height
         )
 
-    # Make sure inverse is same as original image
     if (
         n_components_to_keep is None
         and not average_channels
@@ -404,4 +389,6 @@ def test_rfft2d(
         and imsize is None
     ):
         image2 = extractor._ifft(features, average_channels, width, height)
-        assert torch.allclose(image, image2, atol=1e-6)
+        assert torch.allclose(image, image2, atol=1e-6), (
+            "the inverse must give back the image"
+        )

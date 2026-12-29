@@ -1,0 +1,46 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
+# Spikes-specific defaults applied on top of ``neuralbench/defaults/config.yaml`` when
+# the device is ``spikes``: sorted units, their spike times binned into counts.
+
+data:
+  neuro:
+    name: SpikesExtractor
+    # 20 ms bins
+    frequency: 50.0
+    # raw counts, exact in the float16 cache
+    scaler: null
+    baseline: null
+    clamp: null
+    store_dtype: float16
+    # slot i holds each recording's i-th unit: recordings hold different units, in
+    # different numbers
+    channel_order: per_recording
+  # as iEEG's; units without a position (all, in the current studies) get zero
+  channel_positions:
+    n_spatial_dims: 3
+    # ``normalize`` min-maxes per recording and per axis; ``factor`` instead
+    # maps a fixed anatomical span onto the [0, 1] ``FourierEmb`` expects
+    normalize: null
+    # 1 / 0.230 m, MNI152NLin2009's widest field-of-view axis (y: -132..96 mm),
+    # which bounds both the MNI and ACPC mm montages
+    factor: 4.348
+    include_ref_eeg: false
+    zero_unknown: true
+# one linear layer per subject, shared by its days: units to 100 channels
+downstream_model_wrapper:
+  channel_adapter_config:
+    name: SubjectLayers
+    n_subjects: 20  # at most, per dataset
+    n_output_channels: 100
+  # probe-less: the brain model keeps its own head and the task's output size.
+  # Models with their own head override these; models carrying an internal
+  # merger set ``downstream_model_wrapper: null``.
+  aggregation: null
+  probe_config: null
+brain_model_config:
+  name: EEGNet

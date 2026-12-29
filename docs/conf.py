@@ -17,6 +17,8 @@ import sys
 import typing
 from typing import Dict  # noqa
 
+from docutils import nodes
+
 builtins.Any = typing.Any
 
 _docs_root = os.path.dirname(os.path.abspath(__file__))
@@ -26,10 +28,12 @@ for _repo in [
     "neuraltrain-repo",
     "neuralfetch-repo",
     "neuralbench-repo",
+    "neuralreport-repo",
 ]:
     _p = os.path.join(_repo_root, _repo)
     if _p not in sys.path:
         sys.path.insert(0, _p)
+sys.path.insert(0, os.path.join(_docs_root, "_ext"))
 
 
 # -- Project information -----------------------------------------------------
@@ -53,7 +57,16 @@ extensions = [
     "sphinx_design",
     "sphinx_gallery.gen_gallery",
     "sphinxcontrib.autodoc_pydantic",
+    "neuralbench_task",
+    "neuralbench_model",
+    "neuralbench_landing",
+    "docs_redirects",
+    "viewcode_backlinks",
+    "publications",
 ]
+
+# docs_redirects: old path -> new path, from the docs root
+redirects = {"neuralbench/full_benchmark.html": "neuralbench/run_benchmark.html"}
 
 # autodoc-pydantic: needed to document pydantic fields (``extra``, ``start``,
 # ...) which vanilla autodoc skips.
@@ -85,6 +98,8 @@ exclude_patterns = [
     "sg_execution_times.rst",
     "**/GALLERY_HEADER.rst",
     "neuralset/walkthrough/concepts_overview.rst",
+    "**/_TEMPLATE.rst",
+    "scripts",
 ]
 
 # Prefix document path to section labels
@@ -109,10 +124,9 @@ html_theme = "furo"
 font_awesome = "https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/"
 html_css_files = [
     "custom.css",
+    "lab-theme.css",
     "conf.css",
-    "neuralbench-results-table.css",
-    "neuralbench-category-radars.css",
-    "neuralbench-model-scatter.css",
+    "landing.css",
     f"{font_awesome}all.min.css",
     f"{font_awesome}fontawesome.min.css",
     f"{font_awesome}solid.min.css",
@@ -132,23 +146,29 @@ html_js_files = [
     "code-builder.js",
     "quickstart-axes.js",
     "sidebar-nav.js",
-    "neuralbench-results-table.js",
-    "neuralbench-category-radars.js",
-    "neuralbench-model-scatter.js",
 ]
 
 html_theme_options = {
     "light_css_variables": {
         "admonition-font-size": "100%",
         "admonition-title-font-size": "100%",
-        "color-brand-primary": "#448aff",
-        "color-brand-content": "#448aff",
-        "color-admonition-title--note": "#448aff",
-        "color-admonition-title-background--note": "#448aff10",
+        # the lab pages' Meta blue, darker on white for contrast
+        "color-brand-primary": "#0064e0",
+        "color-brand-content": "#0064e0",
+        "color-admonition-title--note": "#0064e0",
+        "color-admonition-title-background--note": "#0064e010",
     },
     "dark_css_variables": {
-        "color-brand-primary": "#448aff",
-        "color-brand-content": "#448aff",
+        # the lab pages' palette (landing.css)
+        "color-background-primary": "#000",
+        "color-background-secondary": "#0b0d11",
+        "color-background-hover": "#12151b",
+        "color-background-border": "rgba(255, 255, 255, 0.1)",
+        "color-foreground-primary": "#fff",
+        "color-foreground-secondary": "#94a3b8",
+        "color-foreground-muted": "#74839a",
+        "color-brand-primary": "#0082fb",
+        "color-brand-content": "#3d9bff",
         "color-announcement-background": "#935610",
         "color-announcement-text": "#FFFFFF",
     },
@@ -169,10 +189,18 @@ html_static_path = ["_static"]
 html_title = "neuroai"
 html_short_title = "neuroai"
 html_show_sourcelink = False
-html_favicon = "_static/favicon.ico"
+html_favicon = (
+    "https://dl.fbaipublicfiles.com/neuroai/site-media/logos/neuroai-favicon-v2.ico"
+)
+# link previews (Slack, X, LinkedIn) of the docs pages, read by _templates/page.html
+html_context = {
+    "og_image": "https://dl.fbaipublicfiles.com/neuroai/site-media/logos/neuroai-social-v2.png",
+}
 
 # Sphinx copybutton config
 copybutton_prompt_text = ">>> "
+# Skip copy buttons on blocks marked ``:class: no-copybutton`` (e.g. pseudo-code).
+copybutton_selector = "div:not(.no-copybutton) > div.highlight pre"
 
 # Intersphinx mapping
 intersphinx_mapping = {
@@ -198,7 +226,7 @@ nitpick_ignore_regex = [
     (r"py:class", r"^\{.*"),  # dict/set literals
     (r"py:class", r"^-?\d[\d._e+-]*$"),  # numeric literals
     (r"py:class", r"^\.\.$"),
-    (r"py:class", r"^tp\.Literal$"),
+    (r"py:class", r"^tp\.(Literal|ClassVar|Any)$"),
     # (b) malformed type annotations in docstrings (real Python refs never
     # contain whitespace)
     (r"py:class", r".*\s.*"),
@@ -218,8 +246,11 @@ nitpick_ignore_regex = [
     (r"py:(class|func|meth)", r"^umap\..*"),
     (r"py:(class|func|meth)", r"^seaborn\..*"),
     (r"py:(class|func|meth)", r"^torchinfo\..*"),
+    (r"py:(class|func|meth)", r"^(braindecode|torchmetrics)\..*"),
+    # study classes: listed by the study explorer, no API pages
+    (r"py:class", r"^(neuralfetch\.studies|neuralset\.events\.testing)\..*"),
     # (e) private helpers referenced in public docstrings
-    (r"py:class", r".*\._[A-Za-z]\w*$"),
+    (r"py:\w+", r"^(.*\.)?_[A-Za-z]\w*$"),
 ]
 
 
@@ -284,6 +315,20 @@ def _resolve_short_paths(app, env, node, contnode):
             node,
             contnode,
         )
+    # a bare name (``BrainModelBuildContext``): the one documented object of that name
+    if "." not in original:
+        domain = env.get_domain("py")
+        matches = [name for name in domain.objects if name.endswith(f".{original}")]
+        if len(matches) == 1:
+            return domain.resolve_xref(
+                env,
+                node["refdoc"],
+                app.builder,
+                node["reftype"],
+                matches[0],
+                node,
+                contnode,
+            )
     return None
 
 
@@ -320,6 +365,8 @@ def setup(app):
     app.connect("builder-inited", _regen_code_builder_data)
     app.connect("builder-inited", _regen_neuralfetch_explore_studies)
     app.connect("missing-reference", _resolve_short_paths)
+    app.connect("html-page-context", _gallery_source_links)
+    app.connect("html-page-context", _landing_assets)
 
     listeners = app.events.listeners.get("autodoc-skip-member", [])
     for i, ev in enumerate(listeners):
@@ -346,6 +393,7 @@ _PACKAGE_TO_REPO = {
     "neuralfetch": "neuralfetch-repo",
     "neuraltrain": "neuraltrain-repo",
     "neuralbench": "neuralbench-repo",
+    "neuralreport": "neuralreport-repo",
 }
 
 
@@ -368,18 +416,12 @@ sphinx_gallery_conf = {
         "neuralset/walkthrough",
         "neuralset/extending",
         # neuraltrain
-        "neuraltrain/tutorials/01_data",
-        "neuraltrain/tutorials/02_models",
-        "neuraltrain/tutorials/03_objectives",
-        "neuraltrain/tutorials/04_trainer",
+        "neuraltrain/tutorials",
         # neuralfetch
         "neuralfetch/tutorials",
         # neuralbench
         "neuralbench/tutorials/01_quickstart",
-        "neuralbench/tutorials/02_results",
-        "neuralbench/tutorials/03_adding_task",
-        "neuralbench/tutorials/04_adding_model",
-        "neuralbench/tutorials/05_advanced",
+        "neuralbench/tutorials/02_guides",
         "neuralbench/tutorials/06_eeg_challenge",
         "neuralbench/tutorials/07_biosignal_challenge_2026",
     ],
@@ -388,18 +430,12 @@ sphinx_gallery_conf = {
         "neuralset/auto_examples/walkthrough",
         "neuralset/auto_examples/extending",
         # neuraltrain
-        "neuraltrain/auto_examples/data",
-        "neuraltrain/auto_examples/models",
-        "neuraltrain/auto_examples/objectives",
-        "neuraltrain/auto_examples/trainer",
+        "neuraltrain/auto_examples",
         # neuralfetch
         "neuralfetch/auto_examples",
         # neuralbench
         "neuralbench/auto_examples/quickstart",
-        "neuralbench/auto_examples/results",
-        "neuralbench/auto_examples/adding_task",
-        "neuralbench/auto_examples/adding_model",
-        "neuralbench/auto_examples/advanced",
+        "neuralbench/auto_examples/guides",
         "neuralbench/auto_examples/eeg_challenge",
         "neuralbench/auto_examples/biosignal_challenge_2026",
     ],
@@ -425,3 +461,32 @@ sphinx_gallery_conf = {
     "remove_config_comments": True,
     "within_subsection_order": "FileNameSortKey",
 }
+
+
+def _gallery_source_links(app, pagename, templatename, context, doctree):
+    """Point the theme's view/edit buttons of a gallery page at its committed example."""
+    repo = html_theme_options["source_repository"].rstrip("/")
+    branch = html_theme_options["source_branch"]
+    directory = html_theme_options["source_directory"].strip("/")
+    pairs = zip(sphinx_gallery_conf["examples_dirs"], sphinx_gallery_conf["gallery_dirs"])
+    for examples_dir, gallery_dir in pairs:
+        if not pagename.startswith(f"{gallery_dir}/"):
+            continue
+        name = pagename[len(gallery_dir) + 1 :]
+        basename = "GALLERY_HEADER.rst" if name == "index" else f"{name}.py"
+        source = f"{directory}/{examples_dir}/{basename}"
+        context["theme_source_view_link"] = f"{repo}/blob/{branch}/{source}?plain=true"
+        context["theme_source_edit_link"] = f"{repo}/edit/{branch}/{source}"
+        return
+
+
+def _landing_assets(app, pagename, templatename, context, doctree):
+    """Pages including _landing/header.html keep landing.css only."""
+    raws = doctree.findall(nodes.raw) if doctree is not None else []
+    if not any(r.get("source", "").endswith("_landing/header.html") for r in raws):
+        return
+    context["css_files"] = [
+        c for c in context["css_files"] if c.filename.endswith("landing.css")
+    ]
+    context["script_files"] = []
+    context["is_landing_page"] = True

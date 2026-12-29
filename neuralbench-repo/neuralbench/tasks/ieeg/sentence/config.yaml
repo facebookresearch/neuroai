@@ -1,0 +1,68 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
+data:
+  study:
+    source:
+      name: Jie2026Seeg
+    preprocess_text:
+      name: TextPreprocessor
+      neuro_event_type: Ieeg
+    # whole blocks (audio files), held out of every subject at once, as on
+    # ieeg/speech: sentences interleaved within a block put a quarter of the
+    # test windows on a train one, and the block alone won 0.69. Two of the
+    # blocks all 19 heard in full: 5 miss block 1, sub-08 block 7, and 2
+    # recordings stop within block 8
+    split:
+      name: PredefinedSplit
+      test_split_query: "block == 4"
+      valid_split_query: "block == 2"
+  neuro:
+    infra:
+      mem_gb: 480  # sub-08 at 16 kHz (others 2 kHz): 146 GiB in float64, x2.1 filtered
+  # Qwen3-0.6B at mid-depth, each sentence read alone
+  target:
+    name: HuggingFaceSentence
+    model_name: Qwen/Qwen3-0.6B
+    layers: 0.5
+    token_aggregation: mean
+    aggregation: trigger
+    infra:
+      cluster: !!python/name:neuralbench.config_manager.CLUSTER
+      keep_in_ram: true
+      timeout_min: 180
+      gpus_per_node: 1
+      cpus_per_task: 10
+      min_samples_per_job: 16
+  trigger_event_type: Sentence
+  group_ids:
+    stimulus_id:
+      name: LabelEncoder
+      event_types: Sentence
+      event_field: text
+      aggregation: trigger
+  start: 0.0
+  # a restored sentence runs a median 3.5 s but a twentieth past 12 s, so the
+  # window tiles the tail rather than reading only its opening
+  duration: 3.0
+  stride: 3.0
+  stride_drop_incomplete: false
+  # subject 05's recording stops within a sentence's window
+  drop_incomplete: true
+  summary_columns: [text]
+brain_model_output_size: 1024
+target_scaler:
+  dim: 1
+trainer_config.monitor: val/batch_inv_norm_rank_mean
+trainer_config.mode: max
+loss:
+  name: ClipLoss
+  norm_kind: y
+  temperature: false
+  symmetric: false
+metrics: !!python/object/apply:operator.add
+  - !!python/name:neuralbench.metric_configs.retrieval_metrics
+  - !!python/name:neuralbench.metric_configs.full_retrieval_metrics_per_item

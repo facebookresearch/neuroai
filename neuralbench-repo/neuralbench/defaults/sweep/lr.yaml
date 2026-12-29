@@ -1,0 +1,19 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
+# Every learning rate of the run times the level: the optimizer's, OneCycleLR's peak
+# (task-specific models) and TwoPhaseCosine's probe-phase peak (LP-FT, LP-LoRA).
+kind: sensitivity
+label: Learning rate
+applies_to: [foundation, task_specific]
+scale:
+  - lightning_optimizer_config.optimizer.lr
+  - lightning_optimizer_config.scheduler.kwargs.max_lr
+  - lightning_optimizer_config.scheduler.probe_lr
+levels:
+  x0.3: 0.3
+  x1: default
+  x3: 3.0

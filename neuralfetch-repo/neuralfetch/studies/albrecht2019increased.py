@@ -61,8 +61,8 @@ class Albrecht2019Increased(study.Study):
         "https://huggingface.co/datasets/jalauer/Albrecht2019/tree/main"
     )
     _SUBJECT_RUNS: dict[str, tp.Iterable[int]] = {
-        "P": set(range(101, 149)) - set((106, 118)),
-        "N": set(range(149, 181)) - set((175,)),
+        "P": set(range(101, 149)) - {106, 118},
+        "N": set(range(149, 181)) - {175},
     }
     _info: tp.ClassVar[study.StudyInfo] = study.StudyInfo(
         # on HF, the uploader placed `CC_EEG_s118_P.mat` in a `Not_used` folder
@@ -75,6 +75,10 @@ class Albrecht2019Increased(study.Study):
         data_shape=(62, 1665450),
         frequency=1000,
     )
+
+    def model_post_init(self, log__: tp.Any) -> None:
+        super().model_post_init(log__)
+        self.version = "v1"  # v1: Eeg rows read through _load_eeg (volts)
 
     def _download(self, overwrite: bool = False) -> None:
         # https://predict.cs.unm.edu/downloads.php d004
@@ -149,12 +153,13 @@ class Albrecht2019Increased(study.Study):
         # Convert trigger to str for easier parsing
         events_df["description"] = events_df["trigger"].transform(trigger_to_description)
 
-        info = study.SpecialLoader(method=self._load_raw, timeline=timeline).to_json()
+        # renamed from _load_raw: neuro caches key on this JSON, not on the version
+        info = study.SpecialLoader(method=self._load_eeg, timeline=timeline).to_json()
         eeg = dict(type="Eeg", filepath=info, start=0)
         events = pd.concat([pd.DataFrame([eeg]), events_df], ignore_index=True)
         return events
 
-    def _load_raw(self, timeline: dict[str, tp.Any]) -> mne.io.RawArray:
+    def _load_eeg(self, timeline: dict[str, tp.Any]) -> mne.io.RawArray:
         basename = self.path / "download" / "data" / timeline["subject"]
 
         chs_df = pd.read_csv(
@@ -164,6 +169,7 @@ class Albrecht2019Increased(study.Study):
             basename.with_suffix(".mat"), simplify_cells=True, variable_names=["EEG"]
         )["EEG"]
         data = mat["data"]
+        data *= 1e-6  # EEGLAB's microvolts to MNE's volts, in place
         sfreq = mat["srate"]
         info = mne.create_info(
             ch_names=list(chs_df["labels"]), sfreq=sfreq, ch_types="eeg"
@@ -171,6 +177,6 @@ class Albrecht2019Increased(study.Study):
         raw = mne.io.RawArray(data=data, info=info)
         eog_channels = [ch for ch in raw.ch_names if ch.startswith("VEOG")]
         if eog_channels:
-            raw.set_channel_types({ch: "eog" for ch in eog_channels})
+            raw.set_channel_types(dict.fromkeys(eog_channels, "eog"))
         raw.set_montage("standard_1005", on_missing="ignore")
         return raw

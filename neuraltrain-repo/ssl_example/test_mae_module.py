@@ -16,7 +16,7 @@ from torch.utils.data import DataLoader, Dataset
 
 from neuraltrain.models.common import INVALID_POS_VALUE, FourierEmb
 from neuraltrain.models.mae import MaeEncoder
-from neuraltrain.models.transformer import TransformerEncoder
+from neuraltrain.models.transformer import TitanTransformer
 from neuraltrain.optimizers.base import LightningOptimizer
 
 from .mae_module import MaeModule, random_mask
@@ -59,12 +59,10 @@ def _collate(windows: list[torch.Tensor]) -> _Batch:
 
 def _build_module() -> MaeModule:
     config = MaeEncoder(
-        dim=32,
+        dim=64,
         patch_size=PATCH_SIZE,
         channel_emb_config=FourierEmb(n_freqs=2, n_dims=3),
-        transformer_config=TransformerEncoder(
-            heads=2, depth=1, rotary_pos_emb=False, attn_dropout=0.0
-        ),
+        transformer_config=TitanTransformer(heads=2, depth=1, pos_embed="none"),
     )
     return MaeModule(
         model=config.build(n_outputs=None),

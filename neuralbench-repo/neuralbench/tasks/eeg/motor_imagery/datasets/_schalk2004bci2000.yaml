@@ -1,0 +1,31 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
+# unvalidated: participants look at the target at the screen edge (frontal EOG proxy 54%, chance 25%); removing it costs 11-24 points
+data:
+  study:
+    source:
+      name: Schalk2004Bci2000
+    remove_bad_subjects:
+      name: QueryEvents
+      query: "~subject.isin(['Schalk2004Bci2000/S088', 'Schalk2004Bci2000/S092', 'Schalk2004Bci2000/S100'])"
+    keep_imagery_events:
+      name: QueryEvents
+      query: "(type == 'Eeg') | (~description.isna() & description.str.startswith('imagery_'))"
+  target:
+    =replace=: true
+    name: LabelEncoder
+    event_types: Action
+    event_field: description
+    return_one_hot: true
+    aggregation: trigger
+  trigger_event_type: Action  # the study files EEGMMIDB's imagery cues as Action events
+  duration: 3.0  # the target, and the imagery, end 4.1 s after the cue
+  summary_columns: [description]
+# left fist / right fist / both fists / both feet: all of EEGMMIDB's imagery
+brain_model_output_size: &brain_model_output_size 4
+metrics: !!python/object/apply:neuralbench.metric_configs.get_classification_metric_configs
+  - *brain_model_output_size
