@@ -1,0 +1,57 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
+# mni6_96 (defaults/fmri/spaces/mni6_96.yaml) on NOD's images: the MNI152NLin6Asym 2 mm volume of fMRIPrep's
+# tree, which has every ImageNet run. Replacing data.neuro drops the task's 2 s hemodynamic delay
+# (neuro.offset), so it becomes the crop step's offset.
+data:
+  study:
+    select_derivatives:
+      =after=: source
+      name: QueryEvents
+      query: 'type != "Fmri" or derivatives_folder == "derivatives/fmriprep"'
+    filter_fmri_space:
+      name: QueryEvents
+      query: 'type != "Fmri" or (space == "MNI152NLin6Asym" and filepath.str.contains("_res-2_"))'
+  neuro:
+    =replace=: true
+    name: FmriPipeline
+    pipeline:
+      =replace=: true
+      read:
+        name: FmriRead
+      mask:
+        name: FmriMask
+        mask: MNI152NLin6Asym
+        resolution: 2
+      clean:
+        name: FmriClean
+      resample:
+        name: FmriResample
+        frequency: 1.0
+      crop:
+        name: Crop
+        offset: 2
+      unmask:
+        name: FmriUnmask
+      flip:
+        name: FmriFlip
+        axis: 0
+      crop_or_pad:
+        name: FmriCropOrPad
+        widths: [[3, 2], [-7, -6], [3, 2]]  # 91 x 109 x 91 -> 96 x 96 x 96, as SwiFT's authors
+    # masking and cleaning run on CPU, like the fMRI extractor of defaults/fmri/config.yaml
+    infra:
+      backend: Auto
+      folder: !!python/name:neuralbench.config_manager.CACHE_DIR
+      account: !!python/name:neuralbench.config_manager.SLURM_ACCOUNT
+      partition: !!python/name:neuralbench.config_manager.SLURM_CPU_PARTITION
+      qos: !!python/name:neuralbench.config_manager.SLURM_CPU_QOS
+      gpus_per_node: 0
+      cpus_per_task: !!python/name:neuralbench.config_manager.N_CPUS
+      timeout_min: 180
+      min_items_per_job: 4
+      max_jobs: 256

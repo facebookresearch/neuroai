@@ -1,0 +1,28 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
+# Momenian2024PetitEeg (LPPHK) presents the audiobook as back-to-back sentence
+# wavs (~2 s each), so most windows span several Audio events: sum them in time
+# instead of keeping only the first one. For the same reason, windows of
+# adjacent sentences overlap, so splits are made by presentation block (four
+# blocks, ~1 min of silence apart) rather than by sentence.
+data:
+  study:
+    =replace=: true
+    source:
+      name: Momenian2024PetitEeg
+    filter_event_types:
+      name: QueryEvents
+      query: "type in ['Eeg', 'Audio', 'Word']"
+    split:
+      name: PredefinedSplit
+      event_type: Word
+      test_split_query: "block == 3"
+      col_name: split
+      valid_split_by: block
+      valid_split_ratio: 0.2  # one of the three training blocks
+      valid_random_state: 33
+  target.extractor.aggregation: sum

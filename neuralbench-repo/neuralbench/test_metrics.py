@@ -10,6 +10,7 @@ import pytest
 import torch
 
 import neuralbench  # noqa: F401  # registers BinnedMAE config
+from neuralbench.metric_configs import get_per_group_classification_metric_configs
 from neuralbench.metrics import BinnedMAE
 from neuraltrain.metrics.base import BaseMetric
 
@@ -93,19 +94,47 @@ def test_binned_mae_invalid_weights(weights):
 def test_wbmae_per_stream_metric():
     config = {
         "log_name": "wbmae_stream_mean",
-        "name": "GroupedMetric",
+        "name": "PerGroupMetric",
         "metric_name": "BinnedMAE",
         "kwargs": {
             "bin_boundaries": [0.0, 40.0, 90.0, 300.0, 600.0],
             "bin_weights": [10.0, 5.0, 3.0, 1.0],
         },
         "reduction": "mean",
+        "group_by": "stream_id",
     }
     metric = BaseMetric.model_validate(config).build()
     preds = torch.tensor([10.0, 500.0, 0.0])
     targets = torch.tensor([5.0, 400.0, 30.0])
-    metric.update(preds, targets, torch.tensor([0, 0, 1]))
+    metric.update(preds, targets, {"stream_id": torch.tensor([0, 0, 1])})
     assert float(metric.compute()) == pytest.approx((150 / 11 + 30) / 2)
+
+
+def test_frame_regression_metrics_per_recording() -> None:
+    from neuralbench.metric_configs import frame_regression_metrics_per_recording
+
+    metrics = {
+        m["log_name"]: BaseMetric.model_validate(m).build()
+        for m in frame_regression_metrics_per_recording
+    }
+    gen = torch.Generator().manual_seed(0)
+    signal = torch.randn(200, 3, generator=gen)
+    recording = torch.arange(200) // 50
+    offset = 10.0 * recording.unsqueeze(1).float()
+    target = signal + offset
+    # each recording's mean, with no within-recording information
+    group_mean = offset + 1e-3 * torch.randn(200, 3, generator=gen)
+    metrics["pearsonr"].update(group_mean, target, {"timeline_id": recording})
+    metrics["pearsonr_pooled"].update(group_mean, target)
+    assert float(metrics["pearsonr_pooled"].compute()) > 0.9
+    assert abs(float(metrics["pearsonr"].compute())) < 0.1
+    # within-recording tracking scores the same either way once offsets are known
+    pearsonr = next(
+        m for m in frame_regression_metrics_per_recording if m["log_name"] == "pearsonr"
+    )
+    metric = BaseMetric.model_validate(pearsonr).build()
+    metric.update(signal, target, {"timeline_id": recording})
+    assert float(metric.compute()) == pytest.approx(1.0, abs=1e-5)
 
 
 def test_binned_mae_resolves_via_basemetric_discriminator():
@@ -119,3 +148,20 @@ def test_binned_mae_resolves_via_basemetric_discriminator():
     )
     assert type(cfg).__name__ == "BinnedMAE"
     assert isinstance(cfg.build(), BinnedMAE)
+
+
+def test_per_group_classification_metrics_score_a_group_constant_at_chance():
+    # each session predicted as its own majority class
+    target = torch.tensor([1, 1, 1, 0, 0, 0, 0, 1])
+    groups = {"timeline_id": torch.tensor([0, 0, 0, 0, 1, 1, 1, 1])}
+    preds = torch.tensor([[0.2, 0.8]] * 4 + [[0.8, 0.2]] * 4)
+    scores = {}
+    for config in get_per_group_classification_metric_configs(2):
+        if config["log_name"] in ("bal_acc", "auroc", "bal_acc_pooled", "auroc_pooled"):
+            metric = BaseMetric.model_validate(config).build()
+            grouped = config["name"] == "PerGroupMetric"
+            metric.update(preds, target, *((groups,) if grouped else ()))
+            scores[config["log_name"]] = float(metric.compute())
+    assert scores == pytest.approx(
+        {"bal_acc": 0.5, "auroc": 0.5, "bal_acc_pooled": 0.75, "auroc_pooled": 0.75}
+    ), "knowing the session should earn nothing per session, but does pooled"

@@ -1,0 +1,101 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
+# fmri/music: retrieve the music heard in 8 s windows, as fmri/speech.
+data:
+  study:
+    source:
+      name: Sachs2025Emotions
+    # MNI152NLin6Asym 2 mm volumes (the fmriprep-mni6cifti tree) for the mni2* spaces;
+    # spaces/fsaverage5.yaml picks the GIFTIs
+    filter_fmri_space:
+      name: QueryEvents
+      query: 'type != "Fmri" or (space == "MNI152NLin6Asym" and filepath.str.contains("_res-2_"))'
+    # each participant hears one version of composition A and one of composition B, each from
+    # the same time in its run, so within a composition a window's time gives its segment away:
+    # models train on composition A and are tested on composition B, every participant included
+    # (the versions of a composition reorder shared motifs); validation is composition A of
+    # held-out participants. _music_swapped_compositions is the reverse, scored with this task
+    # (TASK_FOLDS)
+    split:
+      name: SklearnSplit
+      split_by: subject
+      valid_split_ratio: 0.2
+      test_split_ratio: 0.2
+      valid_random_state: 33
+      test_random_state: 33
+    heldout_composition_test:
+      name: CreateColumn
+      column: split
+      on_column_exists: ignore
+      query_row: 'composition == "B"'
+      query_value: test
+    heldout_composition_train:
+      name: CreateColumn
+      column: split
+      on_column_exists: ignore
+      query_row: 'composition == "A" and split == "test"'
+      query_value: train
+    modality:
+      name: QueryEvents
+      query: 'type in ["Fmri", "Audio"]'
+  neuro:
+    offset: 5  # the hemodynamic delay, as on fmri/speech
+    allow_missing: true
+  target:
+    =replace=: true
+    name: TimeAggregatedExtractor
+    time_aggregation: mean
+    n_groups_concat: 4
+    extractor:
+      # w2v-BERT 2.0 as in TRIBE (neuralset.presets audio_w2vbert_2hz), as fmri/speech
+      name: Wav2VecBert
+      model_name: facebook/w2v-bert-2.0
+      layers: 0.6666666666666666  # 2/3
+      frequency: 2.0
+      context: {duration: 30.0, overlap: 0.2, causal: false}
+      aggregation: first
+      infra:
+        cluster: !!python/name:neuralbench.config_manager.CLUSTER
+        keep_in_ram: false
+        slurm_partition: !!python/name:neuralbench.config_manager.SLURM_PARTITION
+        slurm_account: !!python/name:neuralbench.config_manager.SLURM_ACCOUNT
+        slurm_qos: !!python/name:neuralbench.config_manager.SLURM_EXTRACTOR_QOS
+        folder: !!python/name:neuralbench.config_manager.CACHE_DIR
+        cpus_per_task: !!python/name:neuralbench.config_manager.N_CPUS
+        timeout_min: 180
+        min_samples_per_job: 1
+  trigger_event_type: Audio
+  group_ids:
+    stimulus_id:
+      name: WindowStimulusId
+      event_types: Audio
+  start: 0.0
+  duration: 8.0
+  stride: 8.0
+  drop_incomplete: true
+  summary_columns: [audio_version]
+# 8 s at TR = 1.5 s: round(5.33) = 5 TRs
+brain_model_config:
+  n_repetition_times: 5
+default_space: fsaverage5
+available_spaces: [mni2fsaverage4, mni2fsaverage5, mni2fsaverage6, mni2schaefer100,
+                   mni2difumo64, schaefer400_tians3, schaefer400x7_tians3, schaefer400x17,
+                   mni6_96, cifti2flat, fslr32k, mni2brainnetome246]
+brain_model_output_size: 4096
+target_scaler:
+  dim: 1
+trainer_config.monitor: val/batch_inv_norm_rank_mean
+trainer_config.mode: max
+loss:
+  name: ClipLoss
+  norm_kind: y
+  temperature: false
+  symmetric: false
+# per item: test participants hear the same moments, so their predictions average
+metrics: !!python/object/apply:operator.add
+  - !!python/name:neuralbench.metric_configs.retrieval_metrics
+  - !!python/name:neuralbench.metric_configs.full_retrieval_metrics_per_item

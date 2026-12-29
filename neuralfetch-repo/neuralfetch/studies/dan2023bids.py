@@ -16,7 +16,6 @@ from neuralset.events import study
 
 
 class Dan2023Bids(study.Study):
-    url: tp.ClassVar[str] = "https://zenodo.org/records/10259996"
     """CHB-MIT: EEG recordings during seizure monitoring in pediatric participants.
 
     This BIDS-formatted version of the CHB-MIT Scalp EEG Database contains long-term
@@ -43,6 +42,8 @@ class Dan2023Bids(study.Study):
         - Channels are bipolar (double banana montage); each is positioned at its
           first electrode in MNE's ``standard_1020`` montage (Fp1-F7 at Fp1).
     """
+
+    url: tp.ClassVar[str] = "https://zenodo.org/records/10259996"
 
     aliases: tp.ClassVar[tuple[str, ...]] = ("CHB-MIT Scalp EEG Database", "CHB-MIT")
 
@@ -84,31 +85,31 @@ class Dan2023Bids(study.Study):
         frequency=256,
     )
     _SUBJECT_RUNS: tp.ClassVar[dict[str, list[list[int]]]] = {
-        "01": [list(range(0, 42)), list(range(0, 33))],
-        "02": [list(range(0, 36))],
-        "03": [list(range(0, 38))],
-        "04": [list(range(0, 42))],
-        "05": [list(range(0, 39))],
-        "06": [list(range(0, 18))],
-        "07": [list(range(0, 19))],
-        "08": [list(range(0, 20))],
-        "09": [list(range(0, 19))],
-        "10": [list(range(0, 25))],
-        "11": [list(range(0, 35))],
-        "12": [list(range(0, 24))],
-        "13": [list(range(0, 33))],
-        "14": [list(range(0, 26))],
-        "15": [list(range(0, 40))],
-        "16": [list(range(0, 19))],
-        "17": [list(range(0, 21))],
-        "18": [list(range(0, 36))],
-        "19": [list(range(0, 30))],
-        "20": [list(range(0, 29))],
+        "01": [list(range(42)), list(range(33))],
+        "02": [list(range(36))],
+        "03": [list(range(38))],
+        "04": [list(range(42))],
+        "05": [list(range(39))],
+        "06": [list(range(18))],
+        "07": [list(range(19))],
+        "08": [list(range(20))],
+        "09": [list(range(19))],
+        "10": [list(range(25))],
+        "11": [list(range(35))],
+        "12": [list(range(24))],
+        "13": [list(range(33))],
+        "14": [list(range(26))],
+        "15": [list(range(40))],
+        "16": [list(range(19))],
+        "17": [list(range(21))],
+        "18": [list(range(36))],
+        "19": [list(range(30))],
+        "20": [list(range(29))],
         # subject 21 in the original study was actually
         # the second session of subject 1.
-        "22": [list(range(0, 31))],
-        "23": [list(range(0, 9))],
-        "24": [list(range(0, 22))],
+        "22": [list(range(31))],
+        "23": [list(range(9))],
+        "24": [list(range(22))],
     }
 
     def _download(self, overwrite: bool = False) -> None:

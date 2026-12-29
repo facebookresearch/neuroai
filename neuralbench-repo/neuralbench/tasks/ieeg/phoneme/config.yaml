@@ -1,0 +1,59 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
+# Which phoneme was heard?  Jie2026Seeg's Mandarin audiobook: pinyin initials and
+# toned finals (e.g. ``i4``) as the phonemes.
+
+data:
+  study:
+    source:
+      name: Jie2026Seeg
+    # the 28 of 246 units heard fewer than 20 times, and inr1 and iu6, heard only in
+    # the held-out blocks; by name so that a debug subset keeps the same classes
+    keep_phonemes:
+      name: QueryEvents
+      query: >-
+        type in ['Ieeg', 'Phoneme'] and text not in [' f', 'ai6', 'anr3', 'ar4', 'dan4',
+        'enr1', 'enr2', 'enr4', 'fang2', 'ia2', 'ie6', 'inr1', 'iong2', 'iu5', 'iu6',
+        'iur3', 'ong5', 'or1', 'our2', 'ua3', 'uai1', 'uai6', 'uang3', 'uar1', 'uar4',
+        'unr3', 'uor3', 'van6', 've5', 've6']
+    # whole blocks, as on ieeg/word and ieeg/sentence: with sentences split inside
+    # blocks, the train phonemes within +-15 s of a test one won 3.7x chance
+    split:
+      name: PredefinedSplit
+      test_split_query: "block == 4"
+      valid_split_query: "block == 2"
+  neuro:
+    infra:
+      mem_gb: 480  # sub-08 at 16 kHz (others 2 kHz): 146 GiB in float64, x2.1 filtered
+  target:
+    =replace=: true
+    name: LabelEncoder
+    event_types: Phoneme
+    event_field: text
+    return_one_hot: true
+    aggregation: trigger
+  trigger_event_type: Phoneme
+  start: 0.0
+  duration: 1.0
+  # subject 05's recording stops within a window
+  drop_incomplete: true
+  summary_columns: [text]
+compute_class_weights: true
+brain_model_output_size: &brain_model_output_size 216
+trainer_config.monitor: val/bal_acc
+trainer_config.mode: max
+# no label smoothing: CrossEntropyLoss weights the smoothing term by the class
+# weights too, and the balanced weights span 0.34 to 88 on one dataset, so
+# with smoothing 0.1 a constant prediction is ~10x more likely on the rarest
+# phoneme than on the most frequent one (as on typing, where models collapsed
+# onto the rarest key).  Class weights alone keep the constant optimum uniform.
+loss:
+  name: CrossEntropyLoss
+  kwargs:
+    label_smoothing: 0.0
+metrics: !!python/object/apply:neuralbench.metric_configs.get_classification_metric_configs
+  - *brain_model_output_size

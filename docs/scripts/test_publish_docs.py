@@ -14,11 +14,14 @@ _SOURCE = "https://github.com/facebookresearch/neuroai/blob/main/x.py"
 
 
 def _build(path: Path, marker: str) -> Path:
-    for rel in ["index.html", "sub/page.html"]:
+    for rel in ["index.html", "publications.html", "packages.html", "sub/page.html"]:
         (path / rel).parent.mkdir(parents=True, exist_ok=True)
         (path / rel).write_text(
             f'<html><head></head><a href="{_SOURCE}">{marker}</a></html>'
         )
+    (path / "_static").mkdir()
+    for asset in ("landing.css", "landing.js"):
+        (path / "_static" / asset).write_text(marker, encoding="utf8")
     (path / "objects.inv").write_text(marker)
     return path
 
@@ -28,13 +31,24 @@ def test_publish(tmp_path: Path) -> None:
     (site / "neuralset").mkdir(parents=True)
     (site / "neuralset/index.html").write_text("legacy")
     (site / "CNAME").write_text("docs.example.org")
-    publish(site, _build(tmp_path / "main", "main"), "main")
+    (site / "index.html").write_text("stable/index.html", encoding="utf8")
+    main = _build(tmp_path / "main", "main")
+    publish(site, main, "main")
+    assert (site / "index.html").read_bytes() == (main / "index.html").read_bytes()
     assert (site / "neuralset/index.html").read_text() == "legacy", "kept until a release"
     page = (site / "dev/sub/page.html").read_text()
     assert 'src="../../version_switcher.js" data-version="dev"' in page
     assert _SOURCE in page and "noindex" in page
     publish(site, _build(tmp_path / "v041", "v0.4.1"), "v0.4.1")
     publish(site, _build(tmp_path / "v032", "v0.3.2"), "v0.3.2")  # backport
+    for rel in (
+        "index.html",
+        "publications.html",
+        "packages.html",
+        "_static/landing.css",
+        "_static/landing.js",
+    ):
+        assert (site / rel).read_bytes() == (main / rel).read_bytes(), rel
     assert json.loads((site / "versions.json").read_text()) == {
         "stable": "0.4",
         "versions": ["dev", "0.4", "0.3"],

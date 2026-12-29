@@ -12,10 +12,11 @@ from .base import BaseBrainModelConfig
 
 
 class Green(BaseBrainModelConfig):
-    """
-    Reference: GREEN: A lightweight architecture using learnable
-    wavelets and Riemannian geometry for biomarker exploration with EEG signals.
-    See https://arxiv.org/pdf/1808.00158.
+    """GREEN: learnable wavelets, then Riemannian layers on their covariances.
+
+    Reference: Paillard et al., "GREEN: A lightweight architecture using learnable
+    wavelets and Riemannian geometry for biomarker exploration with EEG signals",
+    Patterns (2025), https://doi.org/10.1016/j.patter.2025.101182.
 
     Parameters
     ----------

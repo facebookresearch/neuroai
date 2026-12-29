@@ -1,0 +1,36 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
+# MS-SiT trained from scratch on fsaverage surfaces: SiT's patches of the
+# icosphere-4 triangles (6 fsaverage5 or 15 fsaverage6 vertices, the mesh read
+# from the input vertex count), frames as channels.  fs_LR's grids do not nest
+# by 4.
+compatible_spaces: [fsaverage5, fsaverage6, mni2fsaverage5, mni2fsaverage6]
+brain_model_config:
+  =replace=: true
+  name: MSSiTConfig
+  # windows of neighboring triangles (the released windows take tokens 64 apart)
+  window_order: net
+  # fixed sin-cos codes, as SiT's (the authors' configuration has none): without
+  # one no token carries its place on the cortex
+  position_embedding: sin-cos
+  # the authors' shifted windows (MSSiT_shifted): every second block shifts its
+  # windows by a quarter window
+  shifted_attention: true
+  # the wrapper averages the tokens: each hemisphere's features stay apart
+  concat_hemispheres: true
+downstream_model_wrapper:
+  model_output_key: null
+  aggregation: mean
+  probe_config: linear
+lightning_optimizer_config:
+  optimizer:
+    lr: 1.0e-4
+    kwargs:
+      weight_decay: 0.0
+  scheduler:
+    kwargs:
+      max_lr: 1.0e-4

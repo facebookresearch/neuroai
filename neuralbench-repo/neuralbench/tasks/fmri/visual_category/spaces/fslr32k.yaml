@@ -1,0 +1,23 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
+# fslr32k (neuralbench/defaults/fmri/spaces/fslr32k.yaml) on NSD's fMRIPrep CIFTI 91k
+# (derivatives/fmriprep-mni6cifti has every NSD core run; the task's DeepPrep tree has none)
+data:
+  study:
+    select_derivatives:
+      query: 'type != "Fmri" or derivatives_folder == "derivatives/fmriprep-mni6cifti"'
+    filter_fmri_space:
+      name: QueryEvents
+      query: 'type != "Fmri" or space in ["CIFTI", "fsLR"]'
+  neuro:
+    from_space: null
+    projection:
+      =replace=: true
+      name: CiftiProjector
+      selected_rois: [cortex]
+    infra:
+      keep_in_ram: false

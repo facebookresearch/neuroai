@@ -1,41 +1,12 @@
 API Reference
 =============
 
-Core
-----
-
-.. currentmodule:: neuralbench.main
-
-.. autosummary::
-   :toctree: generated/
-   :nosignatures:
-
-   Data
-   Experiment
-   BenchmarkAggregator
-
-.. currentmodule:: neuralbench.data
-
-.. autosummary::
-   :toctree: generated/
-   :nosignatures:
-
-   get_default_dataloaders
-
-.. currentmodule:: neuralbench.pl_module
-
-.. autosummary::
-   :toctree: generated/
-   :nosignatures:
-
-   BrainModule
-
 Running the benchmark
 ---------------------
 
-Three entry points onto the same experiments -- the ``neuralbench`` command, the
-same selections from Python, and one model you built over a selection.  They are
-compared in the :doc:`quickstart <auto_examples/quickstart/index>`.
+Three entry points onto the same experiments: the ``neuralbench`` command, the
+same selections from Python, and a model of your own over a selection. The
+:doc:`quickstart <auto_examples/quickstart/index>` compares them.
 
 .. currentmodule:: neuralbench
 
@@ -48,56 +19,40 @@ compared in the :doc:`quickstart <auto_examples/quickstart/index>`.
    check_model
    evaluate_model
 
-Events Transforms
------------------
+Experiments and results
+-----------------------
 
-.. currentmodule:: neuralbench.transforms
-
-.. autosummary::
-   :toctree: generated/
-   :nosignatures:
-
-   TextPreprocessor
-   SklearnSplit
-   CrossValidationSplit
-   SimilaritySplit
-   PredefinedSplit
-   CropSleepRecordings
-   CropTimelines
-   AddDefaultEvents
-   OffsetEvents
-
-Callbacks
----------
-
-.. currentmodule:: neuralbench.callbacks
+.. currentmodule:: neuralbench.main
 
 .. autosummary::
    :toctree: generated/
    :nosignatures:
 
-   TestFullRetrievalMetrics
-   RecordingLevelEval
-   PlotConfusionMatrix
-   PlotRegressionVectors
-   plot_confusion_matrix
+   Experiment
 
-Utilities
----------
-
-.. currentmodule:: neuralbench.utils
+.. currentmodule:: neuralbench.data
 
 .. autosummary::
    :toctree: generated/
    :nosignatures:
 
-   TrainerConfig
-   load_checkpoint
-   compute_class_weights_from_dataset
-   make_weighted_sampler
+   Data
 
-Modules
--------
+.. currentmodule:: neuralbench.aggregator
+
+.. autosummary::
+   :toctree: generated/
+   :nosignatures:
+
+   BenchmarkAggregator
+
+.. currentmodule:: neuralbench.pl_module
+
+.. autosummary::
+   :toctree: generated/
+   :nosignatures:
+
+   BrainModule
 
 .. currentmodule:: neuralbench.modules
 
@@ -108,8 +63,74 @@ Modules
    DownstreamWrapper
    DownstreamWrapperModel
 
-Configuration
--------------
+Data loading
+------------
+
+.. currentmodule:: neuralbench.data
+
+.. autosummary::
+   :toctree: generated/
+   :nosignatures:
+
+   get_default_dataloaders
+
+.. currentmodule:: neuralbench.samplers
+
+.. autosummary::
+   :toctree: generated/
+   :nosignatures:
+
+   BaseSampler
+   ClassificationSampler
+   RegressionBinSampler
+   MinSamplesSampler
+   make_weighted_sampler
+   make_regression_bin_sampler
+
+Event transforms
+----------------
+
+.. currentmodule:: neuralbench.transforms
+
+.. autosummary::
+   :toctree: generated/
+   :nosignatures:
+
+   SklearnSplit
+   CrossValidationSplit
+   DeterministicSplit
+   SimilaritySplit
+   PredefinedSplit
+   CropSleepRecordings
+   CropTimelines
+   OffsetEvents
+   TextPreprocessor
+
+Callbacks
+---------
+
+.. currentmodule:: neuralbench.callbacks
+
+.. autosummary::
+   :toctree: generated/
+   :nosignatures:
+
+   PlotConfusionMatrix
+   PlotRegressionVectors
+   plot_confusion_matrix
+
+Utilities and configuration
+---------------------------
+
+.. currentmodule:: neuralbench.utils
+
+.. autosummary::
+   :toctree: generated/
+   :nosignatures:
+
+   TrainerConfig
+   load_checkpoint
+   compute_class_weights_from_dataset
 
 .. currentmodule:: neuralbench.config_manager
 

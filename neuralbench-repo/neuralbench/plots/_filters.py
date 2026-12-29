@@ -4,14 +4,7 @@
 # This source code is licensed under the license found in the
 # LICENSE file in the root directory of this source tree.
 
-"""DataFrame filters shared across the plots package.
-
-These two helpers replace ~7 copies of the same one-liner that picks
-out tasks with more than one dataset, and the per-task "core" dataset
-filter that several of the multi-dataset analyses depend on.
-"""
-
-from __future__ import annotations
+"""Result-frame filters: multi-dataset tasks and each task's default dataset."""
 
 import warnings
 
@@ -20,46 +13,51 @@ import pandas as pd
 from neuralbench.plots._task_metadata import default_studies_per_task
 
 
-def multi_dataset_tasks(df: pd.DataFrame, *, threshold: int = 2) -> list[str]:
-    """Return task names with at least *threshold* distinct datasets.
-
-    ``df`` must have ``task_name`` and ``dataset_name`` columns; the
-    helper returns ``[]`` if either column is missing or no task meets
-    the threshold.
-    """
-    if "task_name" not in df.columns or "dataset_name" not in df.columns:
+def multi_dataset_tasks(df: pd.DataFrame) -> list[str]:
+    """Tasks with at least two datasets (none without a ``dataset_name`` column)."""
+    if "dataset_name" not in df.columns:
         return []
     counts = df.groupby("task_name")["dataset_name"].nunique()
-    return counts[counts >= threshold].index.tolist()
+    return counts[counts >= 2].index.tolist()
 
 
-def filter_core_dataset(df: pd.DataFrame) -> pd.DataFrame:
+def filter_core_dataset(df: pd.DataFrame, device: str | None = None) -> pd.DataFrame:
     """Keep only the core (default) dataset for each task.
 
-    A few task names (notably ``image``) are registered under multiple
-    devices with different default studies; rows whose ``dataset_name``
-    matches *any* of the per-device defaults are retained so cross-device
-    plots don't accidentally drop one modality.
+    With *device*, the defaults are that device's; without it, rows whose
+    ``dataset_name`` matches *any* device's default for the task are kept
+    (``image`` and ``sleep_stage``, for one, have a default per device).
+    A task whose results lie only on other datasets than its default is
+    left out, with a warning, rather than standing in for the core
+    dataset; tasks without a known default keep their only dataset, or
+    the first one.
     """
     if "dataset_name" not in df.columns:
         return df
-    default_studies = default_studies_per_task()
+    default_studies = default_studies_per_task(device=device)
     masks = []
     for task, group in df.groupby("task_name"):
-        if group["dataset_name"].nunique() <= 1:
-            masks.append(group.index)
-        else:
-            core_studies = default_studies.get(str(task), [])
+        core_studies = default_studies.get(str(task), [])
+        if core_studies:
             selected = group[group["dataset_name"].isin(core_studies)].index
             if selected.empty:
-                first_ds = group["dataset_name"].iloc[0]
+                others = sorted(group["dataset_name"].unique())
                 warnings.warn(
-                    f"No default study for multi-dataset task {task!r}; "
-                    f"falling back to first dataset {first_ds!r}.",
+                    f"No result on the default dataset of {task!r} ({core_studies}), "
+                    f"only on {others}: left out of NeuralBench (default datasets).",
                     stacklevel=2,
                 )
-                selected = group[group["dataset_name"] == first_ds].index
-            masks.append(selected)
+        elif group["dataset_name"].nunique() <= 1:
+            selected = group.index
+        else:
+            first_ds = group["dataset_name"].iloc[0]
+            warnings.warn(
+                f"No default study for multi-dataset task {task!r}; "
+                f"falling back to first dataset {first_ds!r}.",
+                stacklevel=2,
+            )
+            selected = group[group["dataset_name"] == first_ds].index
+        masks.append(selected)
     if not masks:
         return df
     keep = masks[0]

@@ -1,0 +1,58 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
+# Toddlers and preschoolers with autism vs typically developing (Nm000783; Piatti),
+# solo and responding-to-joint-attention video trials (codes 7, 8).
+# Unvalidated. Retry pilot (Nov 20 2026; 5 participant folds x 3 seeds, all 35
+# participants tested): window / participant balanced accuracy, covariance 0.72 / 0.72,
+# fNIRS-CNN1D 0.60 / 0.75, fNIRS-PreT 0.59 / 0.70. But an untrained model reaches a
+# participant AUROC of 0.79, per-channel acquisition features alone 0.62, motion (more
+# in the autistic children) alone 0.65-0.69, the models' outputs follow motion, and the
+# windows before onset decode as well. No age or sex in the deposit.
+
+data:
+  study:
+    source:
+      name: Nm000783
+    select_trials:
+      name: QueryEvents
+      query: "type == 'Fnirs' or description.isin(['7', '8'])"
+    label_group:
+      name: CreateColumn
+      column: group
+      query_row: "subject.str.split('/').str[-1].str.startswith('asd')"
+      default_value: td
+      query_value: asd
+    split:
+      name: SklearnSplit
+      split_by: subject
+      valid_split_ratio: 0.2
+      test_split_ratio: 0.2
+      valid_random_state: 33
+      test_random_state: 33
+      stratify_by: group
+  target:
+    =replace=: true
+    name: LabelEncoder
+    event_types: Stimulus
+    event_field: group
+    predefined_mapping: {td: 0, asd: 1}
+    return_one_hot: true
+    aggregation: trigger
+  trigger_event_type: Stimulus
+  start: 0.0
+  duration: 16.0
+  summary_columns: [group]
+compute_class_weights: true
+brain_model_output_size: &brain_model_output_size 2
+trainer_config.monitor: val/bal_acc
+trainer_config.mode: max
+loss:
+  name: CrossEntropyLoss
+  kwargs:
+    label_smoothing: 0.1
+metrics: !!python/object/apply:neuralbench.metric_configs.get_classification_metric_configs
+  - *brain_model_output_size

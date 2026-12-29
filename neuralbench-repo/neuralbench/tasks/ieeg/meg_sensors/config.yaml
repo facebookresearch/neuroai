@@ -1,0 +1,73 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
+# MEG recorded simultaneously with the STN LFP window (Rassoulou2024Exploring)
+
+data:
+  study:
+    source:
+      name: Rassoulou2024Exploring
+    # whole runs held out: rest leads each run, so a chronological cut tests on movement
+    split:
+      name: SklearnSplit
+      split_by: timeline
+      valid_split_ratio: 0.2
+      test_split_ratio: 0.2
+      valid_random_state: 33
+      test_random_state: 33
+  # 3 runs of 22-32 s are shorter than the 0.1 Hz high-pass's 33 s
+  neuro:
+    on_filter_too_long: drop
+  target:
+    =replace=: true
+    name: TimeAggregatedExtractor
+    time_aggregation: mean
+    # 100 ms bins x 101 gradiometers x 5 bands = 5050 outputs
+    n_groups_concat: 10
+    extractor:
+      name: MegSpectrogram
+      # a gradiometer per site but MEG0132 (bad in 16/20); mags without SSS: room field
+      picks: MEG(?!0132)\d{3}2
+      # log-power of 0.5 s windows every 100 ms of the 100 Hz signal
+      frequency: 10.0
+      raw_frequency: 100.0
+      hop_to_window_duration_ratio: 0.2
+      # half a window of the recording around each chunk, for its edge frames
+      context: 0.25
+      # delta, theta, alpha, beta, gamma
+      bands: [[0.5, 4.0], [4.0, 8.0], [8.0, 13.0], [13.0, 30.0], [30.0, 40.0]]
+      filter:
+        - 0.5
+        - 40.0
+      notch_filter: 50.0
+      baseline: null
+      scaler: RobustScaler
+      clamp: 20.0
+      store_dtype: float16
+      infra:
+        cluster: !!python/name:neuralbench.config_manager.CLUSTER
+        folder: !!python/name:neuralbench.config_manager.CACHE_DIR
+        keep_in_ram: true
+        slurm_partition: !!python/name:neuralbench.config_manager.SLURM_CPU_PARTITION
+        slurm_account: !!python/name:neuralbench.config_manager.SLURM_ACCOUNT
+        slurm_qos: !!python/name:neuralbench.config_manager.SLURM_CPU_QOS
+        timeout_min: 180
+        cpus_per_task: 10
+        min_samples_per_job: 8
+  # one Meg event per 5-15 min run -> 1 s windows
+  trigger_event_type: Meg
+  start: 0.0
+  duration: 1.0
+  stride: 1.0
+  stride_drop_incomplete: true
+brain_model_output_size: 5050
+target_scaler:
+  dim: 1
+trainer_config.monitor: val/pearsonr
+trainer_config.mode: max
+loss:
+  name: MSELoss
+metrics: !!python/name:neuralbench.metric_configs.frame_regression_metrics_per_recording
