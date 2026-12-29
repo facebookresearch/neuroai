@@ -654,6 +654,7 @@ def _fnirs_entry(
     name: str,
     family: Literal["classic", "foundation"],
     year: int,
+    release: str,
     architecture: str,
 ) -> ModelEntry:
     return ModelEntry(
@@ -661,6 +662,7 @@ def _fnirs_entry(
         family=family,
         device="fnirs",
         year=year,
+        release=release,
         config_name=name,
         cli_name=name.lower(),
         architecture=architecture,
@@ -1026,10 +1028,10 @@ MODELS: list[ModelEntry] = [
         backbone_subtract=("final_layer",),
     ),
     # Additional braindecode fNIRS classic architectures
-    _fnirs_entry("FNIRSStatNet", "classic", 2016, "MLP"),
-    _fnirs_entry("FNIRSLSTM", "classic", 2020, "Recurrent"),
-    _fnirs_entry("FNIRSMLP", "classic", 2023, "MLP"),
-    _fnirs_entry("FNIRSGCN", "classic", 2023, "Graph"),
+    _fnirs_entry("FNIRSStatNet", "classic", 2016, "2016-01", "MLP"),
+    _fnirs_entry("FNIRSLSTM", "classic", 2020, "2020-01", "Recurrent"),
+    _fnirs_entry("FNIRSMLP", "classic", 2023, "2023-01", "MLP"),
+    _fnirs_entry("FNIRSGCN", "classic", 2023, "2023-01", "Graph"),
     ModelEntry(
         name="AXON",
         family="foundation",
