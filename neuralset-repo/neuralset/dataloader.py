@@ -17,6 +17,7 @@ import warnings
 import numpy as np
 import pandas as pd
 import pydantic
+import submitit
 import torch
 from pydantic import PositiveFloat
 
@@ -207,17 +208,16 @@ def prepare_extractors(
     extractor_list = list(
         extractors.values() if isinstance(extractors, tp.Mapping) else extractors
     )
-    extractors_using_slurm = [
-        extractor
-        for extractor in extractor_list
-        if hasattr(extractor, "infra")
-        and getattr(extractor.infra, "cluster", None) == "slurm"
-    ]
-    other_extractors = [
-        extractor
-        for extractor in extractor_list
-        if extractor not in extractors_using_slurm
-    ]
+    has_slurm = submitit.AutoExecutor.which() == "slurm"
+    slurm = ("slurm", "auto") if has_slurm else ("slurm",)
+    extractors_using_slurm: list[BaseExtractor] = []
+    other_extractors: list[BaseExtractor] = []
+    for extractor in extractor_list:
+        infra = getattr(extractor, "infra", None)
+        # step backends are classes named after their cluster (Slurm, Auto)
+        cluster = getattr(infra, "cluster", type(infra).__name__.lower())
+        group = extractors_using_slurm if cluster in slurm else other_extractors
+        group.append(extractor)
     slurm_names = ", ".join(
         extractor.__class__.__name__ for extractor in extractors_using_slurm
     )

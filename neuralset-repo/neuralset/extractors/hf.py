@@ -137,7 +137,7 @@ class HuggingFaceMixin(base.BaseModel):
         If ``None``, Transformers chooses its default dtype.
     pretrained : bool
         If True, load pretrained model weights. If False, instantiate from the
-        pretrained config without loading pretrained weights.
+        pretrained config with random weights (always the same ones).
     layers : float | list[float] | "all"
         Layers to keep: ``"all"``, or a float between 0 and 1 (or a list of them),
         the relative depth of the layer(s) to use, where 0 stands for the first
@@ -327,24 +327,14 @@ class HuggingFaceMixin(base.BaseModel):
             if self.device != "accelerate":
                 model.to(self._torch_device())
         else:
-            config_kwargs: dict[str, tp.Any] = {
-                "output_hidden_states": True,
-                "local_files_only": True,
-            }
-            if (
-                hf_config.model_kwargs is not None
-                and "revision" in hf_config.model_kwargs
-            ):
-                config_kwargs["revision"] = hf_config.model_kwargs["revision"]
+            kwargs = hf_config._pretrained_kwargs("model", self.model_name)
             config = AutoConfig.from_pretrained(
-                self.model_name,
-                **config_kwargs,
+                self.model_name, output_hidden_states=True, **kwargs
             )
-            if hasattr(Model, "from_config"):
-                constructor = Model.from_config
-            else:
-                constructor = Model._from_config  # type: ignore[attr-defined]
-            model = constructor(config, **(hf_config.model_kwargs or {}))
+            build = getattr(Model, "from_config", None) or Model._from_config
+            with torch.random.fork_rng(devices=[]):  # weights are drawn on cpu
+                torch.default_generator.manual_seed(0)  # same weights in all jobs
+                model = build(config)
             if isinstance(self.dtype, str) and self.dtype != "auto":
                 model.to(dtype=getattr(torch, self.dtype))
             model.to(self._torch_device())
