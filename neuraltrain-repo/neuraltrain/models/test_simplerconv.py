@@ -37,7 +37,6 @@ def test_simpler_conv(fake_eeg, use_default_config):
                 ),
                 dropout=0.2,
                 usage_penalty=0.0,
-                per_subject=False,
                 embed_ref=False,
             ),
             # Encoder

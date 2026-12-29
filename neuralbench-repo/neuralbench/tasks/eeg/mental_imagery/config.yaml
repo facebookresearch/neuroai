@@ -23,9 +23,10 @@ data:
     return_one_hot: true
     aggregation: trigger
   trigger_event_type: Stimulus
-  start: 3.0
+  start: 3.0  # aligned with the paradigm's imagery period
   duration: 4.0
   summary_columns: [code]
+# math / letter / rotation / count / baseline
 brain_model_output_size: &brain_model_output_size 5
 trainer_config.monitor: val/bal_acc
 trainer_config.mode: max
@@ -35,5 +36,7 @@ lightning_optimizer_config.optimizer.lr: 5.0e-4
 lightning_optimizer_config.scheduler.kwargs.max_lr: 5.0e-4
 loss:
   name: CrossEntropyLoss
+  kwargs:
+    label_smoothing: 0.1
 metrics: !!python/object/apply:neuralbench.metric_configs.get_classification_metric_configs
   - *brain_model_output_size

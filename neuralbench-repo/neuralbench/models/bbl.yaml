@@ -1,0 +1,38 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
+# BBL preprocessing: 0.1 Hz high-pass, 250 Hz, per-recording RobustScaler, baseline
+# on the first 0.5 s of each window, clamp at 5 (BBL clamps before the baseline)
+# MEG default 50/60 Hz notch: BBL's 50/100 Hz would leave the mains in 60 Hz data
+data:
+  neuro:
+    frequency: 250.0
+    # no low-pass: resampling to 250 Hz is the 125 Hz cut, as in BBL
+    filter:
+      - 0.1
+      - null
+    # relative to the window start, as BBL's 0.5 s segments: post-stimulus on the
+    # windows that start at their trigger
+    baseline: [0.0, 0.5]
+    scaler: RobustScaler
+    scale_factor: null
+    clamp: 5.0
+brain_model_config:
+  =replace=: true
+  name: NtBbl
+  from_pretrained_name: braindecode/bbl-pretrained
+downstream_model_wrapper:
+  model_output_key: null
+  on_the_fly_preprocessor: null
+  # Trainable sensor mixing into BBL's 306-wide input, the analog of BBL
+  # training a fresh dataset slot of its projector on each downstream dataset.
+  channel_adapter_config:
+    n_target_channels: 306
+  aggregation: mean
+  probe_config: linear
+  # conv + LSTM backbone: no attention projections, so LoRA presets do not apply
+
+# Paper probe (Jayalath et al. ICML 2025): frozen SEANet encoder, trainable dataset projector + subject embedding + linear head on time-mean, AdamW lr 1e-3, 0.5 s windows, early stop on val AUROC.

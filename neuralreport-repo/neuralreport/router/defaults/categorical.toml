@@ -1,0 +1,21 @@
+# Default analysis head for categorical (classification) studies.
+#
+# Each event maps to a single class label read from a Stimulus/Action field;
+# LabelEncoder -> RidgeClassifierCV, scored by balanced accuracy. The router
+# fills the extractor's `event_types` (the detected trigger) and `event_field`
+# (the classified field) at build time, and sets the decoding `chance_level`
+# (explicit, else 1/n_classes; the runner resets it to 1/n_classes from the
+# classes actually scored).
+#
+# The concrete extractor / model / scoring / decoding heads are built
+# programmatically in build.py; this file carries only the routing taxonomy the
+# loader reads.
+
+family = "categorical"
+timing = ""
+stimulus = ""
+window = [-0.1, 0.8]
+event_type = "Stimulus"
+
+# Epoch decimation applied to the decoding step.
+decoding_time_decimation = 2

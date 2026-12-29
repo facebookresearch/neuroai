@@ -1,0 +1,61 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
+# Is a detected HFO spike-associated, not, or an artifact?  Omni-iEEG's Task 1,
+# on the 570 ms of its detection channel its baselines read around the event.
+
+data:
+  study:
+    source:
+      name: Duan2026OmniIeegHfo
+    center:
+      name: CenterWindows
+      event_types: Hfo
+      duration: 0.57
+      within: Ieeg
+    # candidates coincide across neighboring channels and detectors, which the
+    # segmenter refuses as triggers on one timeline
+    isolate:
+      name: SplitTimelinesByEvent
+      event_types: Hfo
+    # the release's 33 train / 21 test recordings; a third of the test patients (hash of
+    # the patient ID, the same in every Omni task) is the validation set
+    split:
+      name: PredefinedSplit
+      test_split_query: "split == 'test'"
+      col_name: split
+      valid_split_by: subject
+      valid_split_ratio: 0.33
+      valid_from_test: true
+      valid_remove_regex: "^[^/]+/"
+  # the detection channel alone: an HFO is detected on one contact
+  neuro:
+    name: TriggerChannelIeeg
+    channel_field: channel
+  target:
+    =replace=: true
+    name: LabelEncoder
+    event_types: Hfo
+    event_field: state
+    return_one_hot: true
+    aggregation: trigger
+  trigger_event_type: Hfo
+  start: 0.0
+  duration: 0.57
+  sampler:
+    name: ClassificationSampler
+  summary_columns: [state]
+compute_class_weights: false  # the ClassificationSampler already balances the classes
+# spkHFO / nonSpkHFO / artifact
+brain_model_output_size: &brain_model_output_size 3
+trainer_config.monitor: val/bal_acc
+trainer_config.mode: max
+loss:
+  name: CrossEntropyLoss
+  kwargs:
+    label_smoothing: 0.1
+metrics: !!python/object/apply:neuralbench.metric_configs.get_classification_metric_configs
+  - *brain_model_output_size

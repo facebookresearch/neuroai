@@ -8,6 +8,7 @@ data:
   study:
     source:
       name: Dan2023Bids
+    # held-out patients: CHB-MIT ships no split (ieeg/seizure reuses Omni-iEEG's)
     split:
       name: SklearnSplit
       split_by: subject
@@ -18,6 +19,7 @@ data:
       stratify_by: state
   channel_positions:
     layout_or_montage_name: standard_1005
+  # a window is ictal when it overlaps one of the seizures annotated in the recording
   target:
     =replace=: true
     name: LabelEncoder
@@ -27,15 +29,16 @@ data:
     aggregation: sum
     allow_missing: true
     treat_missing_as_separate_class: true
-  trigger_event_type: Eeg
+  trigger_event_type: Eeg  # the recordings tiled: their seizures label the windows
   start: 0.0
   duration: 5.0
   stride: 5.0
   stride_drop_incomplete: true
+  # ictal windows are few: drawn by inverse class frequency
   sampler:
     name: ClassificationSampler
   summary_columns: [state]
-compute_class_weights: false
+compute_class_weights: false  # the ClassificationSampler already balances the classes
 brain_model_output_size: &brain_model_output_size 2
 trainer_config.monitor: val/bal_acc
 trainer_config.mode: max
@@ -45,20 +48,3 @@ loss:
     label_smoothing: 0.1
 metrics: !!python/object/apply:neuralbench.metric_configs.get_classification_metric_configs
   - *brain_model_output_size
-test_full_metrics:
-  - log_name: acc
-    name: Accuracy
-    kwargs:
-      task: multiclass
-      num_classes: *brain_model_output_size
-  - log_name: bal_acc
-    name: Accuracy
-    kwargs:
-      task: multiclass
-      num_classes: *brain_model_output_size
-      average: macro
-  - log_name: auroc
-    name: AUROC
-    kwargs:
-      task: multiclass
-      num_classes: *brain_model_output_size

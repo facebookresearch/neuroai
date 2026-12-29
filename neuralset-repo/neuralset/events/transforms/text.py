@@ -6,7 +6,6 @@
 
 import logging
 import typing as tp
-from collections import deque
 from functools import lru_cache
 
 import numpy as np
@@ -19,7 +18,15 @@ from neuralset import segments as _segs
 
 from .. import etypes as ev
 from ..study import EventsTransform
-from .utils import MISSING_SENTENCE, TextWordMatcher, _extract_sentences, parse_text
+from .utils import (
+    MISSING_SENTENCE,
+    TextWordMatcher,
+    _extract_sentences,
+    is_unspaced,
+    parse_text,
+    validate_event_types,
+    validate_split_labels,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -29,15 +36,39 @@ logger = logging.getLogger(__name__)
 # ---------------------------------------------------------------------------
 
 
+_PUNCT_CHECKPOINT = "oliverguhr/fullstop-punctuation-multilang-large"
+
+
 @lru_cache
 def _get_punct_model() -> tp.Any:
+    """Punctuation restoration model, reusing only the package's decoding."""
     from deepmultilingualpunctuation import PunctuationModel
+    from transformers import pipeline
 
-    return PunctuationModel()
+    class _Pinned(PunctuationModel):  # type: ignore[misc]
+        # upstream builds its pipeline with grouped_entities, dropped in transformers 5
+        def __init__(self) -> None:
+            self.pipe = pipeline(
+                "token-classification",
+                _PUNCT_CHECKPOINT,
+                aggregation_strategy="none",
+                device=0 if torch.cuda.is_available() else -1,
+            )
+
+    return _Pinned()
+
+
+def _word_separator(language: tp.Any) -> str:
+    """No space between the words of a language written without them."""
+    return "" if is_unspaced(language) else " "
 
 
 class EnsureTexts(EventsTransform):
-    """Create Text events from Words if not already present.
+    """Create one Text event per timeline from its Words, unless the events
+    already hold a Text.
+
+    Words are joined with spaces, except in languages written without them
+    (Chinese, Japanese), whose words are concatenated.
 
     Parameters
     ----------
@@ -47,8 +78,8 @@ class EnsureTexts(EventsTransform):
         sentence segmentation.
         ``"fullstop"`` — ``oliverguhr/fullstop-punctuation-multilang-large``
         DL punctuation restoration (requires
-        ``deepmultilingualpunctuation``).  May need a GPU.
-        ``None`` — plain space-join (no punctuation added).
+        ``deepmultilingualpunctuation``), on GPU if available.
+        ``None`` — plain join (no punctuation added).
     """
 
     punctuation: tp.Literal["spacy", "fullstop"] | None = "spacy"
@@ -65,7 +96,10 @@ class EnsureTexts(EventsTransform):
             return events
         text_rows: list[dict[str, tp.Any]] = []
         for timeline, word_group in words.groupby("timeline"):
-            raw = " ".join(word_group.text.values)
+            language = (
+                word_group.language.iloc[0] if "language" in word_group.columns else ""
+            )
+            raw = _word_separator(language).join(word_group.text.values)
             text_str = self._punctuate(raw, word_group)
             start = float(word_group.start.min())
             stop = float((word_group.start + word_group.duration).max())
@@ -76,11 +110,7 @@ class EnsureTexts(EventsTransform):
                     duration=stop - start,
                     timeline=timeline,
                     text=text_str,
-                    language=(
-                        word_group.language.iloc[0]
-                        if "language" in word_group.columns
-                        else ""
-                    ),
+                    language=language,
                 )
             )
         return pd.concat([events, pd.DataFrame(text_rows)], ignore_index=True)
@@ -92,14 +122,8 @@ class EnsureTexts(EventsTransform):
             return _add_punctuation(raw)
         lang = words_df.language.iloc[0] if "language" in words_df.columns else ""
         doc = parse_text(raw, lang)
-        periods = {
-            "chinese": "\u3002",
-            "zh": "\u3002",
-            "japanese": "\u3002",
-            "ja": "\u3002",
-        }
-        period = periods.get(lang, ".")
-        sep = period + " "
+        period = "\u3002" if is_unspaced(lang) else "."
+        sep = period + _word_separator(lang)
         parts: list[str] = []
         for sent in doc.sents:
             s = sent.text.strip()
@@ -120,28 +144,27 @@ def _add_punctuation(text: str) -> str:
 
 
 class AddSentenceToWords(EventsTransform):
-    """
-    Adds sentence-level information to word events based on Text rows.
-
-    This transform processes a DataFrame containing word-level (Word) and text-level (Text) events.
-    For each sentence found in the Text rows, it:
-
-    1. Creates a new Sentence row for each sentence.
-    2. Assigns `sentence`, `sentence_char`, and `text_char` annotations to Word rows.
+    """Add a Sentence event per sentence of the Text events, and the ``sentence``,
+    ``sentence_char`` and ``text_char`` columns to the Words they enclose.
 
     Parameters
     ----------
     max_unmatched_ratio : float
-        Maximum ratio of words without a character-positioned match.
+        Maximum ratio of words without a character-positioned match; raises above it.
     tolerance : float
         Tolerance (in seconds) for Text event start and end times.
     override_sentences : bool, default=False
-        Whether to replace existing Sentence rows if they are already present.
+        Replace existing Sentence rows; otherwise events with Sentence rows are
+        returned unchanged.
+    merge_contractions : bool, default=False
+        Rejoin the contractions spaCy splits at an apostrophe before matching the
+        Words, as :class:`~neuralset.events.transforms.utils.TextWordMatcher`.
     """
 
-    max_unmatched_ratio: float = 0.0  # raises if did not match enough words
+    max_unmatched_ratio: float = 0.0
     tolerance: float = 0.0
     override_sentences: bool = False
+    merge_contractions: bool = False
 
     @classmethod
     def _exclude_from_cls_uid(cls) -> list[str]:
@@ -153,8 +176,6 @@ class AddSentenceToWords(EventsTransform):
             raise ValueError(f"{self.max_unmatched_ratio=}, must be in [0, 1)")
 
     def _run(self, events: pd.DataFrame) -> pd.DataFrame:
-        """Add sentence information to each word event by parsing the
-        corresponding full text"""
         if "Sentence" in events.type.unique():
             if not self.override_sentences:
                 msg = "Sentence already present in events dataframe"
@@ -164,7 +185,6 @@ class AddSentenceToWords(EventsTransform):
         if "timeline" in events.columns and len(events.timeline.unique()) > 1:
             timelines = []
             desc = "Add sentence to Word based on Text"
-            # 1 timeline at a time
             tl_dfs = events.groupby("timeline", sort=False)
             for _, subevents in tqdm(tl_dfs, desc=desc, mininterval=10):
                 timelines.append(self._run(subevents))
@@ -177,7 +197,7 @@ class AddSentenceToWords(EventsTransform):
             msg = "No Text event in dataframe, add it in the study "
             msg += "or use 'EnsureTexts' transform to create Text events from Words"
             raise RuntimeError(msg)
-        events = events.copy(deep=True)  # avoid border effect
+        events = events.copy(deep=True)  # no side effect on the input
         wtypes = ev.EventTypesHelper("Word")
         words = events[events.type.isin(wtypes.names)]
         events.loc[:, "sentence_char"] = np.nan
@@ -185,7 +205,7 @@ class AddSentenceToWords(EventsTransform):
         events["text_char"] = np.nan
 
         for context in contexts.itertuples():
-            # find words that are enclosed in this context (requires unique timeline)
+            # find_enclosed requires a single timeline
             encl = _segs.find_enclosed(
                 events,
                 start=float(context.start),  # type: ignore[arg-type]
@@ -195,21 +215,24 @@ class AddSentenceToWords(EventsTransform):
             sub = events.loc[encl]
             sel = sub[sub.type.isin(wtypes.names)].index
             if not len(sel):
-                raise ValueError("No word overlapping with context")
+                raise ValueError(f"No Word enclosed in Text {context}")
             wordseq = words.loc[sel].text.tolist()
             lang = getattr(context, "language", None)
             if not isinstance(lang, str):
-                raise ValueError(f"Need language for Text field {context}")
+                raise ValueError(f"Need a language for Text event {context}")
             context_text = getattr(context, "text", None)
             if not isinstance(context_text, str):
-                raise ValueError(f"Need text for Text field {context}")
+                raise ValueError(f"Need a text for Text event {context}")
             info = pd.DataFrame(
-                TextWordMatcher(context_text, language=lang).match(wordseq),
+                TextWordMatcher(
+                    context_text,
+                    language=lang,
+                    merge_contractions=self.merge_contractions,
+                ).match(wordseq),
                 index=sel,
             )
             events.loc[sel, info.columns] = info
-        # create sentence events; standardize_events backfills BIDS/study
-        # from sibling rows in the same timeline.
+        # Sentence events; standardize_events backfills BIDS/study from the timeline
         sentences = [s.to_dict() for s in _extract_sentences(events)]
         sentences = [s for s in sentences if s["text"] != MISSING_SENTENCE]
         sentence_df = pd.DataFrame(sentences)
@@ -232,194 +255,292 @@ class AddSentenceToWords(EventsTransform):
         return events
 
 
-def _sentence_start(word: tp.Any) -> int | None:
-    """Start char of the word's sentence in the parent Text, None if unmatched."""
-    try:
-        _ = word.sentence[:0]  # fails on NaN/None/missing
-        return int(word.text_char) - int(word.sentence_char)
-    except (TypeError, ValueError, AttributeError):
-        return None
+# ---------------------------------------------------------------------------
+# Removed: per-word context strings, replaced by AddAlignedTexts + HuggingFaceText
+# ---------------------------------------------------------------------------
+
+
+def _removed_context_message(name: str, data: tp.Any, splits: bool = False) -> str:
+    """Error of the removed transforms, given their config ``data``."""
+    params = data if isinstance(data, dict) else {}
+    msg = f"{name} was removed: events no longer get a context string. "
+    if splits:
+        msg += "For its sentences and splits, use AddSentenceToWords and "
+        msg += "AssignSentenceSplit. "
+    event_type = params.get("event_type", "Word")
+    if event_type != "Word":
+        msg += f"{event_type} events can be embedded alone (e.g. HuggingFaceSentence); "
+        msg += "only words are embedded in context. "
+    msg += (
+        "For contextual word embeddings, add AddAlignedTexts to the events "
+        "transforms (text_type='Sentence' for sentence_only=True) and embed its "
+        "AlignedText events with HuggingFaceText, whose context sets the windows of "
+        "words: context={'words': N, 'min_context_words': N - 1} reads every word "
+        "with the N words of max_context_len=N (one forward pass per word), "
+        "context={'words': N} with N/2 to N words (two passes per N words)."
+    )
+    if params.get("split_field", "split"):
+        msg += (
+            " This context stops at the boundaries of the Text events, not where "
+            "the split changes: to keep the words of a split from seeing those of "
+            "another, split the Texts at split boundaries before AddAlignedTexts."
+        )
+    return msg
 
 
 class AddContextToWords(EventsTransform):
-    """Add a context field to the events dataframe, for each word event, by concatenating
-    the sentence fields.
+    """Removed: raises with the replacement, :class:`AddAlignedTexts` (one
+    ``AlignedText`` per Text, or per sentence with ``text_type="Sentence"``)
+    embedded by :class:`~neuralset.extractors.text.HuggingFaceText` in windows of
+    words (its ``context``)."""
 
-    .. warning::
-       **Unstable API** — the context representation (per-word concatenated strings)
-       will be replaced with compact indices in a future release.
-
-    Parameters
-    ----------
-    sentence_only: bool
-        only use current sentence as context
-    max_context_len: None or int
-        if not None, caps the context len to a given number of words (counted through whitespaces)
-    split_field: str
-        field on which to reset contexts. If empty, context is only reset for new timelines.
-    """
-
-    sentence_only: bool = True  # only use context from current sentence
-    max_context_len: int | None = None  # cut the context after given number of words
-    split_field: str = "split"
-
-    def _run(self, events: pd.DataFrame) -> pd.DataFrame:
-        if hasattr(events, "context"):  # make sure it is typed as str
-            events["context"] = events["context"].fillna("").astype(str)
-        wtypes = ev.EventTypesHelper("Word")
-        words = events.loc[events.type.isin(wtypes.names), :]
-        last_word: tp.Any = None
-        contexts = []
-        desc = "Add context to words"
-        worditer: tp.Iterator[ev.Word] = words.itertuples(index=False)  # type: ignore
-        sfield = self.split_field
-        if sfield and sfield not in words.columns:
-            raise ValueError(f"split_field {sfield!r} is not part of dataframe columns")
-        for word in tqdm(worditer, total=len(words), desc=desc, mininterval=10):
-            if last_word is not None:
-                # check order as a security
-                same_timeline = last_word.timeline == word.timeline
-                if same_timeline and (word.start < last_word.start):
-                    msg = "Words are not in increasing order "
-                    msg += f"({word} follows {last_word})"
-                    raise ValueError(msg)
-                # reset if split differs or timeline differs
-                splits = [getattr(w, sfield, "") for w in (word, last_word)]
-                if splits[0] != splits[1] or not same_timeline:
-                    last_word = None  # restart
-            sent_start = _sentence_start(word)
-            if sent_start is None:
-                contexts.append("")
-                continue
-            sent_char = int(word.text_char) - sent_start  # type: ignore[attr-defined]
-            # first word, restart parts
-            if last_word is None:
-                past_parts: deque[str] = deque(maxlen=self.max_context_len)
-                start_char = 0  # assumes not splitting within sentences
-            # not first word from now on
-            if last_word is not None:
-                if sent_start != _sentence_start(last_word):
-                    # new sentence
-                    if self.sentence_only:
-                        past_parts.clear()
-                    else:  # add end of sentence:
-                        past_parts[-1] += last_word.sentence[start_char:]
-                    start_char = 0
-                elif past_parts:  # same sentence
-                    # append up to current character to the last context part
-                    past_parts[-1] += word.sentence[start_char:sent_char]
-                    start_char = sent_char
-            # reset context with timeline + check ordering for safety
-            last_char = sent_char + len(word.text)
-            new = word.sentence[start_char:last_char]
-            contexts.append("".join(past_parts) + new)
-            past_parts.append(new)
-            start_char = last_char
-            last_word = word
-        # set new context column
-        events.loc[words.index, "context"] = contexts
-        return events
+    @pydantic.model_validator(mode="before")
+    @classmethod
+    def _removed(cls, data: tp.Any) -> tp.Any:
+        raise ValueError(_removed_context_message(cls.__name__, data))
 
 
 class AddConcatenationContext(EventsTransform):
-    """
-    Adds contextual information to events by concatenating previous events of the same type.
+    """Removed: raises with the replacement, :class:`AddAlignedTexts` (see
+    :class:`AddContextToWords`)."""
 
-    .. warning::
-       **Unstable API** — the context representation will be replaced with compact
-       indices in a future release.
+    @pydantic.model_validator(mode="before")
+    @classmethod
+    def _removed(cls, data: tp.Any) -> tp.Any:
+        raise ValueError(_removed_context_message(cls.__name__, data))
 
-    This transform iterates over events of a specified type (default "Word") and
-    creates a `context` column in the DataFrame. For each event, the context
-    consists of the concatenated texts of all previous events in the same chunk,
-    where chunks are determined by timeline changes, split changes, or sentence
-    boundaries (if `sentence_only=True`). Optionally, the context length can be
-    limited by `max_context_len`.
 
-    .. note::
+_ENCLOSING_TOL = 1e-9  # seconds
 
-        if an event is missing (eg. a previous word event) it will be missing in the context.
-        Use AddContextToWords for a more careful consideration of context, and the addition of punctuation.
+
+class AddAlignedTexts(EventsTransform):
+    """Build :class:`~neuralset.events.etypes.AlignedText` events for contextual
+    word embeddings with :class:`~neuralset.extractors.text.HuggingFaceText`.
+
+    Words are matched to their last enclosing Text; unmatched Words are omitted
+    with a warning. Missing Texts are built from Words using spaCy punctuation.
+    Text rows are kept, and existing Sentence rows are ignored.
 
     Parameters
     ----------
-    event_type : str, default="Word"
-        Type of event to use for building context.
-    sentence_only : bool, default=False
-        If True, chunks are defined by sentence boundaries; otherwise, by
-        timeline and split changes.
-    max_context_len : int | None, default=None
-        Maximum number of previous events to include in the context. If None,
-        all previous events in the chunk are used.
-    split_field : str, default="split"
-        Column name used to detect split boundaries when creating chunks.
+    drop_words : bool
+        Remove source Word rows when True. Default: False.
+    text_type : str
+        ``"Text"`` (default) or ``"Sentence"``: group words by Text or by sentences
+        derived from its content, before applying any time-based split boundaries.
+    event_type_to_split_by : str or None
+        Registered event type carrying ``split`` labels, e.g. ``"Ieeg"``. Label
+        changes define time boundaries at gap midpoints, as in
+        :class:`~neuralset.events.transforms.chunking.ChunkEvents`, so text can
+        share recording/audio split times without needing Sentence events or their
+        split labels, even within a sentence. Custom registered event types and
+        arbitrary labels are supported; selected events need a ``split`` column
+        with non-missing labels.
+
+        Words belong to the section where they start; a boundary-starting word
+        goes to the following section. Output event spans and word durations are
+        clipped to the section, without changing source Word timings. Context
+        windows contain only that section's words. Leading/trailing words stay
+        in the first/last section. ``None`` (default), no selected events or no
+        label changes leave the timeline unsplit.
+    merge_contractions : bool
+        Rejoin the contractions spaCy splits at an apostrophe before matching the
+        Words, as :class:`~neuralset.events.transforms.utils.TextWordMatcher`.
+        Default: False.
     """
 
-    event_type: str = "Word"
-    sentence_only: bool = False
-    max_context_len: int | None = None
-    split_field: str = "split"
+    drop_words: bool = False
+    text_type: tp.Literal["Text", "Sentence"] = "Text"
+    event_type_to_split_by: str | None = None
+    merge_contractions: bool = False
 
-    def model_post_init(self, log__: tp.Any) -> None:
-        super().model_post_init(log__)
-        if self.event_type not in ev.Event._CLASSES:
-            raise TypeError(f"Event type {self.event_type} not found in events")
+    _check_event_types = pydantic.field_validator("event_type_to_split_by")(
+        validate_event_types
+    )
 
     def _run(self, events: pd.DataFrame) -> pd.DataFrame:
-        """In place: adds concatenation of previous words to context."""
-        from collections import deque
-
-        words = events.loc[events.type == self.event_type].copy()
-
-        # identify chunks
-        previous = words.copy().shift(1)
-        timeline_change = words.timeline.astype(str) != previous.timeline.astype(str)
-        chunk_change = timeline_change
-        if self.split_field in words.columns:
-            prev_split = previous[self.split_field].astype(str)
-            split_change = words[self.split_field].astype(str) != prev_split
-            chunk_change = chunk_change | split_change
-        if self.sentence_only:
-            sentence_change = words.sequence_id != previous.sequence_id
-            chunk_change = chunk_change | sentence_change
-        words.loc[words.index, "chunk"] = np.cumsum(chunk_change)
-
-        for _, df in words.groupby("chunk", sort=False):
-            if (df.start.diff() < 0).any():  # type: ignore[operator]
-                raise ValueError("Events should be ordered by start time")
-            texts = df["text"].tolist()
-            chunk_contexts: list[str] = []
-            # Build cumulative context strings, optionally capped to a sliding window.
-            window: deque[str] | list[str] = (
-                deque(maxlen=self.max_context_len)
-                if self.max_context_len is not None
-                else []
+        word_names = ev.EventTypesHelper("Word").names
+        if not events.type.isin(word_names).any():
+            logger.info("No Word events found, skipping")  # as AddSentenceToWords
+            return events
+        events = self._ensure_texts(events)
+        text_names = ev.EventTypesHelper("Text").names
+        new_rows: list[dict[str, tp.Any]] = []
+        n_words = n_unmatched = n_empty_timelines = 0
+        for _, tl_events in events.groupby("timeline", sort=False):
+            words = tl_events.loc[tl_events.type.isin(word_names)]
+            if words.empty:
+                continue
+            texts = tl_events.loc[tl_events.type.isin(text_names)]
+            texts = texts.sort_values("start", kind="stable")
+            owners, text_chars, sentence_spans = self._match(words, texts)
+            matched = text_chars >= 0
+            n_words += len(words)
+            n_unmatched += int((~matched).sum())
+            n_empty_timelines += not matched.any()
+            # split section of each word (a single one without event_type_to_split_by)
+            bounds = [-np.inf, *self._split_boundaries(tl_events), np.inf]
+            sections = np.searchsorted(bounds[1:-1], words.start.to_numpy(), side="right")
+            for k, (_, text) in enumerate(texts.iterrows()):
+                for c in range(len(bounds) - 1):
+                    mine = matched & (owners == k) & (sections == c)
+                    if not mine.any():
+                        continue
+                    section = (bounds[c], bounds[c + 1])
+                    order = np.argsort(text_chars[mine], kind="stable")
+                    sel = words.loc[mine].iloc[order]
+                    char_starts = text_chars[mine][order]
+                    if self.text_type == "Text":
+                        row = self._aligned_text(text, sel, char_starts, section=section)
+                        new_rows.append(row)
+                        continue
+                    spans = sentence_spans[mine][order]
+                    for sent_start, sent_stop in np.unique(spans, axis=0):
+                        in_sentence = spans[:, 0] == sent_start
+                        sentence = (int(sent_start), int(sent_stop))
+                        row = self._aligned_text(
+                            text,
+                            sel.loc[in_sentence],
+                            char_starts[in_sentence],
+                            sentence,
+                            section,
+                        )
+                        new_rows.append(row)
+        if n_unmatched:
+            # with allow_missing, the extractor returns zeros for them
+            logger.warning(
+                "AddAlignedTexts: %d of %d Words (%.1f%%) match no character of a "
+                "Text and get no AlignedText features; %d timelines have no "
+                "matched Word",
+                n_unmatched,
+                n_words,
+                100 * n_unmatched / n_words,
+                n_empty_timelines,
             )
-            for word in texts:
-                window.append(word)
-                chunk_contexts.append(" ".join(window))
-
-            events.loc[df.index, "context"] = chunk_contexts
-
+        if self.drop_words:
+            events = events.loc[~events.type.isin(word_names)]
+        if new_rows:
+            events = pd.concat([events, pd.DataFrame(new_rows)], ignore_index=True)
         return events
+
+    def _split_boundaries(self, events: pd.DataFrame) -> list[float]:
+        """Times where the ``split`` of ``event_type_to_split_by`` changes in one
+        timeline's ``events``, at the middle of the gap (as ``ChunkEvents``)."""
+        if self.event_type_to_split_by is None:
+            return []
+        rows = events.loc[events.type == self.event_type_to_split_by]
+        if rows.empty:
+            return []
+        rows = rows.sort_values("start")
+        splits = validate_split_labels(rows).astype(str).to_numpy()
+        stops = (rows.start + rows.duration).to_numpy()
+        starts = rows.start.to_numpy()
+        change = np.flatnonzero(splits[1:] != splits[:-1])
+        return [float((stops[i] + starts[i + 1]) / 2) for i in change]
+
+    @staticmethod
+    def _aligned_text(
+        text: pd.Series,
+        words: pd.DataFrame,
+        char_starts: np.ndarray,
+        sentence: tuple[int, int] | None = None,
+        section: tuple[float, float] = (-np.inf, np.inf),
+    ) -> dict[str, tp.Any]:
+        """AlignedText row of the Words of a Text (sorted by character), or of
+        those of its sentence spanning characters ``sentence``, within the split
+        ``section`` (start, stop) of the timeline."""
+        content: str = text.text
+        word_stops = (words.start + words.duration).to_numpy()
+        start, stop = float(words.start.min()), float(word_stops.max())
+        if sentence is None:  # spans the Text too
+            start = min(float(text.start), start)
+            stop = max(float(text.start + text.duration), stop)
+        else:
+            content = content[sentence[0] : sentence[1]].rstrip()
+            char_starts = char_starts - sentence[0]
+        start, stop = max(start, section[0]), min(stop, section[1])
+        # the word text is assumed to be in the Text, from its first character
+        char_stops = char_starts + words.text.str.len().to_numpy()
+        row = text.to_dict()
+        row.update(
+            type="AlignedText",
+            text=content,
+            start=start,
+            duration=stop - start,
+            word_starts=words.start.to_numpy() - start,
+            word_durations=np.minimum(
+                words.duration.to_numpy(), section[1] - words.start.to_numpy()
+            ),
+            word_char_starts=char_starts,
+            word_char_stops=np.minimum(char_stops, len(content)),
+        )
+        return ev.AlignedText.from_dict(row).to_dict()
+
+    @staticmethod
+    def _ensure_texts(events: pd.DataFrame) -> pd.DataFrame:
+        """Add Texts built from the Words to the timelines without any Text."""
+        text_names = ev.EventTypesHelper("Text").names
+        is_text = events.type.isin(text_names)
+        has_text = events.timeline.isin(events.loc[is_text, "timeline"].unique())
+        if has_text.all():
+            return events
+        texts = EnsureTexts()(events.loc[~has_text])
+        texts = texts.loc[texts.type.isin(text_names)]
+        return pd.concat([events, texts], ignore_index=True)
+
+    def _match(
+        self, words: pd.DataFrame, texts: pd.DataFrame
+    ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """Index of the last Text enclosing each word (-1 if none), character
+        offset of the word in that Text (-1 if unmatched), and (start, stop)
+        characters of its sentence in the Text (spaCy, as ``AddSentenceToWords``)."""
+        word_starts = words.start.to_numpy()
+        word_stops = word_starts + words.duration.to_numpy()
+        # tol: an EnsureTexts Text can end ~1e-16 s before its last word (rounding)
+        text_starts = texts.start.to_numpy() - _ENCLOSING_TOL
+        text_stops = texts.start.to_numpy() + texts.duration.to_numpy() + _ENCLOSING_TOL
+        languages = texts.get("language", pd.Series("", index=texts.index))
+        owners = np.full(len(words), -1)
+        text_chars = np.full(len(words), -1)
+        sentence_spans = np.full((len(words), 2), -1)
+        for k, (start, stop, content, language) in enumerate(
+            zip(text_starts, text_stops, texts.text, languages)
+        ):
+            enclosed = (word_starts >= start) & (word_stops <= stop)
+            if not enclosed.any():
+                continue
+            matcher = TextWordMatcher(
+                content,
+                language=language if isinstance(language, str) else "",
+                merge_contractions=self.merge_contractions,
+            )
+            matches = matcher.match(words.text.to_numpy()[enclosed].tolist())
+            owners[enclosed] = k
+            text_chars[enclosed] = [
+                -1 if m.get("text_char") is None else m["text_char"] for m in matches
+            ]
+            sentence_spans[enclosed] = [
+                (-1, -1)
+                if m.get("text_char") is None
+                else (
+                    m["text_char"] - m["sentence_char"],
+                    m["text_char"] - m["sentence_char"] + len(m["sentence"]),
+                )
+                for m in matches
+            ]
+        return owners, text_chars, sentence_spans
 
 
 class AddSummary(EventsTransform):
-    """
-    Generate concise summaries for Text events using a pretrained language model.
-
-    This transform processes events of type "Text" and generates a summary for
-    each using a large language model (LLM). Summaries are added as new events
-    of type "Summary" in the DataFrame. The summarization prompt ensures that
-    the model returns exactly the requested number of sentences with a precise
-    description of the content.
+    """Add a Summary event per Text event, generated by a Hugging Face
+    text-generation model.
 
     Parameters
     ----------
     model_name : str, default="meta-llama/Llama-3.2-3B-Instruct"
         Hugging Face model identifier used for text summarization.
     n_sentences_requested : int, default=3
-        Number of sentences to include in each summary.
+        Number of sentences the prompt asks for.
     """
 
     model_name: str = "meta-llama/Llama-3.2-3B-Instruct"
@@ -467,21 +588,3 @@ class AddSummary(EventsTransform):
             summaries.append(summary)
         events = pd.concat([events, pd.DataFrame(summaries)], ignore_index=True)
         return events
-
-
-class AddPhonemes(EventsTransform):
-    """
-    Add phoneme information to events.
-    """
-
-    def _run(self, events: pd.DataFrame) -> pd.DataFrame:
-        raise NotImplementedError
-
-
-class AddPartOfSpeech(EventsTransform):
-    """
-    Add Part-Of-Speech (POS) tags to events.
-    """
-
-    def _run(self, events: pd.DataFrame) -> pd.DataFrame:
-        raise NotImplementedError

@@ -11,6 +11,8 @@ data:
     filter_resting_state_with_externalizing:
       name: QueryEvents
       query: "(type == 'Eeg') & (task == 'task-RestingState') & (duration > 180.0) & externalizing.notnull()"
+    # the file's first 120 s: start_offset_s moves the recording on the timeline, not
+    # where its file is read (see CropTimelines)
     crop_timelines:
       name: CropTimelines
       event_type: Eeg
@@ -35,6 +37,8 @@ data:
   stride: 2.0
   summary_columns: [release, externalizing]
 brain_model_output_size: &brain_model_output_size 1
+target_scaler:
+  dim: 1
 trainer_config:
   monitor: val/pearsonr
   mode: max

@@ -1,0 +1,24 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
+# MNI volume averaged into the 246 Brainnetome regions (rows in label order), as
+# Brain-OF reads fMRI. The 2 mm labels are in FSL's MNI152 (MNI152NLin6Asym) and are
+# resampled by nearest neighbor onto each scan's grid ("data"), as the authors'
+# dataset_maker/ scripts average each region's voxels with an atlas on the scan's
+# grid; FmriExtractor then detrends and z-scores each region over the run. Brain-OF
+# tells regions apart by their row only: a region absent from the scan's grid (out
+# of its field of view) keeps its row, all-zero, which brainof_fmri masks in place.
+# The dataset picks the volume with its `filter_fmri_space` study step (task
+# config.yaml or datasets/<Study>.yaml); a task offers this space in available_spaces.
+data:
+  neuro:
+    from_space: null
+    projection:
+      =replace=: true  # no SurfaceProjector mesh
+      name: AtlasProjector
+      atlas: brainnetome246
+      resampling_target: data
+      keep_all_labels: true

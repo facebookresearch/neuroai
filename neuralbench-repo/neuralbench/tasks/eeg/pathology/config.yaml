@@ -8,6 +8,8 @@ data:
   study:
     source:
       name: Lopez2017Tuab
+    # the file's first 1200 s: start_offset_s moves the recording on the timeline, not
+    # where its file is read (see CropTimelines)
     crop_timelines:
       name: CropTimelines
       event_type: Eeg
@@ -21,6 +23,7 @@ data:
       valid_split_ratio: 0.2
       valid_random_state: 33
   neuro:
+    # the channels every TUAB recording has; T9 and T10 stand for A1 and A2
     picks:
       - Fp1
       - Fp2
@@ -54,7 +57,6 @@ data:
   duration: 5.0
   stride: 5.0
   summary_columns: [label]
-compute_class_weights: true
 brain_model_output_size: &brain_model_output_size 2
 trainer_config.monitor: val/bal_acc
 trainer_config.mode: max
@@ -62,22 +64,8 @@ loss:
   name: CrossEntropyLoss
   kwargs:
     label_smoothing: 0.1
-metrics: !!python/object/apply:neuralbench.metric_configs.get_classification_metric_configs
-  - *brain_model_output_size
-test_full_metrics:
-  - log_name: acc
-    name: Accuracy
-    kwargs:
-      task: multiclass
-      num_classes: *brain_model_output_size
-  - log_name: bal_acc
-    name: Accuracy
-    kwargs:
-      task: multiclass
-      num_classes: *brain_model_output_size
-      average: macro
-  - log_name: auroc
-    name: AUROC
-    kwargs:
-      task: multiclass
-      num_classes: *brain_model_output_size
+metrics: !!python/object/apply:operator.add
+  - !!python/object/apply:neuralbench.metric_configs.get_classification_metric_configs
+    - *brain_model_output_size
+  - !!python/object/apply:neuralbench.metric_configs.get_timeline_metric_configs
+    - *brain_model_output_size

@@ -1,0 +1,38 @@
+{#- root page title: furo gives it the bare project name -#}
+{% extends "!page.html" %}
+{%- block htmltitle -%}
+  {%- if pagename == master_doc -%}
+    <title>Brain: AI models for neuroscience at Meta</title>
+  {%- else -%}
+    {{ super() }}
+  {%- endif -%}
+{%- endblock -%}
+{%- block extrahead -%}
+  {{ super() }}
+  {#- landing pages are the lab's pages, not the packages' docs: no neuroai preview #}
+  {%- if og_image and not is_landing_page %}
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="{{ title|striptags|e }}">
+  <meta property="og:image" content="{{ og_image }}">
+  <meta property="og:image:width" content="1280">
+  <meta property="og:image:height" content="640">
+  <meta name="twitter:card" content="summary_large_image">
+  {%- endif %}
+  {#- docs pages: dark by default, like the lab pages (the toggle still works) #}
+  <script>if (!localStorage.getItem("theme")) localStorage.setItem("theme", "dark");</script>
+{%- endblock -%}
+{#- docs pages: the lab pages' top bar #}
+{%- block body -%}
+  {%- if not is_landing_page %}
+  <header class="lab-topbar"><div class="lab-topbar-inner">
+    <a href="{{ pathto(master_doc) }}" aria-label="Brain, home"><img src="https://dl.fbaipublicfiles.com/neuroai/site-media/logos/meta-on-dark.svg" alt="Meta" width="69" height="14"></a>
+    <nav aria-label="Sections">
+      <a href="{{ pathto('publications') }}">Publications</a>
+      <a href="{{ pathto('packages') }}">Packages</a>
+      <a href="{{ pathto(master_doc) }}#mission">Mission</a>
+      <a href="{{ pathto(master_doc) }}" aria-label="Home"><svg viewBox="0 0 24 24" width="26" height="26" aria-hidden="true"><path fill="currentColor" d="M12.97 2.59a1.5 1.5 0 0 0-1.94 0l-7.5 6.363A1.5 1.5 0 0 0 3 10.097V19.5A1.5 1.5 0 0 0 4.5 21h4.75a.75.75 0 0 0 .75-.75V14h4v6.25c0 .414.336.75.75.75h4.75a1.5 1.5 0 0 0 1.5-1.5v-9.403a1.5 1.5 0 0 0-.53-1.144l-7.5-6.363Z"/></svg></a>
+    </nav>
+  </div></header>
+  {%- endif %}
+  {{ super() }}
+{%- endblock -%}

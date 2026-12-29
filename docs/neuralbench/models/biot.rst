@@ -1,47 +1,41 @@
 BIOT
 ====
 
-| **Config name**: ``biot``
-| **Pretrained checkpoint**: ``braindecode/biot-pretrained-six-datasets-18chs`` (HuggingFace Hub)
-| **Reference**: Yang et al., *BIOT: Biosignal Transformer for Cross-data Learning in the Wild*, NeurIPS 2023
+.. neuralbench-model:: biot
 
-BIOT is a transformer-based foundation model for biosignal classification.
-The pretrained checkpoint was trained on six EEG datasets (PREST, SHHS, CHB-MIT,
-IIIC Seizure, TUAB, TUEV) at 200 Hz using 18 bipolar channels derived from the
-Temporal Central Parasagittal (TCP) montage.
+Description
+~~~~~~~~~~~
 
-In NeuralBench, a ``Conv1d`` channel projection maps from the recording's
-arbitrary channel count to the 18 expected channels, allowing BIOT to be
-evaluated on datasets with diverse montages without manual channel selection.
+BIOT is a transformer that tokenizes each channel's short-time Fourier
+transform [#Yang2023]_.  The checkpoint was pretrained on six EEG datasets
+(PREST, SHHS, CHB-MIT, IIIC Seizure, TUAB, TUEV) at 200 Hz with 18 bipolar
+channels: the 16 pairs of the TCP montage plus the ear-referenced C3-A2 and
+C4-A1 (from SHHS).
 
-Pretraining data overlap
-~~~~~~~~~~~~~~~~~~~~~~~~
+Channel handling
+~~~~~~~~~~~~~~~~
 
-.. warning::
+A learned 1x1 ``Conv1d`` channel adapter projects the dataset channels to the
+18 bipolar channels, in pretraining order.  Rows for pairs whose electrodes
+are both present start as the +1/-1 derivation, on top of the default random
+initialization, since an all-zero row would freeze under the STFT magnitude.
 
-   The ``biot-pretrained-six-datasets-18chs`` checkpoint was pretrained on six
-   EEG datasets including **TUAB** and **TUEV** (Section 3.6 of the paper).
-   These are used both in pretraining and as NeuralBench evaluation datasets,
-   so results on the affected tasks may be inflated.
+Notes
+~~~~~
 
-.. list-table::
-   :header-rows: 1
-   :widths: 30 30 40
-
-   * - Pretraining dataset
-     - NeuralBench task
-     - NeuralBench study
-   * - TUAB
-     - ``pathology``
-     - Lopez2017
-   * - TUEV
-     - ``clinical_event``
-     - Harati2015
+* Only the official training splits of TUAB and TUEV were in the pretraining
+  data, and NeuralBench tests on their official evaluation splits: their bars
+  are hatched for the dataset, though its test examples were held out.
 
 Known limitations
 ~~~~~~~~~~~~~~~~~
 
-* **Fixed spatial embeddings** -- The pretrained positional embeddings are tied
-  to the 18 TCP channels.  The ``Conv1d`` channel projection learns a linear
-  mapping into this space, but there is no guarantee that the resulting channels
-  align with the original TCP bipolar semantics.
+* **Fixed channel tokens** -- the pretrained channel tokens are tied to the 18
+  bipolar channels; the learned adapter is not guaranteed to keep their
+  meaning on other montages.
+
+References
+~~~~~~~~~~
+
+.. [#Yang2023] Yang, Chaoqi, et al. "BIOT: Biosignal Transformer for
+   Cross-data Learning in the Wild." NeurIPS (2023).

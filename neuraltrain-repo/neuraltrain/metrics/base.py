@@ -16,6 +16,7 @@ import torchmetrics
 from torchmetrics import Metric
 
 from neuraltrain.metrics import metrics
+from neuraltrain.metrics import utils as metric_utils
 from neuraltrain.utils import all_subclasses, convert_to_pydantic
 
 custom_metrics = [
@@ -31,21 +32,36 @@ TORCHMETRICS_NAMES = {
 
 
 class BaseMetric(exca.helpers.DiscriminatedModel, discriminator_key="name"):
-    """Base class for metric configurations."""
+    """Base class for metric configurations.
+
+    Parameters
+    ----------
+    log_name :
+        Name the metric is logged under, after its split (e.g. ``val/<log_name>``).
+    splits :
+        Splits to compute the metric on. The training loop that builds the
+        metric decides how to honor it (see neuralbench's ``Experiment``).
+    """
 
     log_name: str
+    splits: list[tp.Literal["train", "val", "test"]] = ["val", "test"]
 
     def build(self) -> Metric:
         raise NotImplementedError
 
 
+# Fields of BaseMetric that are not arguments of the metric class
+CONFIG_ONLY_FIELDS = ["log_name", "splits"]
+
 # Generate config classes using convert_to_pydantic for custom metrics
 for metric_class in custom_metrics:
+    if metric_class.__name__.startswith("_"):
+        continue
     config_cls = convert_to_pydantic(
         metric_class,
         metric_class.__name__,
         parent_class=BaseMetric,
-        exclude_from_build=["log_name"],
+        exclude_from_build=CONFIG_ONLY_FIELDS,
     )
     globals()[metric_class.__name__] = config_cls
 
@@ -67,6 +83,17 @@ class BaseTorchMetric(BaseMetric):
 
 
 class _Float64PearsonCorrCoef(torchmetrics.PearsonCorrCoef):
+    def __init__(self, num_outputs: int = 1, **kwargs: tp.Any) -> None:
+        super().__init__(num_outputs=num_outputs, **kwargs)
+        metric_utils.add_range_states(self, num_outputs)
+
+    def update(self, preds: torch.Tensor, target: torch.Tensor) -> None:
+        super().update(preds, target)
+        metric_utils.update_ranges(self, preds, target)
+
+    def compute(self) -> torch.Tensor:
+        return metric_utils.zero_where_constant(self, super().compute())
+
     def _apply(
         self, fn: tp.Callable, exclude_state: tp.Sequence[str] = ""
     ) -> torch.nn.Module:
@@ -79,7 +106,7 @@ class _Float64PearsonCorrCoef(torchmetrics.PearsonCorrCoef):
 
 class PearsonCorrCoef(BaseTorchMetric):
     """:class:`torchmetrics.PearsonCorrCoef` accumulated in float64, or float32
-    on devices without float64 support (MPS)."""
+    on devices without float64 support (MPS). Constant predictions score 0."""
 
     _METRIC_CLASS: tp.ClassVar[type[Metric]] = _Float64PearsonCorrCoef
 

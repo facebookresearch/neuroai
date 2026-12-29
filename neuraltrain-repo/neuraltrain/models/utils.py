@@ -36,7 +36,7 @@ def iter_build_params(
 
 
 def inject_from_context(
-    fn: tp.Callable[..., tp.Any], ctx: "BrainModelBuildContext"
+    fn: tp.Callable[..., tp.Any], ctx: BrainModelBuildContext
 ) -> dict[str, tp.Any]:
     """Pull ``fn``'s declared parameters off ``ctx`` by name.
 
