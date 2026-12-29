@@ -5,6 +5,7 @@ permissions:
 
 env:
   IN_GITHUB_ACTION: 1
+  OPENBLAS_NUM_THREADS: 1  # uncapped: MNE's SVDs ~15x slower on these runners
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
@@ -33,7 +34,8 @@ jobs:
       neuraltrain: ${{ steps.filter.outputs.neuraltrain }}
       ssl_example: ${{ steps.filter.outputs.ssl_example }}
       neuralbench: ${{ steps.filter.outputs.neuralbench }}
-      any: ${{ steps.filter.outputs.neuralset == 'true' || steps.filter.outputs.neuralfetch == 'true' || steps.filter.outputs.neuraltrain == 'true' || steps.filter.outputs.neuralbench == 'true' }}
+      neuralreport: ${{ steps.filter.outputs.neuralreport }}
+      any: ${{ steps.filter.outputs.neuralset == 'true' || steps.filter.outputs.neuralfetch == 'true' || steps.filter.outputs.neuraltrain == 'true' || steps.filter.outputs.neuralbench == 'true' || steps.filter.outputs.neuralreport == 'true' }}
     steps:
       - uses: actions/checkout@v4
       - uses: dorny/paths-filter@v3
@@ -42,11 +44,17 @@ jobs:
           base: main
           filters: |
             neuralset:
+              - '.github/workflows/ci.yml'
+              - '.github/actions/**'
               - 'neuralset-repo/**'
             neuralfetch:
+              - '.github/workflows/ci.yml'
+              - '.github/actions/**'
               - 'neuralset-repo/**'
               - 'neuralfetch-repo/**'
             neuraltrain:
+              - '.github/workflows/ci.yml'
+              - '.github/actions/**'
               - 'neuraltrain-repo/**'
             # the end-to-end run below segments a real recording, so it is worth
             # its minute only when the example or the model it trains changes
@@ -54,9 +62,17 @@ jobs:
               - 'neuraltrain-repo/ssl_example/**'
               - 'neuraltrain-repo/neuraltrain/models/mae.py'
             neuralbench:
+              - '.github/workflows/ci.yml'
+              - '.github/actions/**'
               - 'neuralset-repo/**'
               - 'neuraltrain-repo/**'
               - 'neuralbench-repo/**'
+            neuralreport:
+              - '.github/workflows/ci.yml'
+              - '.github/actions/**'
+              - 'neuralset-repo/**'
+              - 'neuralfetch-repo/**'
+              - 'neuralreport-repo/**'
 
   # ── Lint (lightweight runner — no torch env) ────────────────
   # Formatting and linting (ruff) don't need the full env.
@@ -117,9 +133,18 @@ jobs:
           assert n >= 60, f'expected >= 60 registered studies, got {n}'
           "
 
-      # Saving scoped to neuralset which makes most of the downloads (avoid empty cache from other jobs)
+      # repo cache budget: 10 GB
+      # MNE sample: the one recording Mne2013Sample reads (2.8 -> 0.15 GB)
+      - name: Prune data cache
+        if: steps.setup.outputs.data-cache-hit != 'true' && github.ref == 'refs/heads/main'
+        run: |
+          cd ~/.cache/neuralset/Mne2013Sample/download/MNE-sample-data || exit 0
+          find . -type f ! -path ./version.txt ! -path ./MEG/sample/sample_audvis_filt-0-40_raw.fif -delete
+          find . -type d -empty -delete
+
+      # main only: a PR's cache would serve that PR alone
       - name: Save data cache
-        if: steps.setup.outputs.data-cache-hit != 'true'
+        if: steps.setup.outputs.data-cache-hit != 'true' && github.ref == 'refs/heads/main'
         uses: actions/cache/save@v4
         with:
           path: ${{ env.DATA_CACHE_PATH }}
@@ -135,6 +160,8 @@ jobs:
       - uses: actions/checkout@v4
       - id: setup
         uses: ./.github/actions/setup-python-env
+        with:
+          install-neuralreport: ${{ needs.changes.outputs.neuralreport }}
 
       # neuraltrain first (2nd biggest test suite: ~1m18s + 9s)
       - name: pytest neuraltrain
@@ -172,6 +199,14 @@ jobs:
           source .venv/bin/activate
           cd neuralfetch-repo
           pytest neuralfetch --durations=10
+      - uses: actions/setup-node@v4
+        if: needs.changes.outputs.neuralfetch == 'true' || needs.changes.outputs.neuralreport == 'true'
+        with:
+          node-version: '22'
+      - name: NeuralFetch explorer module
+        if: needs.changes.outputs.neuralfetch == 'true'
+        working-directory: neuralfetch-repo
+        run: node --test neuralfetch/_explorer/test_frontend.mjs
 
       - name: pytest neuralbench
         if: needs.changes.outputs.neuralbench == 'true'
@@ -180,13 +215,25 @@ jobs:
           cd neuralbench-repo
           pytest neuralbench --durations=10
 
-      # Saving scoped to downstream which runs for any package change (only after tests pass)
-      - name: Save .venv cache (main only)
-        if: steps.setup.outputs.venv-cache-hit != 'true' && github.ref == 'refs/heads/main'
-        uses: actions/cache/save@v4
-        with:
-          path: ./.venv
-          key: ${{ env.VENV_CACHE_KEY }}
+      - name: pytest NeuralReport
+        if: needs.changes.outputs.neuralreport == 'true'
+        run: |
+          source .venv/bin/activate
+          cd neuralreport-repo
+          OMP_NUM_THREADS=1 pytest tests neuralreport/_analysis -n auto --durations=10
+      - name: NeuralReport browser modules
+        if: needs.changes.outputs.neuralreport == 'true'
+        working-directory: neuralreport-repo
+        run: node --test tests/*.mjs
+      - name: NeuralReport installed wheel smoke
+        if: needs.changes.outputs.neuralreport == 'true'
+        run: |
+          source .venv/bin/activate
+          uv build --wheel --out-dir "$RUNNER_TEMP/neuralreport-dist" neuralreport-repo
+          uv pip install --no-deps --reinstall "$RUNNER_TEMP"/neuralreport-dist/*.whl
+          cd "$RUNNER_TEMP"
+          neuralreport --help
+          python -c 'from neuralreport import _assets, index; _assets.static_bundle_contents()'
 
   # ── Job 3: type checks (no data caches needed) ─────────────
   # mypy doesn't need HuggingFace/MNE data caches, only the venv.
@@ -201,6 +248,7 @@ jobs:
       - uses: ./.github/actions/setup-python-env
         with:
           restore-data-caches: 'false'
+          install-neuralreport: ${{ needs.changes.outputs.neuralreport }}
 
       - name: mypy neuralset
         if: needs.changes.outputs.neuralset == 'true'
@@ -226,3 +274,9 @@ jobs:
           source .venv/bin/activate
           cd neuralbench-repo
           mypy neuralbench
+      - name: mypy NeuralReport
+        if: needs.changes.outputs.neuralreport == 'true'
+        run: |
+          source .venv/bin/activate
+          cd neuralreport-repo
+          mypy neuralreport

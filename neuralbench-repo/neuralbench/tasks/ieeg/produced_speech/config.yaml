@@ -1,0 +1,77 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
+# ieeg/produced_speech: retrieve the audio of the word a participant speaks, from
+# the iEEG. The target is the participant's own voice, so the task is defined on
+# a single participant: pooled across participants, the candidates cluster by
+# speaker and recognizing the speaker (trivial from an iEEG montage) wins ~0.94
+# without decoding the word (Verwoert2022, Verwoert2025 and Wang2026Sacm were
+# dropped for this; their words stay in ieeg/produced_word).
+data:
+  study:
+    source:
+      name: Angrick2025Real
+    preprocess_text:
+      name: TextPreprocessor
+      neuro_event_type: Ieeg
+    # the 20 offline runs over 10 days; the online ones lack the microphone
+    offline_50words:
+      name: QueryEvents
+      query: "task == '50words' and session != 'online'"
+    # 50 words, each read twice per run: repetitions held out, not words, by day
+    split:
+      name: PredefinedSplit
+      test_split_query: "session in ['2023_01_12', '2023_01_13']"
+      valid_split_query: "session == '2023_01_10'"
+  # w2v-BERT 2.0 as on ieeg/speech, so both speech tasks decode the same target
+  # space (it is multilingual)
+  target:
+    =replace=: true
+    name: TimeAggregatedExtractor
+    time_aggregation: mean
+    n_groups_concat: 4
+    extractor:
+      # w2v-BERT 2.0 as in TRIBE (neuralset.presets audio_w2vbert_20hz)
+      name: Wav2VecBert
+      model_name: facebook/w2v-bert-2.0
+      layers: 0.6666666666666666  # 2/3
+      frequency: 20.0
+      context: {duration: 30.0, overlap: 0.2, causal: false}
+      aggregation: first
+      infra:
+        cluster: !!python/name:neuralbench.config_manager.CLUSTER
+        keep_in_ram: false
+        slurm_partition: !!python/name:neuralbench.config_manager.SLURM_PARTITION
+        slurm_account: !!python/name:neuralbench.config_manager.SLURM_ACCOUNT
+        slurm_qos: !!python/name:neuralbench.config_manager.SLURM_EXTRACTOR_QOS
+        folder: !!python/name:neuralbench.config_manager.CACHE_DIR
+        cpus_per_task: !!python/name:neuralbench.config_manager.N_CPUS
+  trigger_event_type: Word
+  group_ids:
+    # one id per spoken word, in the speaker's own recording: the target is that
+    # audio, which the word's text alone does not fix
+    stimulus_id:
+      name: WindowStimulusId
+      event_types: Audio
+      aggregation: first
+      decimals: 2
+  start: 0.0
+  # speech ends within 3.1 s of the prompt in 99% of trials; the next prompt is 5 s on
+  duration: 3.5
+  summary_columns: [text]
+brain_model_output_size: 4096  # 1024 * 4
+target_scaler:
+  dim: 1
+trainer_config.monitor: val/batch_inv_norm_rank_mean
+trainer_config.mode: max
+loss:
+  name: ClipLoss
+  norm_kind: y
+  temperature: false
+  symmetric: false
+metrics: !!python/object/apply:operator.add
+  - !!python/name:neuralbench.metric_configs.retrieval_metrics
+  - !!python/name:neuralbench.metric_configs.full_retrieval_metrics_per_window

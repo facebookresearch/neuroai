@@ -50,6 +50,16 @@ jobs:
           source .venv/bin/activate
           pip install sphinx furo myst_parser sphinx_rtd_theme sphinx-copybutton sphinx-design sphinx-gallery
 
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      # node renders the Code Builder fixtures
+      - name: Test documentation helpers
+        run: |
+          source .venv/bin/activate
+          pytest docs/test_code_builder.py
+
       - name: Sphinx build
         run: |
           source .venv/bin/activate

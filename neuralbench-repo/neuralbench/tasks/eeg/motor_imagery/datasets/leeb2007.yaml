@@ -8,6 +8,7 @@ data:
   study:
     source:
       name: Leeb2007Brain
+  start: 3.5  # 0.5 s after the cue (3 s into the trial), past its visual evoked response
 brain_model_output_size: &brain_model_output_size 2
 metrics: !!python/object/apply:neuralbench.metric_configs.get_classification_metric_configs
   - *brain_model_output_size

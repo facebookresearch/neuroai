@@ -1,0 +1,68 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
+# eeg/music: retrieve the music heard in 3 s windows, as eeg/speech; the last two of the
+# ten pieces are held out, so the test music is new to the model.
+data:
+  study:
+    source:
+      name: DiLiberto2020Cortical
+    select:
+      name: QueryEvents
+      query: "type in ['Eeg', 'Audio']"
+    # pieces 9-10 held out: the test music is new to the model
+    split:
+      name: PredefinedSplit
+      test_split_query: "stim_idx >= 9"
+      col_name: split
+      valid_split_by: stim_idx
+      valid_split_ratio: 0.25
+      valid_random_state: 33
+  target:
+    =replace=: true
+    name: TimeAggregatedExtractor
+    time_aggregation: mean
+    n_groups_concat: 4
+    extractor:
+      name: Wav2VecBert
+      model_name: facebook/w2v-bert-2.0
+      layers: 0.6666666666666666  # 2/3
+      frequency: 20.0
+      context: {duration: 30.0, overlap: 0.2, causal: false}
+      aggregation: first
+      infra:
+        cluster: !!python/name:neuralbench.config_manager.CLUSTER
+        keep_in_ram: false
+        slurm_partition: !!python/name:neuralbench.config_manager.SLURM_PARTITION
+        slurm_account: !!python/name:neuralbench.config_manager.SLURM_ACCOUNT
+        slurm_qos: !!python/name:neuralbench.config_manager.SLURM_EXTRACTOR_QOS
+        folder: !!python/name:neuralbench.config_manager.CACHE_DIR
+        cpus_per_task: !!python/name:neuralbench.config_manager.N_CPUS
+  trigger_event_type: Audio
+  group_ids:
+    stimulus_id:
+      name: WindowStimulusId
+      event_types: Audio
+      aggregation: first
+      decimals: 2
+  start: 0.0
+  duration: 3.0
+  stride: 3.0
+  drop_incomplete: true
+  summary_columns: [stim_idx, expertise]
+brain_model_output_size: 4096  # 1024 * 4
+target_scaler:
+  dim: 1
+trainer_config.monitor: val/batch_inv_norm_rank_mean
+trainer_config.mode: max
+loss:
+  name: ClipLoss
+  norm_kind: y
+  temperature: false
+  symmetric: false
+metrics: !!python/object/apply:operator.add
+  - !!python/name:neuralbench.metric_configs.retrieval_metrics
+  - !!python/name:neuralbench.metric_configs.full_retrieval_metrics

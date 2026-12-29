@@ -1,0 +1,50 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
+# Negative vs neutral pictures, passively viewed (reappraise trials dropped); no
+# discrete-emotion labels or per-trial picture ids in the deposit. Held-out
+# participants (every 5th) and held-out pictures: train on social, test on the
+# disjoint nonsocial picture set.
+data:
+  study:
+    =replace=: true
+    source:
+      name: Maka2026Discrepancy
+    passive_viewing:
+      name: QueryEvents
+      query: "type == 'Eeg' or (type == 'Stimulus' and instruction == 'watch')"
+    held_out_cells:
+      # Test: participants k % 5 == 0 on nonsocial pictures; train/valid: the others on social pictures
+      name: QueryEvents
+      query: "type != 'Stimulus' or ((content == 'nonsocial') == (subject in ['Maka2026Discrepancy/001', 'Maka2026Discrepancy/006', 'Maka2026Discrepancy/011', 'Maka2026Discrepancy/016', 'Maka2026Discrepancy/021', 'Maka2026Discrepancy/026', 'Maka2026Discrepancy/031', 'Maka2026Discrepancy/036', 'Maka2026Discrepancy/041', 'Maka2026Discrepancy/046', 'Maka2026Discrepancy/051', 'Maka2026Discrepancy/056', 'Maka2026Discrepancy/061', 'Maka2026Discrepancy/066', 'Maka2026Discrepancy/071', 'Maka2026Discrepancy/076', 'Maka2026Discrepancy/081', 'Maka2026Discrepancy/086', 'Maka2026Discrepancy/091', 'Maka2026Discrepancy/096', 'Maka2026Discrepancy/101', 'Maka2026Discrepancy/106', 'Maka2026Discrepancy/111', 'Maka2026Discrepancy/116', 'Maka2026Discrepancy/121', 'Maka2026Discrepancy/126', 'Maka2026Discrepancy/131', 'Maka2026Discrepancy/136', 'Maka2026Discrepancy/141', 'Maka2026Discrepancy/146']))"
+    split:
+      name: PredefinedSplit
+      event_type: Stimulus
+      test_split_query: "content == 'nonsocial'"
+      valid_split_by: subject
+      valid_split_ratio: 0.18
+      valid_random_state: 33
+  trigger_event_type: Stimulus
+  start: 0.0
+  duration: 5.0
+  stride: 5.0
+  target:
+    =replace=: true
+    name: LabelEncoder
+    event_types: Stimulus
+    event_field: emotion
+    return_one_hot: true
+    aggregation: trigger
+  summary_columns: [description, valence, arousal]
+brain_model_output_size: &brain_model_output_size 2
+trainer_config.monitor: val/bal_acc
+trainer_config.mode: max
+loss:
+  name: CrossEntropyLoss
+  kwargs:
+    label_smoothing: 0.1
+metrics: !!python/object/apply:neuralbench.metric_configs.get_classification_metric_configs
+  - *brain_model_output_size

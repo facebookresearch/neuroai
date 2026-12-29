@@ -22,5 +22,6 @@ data:
     event_field: code
     return_one_hot: true
     aggregation: trigger
-  trigger_event_type: Stimulus
+  trigger_event_type: Stimulus  # Shin2017B labels its trials, not whole runs
   summary_columns: [code]
+  start: 2.0  # after the response to the screen change at task onset, which differs between the two conditions

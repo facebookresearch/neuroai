@@ -15,6 +15,4 @@ data:
       test_split_ratio: 0.2
       valid_random_state: 33
       test_random_state: 33
-  neuro.baseline: [0.0, 0.2]
-  start: 0.3
   duration: 1.0

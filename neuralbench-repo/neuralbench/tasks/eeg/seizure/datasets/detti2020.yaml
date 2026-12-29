@@ -1,0 +1,11 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
+data:
+  study:
+    source:
+      name: Detti2020Eeg
+  channel_positions.layout_or_montage_name: null  # positions from the recording: an exact-name standard_1005 lookup misses Siena's Fc1/Cp1/FP2/CZ spellings

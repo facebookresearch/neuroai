@@ -60,7 +60,7 @@ for seg in raw_segments:
 # ``apply(events)`` creates segments and returns a
 # :class:`~neuralset.dataloader.SegmentDataset`:
 
-segmenter = ns.dataloader.Segmenter(
+segmenter = ns.Segmenter(
     extractors={
         "pulse": {"name": "Pulse", "event_types": "Word", "aggregation": "trigger"}
     },
@@ -86,7 +86,10 @@ print(f"Dataset: {len(dataset)} segments")
 #    * - ``start``
 #      - offset relative to trigger (negative = before)
 #    * - ``duration``
-#      - segment length; ``None`` = use trigger event duration
+#      - segment length; ``None`` = use trigger event duration (pad the
+#        varying lengths with a
+#        :class:`~neuralset.extractors.batch_transforms.Padding` ``batch_transform``
+#        on the extractors)
 #    * - ``drop_incomplete``
 #      - remove segments missing events for any extractor
 
@@ -136,12 +139,12 @@ print(f"Segments for 'hello': {len(sub)}")
 # Strided Segments
 # ----------------
 #
-# Use ``stride`` to create regularly-spaced segments across the
-# recording, independent of trigger events.  Some windows may land
-# where no Word events exist, so ``drop_incomplete=True`` silently
-# discards those segments:
+# Use ``stride`` to tile each trigger event (here the 60 s ``Stimulus``)
+# with regularly spaced segments, instead of one segment per trigger.
+# Some windows may land where no Word events exist, so
+# ``drop_incomplete=True`` discards those segments:
 
-strided_segmenter = ns.dataloader.Segmenter(
+strided_segmenter = ns.Segmenter(
     extractors={"pulse": {"name": "Pulse", "event_types": "Word", "aggregation": "sum"}},
     trigger_query="type == 'Stimulus'",
     start=0.0,
@@ -156,12 +159,10 @@ print(f"Strided dataset: {len(strided_dataset)} segments")
 # Validation
 # ----------
 #
-# The Segmenter validates that:
-#
-# - ``trigger_query`` matches at least one event
-# - All extractors have matching event types in the DataFrame
-# - ``drop_incomplete`` removes segments where an extractor has no
-#   matching events
+# ``apply`` raises if ``trigger_query`` matches no event, or if some
+# segments have no event for an extractor, unless ``drop_incomplete=True``
+# (drops them) or that extractor has ``allow_missing=True`` (zeros
+# instead).
 #
 # Use :func:`~neuralset.segments.find_incomplete_segments` to inspect
 # which segments would be dropped before building the dataset.
@@ -174,14 +175,12 @@ print(f"Strided dataset: {len(strided_dataset)} segments")
 # segment's events are passed through the extractors at access time.
 # For large datasets:
 #
-# - Call ``extractor.prepare(events)`` to precompute and cache heavy
+# - Call ``dataset.prepare()`` to precompute and cache heavy extractor
 #   operations before iteration
-# - Set ``infra.keep_in_ram=True`` on extractors for frequently
-#   accessed data
-# - Use ``drop_unused_events=True`` (default in Segmenter) to reduce
-#   the events DataFrame size
-# - Use ``drop_incomplete=True`` to skip segments that would fail due
-#   to missing event types
+# - Extractors keep loaded results in memory (``infra.keep_in_ram``,
+#   ``True`` by default); disable it for large data
+# - ``drop_unused_events=True`` (Segmenter default) reduces the events
+#   DataFrame size
 
 # %%
 # Next Steps

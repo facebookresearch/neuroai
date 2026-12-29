@@ -1,0 +1,17 @@
+# Default analysis head for image-stimulus studies.
+#
+# Encode/decode a dense image embedding (DINOv2) against the neuro signal.
+# The neuro band is the device's (its shared preset, or fNIRS's own band).
+#
+# The concrete head (HuggingFaceImage extractor, RidgeCV model, corr scoring,
+# the encoding step) is built programmatically in build.py; this file carries
+# only the routing taxonomy the loader reads.
+
+family = "embedding"
+timing = "discrete"
+stimulus = "image"
+window = [-0.1, 1.0]
+event_type = "Image"
+
+# Epoch decimation applied to the decoding step.
+decoding_time_decimation = 2

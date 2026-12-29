@@ -1,0 +1,22 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
+# CortexMAE-ReadyNeuro, the paper's encoder (837 OpenNeuro studies, 22,373 h): reads the mni6_96 space shared with SwiFT,
+# NeuroSTORM and Omni-fMRI (MNI6 volumes at 96³, 1 Hz); the model keeps the cubes of a template
+# cortex mask on FSL's grid and encodes 16-frame clips (shorter windows: whole 4-frame patches).
+default_space: mni6_96
+compatible_spaces: [mni6_96]
+# the authors' z-score without detrending and low-pass before resampling to 1 Hz:
+# NtCortexMaeReadyNeuro.adapt_neuralbench_config
+brain_model_config:
+  =replace=: true
+  name: NtCortexMaeReadyNeuro
+downstream_model_wrapper:
+  aggregation: mean
+  # encoder.blocks.*.attn.{qkv,proj}
+  lora_target_modules:
+    - qkv
+    - attn.proj

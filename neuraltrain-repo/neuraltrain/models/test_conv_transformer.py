@@ -72,7 +72,7 @@ def test_conv_transformer_with_simple_conv(fake_eeg):
         add_cls_token=True,
         pre_transformer_layer_norm=True,
         transformer_config=dict(
-            name="TransformerEncoder",
+            name="TitanTransformer",
             heads=1,
             depth=1,
         ),
@@ -99,7 +99,7 @@ def test_conv_transformer_output_layer(fake_eeg, output_layer_dim: int | None):
             merger_config=None,
         ),
         transformer_config=dict(  # type: ignore
-            name="TransformerEncoder",
+            name="TitanTransformer",
             heads=1,
             depth=1,
         ),
@@ -136,7 +136,7 @@ def test_conv_transformer_with_neuro_device_tokens(fake_eeg):
         ),
         neuro_device_types=neuro_device_types,
         transformer_config={
-            "name": "TransformerEncoder",
+            "name": "TitanTransformer",
             "heads": 1,
             "depth": 1,
         },

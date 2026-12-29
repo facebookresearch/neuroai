@@ -1,0 +1,74 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
+# Is the participant female or male?  One label per participant
+# (Moffat2026Longitudinal; 121 with a recorded sex, 48 male, 73 female), read from
+# 30 s windows of every recording.  Sex is not tied to the age groups (40% male among
+# the younger, 42% among the older adults).  age_group's channels and split: hair and
+# head size change optode coupling, and a signal-quality-only model (bad-channel
+# masks, scalp coupling, head circumference) is reported against it (task page, Controls)
+
+data:
+  neuro:
+    # age_group's 9 pairs (good in >= 70% of the recordings of both age groups)
+    picks:
+      - S2_D3 760
+      - S2_D3 850
+      - S3_D1 760
+      - S3_D1 850
+      - S3_D3 760
+      - S3_D3 850
+      - S4_D4 760
+      - S4_D4 850
+      - S5_D4 760
+      - S5_D4 850
+      - S5_D5 760
+      - S5_D5 850
+      - S6_D4 760
+      - S6_D4 850
+      - S7_D7 760
+      - S7_D7 850
+      - S13_D2 760
+      - S13_D2 850
+  study:
+    source:
+      name: Moffat2026Longitudinal
+    # sub-146's sex is "n/a" in participants.tsv
+    with_sex:
+      name: QueryEvents
+      query: "sex.notna()"
+    # age_group's split, as its dyads (both partners' sexes go to one side)
+    split:
+      name: SklearnSplit
+      split_by: acquisition  # dyad: partners share every session
+      valid_split_ratio: 0.2
+      test_split_ratio: 0.2
+      valid_random_state: 33
+      test_random_state: 33
+  target:
+    =replace=: true
+    name: LabelEncoder
+    event_types: Fnirs
+    event_field: sex
+    predefined_mapping: {F: 0, M: 1}
+    return_one_hot: true
+    aggregation: trigger
+  trigger_event_type: Fnirs
+  start: 0.0
+  duration: 30.0
+  stride: 30.0
+  stride_drop_incomplete: true
+  summary_columns: [sex]
+compute_class_weights: true
+brain_model_output_size: &brain_model_output_size 2
+trainer_config.monitor: val/bal_acc
+trainer_config.mode: max
+loss:
+  name: CrossEntropyLoss
+  kwargs:
+    label_smoothing: 0.1
+metrics: !!python/object/apply:neuralbench.metric_configs.get_classification_metric_configs
+  - *brain_model_output_size

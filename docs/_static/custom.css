@@ -22,13 +22,6 @@
     }
 }
 
-.banner-brain-icon {
-    font-size: 3em;
-    color: var(--color-brand-primary);
-    animation: brain-pulse 2s ease-in-out infinite;
-    display: inline-block;
-}
-
 @keyframes brain-pulse {
     0%, 100% {
         transform: scale(1);
@@ -36,18 +29,6 @@
     50% {
         transform: scale(1.12);
     }
-}
-
-.banner-text {
-    display: inline-block;
-    font-size: 2.2em;
-    font-weight: 900;
-    background: linear-gradient(90deg, var(--color-brand-primary), #6BB6FF);
-    -webkit-background-clip: text;
-    -webkit-text-fill-color: transparent;
-    background-clip: text;
-    letter-spacing: 1px;
-    vertical-align: middle;
 }
 
 /* ===== SIDEBAR BRAND ===== */
@@ -455,6 +436,11 @@ body[data-theme="dark"] .figure img {
     font-size: 1.3rem;
 }
 
+.hub-center img.hub-logo {
+    height: 2rem;
+    width: auto;
+}
+
 .hub-arrow-down {
     font-size: 1.4rem;
     font-weight: bold;
@@ -486,11 +472,40 @@ body[data-theme="dark"] .figure img {
     background: var(--color-code-background);
 }
 
+/* ---- Sidebar logo (furo light_logo / dark_logo) ---- */
+.sidebar-logo {
+    max-width: 180px;
+}
+
 /* ---- Landing page hero logo ---- */
 .landing-logo {
     display: block;
     margin: 0 auto 1.5rem auto;
     max-width: 280px;
+}
+
+/* ---- Package lockup logo (light/dark pair, toggled by furo's only-light/only-dark) ---- */
+.landing-logo-hero {
+    margin: 0.5rem 0 1.5rem;
+}
+
+.landing-logo-hero img {
+    height: 64px;
+    width: auto;
+    max-width: 100%;
+}
+
+.landing-logo-hero + section > h1:first-child {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+}
+
+.landing-logo-hero + section > h1:first-child .headerlink {
+    display: none;
 }
 
 /* ---- Landing page hero badge ---- */

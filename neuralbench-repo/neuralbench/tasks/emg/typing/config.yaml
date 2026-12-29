@@ -87,7 +87,6 @@ data:
 trainer_config.monitor: val/CER
 trainer_config.mode: min
 loss:
-  =replace=: true
   name: CTCLoss
   kwargs:
     blank: 98
