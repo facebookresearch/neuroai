@@ -14,7 +14,7 @@ Only what users notice: breaking changes (with what to change), notable features
 
 ### neuralfetch
 
-- `Bel2026PetitListen`: audio and stimulus events follow the MEG clock (they drifted by up to 1.7 s) and each word takes the metadata of its own script row; cached events are recomputed (#498).
+- `Bel2026PetitListen`: audio and stimulus events follow the MEG clock (they drifted by up to 1.7 s); cached events are recomputed (#498).
 
 ## [0.5.0] - 2026-12-09
 
