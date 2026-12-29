@@ -1,0 +1,107 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
+# fmri/_face_perception_swapped_halves: face_perception with the halves swapped (training on the
+# second half of each run's trials, test on the first half of the test runs). Its results count as
+# extra seeds of face_perception (TASK_FOLDS in neuralbench.registry), whose score is thus the
+# mean of the two folds.
+data:
+  study:
+    source:
+      name: Pinho2018Individual
+    # both fMRIPrep trees: fsaverage and MNI152NLin2009cAsym; MNI152NLin6Asym and fsLR
+    select_derivatives:
+      name: QueryEvents
+      query: >-
+        type != "Fmri" or derivatives_folder in
+        ["derivatives/fmriprep-MNI152NLin2009cAsym-res-native-fsaverage-den-164k",
+        "derivatives/fmriprep-MNI152NLin6Asym-res-2-fsLR-den-91k-cifti"]
+    # pipeline steps, not ``source.query``: debug mode overwrites the latter
+    filter_task:
+      name: QueryEvents
+      query: 'task == "FaceBody"'
+    filter_fmri_space:
+      name: QueryEvents
+      query: 'type != "Fmri" or space == "MNI152NLin6Asym"'
+    filter_conditions:
+      name: QueryEvents
+      query: >-
+        type != "Stimulus" or description in ["Faces_adult", "Faces_child",
+        "Bodies_body", "Bodies_limb", "Characters_number", "Characters_word",
+        "Objects_car", "Objects_instrument", "Places_corridor", "Places_house"]
+    # the window is read neuro.offset after the trigger: drop those past the recording
+    drop_windows_beyond_recording:
+      name: DropWindowsBeyondRecording
+      event_type: Stimulus
+      window_start: &bold_delay 4.0
+      window_duration: &window_duration 4.0
+    # the same 3 test subjects in every IBC task, drawn (seed 33) among the 9 who did all
+    # of them; validation subjects from the others
+    split:
+      name: PredefinedSplit
+      test_split_query: >-
+        subject in ["Pinho2018Individual/06", "Pinho2018Individual/08",
+        "Pinho2018Individual/12"]
+      valid_split_by: subject
+      valid_split_ratio: 0.15
+    # the runs present the trials in 4 orders, so a trial's time in its run gives its label:
+    # training on the second half of each run's trials, test on the first half of the test runs
+    run_half:
+      name: ChronologicalSplit
+      event_type: Stimulus
+      group_by: timeline
+      valid_split_ratio: 0.5
+      test_split_ratio: 0.0
+      col_name: run_half
+      fold: 1
+    cross_half:
+      name: QueryEvents
+      query: >-
+        type != "Stimulus" or (split != "test" and run_half == "train")
+        or (split == "test" and run_half == "val")
+  # the BOLD 4 s after each trigger (past the hemodynamic rise), as the HCP-YA tasks
+  neuro:
+    offset: *bold_delay
+  target:
+    =replace=: true
+    name: LabelEncoder
+    event_types: Stimulus
+    event_field: description
+    predefined_mapping:
+      Faces_adult: 0
+      Faces_child: 0
+      Bodies_body: 1
+      Bodies_limb: 1
+      Characters_number: 1
+      Characters_word: 1
+      Objects_car: 1
+      Objects_instrument: 1
+      Places_corridor: 1
+      Places_house: 1
+    return_one_hot: true
+    aggregation: trigger
+  trigger_event_type: Stimulus
+  start: 0.0
+  duration: *window_duration
+  drop_incomplete: true
+  summary_columns: [description]
+brain_model_config:
+  n_repetition_times: 2
+default_space: fsaverage5
+available_spaces:
+  [fsaverage4, fsaverage5, fsaverage6, mni2fsaverage4, mni2fsaverage5, mni2fsaverage6,
+   mni2schaefer100, mni2difumo64, schaefer400_tians3, schaefer400x7_tians3, schaefer400x17,
+   mni6_96, cifti2flat, fslr32k, mni2brainnetome246]
+compute_class_weights: true
+brain_model_output_size: &brain_model_output_size 2
+trainer_config.monitor: val/bal_acc
+trainer_config.mode: max
+loss:
+  name: CrossEntropyLoss
+  kwargs:
+    label_smoothing: 0.1
+metrics: !!python/object/apply:neuralbench.metric_configs.get_classification_metric_configs
+  - *brain_model_output_size

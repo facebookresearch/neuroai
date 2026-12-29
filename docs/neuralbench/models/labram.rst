@@ -1,50 +1,33 @@
 LaBraM
 ======
 
-| **Config name**: ``Labram``
-| **Pretrained checkpoint**: ``braindecode/labram-pretrained`` (HuggingFace Hub)
-| **Reference**: Jiang et al., *Large Brain Model for Learning Generic Representations with Tremendous EEG Data in BCI*, ICLR 2024
+.. neuralbench-model:: labram
 
-LaBraM is a patch-based EEG transformer with learned spatial and temporal
-embeddings.  The pretrained checkpoint was trained on 16 public EEG datasets
-totalling ~2534 hours at 200 Hz with a patch size of 200 samples (1 s) and up
-to 128 channels from the standard 10-20/10-10 system. Input channels are
-matched case-insensitively against the 128-channel ``LABRAM_CHANNEL_ORDER``;
-unmatched channels are dropped.
+Description
+~~~~~~~~~~~
 
-Pretraining data overlap
-~~~~~~~~~~~~~~~~~~~~~~~~
+LaBraM is a patch-based transformer with learned spatial and temporal
+embeddings, pretrained by predicting the codes of a neural tokenizer for
+masked patches [#Jiang2024]_.  It was pretrained on 16 public datasets
+(~2,500 h; TUAB and TUEV excluded) at 200 Hz, with 1 s patches (200 samples)
+and up to 128 10-20/10-10 channels.
 
-.. warning::
+Channel handling
+~~~~~~~~~~~~~~~~
 
-   LaBraM was pretrained on 16 public EEG datasets totalling ~2534 hours
-   (Appendix D of the paper).  The pretraining corpus includes **PhysioNet
-   Motor Imagery** (Schalk et al., 2004) and **TUAR** (TUH EEG Artifact
-   Corpus), both of which are also NeuralBench evaluation datasets.  Results
-   on the affected tasks may be inflated because the model has seen the same
-   *recordings* (though not the same *labels*) during self-supervised
-   pretraining.
-
-   The paper explicitly states that TUAB and TUEV recordings were excluded
-   from pretraining, so ``pathology`` and ``clinical_event`` are not affected.
-
-.. list-table::
-   :header-rows: 1
-   :widths: 30 30 40
-
-   * - Pretraining dataset
-     - NeuralBench task
-     - NeuralBench study
-   * - PhysioNet Motor Imagery
-     - ``motor_imagery``
-     - Schalk2009
-   * - TUAR
-     - ``artifact``
-     - Hamid2020
+Channels are matched case-insensitively against the 128 names of
+``LABRAM_CHANNEL_ORDER``, after ``channel_mapping``
+(``channel_mappings/labram.json``) and falling back to the anode of bipolar
+names; unmatched channels are dropped.
 
 Known limitations
 ~~~~~~~~~~~~~~~~~
 
-* Zero-padding for non-divisible durations introduces artefactual silence at
-  the end of the window, which may slightly reduce performance compared to
-  natively aligned durations.
+* **Window length** -- windows are truncated to a whole number of 1 s
+  patches; windows shorter than one patch are zero-padded to 200 samples.
+
+References
+~~~~~~~~~~
+
+.. [#Jiang2024] Jiang, Wei-Bang, et al. "Large Brain Model for Learning
+   Generic Representations with Tremendous EEG Data in BCI." ICLR (2024).

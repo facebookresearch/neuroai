@@ -22,12 +22,12 @@ data:
     event_field: task
     return_one_hot: true
     aggregation: trigger
-  trigger_event_type: Eeg
+  trigger_event_type: Eeg  # one run per condition (rest, serial subtraction)
+  # the run tiled: no trial to lock to
   start: 0.0
   duration: 5.0
   stride: 5.0
   summary_columns: [task]
-compute_class_weights: true
 brain_model_output_size: &brain_model_output_size 2
 trainer_config.monitor: val/bal_acc
 trainer_config.mode: max

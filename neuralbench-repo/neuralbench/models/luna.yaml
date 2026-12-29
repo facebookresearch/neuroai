@@ -7,6 +7,7 @@
 brain_model_name: NtLunaLarge
 data:
   neuro:
+    # as the reference code, which notches each dataset's own mains instead of both
     frequency: 256.0
     filter:
       - 0.1
@@ -26,6 +27,7 @@ brain_model_config:
   =replace=: true
   name: NtLuna
   from_pretrained_name: PulpBio/LUNA
+  from_pretrained_revision: 999c1af0fd6fbfb43ed47169c61fe9faa49cfe9f
   pretrained_filename: LUNA_large.safetensors
   kwargs:
     patch_size: 40
@@ -40,7 +42,7 @@ downstream_model_wrapper:
     scaler: StandardScaler
     scale_dim: -1
   aggregation: mean
-  # blocks.*.attn.{qkv_proj,proj}; the cross-attention prediction head is excluded
+  # blocks.*.attn.{qkv_proj,proj}, as the authors' PanLUNA LoRA; channel unification left out
   lora_target_modules:
     - qkv_proj
     - proj

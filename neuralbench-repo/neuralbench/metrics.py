@@ -17,7 +17,7 @@ from collections.abc import Sequence
 import torch
 import torchmetrics
 
-from neuraltrain.metrics.base import BaseMetric
+from neuraltrain.metrics.base import CONFIG_ONLY_FIELDS, BaseMetric
 from neuraltrain.utils import convert_to_pydantic
 
 
@@ -127,5 +127,5 @@ _BinnedMAEConfig = convert_to_pydantic(
     BinnedMAE,
     "BinnedMAE",
     parent_class=BaseMetric,
-    exclude_from_build=["log_name"],
+    exclude_from_build=CONFIG_ONLY_FIELDS,
 )

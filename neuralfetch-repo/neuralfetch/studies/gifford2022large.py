@@ -20,7 +20,6 @@ from neuralset.events import study
 
 
 class Gifford2022Large(study.Study):
-    url: tp.ClassVar[str] = "https://osf.io/3jk45/"
     """THINGS-EEG2: EEG responses to object images from THINGS database.
 
     This study provides EEG recordings from 10 participants viewing object images
@@ -48,6 +47,8 @@ class Gifford2022Large(study.Study):
           ../THINGS-images/ and downloaded automatically if missing
         - pyunpack required for zip extraction
     """
+
+    url: tp.ClassVar[str] = "https://osf.io/3jk45/"
 
     aliases: tp.ClassVar[tuple[str, ...]] = ("THINGS-EEG2",)
 
@@ -193,7 +194,7 @@ class Gifford2022Large(study.Study):
         event_desc = {
             i + 1: concept + "/" + basename
             for i, (concept, basename) in enumerate(
-                zip(image_metadata[concept_key], image_metadata[files_key])
+                zip(image_metadata[concept_key], image_metadata[files_key], strict=True)
             )
         }
 

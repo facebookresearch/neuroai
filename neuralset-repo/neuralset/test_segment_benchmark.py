@@ -15,7 +15,8 @@ Two scenarios modeled after actual studies:
   allen: 50k timelines x 2 events (Stimulus + Image). Trigger: Image.
     50k segments total.
 
-Run with ``pytest -v -s`` to see timing output.
+Run with ``NEURALSET_BENCHMARK=1 pytest -v -s`` to see timing output (skipped
+otherwise: these only time the code, assert nothing, and cost ~30 s of CI).
 Set ``BENCH_MAX_SEGS`` to control how many segments are used (default 500).
 
 Reference results (view design vs previous eager design)
@@ -53,8 +54,6 @@ Production (Gifford2025AlgonautsBold, 3 epochs, 1 GPU):
   Correctness: val/loss and val/pearson identical.
 """
 
-from __future__ import annotations
-
 import gc
 import os
 import pickle
@@ -64,25 +63,34 @@ import typing as tp
 import numpy as np
 import pandas as pd
 import pytest
+import torch.utils.data
 
 import neuralset as ns
 from neuralset import dataloader as dl
 from neuralset import segments as seg
 from neuralset.events.utils import standardize_events
+from neuralset.extractors import batch_transforms as bt
 
 BATCH_SIZE = 32
 MAX_SEGS = int(os.environ.get("BENCH_MAX_SEGS", "500"))
 
-_NEURO_EXT = ns.extractors.Pulse(
-    frequency=100.0,
-    event_types="Stimulus",
-    aggregation="sum",
+pytestmark = pytest.mark.skipif(
+    not os.environ.get("NEURALSET_BENCHMARK"),
+    reason="benchmark only: set NEURALSET_BENCHMARK=1 to run",
 )
 
 
-# ---------------------------------------------------------------------------
-# Data builders (cached)
-# ---------------------------------------------------------------------------
+def _extractors(stim_ext: tp.Any, dur: float) -> dict[str, ns.extractors.Pulse]:
+    """Neuro and stim pulses, padded to the segment duration."""
+    return {
+        name: ns.extractors.Pulse(
+            frequency=100.0,
+            event_types=event_types,
+            aggregation="sum",
+            batch_transform=bt.Padding(length=round(dur * 100)),
+        )
+        for name, event_types in [("neuro", "Stimulus"), ("stim", stim_ext.event_types)]
+    }
 
 
 def _build_nastase() -> tuple[pd.DataFrame, pd.Series, float, tp.Any]:
@@ -166,7 +174,7 @@ def _build_allen() -> tuple[pd.DataFrame, pd.Series, float, tp.Any]:
 
 
 _DATA: dict[str, tuple] = {}
-_SEGS: dict[str, list] = {}
+_SEGS: dict[str, seg.SegmentList] = {}
 
 
 def _data(scenario: str) -> tuple[pd.DataFrame, pd.Series, float, tp.Any]:
@@ -175,16 +183,11 @@ def _data(scenario: str) -> tuple[pd.DataFrame, pd.Series, float, tp.Any]:
     return _DATA[scenario]
 
 
-def _segments(scenario: str) -> list:
+def _segments(scenario: str) -> seg.SegmentList:
     if scenario not in _SEGS:
         df, triggers, dur, _ = _data(scenario)
         _SEGS[scenario] = seg.list_segments(df, triggers=triggers, duration=dur)
     return _SEGS[scenario]
-
-
-# ---------------------------------------------------------------------------
-# Benchmarks
-# ---------------------------------------------------------------------------
 
 
 @pytest.fixture(params=["nastase", "allen"])
@@ -204,9 +207,8 @@ def test_list_segments(scenario: str) -> None:
 def test_getitem(scenario: str) -> None:
     _, _, dur, stim_ext = _data(scenario)
     segs = _segments(scenario)
-    extractors = {"neuro": _NEURO_EXT, "stim": stim_ext}
     n = min(MAX_SEGS, len(segs))
-    ds = dl.SegmentDataset(extractors, segs[:n], pad_duration=dur)
+    ds = dl.SegmentDataset(_extractors(stim_ext, dur), segs[:n])
     _ = ds[0]
     gc.collect()
     t0 = time.perf_counter()
@@ -243,13 +245,9 @@ def _run_epoch(loader: tp.Any) -> tuple[float, float]:
 
 @pytest.mark.parametrize("num_workers", [0, 2, 4, 8])
 def test_epoch(scenario: str, num_workers: int) -> None:
-    """Two full epochs through DataLoader."""
-    import torch.utils.data
-
     _, _, dur, stim_ext = _data(scenario)
     segs = _segments(scenario)[:MAX_SEGS]
-    extractors = {"neuro": _NEURO_EXT, "stim": stim_ext}
-    ds = dl.SegmentDataset(extractors, segs, pad_duration=dur)
+    ds = dl.SegmentDataset(_extractors(stim_ext, dur), segs)
     kwargs: dict[str, tp.Any] = dict(
         collate_fn=ds.collate_fn,
         batch_size=BATCH_SIZE,

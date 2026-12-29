@@ -1,0 +1,24 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
+# mni2brainnetome246 (defaults/fmri/spaces/mni2brainnetome246.yaml) on HCP-YA task runs: HCP's
+# MNINonLinear volume (MNI152NLin6Asym, the atlas' template), one per run, which the run filter
+# keeps without its CIFTI registration test; the task's data.neuro, with its 4 s delay, is kept.
+data:
+  study:
+    filter_runs:
+      query: 'task == "LANGUAGE" and phase == "LR" and family_group.notnull()'
+    filter_fmri_space:
+      name: QueryEvents
+      query: 'type != "Fmri" or space == "MNI152NLin6Asym"'
+  neuro:
+    from_space: null
+    projection:
+      =replace=: true  # no SurfaceProjector mesh
+      name: AtlasProjector
+      atlas: brainnetome246
+      resampling_target: data
+      keep_all_labels: true

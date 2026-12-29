@@ -54,6 +54,11 @@ class BrainModelBuildContext:
     mesh : str or None
         Surface-mesh id for surface-sampled data (e.g. ``"FS6"``), consumed by
         surface models such as :class:`SiTConfig`.  ``None`` otherwise.
+    target_bins : int or None
+        Time bins of a target binned flat (a ``TimeAggregatedExtractor``'s
+        ``n_groups_concat``): ``n_outputs`` is then bins x outputs per bin,
+        bin-major.  ``None`` when the target is not one (e.g. one label per
+        window).  Only the models declaring it read it.
 
     Notes
     -----
@@ -68,6 +73,7 @@ class BrainModelBuildContext:
     frequency: float | None = None
     ch_names: list[str] | None = None
     mesh: str | None = None
+    target_bins: int | None = None
 
     def __post_init__(self) -> None:
         # Channel names, when present, must line up with the spatial axis -- a
@@ -221,7 +227,7 @@ class BaseBrainDecodeModel(BaseBrainModelConfig):
     ``_MODEL_CLASS`` directly at import time for the common braindecode
     models, which short-circuits the lazy path.
 
-    Attributes
+    Parameters
     ----------
     kwargs : dict
         Free-form keyword arguments forwarded to the braindecode model
@@ -231,6 +237,11 @@ class BaseBrainDecodeModel(BaseBrainModelConfig):
         Optional HuggingFace Hub repository ID (e.g.
         ``"braindecode/labram-pretrained"``).  When set, ``build()`` calls
         ``_MODEL_CLASS.from_pretrained()`` instead of the regular constructor.
+    from_pretrained_revision : str or None
+        Hub revision (commit hash, branch or tag) of ``from_pretrained_name``.
+        ``None`` loads the latest revision, which a re-upload changes without
+        changing any config, hence any cache uid: pin a commit hash to make
+        the weights part of the config.
     """
 
     _MODEL_CLASS: tp.ClassVar[tp.Any] = None
@@ -250,6 +261,7 @@ class BaseBrainDecodeModel(BaseBrainModelConfig):
     required_fields: tp.ClassVar[list[RequiredBuildField]] = []
     kwargs: dict[str, tp.Any] = {}
     from_pretrained_name: str | None = None
+    from_pretrained_revision: str | None = None
 
     @classmethod
     def _ensure_model_class(cls) -> None:
@@ -287,7 +299,11 @@ class BaseBrainDecodeModel(BaseBrainModelConfig):
             )
         kwargs = self.kwargs | kwargs
         if self.from_pretrained_name is not None:
+            if self.from_pretrained_revision is not None:
+                kwargs["revision"] = self.from_pretrained_revision
             return self._MODEL_CLASS.from_pretrained(self.from_pretrained_name, **kwargs)
+        if self.from_pretrained_revision is not None:
+            raise ValueError("from_pretrained_revision requires from_pretrained_name.")
         return self._MODEL_CLASS(**kwargs)  # type: ignore
 
     def _bd_shape_kwargs(

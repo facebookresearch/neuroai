@@ -1,0 +1,15 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
+data:
+  neuro:
+    # the authors' band (BBCI MA / UFFT scripts: butter(3, [0.01 0.1]), filtfilt)
+    filter: [0.01, 0.1]
+brain_model_config:
+  =replace=: true
+  name: NtFnirs4D
+
+# Paper config (Wang et al. IEEE TIM 2026, wzhlearning/fNIRS4D@eb13e5e): AdamW, cross-entropy; HbO and HbT (HbO + HbR) channels, 3 s windows (30-40 samples at 10-13.3 Hz); LOSO (the multiscale mean-Hb branch braindecode implements): 30 epochs, batch 512, cosine, lr 5e-4 (1e-3 on finger tapping); subject-specific 5-fold: 120 epochs, batch 64, MultiStepLR [20, 40, 60] x0.2; 4 S4D layers.

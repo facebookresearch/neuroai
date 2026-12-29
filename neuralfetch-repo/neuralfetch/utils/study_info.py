@@ -93,11 +93,21 @@ def compute_study_info(name: str, folder: str | Path) -> dict[str, tp.Any]:
             ev.etypes.Eeg: "eeg",
             ev.etypes.Emg: "emg",
             ev.etypes.Fnirs: "fnirs",
-            ev.etypes.Ieeg: ("seeg", "ecog"),
+            ev.etypes.Ieeg: ("seeg", "ecog", "dbs"),
             ev.etypes.Meg: "meg",
         }
-        if isinstance(event, tuple(pick_map)):
-            data.pick(pick_map[type(event)])
+        for event_type, picks in pick_map.items():
+            if isinstance(event, event_type):
+                if isinstance(picks, tuple):
+                    indices = [
+                        index
+                        for index, channel_type in enumerate(data.get_channel_types())
+                        if channel_type in picks
+                    ]
+                    data.pick(indices)
+                else:
+                    data.pick(picks)
+                break
         actual["data_shape"] = (len(data.ch_names), int(data.n_times))
     actual["frequency"] = event.frequency  # type: ignore[attr-defined]
     return actual
@@ -200,7 +210,7 @@ def update_source_info(name: str, folder: str | Path | None = None) -> dict[str,
     lines = source.splitlines(keepends=True)
     start, end = _find_info_lines(source, cls.__name__)
     lines[start - 1 : end] = [new_info]
-    path.write_text("".join(lines))
+    path.write_text("".join(lines), encoding="utf8")
     subprocess.run([sys.executable, "-m", "ruff", "format", str(path)], check=True)
     logger.info("Updated _info in %s", path)
     return actual

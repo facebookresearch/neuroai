@@ -1,0 +1,60 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
+# Crystallized intelligence from resting-state fMRI: the NIH Toolbox crystallized composite
+# (vocabulary and reading, age-adjusted standard score, CogCrystalComp_AgeAdj), as a
+# regression like fluid_reasoning. Everything else is neuroticism's.
+data:
+  study:
+    source:
+      name: VanEssen2012HumanRest
+    filter_rest_run:
+      name: QueryEvents
+      query: 'run == "rfMRI_REST1_LR" and spec == "registration=msmall" and CogCrystalComp_AgeAdj.notnull() and family_group.notnull()'
+    # By family group (whole families on one side): train 0-15, validation 16-17, test 18-19
+    # (Brainmarks' validation and test batches; CortexMAE-F's pretraining leaves out 18-19),
+    # the same in every HCP-YA task, so pretraining can hold out the test participants
+    split:
+      name: PredefinedSplit
+      test_split_query: 'family_group >= 18'
+      valid_split_query: 'family_group >= 16'
+  neuro:
+    infra:
+      keep_in_ram: false
+  target:
+    =replace=: true
+    name: EventField
+    event_types: Fmri
+    event_field: CogCrystalComp_AgeAdj
+    aggregation: single
+  trigger_event_type: Fmri
+  # 7 TRs at TR = 0.72 s (5.04 s), as sex
+  start: 0.0
+  duration: 5.04
+  stride: 5.04
+  summary_columns: [CogCrystalComp_AgeAdj]
+brain_model_config:
+  n_repetition_times: 7
+# HCP 3T has CIFTI and native fsaverage derivatives only, no MNI volume
+default_space: fsaverage5
+available_spaces:
+  [fsaverage4, fsaverage5, fsaverage6, schaefer400_tians3,
+   schaefer400x7_tians3, schaefer400x17,
+   mni6_96, cifti2flat, fslr32k, mni2brainnetome246, mni2schaefer100]
+# a regression on the raw score, as eeg/age and eeg/psychopathology
+brain_model_output_size: &brain_model_output_size 1
+target_scaler:
+  dim: 1
+trainer_config.monitor: val/pearsonr
+trainer_config.mode: max
+loss:
+  name: MSELoss
+metrics: !!python/object/apply:operator.add
+  - !!python/object/apply:neuralbench.metric_configs.get_regression_metric_configs
+    - *brain_model_output_size
+  # one prediction per recording (one run per participant): the mean over its windows
+  - !!python/object/apply:neuralbench.metric_configs.get_timeline_regression_metric_configs
+    - *brain_model_output_size

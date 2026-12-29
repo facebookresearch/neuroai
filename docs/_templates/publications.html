@@ -1,0 +1,106 @@
+{#- rendered by _ext/publications.py; inline runs stay on one line: whitespace would show -#}
+{%- macro link(url, label, cls="") -%}
+<a{% if cls %} class="{{ cls }}"{% endif %} href="{{ url }}" target="_blank" rel="noopener">{{ label }}</a>
+{%- endmacro -%}
+
+{%- macro cite(e) -%}
+{%- set code = (e.feature or {}).get("links", {}).get("Code") -%}
+<p class="landing-pub-meta">{{ e.authors }}{{ link(e.url, e.venue, "landing-venue" ~ (" landing-venue--preprint" if e.venue in ("arXiv", "bioRxiv") else "")) }}{% if code %}{{ link(code, "Code", "landing-arrow") }}{% endif %}</p>
+{%- endmacro -%}
+
+{#- key-paper preview: landing.js sets the poster when near and plays the loop on screen (cards) or on hover (peeks) #}
+{%- macro media(f, play) -%}
+{%- set cls = "landing-media landing-media--" ~ f.media_style -%}
+{%- if f.media.endswith(".mp4") -%}
+<video class="{{ cls }}" muted loop playsinline preload="none" data-poster="{{ f.poster }}" width="{{ f.media_size[0] }}" height="{{ f.media_size[1] }}" aria-label="{{ f.alt }}" data-play="{{ play }}"><source src="{{ f.src }}" type="video/mp4"></video>
+{%- else -%}
+<img class="{{ cls }}" src="{{ f.src }}" alt="{{ f.alt }}" width="{{ f.media_size[0] }}" height="{{ f.media_size[1] }}" loading="lazy" decoding="async">
+{%- endif -%}
+{%- endmacro -%}
+
+{%- macro preview(f) -%}
+{%- if f.media -%}
+<div class="project-card-media project-card-media--{{ f.media_style }}">{{ media(f, "screen") }}</div>
+{%- endif -%}
+{%- endmacro -%}
+
+{#- two actions: the first link (the demo, filled), then the paper #}
+{%- macro pills(e) -%}
+{%- set first = (e.feature.links or {}).items() | first -%}
+<p class="landing-pills">{% if first %}{{ link(first[1], "Try the demo" if first[0] == "Demo" else first[0], "landing-pill" ~ (" landing-pill--demo" if first[0] == "Demo" else "")) }}{% endif %}{{ link(e.url, e.venue, "landing-pill") }}</p>
+{%- endmacro -%}
+
+{%- macro chevron(d) -%}
+<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="{{ d }}" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+{%- endmacro -%}
+
+{%- macro card(e) -%}
+{%- set f = e.feature %}
+<li class="landing-pub project-card" id="{{ e.anchor }}">
+  <p class="project-card-kicker">{{ f.kicker }}</p>
+  <h3 class="project-card-name">{% if e.upcoming %}{{ f.name }}{% else %}{{ link(e.url, f.name) }}{% endif %}</h3>
+  <p class="project-card-pitch">{{ f.pitch }} <span>{{ f.facts }}</span></p>
+  {{ preview(f) }}
+  {%- if e.upcoming %}
+  <div class="project-card-links"><span class="landing-soon">Coming soon</span></div>
+  {%- else %}
+  {%- set links = (f.links or {}).items() | rejectattr("0", "eq", "Code") | list %}
+  {%- if links %}
+  <div class="project-card-links">{% for label, url in links %}{{ link(url, label, "landing-arrow") }}{% endfor %}</div>
+  {%- endif %}
+  {{ cite(e) }}
+  {%- endif %}
+</li>
+{%- endmacro -%}
+
+{%- if blog %}
+<ul class="landing-blog">
+  {%- for e in entries if e.feature and e.feature.blog_title %}
+  <li><a href="{{ e.feature.links.Blog }}"><span>{{ e.feature.name }}</span><b>{{ e.feature.blog_title }}</b></a></li>
+  {%- endfor %}
+</ul>
+{%- elif latest %}
+<ol class="landing-latest">
+  {%- for e in (entries | selectattr("feature") | rejectattr("upcoming") | list)[:latest] %}
+  <li class="landing-pub project-card" id="{{ e.anchor }}">
+    {{ preview(e.feature) }}
+    <p class="project-card-kicker">{{ e.feature.kicker }}</p>
+    <h3 class="project-card-name">{{ link(e.url, e.feature.name) }}</h3>
+    <p class="project-card-pitch">{{ e.feature.pitch }}</p>
+    {{ pills(e) }}
+  </li>
+  {%- endfor %}
+</ol>
+{%- else %}
+<div class="landing-strip">
+  <button class="landing-strip-nav landing-strip-nav--prev" type="button" aria-label="Earlier key papers" title="Earlier" hidden>{{ chevron("M10 3 5 8l5 5") }}</button>
+  {#- newest first: landing.css reverses the row, so the strip opens on the latest #}
+  <ol aria-label="Papers, latest first">
+    {%- for e in entries %}
+    {%- if e.feature %}
+    <li{% if e.upcoming %} class="landing-strip-next"{% endif %}><a href="#{{ e.anchor }}"><time>{{ e.year }}</time><b>{{ e.feature.name }}</b></a><span class="landing-peek" aria-hidden="true">{% if e.feature.media %}{{ media(e.feature, "hover") }}{% endif %}<span>{{ e.feature.pitch }}</span></span></li>
+    {%- else %}
+    <li class="landing-strip-minor"><a href="#{{ e.anchor }}" aria-label="{{ e.title }}"></a><span class="landing-peek" aria-hidden="true"><span>{{ e.title }}</span></span></li>
+    {%- endif %}
+    {%- endfor %}
+  </ol>
+  <button class="landing-strip-nav landing-strip-nav--next" type="button" aria-label="Later key papers" title="Later" hidden>{{ chevron("m6 3 5 5-5 5") }}</button>
+</div>
+<h2 class="landing-subhead">All papers</h2>
+<div class="landing-years">
+{%- for year, group in years %}
+  <section class="landing-year" id="y{{ year | lower }}">
+    <h2 class="landing-year-label"><time>{{ year }}</time></h2>
+    <ol>
+    {%- for e in group %}
+      {%- if e.feature %}
+      {{ card(e) }}
+      {%- else %}
+      <li class="landing-pub" id="{{ e.anchor }}">{{ link(e.url, e.title, "landing-pub-title") }}{{ cite(e) }}</li>
+      {%- endif %}
+    {%- endfor %}
+    </ol>
+  </section>
+{%- endfor %}
+</div>
+{%- endif %}

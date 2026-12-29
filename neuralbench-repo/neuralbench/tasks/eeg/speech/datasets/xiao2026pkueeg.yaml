@@ -1,0 +1,22 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
+# one recording day and one voice per held-out pool: random stories rank by day
+data:
+  study:
+    =replace=: true
+    source:
+      name: Xiao2026Pkueeg
+    filter_event_types:
+      name: QueryEvents
+      query: "type in ['Eeg', 'Audio', 'Word']"
+    split:
+      name: PredefinedSplit
+      event_type: Word
+      test_split_query: "session == 'day1'"
+      col_name: split
+      valid_split_query: "session == 'day2' and story >= 30"  # 4 male-voice stories
+  summary_columns: [text, story]

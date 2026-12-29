@@ -19,8 +19,8 @@ logger = logging.getLogger(__name__)
 
 
 class _LunaEncoderWrapper(nn.Module):
-    """Wraps a braindecode ``LUNA`` to accept ``channel_positions`` instead of
-    ``channel_locations`` and to zero-pad the time dimension.
+    """Wraps a braindecode ``LUNA`` to accept ``channel_positions`` as its ``pos`` and
+    to zero-pad the time dimension.
     """
 
     def __init__(self, model: nn.Module) -> None:
@@ -47,7 +47,7 @@ class _LunaEncoderWrapper(nn.Module):
         channel_positions: torch.Tensor | None = None,
     ) -> torch.Tensor:
         X = self._pad_to_patch_size(X, self.model.patch_size)  # type: ignore[union-attr,arg-type]
-        return self.model(X, channel_locations=channel_positions)
+        return self.model(X, pos=channel_positions)
 
 
 class NtLuna(BaseBrainDecodeModel):
@@ -56,7 +56,7 @@ class NtLuna(BaseBrainDecodeModel):
     Extends :class:`BaseBrainDecodeModel` with:
 
     1. **Channel handling** -- the forward takes the batch's
-       ``channel_positions`` as LUNA's ``channel_locations``.
+       ``channel_positions`` as LUNA's ``pos``.
     2. **Time padding** -- zero-pads the time dimension to a multiple of
        ``patch_size``.
     3. **Encoder-only output** -- when ``n_outputs`` is ``None``, the

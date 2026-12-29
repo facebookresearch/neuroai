@@ -23,8 +23,10 @@ data:
       test_random_state: 33
       threshold: 0.7
       use_sklearn_split: true
+      # the clusters depend on the node's CPU (BLAS near-ties): stored once, read by all
+      cluster_cache: !!python/name:neuralbench.config_manager.CACHE_DIR
   neuro:
-    picks: [meg]
+    picks: [meg]  # = the default [mag, grad] here: Neuromag has no reference sensors
   target:
     =replace=: true
     name: LabelEncoder
@@ -76,13 +78,17 @@ data:
   start: -0.2
   duration: 1.0
   summary_columns: [button]
-compute_class_weights: true
 brain_model_output_size: &brain_model_output_size 29
 trainer_config.monitor: val/bal_acc
 trainer_config.mode: max
+# no label smoothing: CrossEntropyLoss weights the smoothing term by the class
+# weights too, and the balanced weights span ~0.3 to ~85 here (rare keys such as
+# <number>, w, y), so with smoothing 0.1 a constant prediction is best on the
+# rarest key; models collapsed onto it (val bal_acc exactly 1/29) and stopped
+# early.  Class weights alone keep the constant optimum uniform.
 loss:
   name: CrossEntropyLoss
   kwargs:
-    label_smoothing: 0.1
+    label_smoothing: 0.0
 metrics: !!python/object/apply:neuralbench.metric_configs.get_classification_metric_configs
   - *brain_model_output_size

@@ -30,6 +30,7 @@ data:
   # cached per-timeline extraction.
   neuro:
     mne_cpus: 1
+  # one scoring epoch per window, so one stage
   target:
     =replace=: true
     name: LabelEncoder
@@ -39,11 +40,11 @@ data:
     return_one_hot: true
   trigger_event_type: SleepStage
   start: 0.0
-  duration: 30.0
+  duration: 30.0  # Sleep-EDF's 30 s scoring epochs
   stride: 30.0
   stride_drop_incomplete: true
   summary_columns: [stage]
-compute_class_weights: true
+# W / N1 / N2 / N3 / R
 brain_model_output_size: &brain_model_output_size 5
 trainer_config.monitor: val/bal_acc
 trainer_config.mode: max

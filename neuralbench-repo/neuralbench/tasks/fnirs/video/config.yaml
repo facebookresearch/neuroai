@@ -1,0 +1,397 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
+# Which moment of a silent natural movie a participant is watching (6 participants,
+# whole-head very-high-density DOT).
+# Trained on eleven of the twelve 10 min training movies (the twelfth for early
+# stopping); tested on the release's nine 60 s test clips, each played ten times to
+# every participant over nine test runs, in one order shared by all participants
+# (2,646 test windows). A window retrieves the V-JEPA 2 embedding of the moment it
+# shows among the 45 test moments (9 clips x five 12 s windows); the headline
+# averages each moment over its ~60 viewings (10 repeats x 6 participants), as
+# the dataset's authors average the repeats. Every clip starts on one 60 s grid, so a
+# moment's offset into its clip carries no clip identity.
+# Evidence (3 seeds; task page, Controls): per-moment inverse normalized rank
+# fNIRS4D 0.72, EEGNet 0.72, fNIRS-CNN1D 0.69, ridge 0.50; the same predictions
+# scored against another clip at the same offset 0.50-0.52, or 0.52-0.54 against a
+# clip of the same session (each test run's three clips share its session with four
+# training movies); for these three the true clip labels rank first of all 9!
+# relabellings, and of the 216 within sessions. 9-way clip identification from
+# each participant's 10 repeats: fNIRS-CNN1D 44 % (chance 11 %; S04 near chance),
+# 74-81 % from all 60 viewings; the dataset's authors report 58.1 % per participant with
+# voxelwise encoding models.
+
+data:
+  neuro:
+    # one source-detector distance band (~30 mm, the cap's third-nearest
+    # neighbors), out of ~10,000 pairs, at a conventional fNIRS depth
+    distance_threshold: 0.027
+    max_distance: 0.033
+    # hemodynamic lag: each window reads the brain 4 s after the movie it shows
+    offset: 4.0
+    # visual-cortex ROI, defined anatomically before looking at labels (as
+    # visual_hemifield): the pairs of the band over the occipital lobe (y < -6 cm in
+    # each recording's Nz / LPA / RPA head frame), measured in all 126 movie recordings
+    picks:
+      - S66_D73 685
+      - S66_D73 830
+      - S67_D71 685
+      - S67_D71 830
+      - S71_D79 685
+      - S71_D79 830
+      - S72_D77 685
+      - S72_D77 830
+      - S72_D80 685
+      - S72_D80 830
+      - S73_D78 685
+      - S73_D78 830
+      - S73_D81 685
+      - S73_D81 830
+      - S74_D79 685
+      - S74_D79 830
+      - S74_D82 685
+      - S74_D82 830
+      - S75_D80 685
+      - S75_D80 830
+      - S76_D68 685
+      - S76_D68 830
+      - S76_D85 685
+      - S76_D85 830
+      - S77_D66 685
+      - S77_D66 830
+      - S77_D69 685
+      - S77_D69 830
+      - S77_D83 685
+      - S77_D83 830
+      - S77_D86 685
+      - S77_D86 830
+      - S78_D67 685
+      - S78_D67 830
+      - S78_D70 685
+      - S78_D70 830
+      - S78_D84 685
+      - S78_D84 830
+      - S78_D87 685
+      - S78_D87 830
+      - S79_D68 685
+      - S79_D68 830
+      - S79_D85 685
+      - S79_D85 830
+      - S79_D88 685
+      - S79_D88 830
+      - S80_D69 685
+      - S80_D69 830
+      - S80_D86 685
+      - S80_D86 830
+      - S81_D87 685
+      - S81_D87 830
+      - S82_D73 685
+      - S82_D73 830
+      - S82_D91 685
+      - S82_D91 830
+      - S83_D71 685
+      - S83_D71 830
+      - S83_D74 685
+      - S83_D74 830
+      - S83_D89 685
+      - S83_D89 830
+      - S83_D92 685
+      - S83_D92 830
+      - S84_D72 685
+      - S84_D72 830
+      - S84_D75 685
+      - S84_D75 830
+      - S84_D90 685
+      - S84_D90 830
+      - S84_D93 685
+      - S84_D93 830
+      - S85_D73 685
+      - S85_D73 830
+      - S85_D76 685
+      - S85_D76 830
+      - S85_D91 685
+      - S85_D91 830
+      - S85_D94 685
+      - S85_D94 830
+      - S86_D74 685
+      - S86_D74 830
+      - S86_D92 685
+      - S86_D92 830
+      - S87_D75 685
+      - S87_D75 830
+      - S87_D93 685
+      - S87_D93 830
+      - S87_D100 685
+      - S87_D100 830
+      - S88_D79 685
+      - S88_D79 830
+      - S88_D97 685
+      - S88_D97 830
+      - S89_D77 685
+      - S89_D77 830
+      - S89_D80 685
+      - S89_D80 830
+      - S89_D95 685
+      - S89_D95 830
+      - S89_D98 685
+      - S89_D98 830
+      - S90_D78 685
+      - S90_D78 830
+      - S90_D81 685
+      - S90_D81 830
+      - S90_D96 685
+      - S90_D96 830
+      - S90_D99 685
+      - S90_D99 830
+      - S91_D79 685
+      - S91_D79 830
+      - S91_D82 685
+      - S91_D82 830
+      - S91_D97 685
+      - S91_D97 830
+      - S91_D100 685
+      - S91_D100 830
+      - S92_D80 685
+      - S92_D80 830
+      - S92_D98 685
+      - S92_D98 830
+      - S93_D99 685
+      - S93_D99 830
+      - S93_D106 685
+      - S93_D106 830
+      - S94_D85 685
+      - S94_D85 830
+      - S94_D103 685
+      - S94_D103 830
+      - S95_D83 685
+      - S95_D83 830
+      - S95_D86 685
+      - S95_D86 830
+      - S95_D101 685
+      - S95_D101 830
+      - S95_D104 685
+      - S95_D104 830
+      - S96_D84 685
+      - S96_D84 830
+      - S96_D87 685
+      - S96_D87 830
+      - S96_D102 685
+      - S96_D102 830
+      - S96_D105 685
+      - S96_D105 830
+      - S97_D85 685
+      - S97_D85 830
+      - S97_D88 685
+      - S97_D88 830
+      - S97_D103 685
+      - S97_D103 830
+      - S97_D106 685
+      - S97_D106 830
+      - S98_D86 685
+      - S98_D86 830
+      - S98_D104 685
+      - S98_D104 830
+      - S99_D82 685
+      - S99_D82 830
+      - S99_D112 685
+      - S99_D112 830
+      - S100_D91 685
+      - S100_D91 830
+      - S100_D109 685
+      - S100_D109 830
+      - S101_D89 685
+      - S101_D89 830
+      - S101_D92 685
+      - S101_D92 830
+      - S101_D107 685
+      - S101_D107 830
+      - S101_D110 685
+      - S101_D110 830
+      - S102_D90 685
+      - S102_D90 830
+      - S102_D93 685
+      - S102_D93 830
+      - S102_D108 685
+      - S102_D108 830
+      - S102_D111 685
+      - S102_D111 830
+      - S103_D91 685
+      - S103_D91 830
+      - S103_D94 685
+      - S103_D94 830
+      - S103_D109 685
+      - S103_D109 830
+      - S103_D112 685
+      - S103_D112 830
+      - S104_D92 685
+      - S104_D92 830
+      - S104_D110 685
+      - S104_D110 830
+      - S105_D88 685
+      - S105_D88 830
+      - S105_D93 685
+      - S105_D93 830
+      - S105_D118 685
+      - S105_D118 830
+      - S106_D97 685
+      - S106_D97 830
+      - S106_D115 685
+      - S106_D115 830
+      - S107_D95 685
+      - S107_D95 830
+      - S107_D98 685
+      - S107_D98 830
+      - S107_D113 685
+      - S107_D113 830
+      - S107_D116 685
+      - S107_D116 830
+      - S108_D96 685
+      - S108_D96 830
+      - S108_D99 685
+      - S108_D99 830
+      - S108_D114 685
+      - S108_D114 830
+      - S108_D117 685
+      - S108_D117 830
+      - S109_D97 685
+      - S109_D97 830
+      - S109_D100 685
+      - S109_D100 830
+      - S109_D115 685
+      - S109_D115 830
+      - S109_D118 685
+      - S109_D118 830
+      - S110_D98 685
+      - S110_D98 830
+      - S110_D116 685
+      - S110_D116 830
+      - S111_D94 685
+      - S111_D94 830
+      - S111_D99 685
+      - S111_D99 830
+      - S111_D117 685
+      - S111_D117 830
+      - S112_D103 685
+      - S112_D103 830
+      - S112_D121 685
+      - S112_D121 830
+      - S113_D101 685
+      - S113_D101 830
+      - S113_D104 685
+      - S113_D104 830
+      - S113_D119 685
+      - S113_D119 830
+      - S113_D122 685
+      - S113_D122 830
+      - S114_D102 685
+      - S114_D102 830
+      - S114_D105 685
+      - S114_D105 830
+      - S114_D120 685
+      - S114_D120 830
+      - S115_D103 685
+      - S115_D103 830
+      - S115_D106 685
+      - S115_D106 830
+      - S115_D121 685
+      - S115_D121 830
+      - S116_D104 685
+      - S116_D104 830
+      - S117_D105 685
+      - S117_D105 830
+      - S118_D109 685
+      - S118_D109 830
+      - S119_D107 685
+      - S119_D107 830
+      - S119_D110 685
+      - S119_D110 830
+      - S120_D108 685
+      - S120_D108 830
+      - S120_D111 685
+      - S120_D111 830
+      - S121_D109 685
+      - S121_D109 830
+      - S122_D110 685
+      - S122_D110 830
+  study:
+    source:
+      name: Fehner2026Visual
+    select_movies:
+      name: QueryEvents
+      query: "(task.str.startswith('Trn') or task.str.startswith('Val')) and type in ['Fnirs', 'Video']"
+    # the lagged read must end inside the recording, which stops with the movie
+    # (599.8-600.1 s): 49 whole windows per training movie, every clip seen by all 6
+    drop_lag_tail:
+      name: OffsetEvents
+      query: "type == 'Video' and task.str.startswith('Trn')"
+      end_offset_from_start: 588.0
+    # the same for the tenth (last) clip of a test run, which ends within 0.2 s of
+    # the recording: its last window (48-60 s, read 52-64 s) would run past it.
+    # Clips start 14-17 s into a run, so the tenth starts after 550 s, the ninth
+    # before 500 s
+    drop_lag_tail_test:
+      name: OffsetEvents
+      query: "type == 'Video' and task.str.startswith('Val') and start > 525"
+      end_offset_from_start: 56.0
+    # train on the training movies, test on the repeated test clips: no test footage
+    # in training or early stopping
+    split:
+      name: PredefinedSplit
+      test_split_query: "task.str.startswith('Val')"
+      valid_split_query: "task == 'Trn012'"
+  target:
+    =replace=: true
+    name: TimeAggregatedExtractor
+    time_aggregation: mean
+    extractor:
+      name: HuggingFaceVideo
+      model_name: "facebook/vjepa2-vitl-fpc64-256"
+      # at the slow pace of the hemodynamic response, as fmri/video
+      frequency: 0.25
+      num_frames: 64  # matches the fpc64 checkpoint (64 frames per clip)
+      context: {duration: 4, overlap: 0}  # one window per output sample
+      aggregation: trigger
+      infra:
+        cluster: !!python/name:neuralbench.config_manager.CLUSTER
+        keep_in_ram: false
+        slurm_partition: !!python/name:neuralbench.config_manager.SLURM_PARTITION
+        slurm_account: !!python/name:neuralbench.config_manager.SLURM_ACCOUNT
+        slurm_qos: !!python/name:neuralbench.config_manager.SLURM_EXTRACTOR_QOS
+        folder: !!python/name:neuralbench.config_manager.CACHE_DIR
+        cpus_per_task: !!python/name:neuralbench.config_manager.N_CPUS
+        timeout_min: 180
+        min_samples_per_job: 1
+  trigger_event_type: Video
+  group_ids:
+    # per window, not per trigger: one Video event spans a 10 min movie, or a
+    # 60 s clip; a test moment gets one id over its repeats and viewers
+    stimulus_id:
+      name: WindowStimulusId
+      event_types: Video
+  start: 0.0
+  # three embeddings, a multiple of GeoNIRS's 2 s patches
+  duration: 12.0
+  # a movie plays on without trial structure: the windows tile it, without overlap
+  # so that a retrieval batch does not rank near-duplicate neighbors; five per clip
+  stride: 12.0
+  stride_drop_incomplete: true
+  drop_incomplete: true
+  summary_columns: [movie]
+brain_model_output_size: 1024
+target_scaler:
+  dim: 1
+trainer_config.monitor: val/batch_inv_norm_rank_mean
+trainer_config.mode: max
+loss:
+  name: ClipLoss
+  norm_kind: y
+  temperature: false
+  symmetric: false
+metrics: !!python/object/apply:operator.add
+  - !!python/name:neuralbench.metric_configs.retrieval_metrics
+  # also each moment's predictions averaged over its 60 viewings (_instance-agg),
+  # or over its 10 repeats within each participant (_subject-agg)
+  - !!python/name:neuralbench.metric_configs.full_retrieval_metrics_per_item

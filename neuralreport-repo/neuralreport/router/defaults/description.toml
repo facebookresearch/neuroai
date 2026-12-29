@@ -1,0 +1,24 @@
+# Default analysis head for free-text-description studies.
+#
+# A DescriptionToWord transform copies each categorical trigger event's free-text
+# label onto a synthetic Word so the unchanged SpacyEmbedding (~300-d GloVe) can
+# embed it; the neural epoch then relates to that semantic embedding -- the
+# word-decode shape, but for BCI/motor-imagery/ERP labels. The router fills the
+# transform's `trigger_event` (the detected Stimulus/Action) and
+# `description_field` at build time; the Segmenter fires on the synthetic Word
+# (`event_type`).
+#
+# Direction is device-dependent (branching glue in build.py): fast M/EEG/iEEG and
+# sensor-based fNIRS *decode* the label embedding from the epoch; fMRI *encodes*
+# the BOLD from the embedding over the HRF window. The concrete extractor / model
+# / scoring / decoding heads are built programmatically in build.py; this file
+# carries only the routing taxonomy the loader reads.
+
+family = "description"
+timing = "discrete"
+stimulus = "description"
+window = [-0.2, 1.0]
+event_type = "Word"
+
+# Epoch decimation applied to the (fast / fNIRS) decoding step.
+decoding_time_decimation = 2

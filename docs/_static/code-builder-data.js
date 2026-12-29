@@ -212,7 +212,6 @@ window.CB_DATA = {
           "pip": [
             "tutorials"
           ],
-          "post_install": "python -m spacy download en_core_web_md",
           "event_type": "Word",
           "is_classification": false,
           "kwargs": [
@@ -261,8 +260,7 @@ window.CB_DATA = {
           "is_classification": false,
           "l3_skip": "videomae+transformers ImagesKwargs(text=) compat \u2014 upstream",
           "kwargs": [
-            "frequency=\"native\"",
-            "use_audio=False",
+            "frequency=2.0",
             "aggregation=\"trigger\""
           ]
         },

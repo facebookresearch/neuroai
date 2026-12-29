@@ -17,20 +17,21 @@ logger = logging.getLogger(__name__)
 
 
 class Alvarez2022Haaglanden(study.Study):
-    url: tp.ClassVar[str] = "https://physionet.org/content/hmc-sleep-staging/1.1/"
     """Haaglanden Medisch Centrum Sleep Staging Database (HMC-Sleep-Staging): EEG recordings during whole-night polysomnographic sleep monitoring.
 
     A collection of 151 whole-night polysomnographic sleep recordings collected at the Haaglanden
-    Medisch Centrum sleep center in The Netherlands. Each recording includes 4-channel EEG with
+    Medisch Centrum sleep center in The Netherlands. Each recording includes 6-channel EEG with
     sleep stage annotations (W, N1, N2, N3, R). The population consists of clinical sleep center
     patients (85 male, 66 female, mean age 53.9 ± 15.4).
 
     Experimental Design:
-        - EEG recordings (4-channel, 256 Hz)
+        - EEG recordings (6-channel, 256 Hz)
         - 151 participants (clinical sleep center patients)
         - 1 session per participant (whole-night recording)
         - Paradigm: whole-night sleep staging with annotated sleep stages (W, N1, N2, N3, R)
     """
+
+    url: tp.ClassVar[str] = "https://physionet.org/content/hmc-sleep-staging/1.1/"
 
     aliases: tp.ClassVar[tuple[str, ...]] = (
         "Haaglanden Medisch Centrum Sleep Staging Database",
@@ -65,7 +66,7 @@ class Alvarez2022Haaglanden(study.Study):
 
     def model_post_init(self, log__: tp.Any) -> None:
         super().model_post_init(log__)
-        self.version = "v2"
+        self.version = "v1"  # v1: chin EMG and ECG typed emg/ecg, not eeg
 
     def _download(self, overwrite: bool = False) -> None:
         self.path.mkdir(exist_ok=True, parents=True)
@@ -94,8 +95,8 @@ class Alvarez2022Haaglanden(study.Study):
             "EOG E2-M2": "EOG2",
         }
         raw.rename_channels(rename_map)
-        # EDF carries no channel types: MNE reads every channel as EEG
-        raw.set_channel_types({"EOG1": "eog", "EOG2": "eog", "EMG": "emg", "ECG": "ecg"})
+        types = {"EOG1": "eog", "EOG2": "eog", "EMG": "emg", "ECG": "ecg"}
+        raw.set_channel_types({ch: t for ch, t in types.items() if ch in raw.ch_names})
 
         montage = mne.channels.make_standard_montage("standard_1005")
         raw.set_montage(montage, on_missing="ignore")
@@ -151,13 +152,14 @@ class Alvarez2022Haaglanden(study.Study):
             .reset_index(drop=True)
         )
 
-        info = study.SpecialLoader(method=self._load_raw, timeline=timeline).to_json()
+        # _load_eeg, not _load_raw: neuro caches key on this JSON, and v0 read EMG/ECG as EEG
+        info = study.SpecialLoader(method=self._load_eeg, timeline=timeline).to_json()
         eeg = dict(type="Eeg", filepath=info, start=0)
         eeg_events = pd.concat([pd.DataFrame([eeg]), grouped])
 
         return eeg_events
 
-    def _load_raw(self, timeline: dict[str, tp.Any]) -> mne.io.BaseRaw:
+    def _load_eeg(self, timeline: dict[str, tp.Any]) -> mne.io.BaseRaw:
         sub_dir = self.path / "download" / "hmc-sleep-staging" / "1.1" / "recordings"
         fname_eeg = sub_dir / f"{timeline['subject']}.edf"
 

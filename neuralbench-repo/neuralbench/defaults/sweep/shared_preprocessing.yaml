@@ -1,0 +1,23 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
+# Not in the preprocessing group: foundation models normally keep the preprocessing of
+# their pretraining. This gives them the shared EEG band-pass, notch and scaling at their
+# own sampling rate, to check that their own preprocessing is not what limits them.
+# EEG's (defaults/eeg/config.yaml).
+kind: sensitivity
+label: Foundation-model preprocessing
+devices: [eeg]
+applies_to: [foundation]
+levels:
+  own: default
+  shared EEG:
+    data.neuro.filter: [0.1, 75.0]
+    data.neuro.notch_filter: [50.0, 60.0]
+    data.neuro.scaler: RobustScaler
+    data.neuro.clamp: 20.0
+    data.neuro.scale_factor: null
+    data.neuro.baseline: null
