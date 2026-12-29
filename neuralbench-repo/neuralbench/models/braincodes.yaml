@@ -1,0 +1,34 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+data:
+  neuro:
+    frequency: 250.0
+    filter:
+      - 0.5
+      - 100.0
+    notch_filter:
+      - 50.0
+      - 60.0
+    baseline: null
+    scaler: RobustScaler
+    scale_factor: 1.27
+    clamp: 20.0
+  channel_positions:
+    normalize: null
+    coord_frame: mni
+brain_model_config:
+  =replace=: true
+  name: NtBrainCodes
+  steps_per_token: 5
+  position_code: true
+downstream_model_wrapper:
+  aggregation: mean
+  lora_target_modules:
+    - qkv
+    - out
+lightning_optimizer_config:
+  optimizer:
+    lr: 2.0e-4

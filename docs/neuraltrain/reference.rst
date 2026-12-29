@@ -402,6 +402,14 @@ Foundation models
 
    NtBaRISTA
 
+.. currentmodule:: neuraltrain.models.braincodes
+
+.. autosummary::
+   :toctree: generated/
+   :nosignatures:
+
+   NtBrainCodes
+
 .. currentmodule:: neuraltrain.models.fnirs
 
 .. autosummary::

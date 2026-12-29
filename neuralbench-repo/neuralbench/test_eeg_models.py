@@ -14,6 +14,7 @@ import torch
 
 from neuralbench import registry
 from neuralbench.modules import DownstreamWrapperModel
+from neuraltrain.models.braincodes import NtBrainCodes
 from neuraltrain.models.brainof import NtBrainOF
 from neuraltrain.models.brainomni import NtBrainOmni
 from neuraltrain.models.neurorvq import NtNeuroRVQ, _resolve_channels
@@ -45,6 +46,25 @@ def _lora_adapted(
     wrapped = _lora_wrapper(targets=targets).build(backbone, batch, 3)
     names = {n.split(".lora_")[0] for n in _lora_params(wrapped)}
     return wrapped, {n.removeprefix("base_model.model.") for n in names}
+
+
+def test_braincodes_yaml_lora_targets_wrap_attention_only() -> None:
+    backbone = NtBrainCodes(pretrained=False, code_cache_gb=0).build(
+        n_spatial_locations=4, n_temporal_samples=250
+    )
+    positions = (torch.rand(4, 3) - 0.5) * 0.1
+    batch = {"x": torch.randn(2, 4, 250), "channel_positions": positions.expand(2, 4, 3)}
+    wrapped, adapted = _lora_adapted("braincodes", backbone, batch)
+    # time and channel attention of the 3 blocks; nothing in the frozen BioCodec codec
+    blocks = "backbone.backbone.blocks"
+    expected = {
+        f"{blocks}.{b}.time_tr.{i}.attn.{m}"
+        for b in range(3)
+        for i in range(2)
+        for m in ("qkv", "out")
+    } | {f"{blocks}.{b}.chan_tr.0.attn.{m}" for b in range(3) for m in ("qkv", "out")}
+    assert adapted == expected
+    assert wrapped(**batch).shape == (2, 3)
 
 
 def test_brainof_yaml_lora_targets_wrap_attention_only() -> None:

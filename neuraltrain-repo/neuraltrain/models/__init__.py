@@ -14,6 +14,7 @@ from . import bbl as _bbl  # noqa: F401
 from . import bendr as _bendr  # noqa: F401
 from . import brain_network_transformer as _brain_network_transformer  # noqa: F401
 from . import brainbert as _brainbert  # noqa: F401
+from . import braincodes as _braincodes  # noqa: F401
 from . import brainjepa as _brainjepa  # noqa: F401
 from . import brainmass as _brainmass  # noqa: F401
 from . import brainnetcnn as _brainnetcnn  # noqa: F401
