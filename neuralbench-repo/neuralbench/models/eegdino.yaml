@@ -1,0 +1,41 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
+data:
+  neuro:
+    # CBraMod's recipe (the paper: pretraining follows CBraMod), plus a 50 Hz notch
+    frequency: 200.0
+    filter:
+      - 0.3
+      - 75.0
+    notch_filter:
+      - 50.0
+      - 60.0
+    baseline: null
+    scaler: null
+    scale_factor: 10000.0  # V -> 100 uV units
+    clamp: null  # as the reference fine-tuning; pretraining kept segments below 100 uV
+brain_model_config:
+  =replace=: true
+  name: EEGDINO
+  from_pretrained_name: braindecode/eegdino-medium-pretrained
+  # the student encoder the authors fine-tune; the upload before 2026-11-08 (191f73eb) held the EMA teacher
+  from_pretrained_revision: 1e3f6f6f9022d26825717fd9c79de84891954d9d
+  kwargs:
+    return_features: true
+downstream_model_wrapper:
+  # <= 19 channels, one-hot slot i = input i; random init (upstream is positional too)
+  channel_adapter_config:
+    n_target_channels: 19
+    init: random
+  model_output_key: features
+  aggregation: mean
+  # encoder_layers.*.attn.{qkv,proj}; dotted so the tokenizer.proj Identity is skipped
+  lora_target_modules:
+    - qkv
+    - attn.proj
+
+# Paper config (Wang et al., MICCAI 2025): linear probe and full FT reported; downstream hyperparams unspecified.

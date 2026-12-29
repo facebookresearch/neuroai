@@ -1,0 +1,24 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
+# mni2schaefer100 (neuralbench's defaults/fmri/spaces/mni2schaefer100.yaml) on HCP-YA rest: HCP's
+# MNINonLinear volume (MNI152NLin6Asym, the atlas' template), one per run, which the run filter
+# keeps without its CIFTI registration test.
+data:
+  study:
+    filter_rest_run:
+      query: 'run == "rfMRI_REST1_LR" and NEOFAC_O.notnull() and family_group.notnull()'
+    filter_fmri_space:
+      name: QueryEvents
+      query: 'type != "Fmri" or space == "MNI152NLin6Asym"'
+  neuro:
+    from_space: null
+    projection:
+      =replace=: true  # no SurfaceProjector mesh
+      name: AtlasProjector
+      atlas: schaefer_2018
+      atlas_kwargs: {n_rois: 100, yeo_networks: 7, resolution_mm: 2}
+      resampling_target: labels

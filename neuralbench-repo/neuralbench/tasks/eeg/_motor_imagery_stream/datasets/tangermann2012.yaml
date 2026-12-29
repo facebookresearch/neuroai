@@ -8,13 +8,15 @@ data:
   study:
     source:
       name: Tangermann2012Review
-  start: 0.0
+  start: 2.5  # 0.5 s after the cue (2 s into the trial), as the core task
+  duration: 3.0  # imagery ends 6 s into the trial (MOABB's interval)
 brain_model_output_size: &brain_model_output_size 4
 metrics: !!python/object/apply:operator.add
   - !!python/object/apply:neuralbench.metric_configs.get_classification_metric_configs
     - *brain_model_output_size
   - - log_name: bal_acc_stream_mean
-      name: GroupedMetric
+      name: PerGroupMetric
       metric_name: Accuracy
       kwargs: {task: multiclass, num_classes: *brain_model_output_size, average: macro}
       reduction: mean
+      group_by: stream_id

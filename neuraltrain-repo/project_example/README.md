@@ -1,35 +1,34 @@
 # `neuraltrain` project example
 
-This directory contains an example project showing how to use `neuraltrain` and `pytorch-lightning` to train a neural network on MEG data.
+A supervised training project, small enough to read in full and to copy as a starting
+point: it classifies the four stimuli of the
+[MNE sample dataset](https://mne.tools/stable/documentation/datasets.html#sample)
+(auditory or visual, left or right) from 0.5 s windows of MEG, with EEGNet.
 
-## Description
+| File | Holds |
+| --- | --- |
+| `main.py` | `Data`, which builds the loaders from a NeuralSet study chain and segmenter, and `Experiment`, whose fields are the configs of the run and whose cached `run` trains and tests |
+| `pl_module.py` | `BrainModule`, the Lightning module: forward, loss, metrics, optimizer |
+| `grids/defaults.py` | the default config; run as a module, it trains once locally |
+| `grids/run_grid.py` | a sweep over EEGNet's depth multiplier, the number of epochs and the seed |
+| `grids/test_run.py` | a one-batch run, which CI runs |
+| `plot_figure.py` | a sketch of how to read a grid's results back from Weights & Biases and plot them |
 
-This example loads the [MNE sample dataset](https://mne.tools/stable/documentation/datasets.html#sample) which contains MEG data from a single subject and trains a simple [ConvNet](https://iopscience.iop.org/article/10.1088/1741-2552/aace8c) to perform 4-class classification (left auditory, right auditory, left visual, right visual). The example grid compares different architecture and optimization configurations.
+## Running it
 
-## Running the example
+From `neuraltrain-repo`, with the `lightning` extra installed
+(`pip install 'neuraltrain[lightning]'`):
 
-**1. Install neuraltrain**
-
-See the [README](../README.md) for installation instructions.
-
-**2. [Optional] Set up Weights & Biases**
-
-[General instructions](https://docs.wandb.ai/quickstart)
-
-**3. Run local example**
-
-```
-python -m project_example.grids.defaults
-```
-
-**4. Run example grid**
-
-```
+```bash
+python -m project_example.grids.defaults  # downloads the dataset (1.6 GB) on first use
 python -m project_example.grids.run_grid
 ```
 
-**5. Monitor training and inspect results**
+The default config logs to a CSV file and to Weights & Biases; set `wandb_config` to
+`None` in `grids/defaults.py` to train without W&B. The grid submits to Slurm: set
+`slurm_partition` in `grids/run_grid.py` to a partition you can use. Its points with
+`n_epochs: 0` test the untrained model, as a chance level.
 
-Head over to *Weights & Biases* to monitor training and inspect results.
-
-See [`plot_figure.py`](./plot_figure.py) for an example of how to load results locally and plot them with `matplotlib`.
+The [training tutorial](../../docs/neuraltrain/tutorials/plot_03_training.py) walks
+through the same steps, and the
+[example projects page](../../docs/neuraltrain/examples.md) explains the layout.

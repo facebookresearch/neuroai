@@ -113,7 +113,7 @@ class TinyFm(nn.Module):
 #        "eeg",
 #        "motor_imagery",
 #        name="tiny-fm",
-#        dataset=["schalk2004bci2000", "leeb2007"],
+#        dataset=["tangermann2012", "leeb2007"],
 #        debug=True,
 #    )
 #    print(scores[["dataset_name", "test/bal_acc", "n_total_params",
@@ -121,14 +121,14 @@ class TinyFm(nn.Module):
 #
 # ::
 #
-#            dataset_name  test/bal_acc  n_total_params  n_trainable_params
-#    0  Schalk2004Bci2000         0.258             900                 132
-#    1      Leeb2007Brain         0.475             834                  66
+#               dataset_name  test/bal_acc  n_total_params  n_trainable_params
+#    0  Tangermann2012Review         0.271            1796                 260
+#    1         Leeb2007Brain         0.500            1666                 130
 #
-# Those two datasets have 64 and 3 channels respectively, and one instance
+# Those two datasets have 22 and 3 channels respectively, and one instance
 # served both. The parameter counts show the split: the backbone is identical
-# across the rows, and only the probe differs -- 132 trainable parameters for
-# Schalk's 4 classes against 66 for Leeb's 2.
+# across the rows, and only the probe differs -- 260 trainable parameters for
+# Tangermann's 4 classes against 130 for Leeb's 2.
 #
 # Build the model however you normally would -- ``model.load_state_dict(...)``
 # and all -- and ``evaluate_model`` takes it from there. The instance is
@@ -142,21 +142,22 @@ class TinyFm(nn.Module):
 # --------------------------------------
 #
 # ``downstream_wrapper`` chooses the adaptation strategy, and with it where the
-# task's classifier head comes from. The default, ``linear_probe_mean``, freezes
+# task's classifier head comes from. The default, ``frozen_mean_linear``, freezes
 # your model and trains a linear probe on its mean-pooled output.
 #
 # .. code-block:: python
 #
 #    scores = evaluate_model(
-#        TinyFm(), "eeg", "all", downstream_wrapper="finetune_mean"
+#        TinyFm(), "eeg", "all", downstream_wrapper="ft_mean_linear"
 #    )
 #
 # Prefer the ``_mean`` presets here. ``flatten`` builds the probe from the
 # flattened output instead, which for an adaptive model makes the probe's size a
-# function of the dataset -- on the run above it would be 8196 trainable
-# parameters for the 64-channel dataset against 194 for the 3-channel one. It
-# works, but head capacity then varies with montage density and window length,
-# which is not something you want varying underneath a benchmark number.
+# function of the dataset -- on the run above it would be 11524 trainable
+# parameters for Tangermann's 3 s windows against 7682 for Leeb's 4 s ones. It
+# works, but head capacity then varies with window length (and, for a model that
+# keeps a channel axis, with montage density), which is not something you want
+# varying underneath a benchmark number.
 
 # %%
 # Suites
@@ -172,9 +173,11 @@ class TinyFm(nn.Module):
 #    * - Call
 #      - Suite
 #    * - ``evaluate_model(m, "eeg", "all")``
-#      - ``NeuralBench-EEG-Core`` (one dataset per task)
-#    * - ``evaluate_model(m, "eeg", "all", dataset="all")``
-#      - ``NeuralBench-EEG-Full`` (every dataset per task)
+#      - ``NeuralBench-EEG`` (one dataset per task)
+#    * - ``evaluate_model(m, "eeg", "extended")``
+#      - ``NeuralBench-EEG-Extended`` (every dataset per task)
+#    * - ``evaluate_model(m, "eeg", "lite")``
+#      - ``NeuralBench-EEG-Lite`` (one dataset per task category)
 
 # %%
 # Downloading, caching, and where the runs happen
@@ -279,26 +282,29 @@ class TinyFm(nn.Module):
 #        overrides={
 #            "data.neuro.frequency": 200.0,
 #            "data.neuro.filter": [0.5, 99.5],
-#            "data.neuro.notch_filter": None,
+#            "data.neuro.notch_filter": [50.0, 60.0],
 #            "data.neuro.baseline": None,
 #            "data.neuro.scaler": "StandardScaler",
 #            "data.neuro.clamp": 15,
-#            # REVE's position bank is in head-frame metres, not normalised.
+#            # meters in the frame of REVE's position bank, not normalized
 #            "data.channel_positions.normalize": False,
+#            "data.channel_positions.coord_frame": "mni",
 #        },
 #        debug=True,
 #    )
 #
-# Same configuration, same number as the CLI.  The call above matches ``-m reve
-# -w linear_probe_mean`` rather than a bare ``-m reve``, which reads its
-# adaptation strategy and its channel mapping from ``models/reve.yaml`` instead.
+# The call above is the closest match to ``-m reve -w frozen_mean_linear``, not
+# to a bare ``-m reve``, which adapts with the default ``lpft_no-agg_attentive``
+# preset.  It is not identical to either: ``models/reve.yaml`` also sets REVE's
+# channel mapping, a pinned weight revision and bf16 precision.
 
 # %%
 # What the Slurm jobs need
 # ------------------------
 #
-# Off ``debug=True``, experiments run as Slurm jobs in separate processes, which
-# rebuild the model from the serialized instance. Classes defined in a script, a
+# With ``cluster="auto"`` on a SLURM cluster (or ``"slurm"``), experiments run as
+# Slurm jobs in separate processes, which rebuild the model from the serialized
+# instance. Classes defined in a script, a
 # notebook or an uninstalled checkout are stored in it whole, so there is
 # nothing to package and nothing to put on the jobs' ``PYTHONPATH``. Code from
 # *installed* packages is stored by import path instead: a model that imports,

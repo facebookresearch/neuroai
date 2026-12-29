@@ -1,0 +1,35 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
+data:
+  neuro:
+    name: FnirsExtractor
+    picks: [fnirs]
+    compute_optical_density: true
+    apply_tddr: true
+    compute_heamo_response: true
+    # hemodynamic band, zero-phase Butterworth (forward-backward): unlike an FIR,
+    # it needs no minimum recording length, so every recording gets the same band.
+    # Models whose papers specify another band set it in their yaml.
+    filter:
+      - 0.01
+      - 0.5
+    filter_method: iir
+    iir_params:
+      order: 3
+      ftype: butter
+      output: sos
+    frequency: 5.0
+    baseline: null
+    scaler: RobustScaler
+    clamp: 5.0
+    # high-density exports mark unused channels NaN, and optical density turns
+    # non-positive (noise-floor) intensities into NaN: such channels read 0
+    fill_non_finite: 0.0
+  channel_positions:
+    n_spatial_dims: 3
+brain_model_config:
+  name: EEGNet

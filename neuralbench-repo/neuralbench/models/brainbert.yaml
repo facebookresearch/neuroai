@@ -1,0 +1,41 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
+# BrainBERT: per-contact STFT Transformer; windows under 0.66 s
+# (``ieeg/high_freq_oscillation``, ``ieeg/n170``) too short
+brain_model_name: NtBrainBERT
+data:
+  batch_size: 8  # one sequence per contact: fine-tuning 20 s windows (sleep_stage) at 64 filled an H200
+  neuro:
+    # NtBrainBERT scales its STFT to 512 Hz, keeping the pretrained 5.12 Hz bins
+    frequency: 512.0
+    filter:
+      - 0.1
+      - null  # the checkpoint reads up to ~200 Hz
+    scaler: null  # each STFT bin is z-scored, see channel_spectra
+    clamp: null
+    # no Laplacian, though pretrained on one: it needs shafts, which ECoG lacks
+  channel_spectra:  # STFT z-scored per recording, as Neuroprobe: per window erases power
+    name: ChannelSpectra
+    nperseg: [100]  # NtBrainBERT's STFT at 512 Hz
+    bins: [[0, 39]]
+    infra:  # once per recording, computed in-process from the neuro cache
+      folder: !!python/name:neuralbench.config_manager.CACHE_DIR
+      cluster: null
+brain_model_config:
+  =replace=: true
+  name: NtBrainBERT
+  from_pretrained_name: braindecode/brainbert-pretrained
+  from_pretrained_revision: 8bbd96e5fe414c639be0f658e3dacafc06384b92
+downstream_model_wrapper:
+  channel_adapter_config: null  # each contact is encoded alone
+  lora_target_modules:  # whole nn.MultiheadAttention (no LoRA in the paper or code)
+    - self_attn
+trainer_config:
+  precision: bf16-mixed
+  accumulate_grad_batches: 8  # effective batch 8 * 8 = 64
+
+# Wang et al. ICLR 2023: 768-dim, 6 layers, ~43M params, STFT 400/350 at 2048 Hz

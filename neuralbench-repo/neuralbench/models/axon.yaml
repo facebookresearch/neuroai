@@ -1,0 +1,36 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
+data:
+  neuro:
+    # AXON's pretraining preprocessing (model card)
+    frequency: 200.0
+    filter:
+      - 0.5
+      - 99.5
+    notch_filter:
+      - 50.0
+      - 60.0
+    baseline: null
+    scaler: StandardScaler
+    scale_factor: null
+    clamp: 15
+brain_model_config:
+  =replace=: true
+  name: NtAxon
+  from_pretrained_name: MannasAI/axon-eeg  # since renamed MannasAI/pratibha-axon; redirects
+  from_pretrained_revision: 88d3fb40f14b6987b29dda14abcc8a774463f7cd
+  channel_mapping: !include channel_mappings/reve.json  # to 10-05 names, e.g. Neuromag EEG
+downstream_model_wrapper:
+  aggregation: mean
+  # encoder.blocks.*.attn: both paths' projections
+  lora_target_modules:
+    - temporal_qkv
+    - temporal_out
+    - spatial_qkv
+    - spatial_out
+
+# Paper config (Jain et al., arXiv 2026): linear probe (MLP head) or full FT; model card: encoder lr 0.1x the head's after 3 head-only epochs, gates frozen.

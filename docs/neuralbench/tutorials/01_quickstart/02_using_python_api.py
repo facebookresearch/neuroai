@@ -11,23 +11,23 @@ Two things it is not.  It takes a model *name*, so a model of your own goes
 through :doc:`evaluate_model
 </neuralbench/auto_examples/quickstart/03_evaluate_your_own_model>` instead.
 And it launches runs rather than collecting them, which the :doc:`results
-tutorial </neuralbench/auto_examples/results/plot_visualize_results>` covers.
+tutorial </neuralbench/auto_examples/guides/01_visualize_results>` covers.
 """
 
 # %%
 # Available tasks and models
 # --------------------------
 #
-# The same discovery helpers used by the CLI are available as module-level
-# constants:
+# The lists the CLI discovers are module-level constants of
+# ``neuralbench.registry``:
 #
 # .. code-block:: python
 #
-#    from neuralbench import cli
+#    from neuralbench import registry
 #
-#    print("Devices:", cli.ALL_DEVICES)
-#    print("EEG tasks:", ", ".join(cli.TASKS["eeg"]))
-#    print("Models:", ", ".join(cli.ALL_MODELS))
+#    print("Devices:", registry.ALL_DEVICES)
+#    print("EEG tasks:", ", ".join(registry.TASKS["eeg"]))
+#    print("Models:", ", ".join(registry.ALL_MODELS))
 #
 # See the :doc:`task index </neuralbench/tasks/tasks>` and
 # :doc:`model index </neuralbench/models/models>` for the full lists.
@@ -38,7 +38,7 @@ tutorial </neuralbench/auto_examples/results/plot_visualize_results>` covers.
 #
 # The minimal call needs only a **device** and a **task**.  Pass
 # ``debug=True`` to run locally with a reduced config (2 epochs,
-# 5 batches) — ideal for development.
+# 5 batches), for development.
 #
 # .. code-block:: python
 #
@@ -60,10 +60,11 @@ tutorial </neuralbench/auto_examples/results/plot_visualize_results>` covers.
 # experiment's UID.  Two ways to get them in hand:
 #
 # - ``plot_cached=True`` returns the cached results it plotted, and runs
-#   nothing.  This is the CLI's ``--plot-cached``.
+#   nothing.  This is the CLI's ``--plot-cached``.  Debug runs are not
+#   collected: after the debug run above, it returns an empty list.
 # - ``BenchmarkAggregator`` collects them directly, which is what the
 #   :doc:`results tutorial
-#   </neuralbench/auto_examples/results/plot_visualize_results>` uses for
+#   </neuralbench/auto_examples/guides/01_visualize_results>` uses for
 #   comparison plots and tables.
 #
 # .. code-block:: python
@@ -101,7 +102,8 @@ tutorial </neuralbench/auto_examples/results/plot_visualize_results>` covers.
 # -------------------------
 #
 # Pass lists to sweep over several tasks and/or models.  Each
-# combination produces a separate experiment.
+# combination produces a separate experiment.  Download each task's data
+# first (``download=True``, the CLI's ``--download``).
 #
 # .. code-block:: python
 #
@@ -114,13 +116,12 @@ tutorial </neuralbench/auto_examples/results/plot_visualize_results>` covers.
 #
 
 # %%
-# Sweeping seeds
-# --------------
+# Seeds and grids
+# ---------------
 #
-# Seeds come from the grid rather than from a parameter: ``grid=True`` expands
-# the task's ``grid.yaml`` on top of ``defaults/grid.yaml``, whose default
-# sweep is the seed list ``[33, 34, 35]``.  That gives one experiment per seed,
-# which is what a variance estimate needs.
+# Every run sweeps the seeds of ``defaults/grid.yaml`` (``[33, 34, 35]``), one
+# experiment per seed.  ``grid=True`` adds the task's own ``grid.yaml`` on top,
+# when it has one (only the unvalidated ``ieeg _neuroprobe`` does):
 #
 # .. code-block:: python
 #

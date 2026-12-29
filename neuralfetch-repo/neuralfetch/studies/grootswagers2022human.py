@@ -8,14 +8,16 @@ import re
 import typing as tp
 from pathlib import Path
 
+import mne
 import pandas as pd
 
 from neuralfetch import download, utils
+from neuralfetch.utils.montage import set_template_montage
+from neuralset import utils as nutils
 from neuralset.events import study
 
 
 class Grootswagers2022Human(study.Study):
-    url: tp.ClassVar[str] = "https://openneuro.org/datasets/ds003825/versions/1.2.0"
     """THINGS-EEG1: EEG responses to RSVP streams of object images from THINGS database.
 
     This study provides EEG recordings from 50 participants viewing rapid serial
@@ -46,7 +48,12 @@ class Grootswagers2022Human(study.Study):
         - Data was referenced online to Cz, which is not recorded (63 of 64 channels
           available for most participants)
         - Participants 49-50 have 127 channels; all others have 63
+        - Electrode positions come from MNE's 10-05 template, as the ``.vhdr``
+          header only holds the cap's idealized layout (O9 and O10 of
+          participants 49-50, absent from the template, have none)
     """
+
+    url: tp.ClassVar[str] = "https://openneuro.org/datasets/ds003825/versions/1.2.0"
 
     aliases: tp.ClassVar[tuple[str, ...]] = ("THINGS-EEG1",)
     licence: tp.ClassVar[str] = "CC0-1.0"
@@ -136,6 +143,16 @@ class Grootswagers2022Human(study.Study):
         test_categories = [name.split("/")[0] for name in test_image_names]
         return test_image_names, test_categories
 
+    def _load_raw(self, timeline: dict[str, tp.Any]) -> mne.io.BaseRaw:
+        subj_str = f"sub-{int(timeline['subject']):02}"
+        fname = (
+            self.path / "download" / subj_str / "eeg" / f"{subj_str}_task-rsvp_eeg.vhdr"
+        )
+        with nutils.ignore_all():
+            raw = mne.io.read_raw_brainvision(fname, verbose="ERROR")
+        set_template_montage(raw)
+        return raw
+
     def _load_timeline_events(self, timeline: dict[str, tp.Any]) -> pd.DataFrame:
         subj_str = f"sub-{int(timeline['subject']):02}"
         folder = self.path / "download" / subj_str / "eeg"
@@ -184,10 +201,10 @@ class Grootswagers2022Human(study.Study):
         events = events[cols]
 
         # Add raw Eeg event
-        raw_fname = folder / f"{subj_str}_task-rsvp_eeg.vhdr"
         # NOTE 1: Data was referenced online to Cz, which has not been recorded
         # NOTE 2: Subjects 1-48 have 63 channels; subject 49-50 have 127
-        eeg = {"filepath": str(raw_fname), "type": "Eeg", "start": 0}
+        loader = study.SpecialLoader(method=self._load_raw, timeline=timeline)
+        eeg = {"filepath": loader.to_json(), "type": "Eeg", "start": 0}
         events = pd.concat([pd.DataFrame([eeg]), events])
 
         return events
@@ -288,7 +305,7 @@ class Grootswagers2022HumanSample(Grootswagers2022Human):
         ]
         events = events[cols]
 
-        raw_fname = folder / f"{subj_str}_task-rsvp_eeg.vhdr"
-        eeg = {"filepath": str(raw_fname), "type": "Eeg", "start": 0}
+        loader = study.SpecialLoader(method=self._load_raw, timeline=timeline)
+        eeg = {"filepath": loader.to_json(), "type": "Eeg", "start": 0}
         events = pd.concat([pd.DataFrame([eeg]), events], ignore_index=True)
         return events

@@ -1,0 +1,33 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
+# Handcrafted regression / retrieval baseline:
+# per-volume channel mean + flatten + StandardScaler + RidgeCV.
+#
+# The covariance leaves are unusable where the channel axis is the study-wide
+# contact union (864 contacts on one dataset): the tangent space reaches ~374k
+# features and the raw fit pool ~220 GiB. Collapsing the channel axis first
+# into brain volumes leaves n_brain_volumes * T features and streams.
+brain_model_name: channel_mean_ridge
+eval_only: true
+# the per-volume mean is the spatial model: a position-keyed adapter upstream
+# would hand it 64 interpolated virtual channels instead of real contacts
+downstream_model_wrapper:
+  channel_adapter_config: null
+  # the fitted pipeline is the head: the default probe adds an untrained one on top
+  aggregation: null
+  probe_config: null
+brain_model_config:
+  =replace=: true
+  name: ChannelMeanRidge
+  n_brain_volumes: 8  # octants
+trainer_config:
+  n_epochs: 1
+  limit_train_batches: 1
+lightning_optimizer_config:
+  optimizer:
+    lr: 0.0
+  scheduler: null

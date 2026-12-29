@@ -1,0 +1,53 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
+# Pressure pain vs rest: the deposit's 20 s pain and rest blocks, which alternate,
+# before and after interval training (Geisler2026Profound).
+
+data:
+  neuro:
+    distance_threshold: 0.012  # leaves out the 8 short-separation pairs (7-9 mm): scalp blood flow alone tells pain from rest (0.64)
+  study:
+    source:
+      name: Geisler2026Profound
+    select_blocks:
+      name: QueryEvents
+      query: "type == 'Fnirs' or description in ['pain', 'rest']"
+    # 4 final rest blocks end past their recording (one before the window starts): zero-filled otherwise
+    drop_windows_beyond_recording:
+      name: DropWindowsBeyondRecording
+      event_type: Stimulus
+      window_start: &window_start 10.0
+      window_duration: &window_duration 10.0
+      recording_type: Fnirs
+    split:
+      name: SklearnSplit
+      split_by: subject
+      valid_split_ratio: 0.2
+      test_split_ratio: 0.2
+      valid_random_state: 33
+      test_random_state: 33
+  target:
+    =replace=: true
+    name: LabelEncoder
+    event_types: Stimulus
+    event_field: description
+    predefined_mapping: {rest: 0, pain: 1}
+    return_one_hot: true
+    aggregation: trigger
+  trigger_event_type: Stimulus
+  start: *window_start  # second half of each block: blocks strictly alternate, so the first half holds the previous block's offset
+  duration: *window_duration
+  summary_columns: [description]
+brain_model_output_size: &brain_model_output_size 2
+trainer_config.monitor: val/bal_acc
+trainer_config.mode: max
+loss:
+  name: CrossEntropyLoss
+  kwargs:
+    label_smoothing: 0.1
+metrics: !!python/object/apply:neuralbench.metric_configs.get_classification_metric_configs
+  - *brain_model_output_size

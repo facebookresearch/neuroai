@@ -1,0 +1,50 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
+# Binary sex from the single ECG lead (`Erbs`) TDBRAIN records alongside its
+# EEG. Unlike the other two ECG tasks there is no EEG counterpart on this study
+# to mirror, so this follows `eeg/sex`'s target and per-window metrics instead.
+data:
+  study:
+    source:
+      name: VanDijk2022Two
+    # sex is "" rather than null when the participants table has no entry for
+    # the subject, so notnull() would keep those rows
+    filter_sex_known:
+      name: QueryEvents
+      query: "(type == 'Eeg') & (sex in ['female', 'male'])"
+    # Not TDBRAIN's own DISC/REP division: it maps to 106 train against 1167
+    # test subjects, which wastes most of the cohort on evaluation.
+    split:
+      name: SklearnSplit
+      split_by: subject
+      valid_split_ratio: 0.2
+      test_split_ratio: 0.2
+      valid_random_state: 33
+      test_random_state: 33
+  target:
+    =replace=: true
+    name: LabelEncoder
+    event_types: Eeg
+    event_field: sex
+    return_one_hot: true
+    aggregation: single
+  trigger_event_type: Eeg
+  start: 0.0
+  # 30 s spans enough beats to carry HRV, and the recordings are only ~2 min
+  duration: 30.0
+  stride: 30.0
+  stride_drop_incomplete: true
+  summary_columns: [sex]
+brain_model_output_size: &brain_model_output_size 2
+trainer_config.monitor: val/bal_acc
+trainer_config.mode: max
+loss:
+  name: CrossEntropyLoss
+  kwargs:
+    label_smoothing: 0.1
+metrics: !!python/object/apply:neuralbench.metric_configs.get_classification_metric_configs
+  - *brain_model_output_size

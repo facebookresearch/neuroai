@@ -8,17 +8,16 @@ data:
   study:
     source:
       name: Dornhege2004Boosting
+    # 5 subjects (too few to hold out), some sharing cue orders
     split:
-      # Dornhege2004Boosting / BNCI2003_004: 3 subjects, a handful of
-      # runs per subject (not consistent enough for a temporal
-      # session/run hold-out across subjects).  With only 3 subjects,
-      # cross-subject splitting is unreliable.  Since the 4 s imagery
-      # window is strictly shorter than the min inter-trial interval
-      # across all subjects (~5.29 s), adjacent trial windows do not
-      # overlap, so a random event-level split cannot leak samples
-      # between splits.
-      split_by: _index
+      =replace=: true
+      name: ChronologicalSplit
+      event_type: Stimulus
+      group_by: timeline
+      valid_split_ratio: 0.2
+      test_split_ratio: 0.2
       stratify_by: code
+  duration: 3.0  # imagery ends 3.5 s after the cue (MOABB's interval)
 brain_model_output_size: &brain_model_output_size 2
 metrics: !!python/object/apply:neuralbench.metric_configs.get_classification_metric_configs
   - *brain_model_output_size

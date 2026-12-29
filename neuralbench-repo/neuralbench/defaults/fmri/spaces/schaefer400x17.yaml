@@ -1,0 +1,20 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
+# 91k fsLR grayordinates averaged into the 400 Schaefer-2018 parcels, in 17-network
+# order. HCP labels these Fmri events "CIFTI", fMRIPrep-based studies "fsLR"; a task
+# offers this space in available_spaces.
+data:
+  study:
+    filter_fmri_space:
+      name: QueryEvents
+      query: 'type != "Fmri" or space in ["CIFTI", "fsLR"]'
+  neuro:
+    from_space: null
+    projection:
+      =replace=: true
+      name: CiftiParcelAverageProjector
+      atlas: schaefer400x17

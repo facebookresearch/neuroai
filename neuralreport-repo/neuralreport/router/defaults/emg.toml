@@ -1,0 +1,10 @@
+# Default [neuro] front-end for EMG studies (fast electrophysiology).
+
+extractor = "EmgExtractor"
+frontend = "fast"
+frequency = 20.0
+# shared preset (shared cache), see neuralset.presets
+preset = "emg_500hz"
+clamp = 5.0
+evoked = true
+sensor_3d = true

@@ -1,0 +1,71 @@
+html:has(.index-wrap) { scrollbar-gutter: stable; }
+.content-header h1,
+.index-header h1 {
+  width: fit-content;
+  background: var(--title-gradient);
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  color: transparent;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+}
+.index-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  margin-bottom: 1.5rem;
+}
+.index-header h1 {
+  font-size: 1.6rem;
+  line-height: 1.25;
+  margin: 0;
+  min-width: 0;
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+}
+.index-wrap {
+  --color-brand-content: var(--control-link-fg);
+  box-sizing: border-box;
+  min-width: 0;
+  max-width: 72rem;
+  margin: 0 auto;
+  padding: 1.5rem 2rem 4rem;
+  overflow-wrap: anywhere;
+}
+.tier-switch,
+.page-view-switch {
+  display: inline-flex; align-items: stretch;
+  border: 1px solid var(--color-background-border);
+  border-radius: 999px; overflow: hidden;
+  background: var(--color-background-secondary);
+}
+.tier-seg,
+.page-view-switch button {
+  box-sizing: border-box; min-width: 0; min-height: 24px;
+  border: none; cursor: pointer; font: inherit;
+  font-size: var(--control-font-size); line-height: normal;
+  padding: var(--control-padding-block) var(--control-padding-inline);
+  background: transparent; color: var(--color-foreground-secondary);
+}
+.tier-seg + .tier-seg,
+.page-view-switch button + button { border-left: 1px solid var(--color-background-border); }
+.tier-seg:hover:enabled,
+.page-view-switch button:hover:enabled { filter: brightness(0.93); }
+.tier-seg:focus-visible,
+.page-view-switch button:focus-visible { outline: 2px solid var(--control-focus); outline-offset: -2px; }
+.tier-seg.is-active,
+.page-view-switch button.is-active { background: var(--control-primary-bg); color: var(--control-primary-fg); }
+.tier-seg.is-active:hover:enabled,
+.page-view-switch button.is-active:hover:enabled { background: var(--control-primary-hover-bg); color: var(--control-primary-fg); filter: none; }
+@media (max-width: 56rem) {
+  .index-header { flex-wrap: wrap; }
+}
+@media (max-width: 600px) {
+  .index-wrap { padding: 1rem 1rem 3rem; }
+}
+@media (pointer: coarse) {
+  .tier-seg, .page-view-switch button, .index-wrap .theme-toggle { min-height: 44px; min-width: 44px; }
+}

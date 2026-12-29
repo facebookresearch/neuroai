@@ -1,0 +1,28 @@
+# Default analysis head for video-stimulus studies.
+#
+# Native HuggingFace video-model embedding of the watched clip, snapped to the
+# clip onset via ToStatic so the time-resolved clip embedding becomes one static
+# target per epoch -- the image-decode shape for video stimuli.
+#
+# Long movies are first chunked into short clips (ChunkEvents, tiling="max"): a
+# study presenting a handful of multi-minute movies would otherwise yield only a
+# few events per subject. The epoch window spans a single chunk.
+#
+# This file carries only the routing taxonomy the loader reads; the concrete
+# ToStatic/HuggingFaceVideo extractor, model and scoring heads are built
+# programmatically in build.py.
+
+family = "embedding"
+timing = "discrete"
+stimulus = "video"
+window = [0.0, 1.9]
+event_type = "Video"
+
+# Epoch decimation applied to the decoding step.
+decoding_time_decimation = 2
+
+# Fast-device video ChunkEvents clip durations (seconds, max then min). A
+# hemodynamic device (fMRI/fNIRS) overrides these with longer clips via its own
+# device TOML (chunk_max_duration/chunk_min_duration); see build._DEVICE_CHUNK.
+chunk_max_duration = 2.0
+chunk_min_duration = 1.0

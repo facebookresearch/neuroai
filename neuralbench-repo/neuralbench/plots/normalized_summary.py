@@ -4,14 +4,12 @@
 # This source code is licensed under the license found in the
 # LICENSE file in the root directory of this source tree.
 
-"""Score normalisation and the per-task summary line plot.
+"""Score normalization and the per-task summary line plot.
 
-The dummy-to-perfect normalisation in this module makes scores from
+The dummy-to-perfect normalization in this module makes scores from
 wildly different metrics (balanced accuracy %, Pearson R, top-5
 retrieval %, ...) directly comparable across tasks.
 """
-
-from __future__ import annotations
 
 import typing as tp
 import warnings
@@ -24,24 +22,16 @@ import seaborn as sns
 from matplotlib.lines import Line2D
 from matplotlib.transforms import blended_transform_factory
 
-from neuralbench.plots._constants import (
-    CLASSIC_DISPLAY,
-    FM_DISPLAY,
-    METRIC_HIGHER_IS_BETTER,
-    METRIC_PERFECT_SCORE,
-    TASK_DISPLAY_NAMES,
-    model_group,
-)
-from neuralbench.plots._style import add_watermark
+from neuralbench.plots import _constants
 
 Ceiling = tp.Literal["perfect", "task_max"]
 
 # ---------------------------------------------------------------------------
-# Dummy-to-ceiling normalisation
+# Dummy-to-ceiling normalization
 # ---------------------------------------------------------------------------
 
-# Per-task normalisation parameters: ``(dummy_floor, ceiling)``.
-TaskBounds = tp.Dict[str, tp.Tuple[float, float]]
+# Per-task normalization parameters: ``(dummy_floor, ceiling)``.
+TaskBounds = dict[str, tuple[float, float]]
 
 
 def compute_task_bounds(
@@ -50,7 +40,7 @@ def compute_task_bounds(
     *,
     ceiling: Ceiling = "perfect",
 ) -> TaskBounds:
-    """Per-task ``(dummy_floor, ceiling)`` for normalisation.
+    """Per-task ``(dummy_floor, ceiling)`` for normalization.
 
     The floor is the Dummy model's seed-averaged score (falls back to Chance if
     Dummy is unavailable).  The ceiling is either the metric's theoretical
@@ -58,8 +48,7 @@ def compute_task_bounds(
     the task (``ceiling="task_max"``; max/min over the foundation and classic
     models, strategy-suffixed names included, excluding baselines so they
     cannot be both floor and ceiling).  Tasks lacking a usable floor/ceiling
-    (or with a degenerate span) are omitted, mirroring the NaN handling in
-    :func:`_compute_dummy_normalized_scores`.
+    (or with a degenerate span) are omitted.
 
     Parameters
     ----------
@@ -68,15 +57,17 @@ def compute_task_bounds(
     metrics
         Task -> headline ``metric_name`` mapping.
     ceiling
-        Which ceiling to normalise against.
+        Which ceiling to normalize against.
     """
     modeled_cols = [
-        m for m in values.columns if model_group(str(m)) in ("foundation", "classic")
+        m
+        for m in values.columns
+        if _constants.model_group(str(m)) in ("foundation", "classic")
     ]
     bounds: TaskBounds = {}
     for task in values.index:
         metric = metrics.get(task, "test/bal_acc")
-        higher = METRIC_HIGHER_IS_BETTER.get(metric, True)
+        higher = _constants.METRIC_HIGHER_IS_BETTER.get(metric, True)
 
         if ceiling == "task_max":
             if not modeled_cols:
@@ -86,7 +77,9 @@ def compute_task_bounds(
             if np.isnan(ceiling_val):
                 continue
         else:
-            ceiling_val = METRIC_PERFECT_SCORE.get(metric, 100.0 if higher else 0.0)
+            ceiling_val = _constants.METRIC_PERFECT_SCORE.get(
+                metric, 100.0 if higher else 0.0
+            )
 
         dummy_val = np.nan
         for baseline in ("Dummy", "Chance"):
@@ -106,10 +99,10 @@ def compute_task_bounds(
 
 
 def apply_task_norm(
-    value: "float | np.ndarray | pd.Series",
-    dummy_val: "float | np.ndarray",
-    ceiling_val: "float | np.ndarray",
-) -> "float | np.ndarray | pd.Series":
+    value: float | np.ndarray | pd.Series,
+    dummy_val: float | np.ndarray,
+    ceiling_val: float | np.ndarray,
+) -> float | np.ndarray | pd.Series:
     """Map a raw score to ``[0, 1]`` given a task's dummy/ceiling bounds.
 
     ``0`` = dummy level, ``1`` = ceiling.  This single ratio also handles
@@ -120,59 +113,109 @@ def apply_task_norm(
     return (value - dummy_val) / (ceiling_val - dummy_val)
 
 
-def _compute_dummy_normalized_scores(
-    df: pd.DataFrame | str | Path,
+# ---------------------------------------------------------------------------
+# Long-form normalization (seed level, per task or per task x dataset)
+# ---------------------------------------------------------------------------
+
+# Columns of the tidy long frame returned by :func:`compute_normalized_long`.
+_LONG_COLS = ["model_name", "task_name", "category", "seed", "metric_name", "norm_score"]
+
+
+def _item_key(df: pd.DataFrame) -> pd.Series:
+    if "dataset_name" in df.columns:
+        return df["task_name"].astype(str) + "|" + df["dataset_name"].astype(str)
+    return df["task_name"]
+
+
+def compute_item_bounds(
+    df: pd.DataFrame, *, ceiling: Ceiling = "perfect"
+) -> dict[str, tuple[float, float]]:
+    """``(dummy, ceiling)`` per item from seed-averaged values.
+
+    Items are ``"task|dataset"`` when ``df`` has a ``dataset_name`` column, else
+    task names -- the keys :func:`compute_normalized_long` expects in ``bounds``.
+    """
+    item = _item_key(df)
+    values = df.groupby([item, "model_name"]).metric_value.mean().unstack("model_name")
+    values = values.dropna(how="all")
+    metrics = df.groupby(item)["metric_name"].first()
+    return compute_task_bounds(values, metrics, ceiling=ceiling)
+
+
+def compute_normalized_long(
+    df: pd.DataFrame,
     *,
     ceiling: Ceiling = "perfect",
+    clip: bool = True,
+    bounds: tp.Mapping[str, tuple[float, float]] | None = None,
 ) -> pd.DataFrame:
-    """Normalise scores as ``(x - dummy) / (ceiling - dummy)``.
+    """Seed-level normalized scores as a tidy long frame.
 
-    The floor is the Dummy model's score (falls back to the Chance model
-    if Dummy is unavailable).  The ceiling is selected by *ceiling*:
+    Per-task ``(dummy, ceiling)`` bounds are computed once from seed-averaged
+    values (stable references), then applied to every seed-level raw value.
+    With a ``dataset_name`` column the bounds are per ``(task, dataset)``
+    instead: datasets of one task have different chance levels (class counts,
+    balance), so a floor averaged over them would misplace every one.
 
-    * ``"perfect"`` -- the metric's theoretical perfect score (e.g.
-      100 % for balanced accuracy, 1.0 for Pearson R).  0 = dummy level,
-      1 = perfect score.
-    * ``"task_max"`` -- the best score observed for the task across
-      modeled entries (``FM_DISPLAY`` + ``CLASSIC_DISPLAY``; for
-      lower-is-better metrics the per-task min over the same set).
-      Dummy/Chance and feature-based baselines are excluded so they
-      cannot be both floor and ceiling.  0 = dummy level, 1 = best
-      modeled score on that task.
-
-    Returns a wide-form DataFrame (tasks x models).
+    Parameters
+    ----------
+    df
+        Long-form results with ``model_name``, ``task_name``, ``metric_name``,
+        ``metric_value`` and (optionally) ``seed`` and ``dataset_name``
+        columns -- i.e. the output of
+        :func:`neuralbench.plots.tables.build_results_df`.
+    ceiling
+        ``"perfect"`` (metric's theoretical max) or ``"task_max"`` (best
+        modeled score on the task).
+    clip
+        Clip normalized scores to ``[0, 1]``.  A sub-dummy model would
+        otherwise contribute a negative value that distorts a category mean.
+    bounds
+        Fixed per-item bounds (see :func:`compute_item_bounds`) to use instead
+        of deriving them from ``df`` -- e.g. to score a perturbation sweep on
+        the unperturbed grid's scale.  ``ceiling`` is then ignored.
+    Returns
+    -------
+    DataFrame
+        Columns ``model_name``, ``task_name``, ``category``, ``seed``,
+        ``metric_name``, ``norm_score`` (plus ``dataset_name`` when given).
+        Items without usable bounds (no baseline floor, or a degenerate span)
+        are dropped.
     """
-    if isinstance(df, (str, Path)):
-        raw = pd.read_csv(df, index_col=[0, 1])
-        metrics = raw.index.get_level_values("metric_name").to_series(
-            index=raw.index.get_level_values("task_name")
+    required = {"model_name", "task_name", "metric_name", "metric_value"}
+    missing = required - set(df.columns)
+    if missing:
+        raise KeyError(
+            f"compute_normalized_long: df is missing columns {sorted(missing)}"
         )
-        metrics = metrics[~metrics.index.duplicated()]
 
-        def _extract_mean(s: str) -> float:
-            if pd.isna(s) or str(s).strip() == "":
-                return np.nan
-            return float(str(s).split("\u00b1")[0].strip())
+    cols = _LONG_COLS + (["dataset_name"] if "dataset_name" in df.columns else [])
+    item = _item_key(df)
+    if bounds is None:
+        bounds = compute_item_bounds(df, ceiling=ceiling)
 
-        values = raw.droplevel("metric_name").apply(lambda col: col.map(_extract_mean))
-    else:
-        agg = df.groupby(["task_name", "model_name"]).metric_value.mean()
-        values = agg.unstack("model_name")
-        metrics = df.groupby("task_name")["metric_name"].first()
+    keep = item.isin(bounds)
+    out = df[keep].copy()
+    if out.empty:
+        return pd.DataFrame(columns=cols).astype({"norm_score": float})
 
-    values = values.dropna(how="all")
+    dummy = item[keep].map(lambda t: bounds[t][0]).to_numpy(dtype=float)
+    ceil = item[keep].map(lambda t: bounds[t][1]).to_numpy(dtype=float)
+    norm = apply_task_norm(out["metric_value"].to_numpy(dtype=float), dummy, ceil)
+    out["norm_score"] = np.clip(norm, 0.0, 1.0) if clip else norm
+    out["category"] = out["task_name"].map(_constants.task_to_category())
+    if "seed" not in out.columns:
+        out["seed"] = 0
+    return out[cols]
 
-    bounds = compute_task_bounds(values, metrics, ceiling=ceiling)
 
-    norm = pd.DataFrame(index=values.index, columns=values.columns, dtype=float)
-    for task in values.index:
-        if task not in bounds:
-            norm.loc[task] = np.nan
-            continue
-        dummy_val, ceiling_val = bounds[task]
-        norm.loc[task] = apply_task_norm(values.loc[task], dummy_val, ceiling_val)
-
-    return norm.dropna(how="all")
+def _compute_dummy_normalized_scores(
+    df: pd.DataFrame, *, ceiling: Ceiling = "perfect"
+) -> pd.DataFrame:
+    """Seed-mean normalized scores as a wide frame (tasks x models), unclipped."""
+    long = compute_normalized_long(df, ceiling=ceiling, clip=False)
+    wide = long.groupby(["task_name", "model_name"]).norm_score.mean()
+    return wide.unstack("model_name").dropna(how="all")
 
 
 # ---------------------------------------------------------------------------
@@ -181,6 +224,11 @@ def _compute_dummy_normalized_scores(
 
 _COLOR_CLASSIC = "#2166ac"
 _COLOR_FM = "#d95f02"
+# titles on two lines
+_CAT_TITLE: dict[str, str] = {
+    "Audition & language": "Audition &\nlanguage",
+    "Executive function": "Executive\nfunction",
+}
 
 
 def _draw_summary_lines(
@@ -193,86 +241,52 @@ def _draw_summary_lines(
     *,
     add_legend_labels: bool = True,
 ) -> None:
-    """Draw the four FM/classic summary lines, best-of-best gap fill, and
-    per-task winner markers.
-
-    Used by :func:`plot_normalized_lines_summary`.
-    """
-    # Best-of-best gap, tinted toward the winning family. Sits *below* the
-    # within-family bands so the latter (alpha 0.12) remain legible on top.
+    """The best and mean lines of both families, the gap between the bests tinted
+    with the winner's color, and per-task winner markers."""
+    # the gap of the bests below the within-family bands (alpha 0.12)
     fm_ahead = best_fm >= best_classic
-    ax.fill_between(
-        x,
-        best_classic,
-        best_fm,
-        where=fm_ahead.tolist(),
-        color=_COLOR_FM,
-        alpha=0.18,
-        zorder=0.5,
-        interpolate=True,
-        linewidth=0,
-    )
-    ax.fill_between(
-        x,
-        best_fm,
-        best_classic,
-        where=(~fm_ahead).tolist(),
-        color=_COLOR_CLASSIC,
-        alpha=0.18,
-        zorder=0.5,
-        interpolate=True,
-        linewidth=0,
-    )
-
-    ax.plot(
-        x,
-        best_fm,
-        color=_COLOR_FM,
-        linewidth=1.0,
-        marker="o",
-        markersize=2,
-        label="Best foundation model" if add_legend_labels else None,
-        zorder=5,
-    )
-    ax.plot(
-        x,
-        avg_fm,
-        color=_COLOR_FM,
-        linewidth=0.9,
-        linestyle="--",
-        marker="o",
-        markersize=1.5,
-        alpha=0.85,
-        label="Mean over foundation models" if add_legend_labels else None,
-        zorder=4,
-    )
-    ax.fill_between(x, avg_fm, best_fm, color=_COLOR_FM, alpha=0.12, zorder=1)
-
-    ax.plot(
-        x,
-        best_classic,
-        color=_COLOR_CLASSIC,
-        linewidth=1.0,
-        marker="o",
-        markersize=2,
-        label="Best task-specific model" if add_legend_labels else None,
-        zorder=5,
-    )
-    ax.plot(
-        x,
-        avg_classic,
-        color=_COLOR_CLASSIC,
-        linewidth=0.9,
-        linestyle="--",
-        marker="o",
-        markersize=1.5,
-        alpha=0.85,
-        label="Mean over task-specific models" if add_legend_labels else None,
-        zorder=4,
-    )
-    ax.fill_between(
-        x, avg_classic, best_classic, color=_COLOR_CLASSIC, alpha=0.12, zorder=1
-    )
+    for lo, hi, where, color in (
+        (best_classic, best_fm, fm_ahead, _COLOR_FM),
+        (best_fm, best_classic, ~fm_ahead, _COLOR_CLASSIC),
+    ):
+        ax.fill_between(
+            x,
+            lo,
+            hi,
+            where=where.tolist(),
+            color=color,
+            alpha=0.18,
+            zorder=0.5,
+            interpolate=True,
+            linewidth=0,
+        )
+    for best, avg, color, family in (
+        (best_fm, avg_fm, _COLOR_FM, "foundation model"),
+        (best_classic, avg_classic, _COLOR_CLASSIC, "task-specific model"),
+    ):
+        ax.plot(
+            x,
+            best,
+            color=color,
+            linewidth=1.0,
+            marker="o",
+            markersize=2,
+            label=f"Best {family}" if add_legend_labels else None,
+            zorder=5,
+        )
+        ax.plot(
+            x,
+            avg,
+            color=color,
+            linewidth=0.9,
+            linestyle="--",
+            marker="o",
+            markersize=1.5,
+            alpha=0.85,
+            label=f"Mean over {family}s" if add_legend_labels else None,
+            zorder=4,
+        )
+        ax.fill_between(x, avg, best, color=color, alpha=0.12, zorder=1)
 
     # Per-task winner markers: small triangles just inside the bottom of
     # the axes, so they do not collide with rotated x-tick labels in the
@@ -298,134 +312,51 @@ def _draw_summary_lines(
 
 
 def plot_normalized_lines_summary(
-    df: pd.DataFrame | str | Path,
-    output_dir: Path | None = None,
+    df: pd.DataFrame,
+    output_dir: Path,
     *,
-    group_by_category: bool = False,
-    watermark: str | None = None,
-    ylim: tuple[float, float] | None = None,
     ceiling: Ceiling = "perfect",
-) -> plt.Figure:  # type: ignore[name-defined]
-    """Summary line plot comparing foundation models vs classic models.
+) -> None:
+    """Best and mean foundation vs task-specific model per task, one panel per category.
 
-    Instead of one line per model, four aggregated lines are drawn:
-
-    * **Best foundation model** -- per-task maximum score among FMs
-    * **Mean over foundation models** -- per-task mean across FMs
-    * **Best classic model** -- per-task maximum among classic models
-    * **Mean over classic models** -- per-task mean across classic models
-
-    Scores are normalised as ``(x - dummy) / (ceiling - dummy)``.  When
-    *ceiling* is ``"perfect"`` (default) the ceiling is the metric's
-    theoretical perfect score, so 1 corresponds to a perfect prediction.
-    When *ceiling* is ``"task_max"`` the ceiling is the best score
-    observed for the task across modeled entries (FMs + classics), so 1
-    corresponds to the best task-specific model and the relative gap to
-    the best is what gets visualised.
-
-    When *group_by_category* is True the plot uses one subplot per task
-    category (sharing the y-axis), visually separating each group.
-
-    Parameters
-    ----------
-    df
-        Long-form DataFrame with ``task_name``, ``model_name``,
-        ``metric_value`` and ``metric_name`` columns, or a path to a
-        cached results-table CSV.
-    output_dir
-        If given, save PNG + PDF here.
-    group_by_category
-        One subplot per category with shared y-axis.
-    watermark
-        Optional watermark text.
-    ylim
-        Y-axis limits as ``(ymin, ymax)``.  ``None`` for auto.
-    ceiling
-        Which ceiling to normalise against: ``"perfect"`` (theoretical
-        max) or ``"task_max"`` (best modeled score on the task).
+    Scores are normalized as ``(x - dummy) / (ceiling - dummy)``, the ceiling
+    being the metric's perfect score or, with ``ceiling="task_max"``, the best
+    modeled score on the task (:func:`compute_task_bounds`).  Saves
+    ``core_normalized_summary[_task_max].{png,pdf}`` in *output_dir*.
     """
     norm = _compute_dummy_normalized_scores(df, ceiling=ceiling)
-
     if norm.empty:
         warnings.warn(
             "Skipping normalized-lines-summary plot: no tasks with baseline data"
         )
-        fig, ax = plt.subplots()
-        plt.close(fig)
-        return fig
+        return
 
-    fm_cols = [m for m in FM_DISPLAY if m in norm.columns]
-    classic_cols = [m for m in CLASSIC_DISPLAY if m in norm.columns]
+    fm_cols = [m for m in _constants.FM_DISPLAY if m in norm.columns]
+    classic_cols = [m for m in _constants.CLASSIC_DISPLAY if m in norm.columns]
 
     best_fm = norm[fm_cols].max(axis=1)
     avg_fm = norm[fm_cols].mean(axis=1)
     best_classic = norm[classic_cols].max(axis=1)
     avg_classic = norm[classic_cols].mean(axis=1)
 
-    # Overall best per task (used for intra-category sorting)
+    # tasks within a category sorted by their best score
     task_best = pd.concat([best_fm, best_classic], axis=1).max(axis=1)
-
-    # -- build per-category task lists (sorted by performance) --------------
-    if group_by_category:
-        from neuralbench.plots._constants import (
-            CATEGORY_COLORS,
-            CATEGORY_ORDER,
-            TASK_CATEGORIES,
-        )
-
-        available = set(norm.index)
-        cat_task_lists: list[tuple[str, list[str]]] = []
-        for cat in CATEGORY_ORDER:
-            tasks_in_cat = [t for t in TASK_CATEGORIES.get(cat, []) if t in available]
-            if tasks_in_cat:
-                tasks_in_cat = sorted(
-                    tasks_in_cat,
-                    key=lambda t: task_best.get(t, 0.0),
-                )
-                cat_task_lists.append((cat, tasks_in_cat))
-        leftover = [
-            t for t in norm.index if t not in {t for _, ts in cat_task_lists for t in ts}
-        ]
-        if leftover:
-            leftover = sorted(
-                leftover,
-                key=lambda t: task_best.get(t, 0.0),
-            )
-            cat_task_lists.append(("Other", leftover))
-    else:
-        all_tasks = sorted(
-            norm.index.tolist(),
-            key=lambda t: task_best.get(t, 0.0),
-        )
-        cat_task_lists = [("", all_tasks)]
+    cat_task_lists: list[tuple[str, list[str]]] = []
+    for cat, cat_tasks in _constants.TASK_CATEGORIES.items():
+        tasks_in_cat = [t for t in cat_tasks if t in norm.index]
+        if tasks_in_cat:
+            cat_task_lists.append((cat, sorted(tasks_in_cat, key=task_best.__getitem__)))
+    placed = {t for _, ts in cat_task_lists for t in ts}
+    leftover = [t for t in norm.index if t not in placed]
+    if leftover:
+        cat_task_lists.append(("Other", sorted(leftover, key=task_best.__getitem__)))
 
     n_panels = len(cat_task_lists)
-    if n_panels == 0:
-        warnings.warn("Skipping normalized-lines-summary plot: no plottable categories")
-        fig, ax = plt.subplots()
-        plt.close(fig)
-        return fig
-
-    raw_widths = [len(tasks) for _, tasks in cat_task_lists]
-    # Inflate panels with only a couple of tasks so that their rotated
-    # x-tick labels have enough horizontal room and do not spill into the
-    # neighbouring panel.
-    _MIN_PANEL_W = 3.0
-    widths = [max(w, _MIN_PANEL_W) for w in raw_widths]
-
-    _CAT_TITLE: dict[str, str] = {
-        "Evoked Responses": "Evoked\nResponses",
-        "Internal State": "Internal\nState",
-    }
-
-    # -- figure ---------------------------------------------------------------
-    # Target the full text width of a letter-format paper with ~0.75"
-    # margins (≈7"), so that `\includegraphics[width=\linewidth]{...}`
-    # fills the text area without scaling.
-    _MAX_FIG_W = 7.0
-    _YLABEL_GUTTER = 0.5
-    _subplot_w = (_MAX_FIG_W - _YLABEL_GUTTER) / max(sum(widths), 1)
-    fig_w = sum(widths) * _subplot_w + _YLABEL_GUTTER
+    # at least 3 task widths per panel, so rotated tick labels stay in it
+    widths = [max(len(tasks), 3.0) for _, tasks in cat_task_lists]
+    # 7 in: the text width of a letter page with 0.75 in margins
+    subplot_w = (7.0 - 0.5) / max(sum(widths), 1)
+    fig_w = sum(widths) * subplot_w + 0.5
     with sns.axes_style("whitegrid"):
         fig, axes = plt.subplots(
             1,
@@ -444,9 +375,7 @@ def plot_normalized_lines_summary(
         bcl = np.asarray(best_classic.loc[tasks].values, dtype=float)
         acl = np.asarray(avg_classic.loc[tasks].values, dtype=float)
         x = np.arange(len(tasks))
-        labels_list = [
-            TASK_DISPLAY_NAMES.get(t, t.replace("_", " ").title()) for t in tasks
-        ]
+        labels_list = [_constants.task_display_name(t) for t in tasks]
 
         _draw_summary_lines(
             ax,
@@ -468,78 +397,52 @@ def plot_normalized_lines_summary(
             ax.spines["left"].set_visible(False)
             ax.tick_params(axis="y", left=False)
 
-        if group_by_category and cat:
-            color = CATEGORY_COLORS.get(cat, "#555555")
-            title = _CAT_TITLE.get(cat, cat)
-            ax.set_title(
-                title,
-                fontsize=7,
-                fontweight="bold",
-                color=color,
-                pad=4,
-            )
-            for label in ax.get_xticklabels():
-                label.set_color("black")
+        ax.set_title(
+            _CAT_TITLE.get(cat, cat),
+            fontsize=7,
+            fontweight="bold",
+            color=_constants.CATEGORY_COLORS.get(cat, "#555555"),
+            pad=4,
+        )
+        for label in ax.get_xticklabels():
+            label.set_color("black")
 
-        if panel_idx == 0:
-            ylabel = (
-                r"Normalized score $\tilde{s}^{\star}$"
-                if ceiling == "task_max"
-                else r"Normalized score $\tilde{s}$"
-            )
-            ax.set_ylabel(ylabel, fontsize=8)
-        if ylim is not None:
-            ax.set_ylim(*ylim)
+        if panel_idx == 0:  # the reference lines name the ceiling (Perfect, Task best)
+            ax.set_ylabel("Normalized score", fontsize=8)
 
-    top_anchor_label = "Task best" if ceiling == "task_max" else "Perfect"
     anchor_tr = blended_transform_factory(axes[-1].transAxes, axes[-1].transData)
-    axes[-1].text(
-        0.98,
-        1.0,
-        top_anchor_label,
-        transform=anchor_tr,
-        fontsize=6,
-        alpha=0.5,
-        va="bottom",
-        ha="right",
-        zorder=3,
-    )
-    axes[-1].text(
-        0.98,
-        0.0,
-        "Dummy",
-        transform=anchor_tr,
-        fontsize=6,
-        alpha=0.5,
-        va="bottom",
-        ha="right",
-        zorder=3,
-    )
+    for y, text in (
+        (1.0, "Task best" if ceiling == "task_max" else "Perfect"),
+        (0.0, "Dummy"),
+    ):
+        axes[-1].text(
+            0.98,
+            y,
+            text,
+            transform=anchor_tr,
+            fontsize=6,
+            alpha=0.5,
+            va="bottom",
+            ha="right",
+            zorder=3,
+        )
 
-    # -- legend (two rows of 3, anchored below the axes) ---------------------
-    fm_tri = Line2D(
-        [0],
-        [0],
-        marker="^",
-        color="none",
-        markerfacecolor=_COLOR_FM,
-        markeredgecolor=_COLOR_FM,
-        markersize=5,
-        linestyle="None",
-    )
-    cl_tri = Line2D(
-        [0],
-        [0],
-        marker="^",
-        color="none",
-        markerfacecolor=_COLOR_CLASSIC,
-        markeredgecolor=_COLOR_CLASSIC,
-        markersize=5,
-        linestyle="None",
-    )
+    # legend: two rows of 3, below the axes
     handles, labels = axes[0].get_legend_handles_labels()
-    handles += [fm_tri, cl_tri]
-    labels += ["Foundation model wins", "Task-specific model wins"]
+    for color, family in ((_COLOR_FM, "Foundation"), (_COLOR_CLASSIC, "Task-specific")):
+        handles.append(
+            Line2D(
+                [0],
+                [0],
+                marker="^",
+                color="none",
+                markerfacecolor=color,
+                markeredgecolor=color,
+                markersize=5,
+                linestyle="None",
+            )
+        )
+        labels.append(f"{family} model wins")
     fig.subplots_adjust(left=0.07, right=0.995, top=0.90, bottom=0.34)
     fig.legend(
         handles,
@@ -555,21 +458,8 @@ def plot_normalized_lines_summary(
         handletextpad=0.4,
     )
 
-    if watermark:
-        add_watermark(fig, watermark)
-
-    stem = "core_normalized_summary"
-    if ceiling == "task_max":
-        stem = f"{stem}_task_max"
-    if output_dir is not None:
-        output_dir = Path(output_dir)
-        output_dir.mkdir(parents=True, exist_ok=True)
-        fig.savefig(
-            output_dir / f"{stem}.png",
-            bbox_inches="tight",
-            dpi=300,
-        )
-        fig.savefig(output_dir / f"{stem}.pdf", bbox_inches="tight")
-        plt.close(fig)
-
-    return fig
+    stem = "core_normalized_summary" + ("_task_max" if ceiling == "task_max" else "")
+    output_dir.mkdir(parents=True, exist_ok=True)
+    fig.savefig(output_dir / f"{stem}.png", bbox_inches="tight", dpi=300)
+    fig.savefig(output_dir / f"{stem}.pdf", bbox_inches="tight")
+    plt.close(fig)

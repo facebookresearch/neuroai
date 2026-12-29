@@ -8,21 +8,19 @@ data:
   study:
     source:
       name: Brennan2019Hierarchical
+      version: "1"  # Refresh event caches after correcting epoch-based onsets.
     filter_event_types:
       name: QueryEvents
       query: "type in ['Eeg', 'Audio', 'Word']"
+    # cut at audio-file boundaries, the story's end held out: no window straddles splits
     split:
       name: PredefinedSplit
       event_type: Word
-      test_split_query: "sequence_id >= 68"  # Last 4 runs out of 20
+      # audio files 10-12 of 12, played back to back (sentence 67 starts in file 9)
+      test_split_query: "sequence_id > 67 or (sequence_id == 67 and word_id >= 7)"
       col_name: split
-      valid_split_by: sequence_id
-      valid_split_ratio: 0.2
-      valid_random_state: 33
-  neuro:
-    baseline:
-      - 0.0
-      - 0.2
+      # files 8-9, between train and test (sentence 53 starts in file 7)
+      valid_split_query: "sequence_id > 53 or (sequence_id == 53 and word_id >= 12)"
   channel_positions:
     layout_or_montage_name: null
   target:
@@ -31,26 +29,33 @@ data:
     time_aggregation: mean
     n_groups_concat: 4
     extractor:
-      name: Wav2Vec
-      model_name: facebook/wav2vec2-large-xlsr-53
-      frequency: 120.0
-      layers:
-        - 0.875  # 21/24
-        - 0.917  # 22/24
-        - 0.958  # 23/24
-        - 1.0  # 24/24
-      cache_n_layers: null
-      layer_aggregation: mean
-      token_aggregation: mean
+      # w2v-BERT 2.0 as in TRIBE (neuralset.presets audio_w2vbert_20hz)
+      name: Wav2VecBert
+      model_name: facebook/w2v-bert-2.0
+      layers: 0.6666666666666666  # 2/3
+      frequency: 20.0
+      context: {duration: 30.0, overlap: 0.2, causal: false}
       aggregation: first
       infra:
         cluster: !!python/name:neuralbench.config_manager.CLUSTER
         keep_in_ram: false
         slurm_partition: !!python/name:neuralbench.config_manager.SLURM_PARTITION
+        slurm_account: !!python/name:neuralbench.config_manager.SLURM_ACCOUNT
+        slurm_qos: !!python/name:neuralbench.config_manager.SLURM_EXTRACTOR_QOS
         folder: !!python/name:neuralbench.config_manager.CACHE_DIR
         cpus_per_task: !!python/name:neuralbench.config_manager.N_CPUS
   trigger_event_type: Word
-  start: -0.5
+  group_ids:
+    # one id per word token, shared by the subjects who hear the same audio: the
+    # target is the audio around the word, which its text alone does not fix
+    stimulus_id:
+      name: WindowStimulusId
+      event_types: Audio
+      aggregation: first
+      decimals: 2
+  # from word onset: the half-second before it holds the previous word, which
+  # in running speech hints at this one
+  start: 0.0
   duration: 3.0
   summary_columns: [text, sentence]
 brain_model_output_size: &brain_model_output_size 4096  # 1024 * 4
@@ -63,5 +68,6 @@ loss:
   norm_kind: y
   temperature: false
   symmetric: false
-metrics: !!python/name:neuralbench.metric_configs.retrieval_metrics
-test_full_retrieval_metrics: !!python/name:neuralbench.metric_configs.test_full_retrieval_metrics
+metrics: !!python/object/apply:operator.add
+  - !!python/name:neuralbench.metric_configs.retrieval_metrics
+  - !!python/name:neuralbench.metric_configs.full_retrieval_metrics_per_window

@@ -1,0 +1,60 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
+# meg/_stimulus_congruency: congruent vs incongruent trial in WAND's Simon task.
+# Unvalidated: on the full MEG grid every model stays within 2 points of chance.
+# Color, position and response hand are each balanced across the two classes.
+
+data:
+  study:
+    source:
+      name: McNabb2025Wand
+    # WAND ships six BIDS tasks under one study; only simon has a conflict
+    # pipeline step, not ``source.query``: debug mode overwrites the latter
+    filter_simon_task:
+      name: QueryEvents
+      query: "task == 'simon'"
+    # by participant, without the study prefix: the same test participants in
+    # every WAND task, so pretraining can hold them out of all of them
+    split:
+      name: DeterministicSplit
+      split_by: subject
+      remove_regex: "^[^/]+/"
+      valid_split_ratio: 0.2
+      test_split_ratio: 0.2
+      valid_random_state: 33
+      test_random_state: 33
+  target:
+    =replace=: true
+    name: LabelEncoder
+    event_types: Stimulus
+    event_field: description
+    # marker names are colour_position; blue selects the left hand and green
+    # the right (96-98% of trials draw the mapped response), 100 trials each
+    predefined_mapping:
+      blue_left: 0
+      green_right: 0
+      blue_right: 1
+      green_left: 1
+    return_one_hot: true
+    aggregation: trigger
+  trigger_event_type: Stimulus
+  # ends at 0.3 s, before the response on 96% of trials, as response timing
+  # alone separates the classes; 1 s long for CBraMod's 1 s patches, and trials
+  # are >= 2.5 s apart, so the window holds no previous trial
+  start: -0.7
+  duration: 1.0
+  drop_incomplete: true
+  summary_columns: [description]
+brain_model_output_size: &brain_model_output_size 2
+trainer_config.monitor: val/bal_acc
+trainer_config.mode: max
+loss:
+  name: CrossEntropyLoss
+  kwargs:
+    label_smoothing: 0.1
+metrics: !!python/object/apply:neuralbench.metric_configs.get_classification_metric_configs
+  - *brain_model_output_size

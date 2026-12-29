@@ -1,0 +1,20 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
+# MNI volume averaged over the 100 Schaefer-2018 parcels, in 7-network order; the
+# dataset picks the volume with its `filter_fmri_space` study step (task config.yaml
+# or datasets/<Study>.yaml). nilearn's atlas is in FSL's MNI152 (MNI152NLin6Asym):
+# a volume in another MNI template is matched to it by world coordinates.
+data:
+  neuro:
+    from_space: null
+    projection:
+      =replace=: true
+      name: AtlasProjector
+      atlas: schaefer_2018
+      atlas_kwargs: {n_rois: 100, yeo_networks: 7, resolution_mm: 2}
+      # resample each scan onto the atlas grid, so that every scan keeps every parcel
+      resampling_target: labels

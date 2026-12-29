@@ -1,0 +1,23 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
+# fs_LR 32k surface: the 59,412 cortex grayordinates of a CIFTI 91k file (left hemisphere, then
+# right, without the medial wall), selected by neuralset's CiftiProjector after the cache. HCP
+# labels these Fmri events "CIFTI", fMRIPrep-based studies "fsLR". data.neuro is updated, not
+# replaced, so a task's hemodynamic delay (neuro.offset) stays.
+data:
+  study:
+    filter_fmri_space:
+      name: QueryEvents
+      query: 'type != "Fmri" or space in ["CIFTI", "fsLR"]'
+  neuro:
+    from_space: null
+    projection:
+      =replace=: true
+      name: CiftiProjector
+      selected_rois: [cortex]
+    infra:
+      keep_in_ram: false
