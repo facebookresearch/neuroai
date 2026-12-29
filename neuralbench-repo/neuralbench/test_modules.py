@@ -236,6 +236,121 @@ def test_aggregation_rejects_token_reduction(aggregation, output, match):
         )
 
 
+class _Tokens(nn.Module):
+    """Returns *x* reshaped to the per-sample token shape ``(d1, ..., dk, emb)``."""
+
+    def __init__(self, *shape: int) -> None:
+        super().__init__()
+        self.shape = shape
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        return x.reshape(x.shape[0], *self.shape)
+
+
+@pytest.mark.parametrize(
+    "aggregation, probe", [("mean", "linear"), ("flatten", "linear"), (None, "attention")]
+)
+def test_ctc_reads_out_each_group_of_tokens(aggregation, probe):
+    # 10 bins of 20 ms of 2 tokens, 0.2 s: 12.5 Hz steps of 4 bins, the last zero-padded
+    x = torch.randn(3, 10, 2, 8)
+    config = modules.DownstreamWrapper(
+        aggregation=aggregation, probe_config=probe, time_dim=1
+    )
+    dummy = {"x": x.flatten(1)}
+    wrapped = config.build(
+        _Tokens(10, 2, 8), dummy, 5, output_per_time_step=True, ctc_duration=0.2
+    ).eval()
+    with torch.no_grad():
+        out = wrapped(**dummy)
+        padded = F.pad(x, (0, 0, 0, 0, 0, 2))
+        for step in range(3):
+            tokens = padded[:, 4 * step : 4 * step + 4].flatten(1, 2)
+            expected = wrapped.probe(wrapped.aggregation(tokens)).log_softmax(-1)
+            torch.testing.assert_close(out[:, step], expected)
+    assert out.shape == (3, 3, 5)
+
+
+# 10 time steps of 2 tokens: 2 steps per target bin, or 3 target bins per step
+@pytest.mark.parametrize("target_bins, n_group", [(5, 2), (30, 1)])
+def test_time_bins_are_read_out_from_their_own_tokens(target_bins, n_group):
+    x = torch.randn(3, 10, 2, 8)
+    dummy = {"x": x.flatten(1)}
+    config = modules.DownstreamWrapper(aggregation="mean", time_dim=1)
+    wrapped = config.build(
+        _Tokens(10, 2, 8),
+        dummy,
+        4 * target_bins,
+        output_per_time_step=True,
+        target_bins=target_bins,
+    ).eval()
+    out = wrapped(**dummy)
+    out.view(-1)  # contiguous, as torchmetrics' MeanAbsoluteError needs
+    n_steps = 10 // n_group
+    for step, read in enumerate(out.unflatten(1, (n_steps, -1)).unbind(1)):
+        tokens = x[:, n_group * step : n_group * (step + 1)].flatten(1, 2)
+        torch.testing.assert_close(read, wrapped.probe(tokens.mean(1)))
+
+
+def test_the_whole_window_is_read_unless_the_task_needs_an_output_per_time_step():
+    dummy = {"x": torch.randn(3, 10 * 2 * 8)}
+    config = modules.DownstreamWrapper(aggregation="flatten", time_dim=1)
+    wrapped = config.build(_Tokens(10, 2, 8), dummy, 20, target_bins=5)
+    assert wrapped.time_steps is None
+    assert (wrapped.probe.in_features, wrapped.probe.out_features) == (160, 20)
+
+
+# no known time axis; no bins, or some that do not fit the 10 time steps
+@pytest.mark.parametrize(
+    "time_dim, target_bins, match",
+    [
+        (None, 5, "name the time axis"),
+        (1, None, "do not divide evenly"),
+        (1, 4, "do not divide evenly"),
+    ],
+)
+def test_output_per_time_step_needs_matching_steps(time_dim, target_bins, match):
+    dummy = {"x": torch.randn(3, 10 * 2 * 8)}
+    config = modules.DownstreamWrapper(aggregation="flatten", time_dim=time_dim)
+    with pytest.raises(ValueError, match=match):
+        config.build(
+            _Tokens(10, 2, 8),
+            dummy,
+            20,
+            output_per_time_step=True,
+            target_bins=target_bins,
+        )
+
+
+def test_ctc_splits_the_embeddings_of_slow_tokens_into_steps():
+    # 3 channels of 2 tokens per second, of 16 features: 16 steps per second, of 2
+    x = torch.randn(4, 3, 2, 16)
+    config = modules.DownstreamWrapper(aggregation="flatten", time_dim=2)
+    dummy = {"x": x.flatten(1)}
+    wrapped = config.build(
+        _Tokens(3, 2, 16), dummy, 5, output_per_time_step=True, ctc_duration=1.0
+    )
+    assert wrapped.probe.in_features == 3 * 2
+    assert wrapped(**dummy).shape == (4, 16, 5)
+    steps = wrapped.time_steps(x)
+    assert torch.equal(steps[:, 0], x[:, :, 0, :2])
+    assert torch.equal(steps[:, 9], x[:, :, 1, 2:4])
+
+
+@pytest.mark.parametrize(
+    "kwargs, match",
+    [
+        ({"time_dim": 3}, "is no token axis"),
+        ({"time_dim": 2, "ctc_frequency": 40.0}, "cannot be split"),
+    ],
+)
+def test_ctc_rejects_outputs_without_enough_steps(kwargs, match):
+    dummy = {"x": torch.randn(4, 3 * 2 * 16)}
+    with pytest.raises(ValueError, match=match):
+        modules.DownstreamWrapper(aggregation="mean", **kwargs).build(
+            _Tokens(3, 2, 16), dummy, 5, output_per_time_step=True, ctc_duration=1.0
+        )
+
+
 @pytest.mark.parametrize("ndim", [2, 3])
 def test_attention_probe_is_trainable_on_frozen_backbone(ndim):
     B, F, C, P, E, Fp = 8, 10, 3, 4, 5, 3

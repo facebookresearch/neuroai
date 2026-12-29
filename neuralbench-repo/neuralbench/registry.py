@@ -612,7 +612,8 @@ DEVICE_FM_MODELS: dict[str, list[str]] = {
     "ieeg": _cli_names(family="foundation", device="ieeg"),
     "ecg": [m for m in FM_MODELS if m not in _NOT_ON_ECG],
     "fnirs": _cli_names(family="foundation", device="fnirs"),
-    # none: the EEG ones fail pose's config and give no per-frame output for typing's CTC
+    # none: the EEG ones fail pose's config and name no time axis (time_dim) for
+    # typing's CTC
     "emg": _cli_names(family="foundation", device="emg"),
     # none: the EEG ones expect EEG channels, not sorted units
     "spikes": _cli_names(family="foundation", device="spikes"),

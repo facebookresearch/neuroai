@@ -92,6 +92,8 @@ def build_dummy_batch(
     }
     if "subject_ids" in forward_sig.parameters:
         dummy_batch["subject_ids"] = batch.data["subject_id"][:1].to("cpu")
+    if "session_ids" in forward_sig.parameters and "session_id" in batch.data:
+        dummy_batch["session_ids"] = batch.data["session_id"][:1].to("cpu")
     if (
         "channel_positions" in forward_sig.parameters
         and "channel_positions" in batch.data
@@ -245,6 +247,7 @@ def build_brain_model(
     wandb_logger: WandbLogger | None = None,
     loss: BaseLoss | None = None,
     target_scaler: StandardScaler | None = None,
+    output_per_time_step: bool = False,
 ) -> tuple[torch.nn.Module, int, int, list[str] | None]:
     """Build, initialize (lazy layers, pretrained weights), optionally wrap, and
     summarize a brain model.
@@ -252,7 +255,9 @@ def build_brain_model(
     ``val_loader`` is only read by the fit-once baselines, fit on train and val
     together so that they see the labeled data the trained models see (val
     through early stopping). ``target_scaler``, fitted on train only, scales
-    their targets as the evaluation loop does.
+    their targets as the evaluation loop does. ``output_per_time_step`` gives the
+    model the target's time bins, and makes a downstream probe read each time step
+    apart (see ``Experiment``).
 
     Returns ``(model, n_total_params, n_trainable_params, ch_names)``, the last
     being the names of the channels the model receives (``None`` when the
@@ -281,10 +286,12 @@ def build_brain_model(
     else:
         n_outputs = feat.shape[-1]
     # a target binned flat over time: its bins (n_outputs = bins x outputs per bin),
-    # for the models that read it; None for any other target
+    # where the task needs an output per time step; else one flat vector per window
     target_extractor = getattr(train_loader.dataset, "extractors", {}).get("target")
     target_bins: int | None = None
-    if isinstance(target_extractor, ns.extractors.TimeAggregatedExtractor):
+    if output_per_time_step and isinstance(
+        target_extractor, ns.extractors.TimeAggregatedExtractor
+    ):
         target_bins = target_extractor.n_groups_concat
 
     # the data's rate and channel names, for the models reading them (CoSpectra, LaBraM)
@@ -329,7 +336,7 @@ def build_brain_model(
             n_spatial_locations = adapter_target
             ch_names = None
 
-    # the CTC blank index (e.g. emg/typing), for DummyPredictor's sequence baseline
+    # the CTC blank index (e.g. emg/typing), for the models predicting label sequences
     ctc_blank_idx: int | None = None
     if isinstance(loss, BaseTorchLoss) and type(loss).__name__ == "CTCLoss":
         ctc_blank_idx = int(loss.kwargs.get("blank", 0))
@@ -441,6 +448,7 @@ def build_brain_model(
             ch_names=ch_names,
             mesh=mesh,
             target_bins=target_bins,
+            ctc_blank_idx=ctc_blank_idx,
         )
     brain_model = brain_model_config.build_from_context(ctx)
 
@@ -462,11 +470,19 @@ def build_brain_model(
     # 4) Wrap for downstream task
     if downstream_model_wrapper is not None:
         LOGGER.info("Wrapping brain model for downstream task...")
+        ctc_duration = None
+        if ctc_blank_idx is not None:
+            if frequency is None:
+                raise ValueError("A CTC loss needs the neuro extractor's frequency")
+            ctc_duration = n_temporal_samples / frequency
         brain_model = downstream_model_wrapper.build(
             brain_model,
             dummy_batch,
             n_outputs,
             input_channel_names=dataset_ch_names,
+            output_per_time_step=output_per_time_step,
+            target_bins=target_bins,
+            ctc_duration=ctc_duration,
         )
 
     # 5) Log model summary.

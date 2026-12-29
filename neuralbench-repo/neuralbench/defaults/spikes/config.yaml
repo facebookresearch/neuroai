@@ -12,8 +12,8 @@ data:
     name: SpikesExtractor
     # 20 ms bins
     frequency: 50.0
-    # raw counts, exact in the float16 cache
-    scaler: null
+    # counts z-scored per recording and unit: firing rates shift between days
+    scaler: StandardScaler
     baseline: null
     clamp: null
     store_dtype: float16

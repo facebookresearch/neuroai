@@ -294,23 +294,25 @@ class _RecordTargetBins(BaseBrainModelConfig):
         return nn.Identity()
 
 
+_BINNED_TARGET = {
+    "name": "TimeAggregatedExtractor",
+    "n_groups_concat": 5,
+    "extractor": {"name": "MneRaw", "event_types": "Eeg"},
+}
+
+
 @pytest.mark.parametrize(
-    ("target", "expected"),
+    ("target", "output_per_time_step", "expected"),
     [
-        (None, None),  # the fixture's label, one per window
-        (
-            {
-                "name": "TimeAggregatedExtractor",
-                "n_groups_concat": 5,
-                "extractor": {"name": "MneRaw", "event_types": "Eeg"},
-            },
-            5,
-        ),
+        (None, True, None),  # the fixture's label, one per window
+        (_BINNED_TARGET, True, 5),
+        (_BINNED_TARGET, False, None),  # read out from the whole window
     ],
 )
 def test_build_brain_model_gives_the_target_bins(
     build_data: Callable[..., Data],
     target: dict[str, tp.Any] | None,
+    output_per_time_step: bool,
     expected: int | None,
 ) -> None:
     loader = build_data(seed=0, target=target).prepare()["train"]
@@ -320,6 +322,7 @@ def test_build_brain_model_gives_the_target_bins(
         downstream_model_wrapper=None,
         pretrained_weights_fname=None,
         train_loader=loader,
+        output_per_time_step=output_per_time_step,
     )
     assert _RECORDED_TARGET_BINS == [expected]
 

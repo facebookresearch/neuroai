@@ -2343,9 +2343,20 @@ def test_spikes_extractor_rebins_pre_binned_data() -> None:
     np.testing.assert_allclose(out[1], expected)
     counts_only = mne.io.RawArray(counts, mne.create_info(1, 200.0, "misc"))
     np.testing.assert_array_equal(rebin(counts_only, 100.0), [[1.0, 2.0, 4.0, 0.0, 5.0]])
-    for sfreq in (400.0, 75.0):  # finer bins than the data's; bins that do not tile
-        with pytest.raises(ValueError):
-            rebin(counts_only, sfreq)
+    with pytest.raises(ValueError, match="do not tile"):
+        rebin(counts_only, 75.0)
+    # finer bins: each count in the new bin holding its bin's middle, the total kept
+    coarse = np.array([[1.0, 2.0, 0.0, 3.0, 4.0, 5.0]])  # 30 ms bins
+    raw_30ms = mne.io.RawArray(coarse, mne.create_info(1, 1 / 0.03, "misc"))
+    with pytest.warns(UserWarning, match="its middle"):
+        out = rebin(raw_30ms, 50.0)
+    # middles at 15, 45, 75, 105, 135 and 165 ms: 20 ms bins 0, 2, 3, 5, 6 and 8
+    np.testing.assert_array_equal(out, [[1.0, 0.0, 2.0, 0.0, 0.0, 3.0, 4.0, 0.0, 5.0]])
+    with pytest.warns(UserWarning, match="its middle"):
+        out = rebin(counts_only, 400.0)
+    # a middle on a new bin's start falls in that bin: the second of each pair
+    np.testing.assert_array_equal(out[:, 1::2], counts)
+    assert not out[:, ::2].any()
 
 
 def test_spikes_extractor(tmp_path: Path) -> None:

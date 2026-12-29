@@ -1440,8 +1440,10 @@ class SpikesExtractor(_ChannelSlots, BaseExtractor):
     - **MNE** (``mne.io.RawArray``): pre-binned continuous data. At a lower
       ``frequency``, the channels holding whole counts are summed over the bins
       each new bin spans (``raw.info["sfreq"]`` must be a multiple of it), the
-      others resampled with :meth:`mne.io.Raw.resample`; a higher ``frequency``
-      raises, since how each bin's spikes spread within it is unknown.
+      others resampled with :meth:`mne.io.Raw.resample`. At a higher ``frequency``,
+      how each bin's spikes spread within it is unknown: its whole count goes to the
+      new bin holding its middle, the other new bins get zero (the total count is
+      kept), with a warning; the other channels are resampled likewise.
 
     Preprocessing steps, if specified, run in this order:
 
@@ -1561,18 +1563,15 @@ class SpikesExtractor(_ChannelSlots, BaseExtractor):
 
     @staticmethod
     def _rebin(raw: mne.io.BaseRaw, sfreq: float) -> np.ndarray:
-        """The pre-binned data of *raw* at *sfreq* (at most its own): channels of
-        whole counts summed over the bins each new bin spans, the others resampled
-        with :meth:`mne.io.Raw.resample`."""
+        """The pre-binned data of *raw* at *sfreq*: channels of whole counts summed
+        over the bins each new bin spans (a lower *sfreq*), or each bin's count put
+        whole in the new bin holding its middle, the other new bins zero (a higher
+        one, with a warning), the other channels resampled with
+        :meth:`mne.io.Raw.resample`."""
         loaded_sfreq = float(raw.info["sfreq"])
         data = raw.get_data()
         if sfreq == loaded_sfreq:
             return data
-        if sfreq > loaded_sfreq:
-            raise ValueError(
-                f"Pre-binned spikes at {loaded_sfreq} Hz cannot be binned at {sfreq} Hz:"
-                " how each bin's spikes spread within it is unknown"
-            )
         counts = np.all(data == np.round(data), axis=1)
         resampled = None
         if not counts.all():
@@ -1585,7 +1584,21 @@ class SpikesExtractor(_ChannelSlots, BaseExtractor):
         out = np.empty((len(data), n_out), dtype=data.dtype)
         if resampled is not None:
             out[~counts] = resampled
-        if counts.any():
+        if counts.any() and sfreq > loaded_sfreq:
+            warnings.warn(
+                f"Pre-binned spike counts at {loaded_sfreq} Hz are binned at {sfreq} Hz "
+                "without their timing within each bin: each bin's count is put in the "
+                "new bin holding its middle",
+                stacklevel=2,
+            )
+            # the middle of bin k, (k + 0.5) / loaded_sfreq, in new bin floor(t * sfreq)
+            # (1e-9: a middle on a new bin's start falls in that bin despite rounding)
+            middles = (np.arange(data.shape[1]) + 0.5) * sfreq / loaded_sfreq
+            new_bins = np.minimum(np.floor(middles + 1e-9).astype(int), n_out - 1)
+            placed = np.zeros((int(counts.sum()), n_out), dtype=data.dtype)
+            np.add.at(placed.T, new_bins, data[counts].T)
+            out[counts] = placed
+        elif counts.any():
             factor = round(loaded_sfreq / sfreq)
             if not np.isclose(factor, loaded_sfreq / sfreq):
                 raise ValueError(
