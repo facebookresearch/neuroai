@@ -15,6 +15,11 @@ data:
       test_split_ratio: 0.2
       valid_random_state: 33
       test_random_state: 33
+  # windows start 2 s after the cue (MOABB interval [2, 4]); trials last 5 s,
+  # so 3 s keeps the 3 s inter-trial pause out
+  start: 2.0
+  duration: 3.0
+  neuro.picks: [eeg]  # all channels: the occipital picks are Wang2017's
 
 # Kalunga2016Online is 4-class (rest + 3 SSVEP frequencies); set explicitly
 # so it doesn't follow the task-level default, which is now 40 (Wang2017).

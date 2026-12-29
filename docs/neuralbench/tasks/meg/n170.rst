@@ -1,0 +1,23 @@
+N170 face perception classification
+===================================
+
+.. neuralbench-task:: meg n170
+
+Description
+~~~~~~~~~~~
+
+Participants of the Human Connectome Project's working-memory task viewed pictures of faces or tools [#LarsonPrior2013]_ [#Barch2013]_. The task predicts the category, which faces mark with the M170 over occipito-temporal sensors [#Liu2002]_. It is the MEG counterpart of :doc:`../eeg/n170`; :doc:`mental_workload` uses the same images.
+
+Controls
+~~~~~~~~
+
+* Each block holds a single category, so block-level activity can contribute: from the second before the picture a model reaches 63-66% balanced accuracy, against 73-77% from it.
+* In the NIMH faces task (an Extended dataset, not shipped), cues also come in runs of one category (97% follow a cue of the same category): from the second before the cue a model reaches 58-60%, against 75-79% from it.
+* The button press after each picture depends on match status, not category, so it is no shortcut to the label.
+
+References
+~~~~~~~~~~
+
+.. [#LarsonPrior2013] Larson-Prior, L. J., et al. "Adding dynamics to the Human Connectome Project with MEG." NeuroImage 80 (2013): 190-201. https://doi.org/10.1016/j.neuroimage.2013.05.056
+.. [#Barch2013] Barch, Deanna M., et al. "Function in the human connectome: task-fMRI and individual differences in behavior." NeuroImage 80 (2013): 169-189. https://doi.org/10.1016/j.neuroimage.2013.05.033
+.. [#Liu2002] Liu, Jia, Alison Harris, and Nancy Kanwisher. "Stages of processing in face perception: an MEG study." Nature Neuroscience 5.9 (2002): 910-916. https://doi.org/10.1038/nn909

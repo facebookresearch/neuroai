@@ -113,7 +113,9 @@ def submit_packed(
     into one job; int ``N`` caps it at ``ceil(n / N)`` array elements.  Returns
     0 when every runnable experiment is already cached.
     """
-    pending = [e for e in experiments if _should_submit_experiment(e)]
+    # each uid once: two sweep levels can share a config, as in aggregator._by_submission
+    unique = {e.infra.uid(): e for e in experiments}
+    pending = [e for e in unique.values() if _should_submit_experiment(e)]
     # one sweep per resource request, so no experiment runs on another's resources
     groups: dict[str, list[BaseExperiment]] = {}
     for e in pending:

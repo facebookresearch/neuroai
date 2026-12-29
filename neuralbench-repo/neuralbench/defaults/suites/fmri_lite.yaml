@@ -1,0 +1,37 @@
+# Selected on NeuralBench-fMRI's 26 scored tasks, before its Extended runs existed (18 models, 26 items)
+name: NeuralBench-fMRI-Lite
+version: '1.0'
+device: fmri
+description: 'One default dataset per task category: the one whose normalized scores are closest
+  to the category''s score on the 26 scored tasks of NeuralBench-fMRI, before its Extended runs,
+  across 15 reference models. Spearman rho with the NeuralBench-fMRI global score: 0.964 (0.916
+  on held-out models). Selected with python -m neuralbench.lite.'
+evals:
+- task: image
+  dataset: Gong2023Large
+  category: Vision
+- task: word
+  dataset: Lebel2023Natural
+  category: Audition & language
+- task: motor_execution
+  dataset: Ma2022Fmri
+  category: Motor
+- task: risk_feedback
+  dataset: Poldrack2016Phenome
+  category: Executive function
+- task: emotion
+  dataset: Pinho2018Individual
+  category: States
+- task: dementia_diagnosis
+  dataset: Jack2008Alzheimers
+  category: Clinical
+- task: age_group
+  dataset: VanEssen2012HumanRest
+  category: Traits
+selection:
+  criterion: closeness
+  reference_models: 15
+  excluded_models:
+  - Connectome
+  max_minutes: null
+  core: true

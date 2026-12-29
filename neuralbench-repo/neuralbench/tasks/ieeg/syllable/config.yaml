@@ -1,0 +1,51 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
+# Which consonant-vowel syllable was cued?  Syllables read aloud, mostly 18
+# consonants by the vowels aa, ee and oo, from a window around voice onset.
+
+data:
+  study:
+    source:
+      name: Bouchard2013Functional
+    # the 57 syllables read in 15 or more of the 31 recordings, which validation and
+    # test (13 recordings) cannot all hold: each is in train whatever the seed. The 12
+    # others are read in 4 recordings at most (37 windows).
+    keep_syllables:
+      name: QueryEvents
+      query: >-
+        not (type == 'Syllable' and text in ['chaa', 'chee', 'choo', 'dhaa', 'dhee',
+        'dhoo', 'ha', 'jee', 'kay', 'she', 'skee', 'ya'])
+    # held-out recordings of each subject, whose grid is in train
+    split:
+      name: SklearnSplit
+      split_by: timeline
+      valid_split_ratio: 0.2
+      test_split_ratio: 0.2
+      valid_random_state: 33
+      test_random_state: 33
+  target:
+    =replace=: true
+    name: LabelEncoder
+    event_types: Syllable
+    event_field: text
+    return_one_hot: true
+    aggregation: trigger
+  trigger_event_type: Syllable
+  # articulation leads voice onset; onsets are 1.25 s apart at the median
+  start: -0.5
+  duration: 1.0
+  summary_columns: [text]
+compute_class_weights: true
+brain_model_output_size: &brain_model_output_size 57
+trainer_config.monitor: val/bal_acc
+trainer_config.mode: max
+loss:
+  name: CrossEntropyLoss
+  kwargs:
+    label_smoothing: 0.1
+metrics: !!python/object/apply:neuralbench.metric_configs.get_classification_metric_configs
+  - *brain_model_output_size

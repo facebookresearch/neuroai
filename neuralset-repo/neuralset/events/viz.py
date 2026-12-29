@@ -103,26 +103,23 @@ def plot_events(events: pd.DataFrame) -> tp.Any:
                     f"duration: {row['duration']:.2f}s" + (f"<br>{lbl}" if lbl else "")
                 )
 
-            for start, dur, label, hover in zip(
-                spans["start"], spans["duration"], labels, hovers
-            ):
-                fig.add_trace(
-                    go.Bar(
-                        x=[dur],
-                        y=[etype],
-                        base=[start],
-                        orientation="h",
-                        marker_color=colors[i],
-                        text=label if label else None,
-                        textposition="inside",
-                        insidetextanchor="middle",
-                        textfont_size=9,
-                        hovertext=hover,
-                        hoverinfo="text",
-                        showlegend=False,
-                        width=0.6,
-                    )
+            fig.add_trace(
+                go.Bar(
+                    x=spans["duration"],
+                    y=[etype] * len(spans),
+                    base=spans["start"],
+                    orientation="h",
+                    marker_color=colors[i],
+                    text=labels,
+                    textposition="inside",
+                    insidetextanchor="middle",
+                    textfont_size=9,
+                    hovertext=hovers,
+                    hoverinfo="text",
+                    showlegend=False,
+                    width=0.6,
                 )
+            )
 
         if len(points):
             fig.add_trace(
@@ -236,7 +233,7 @@ def plot_study(events: pd.DataFrame) -> tp.Any:
 def plot_overlap(
     events: pd.DataFrame,
     *,
-    event_type: str | tp.Type,
+    event_type: str | type,
     x: str = "subject",
     y: str | None = None,
     n_top: int = 25,
@@ -290,14 +287,15 @@ def plot_overlap(
         if col not in df.columns:
             raise ValueError(f"Column {col!r} not found in events")
 
+    labels = df[[x, y]].astype(str).where(df[[x, y]].notna(), "<missing>")
     membership: dict[str, set[str]] = {}
-    for elem, grp in zip(df[y].astype(str), df[x].astype(str)):
+    for elem, grp in zip(labels[y], labels[x]):
         membership.setdefault(elem, set()).add(grp)
 
-    all_groups = sorted(df[x].astype(str).unique())
+    all_groups = sorted(labels[x].unique())
     n_groups = len(all_groups)
 
-    set_sizes: dict[str, int] = {g: 0 for g in all_groups}
+    set_sizes: dict[str, int] = dict.fromkeys(all_groups, 0)
     for groups in membership.values():
         for g in groups:
             set_sizes[g] += 1

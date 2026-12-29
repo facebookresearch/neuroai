@@ -1,0 +1,34 @@
+# Default analysis head for continuous heard-audio (listening) studies.
+#
+# Covers any heard audio -- speech, music, environmental sound, competing talkers
+# -- neuralset carries a single generic `Audio` event type (a WAV-file event),
+# not a speech-specific one. The log-Mel spectrum of the heard audio is mapped to
+# the ongoing signal via a lag-scanning StepwiseMapper (the marginal counterpart
+# of a TRF). Both decoding and encoding run on the same continuous setup;
+# `time_decimation` is epoch-only, so it is omitted here.
+#
+# The concrete MelSpectrum extractor, RidgeCV model, scoring and the stepwise
+# decoding/encoding steps are built programmatically in build.py; this file
+# carries the routing taxonomy plus the two defaults the loader reads
+# (`n_mels` and the curated TRF encoding alternative below).
+
+family = "embedding"
+timing = "continuous"
+stimulus = "audio"
+window = [-0.2, 0.8]
+event_type = "Audio"
+
+# log-Mel filter-bank size for the MelSpectrum target, matching the
+# neuro_benchmarks `audio.n_mels` (and MelSpectrum's own default). Emitted
+# explicitly so the routed TOML stays pinned if that default ever changes.
+n_mels = 40
+
+# Curated alternative encoding engine: a joint multi-lag Temporal Response
+# Function over [tmin, tmax] (classically a speech-tracking model, applicable to
+# any audio). Selected for the encoding step via the router's speech_encoding
+# option; decoding stays on the stepwise mapper (TRF is encoding-only). For a
+# hemodynamic device the router overrides tmin/tmax with the device window.
+[encoding_options.trf]
+method = "trf"
+tmin = -0.2
+tmax = 0.5

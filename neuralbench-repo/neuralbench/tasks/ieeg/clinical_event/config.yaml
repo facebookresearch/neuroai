@@ -1,0 +1,54 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
+data:
+  study:
+    source:
+      name: Nejedly2020MulticenterMayo
+    # whole clips: the label rides on Stimulus, the recording on Ieeg
+    drop_powerline_clips:
+      name: QueryEvents
+      query: "~timeline.isin(timeline.where(description.isin(['powerline_60hz', 'powerline_50hz'])))"
+    # whole subjects: split by contact, every test subject was in train, and the
+    # subject alone won 0.92 (11 of the 18 left carry one class). Pathology is in
+    # 6 subjects: test holds the two with all three classes, val one, train three.
+    # Clips (noise/pathology/physiology): test 6601/4670/8565, val 3821/3432/3916,
+    # train 30881/7125/44249
+    split:
+      name: PredefinedSplit
+      test_split_query: "subject in ['Nejedly2020MulticenterMayo/002', 'Nejedly2020MulticenterMayo/017', 'Nejedly2020MulticenterMayo/020', 'Nejedly2020MulticenterMayo/023']"
+      valid_split_query: "subject in ['Nejedly2020MulticenterMayo/004', 'Nejedly2020MulticenterMayo/018', 'Nejedly2020MulticenterMayo/021']"
+  neuro:
+    # a 0.1 Hz highpass needs a 33 s FIR, longer than the 3 s clip
+    on_filter_too_long: drop
+  # the clip's own label, on the Stimulus that spans it
+  target:
+    =replace=: true
+    name: LabelEncoder
+    event_types: Stimulus
+    event_field: code
+    return_one_hot: true
+    aggregation: trigger
+  # the clip's ``Stimulus`` spans it whole: one window per timeline, no striding
+  trigger_event_type: Stimulus
+  start: 0.0
+  duration: 3.0  # the whole clip
+  # pathology is the rare class (clip counts above): balanced by sampling
+  sampler:
+    name: ClassificationSampler
+  summary_columns: [code]
+compute_class_weights: false  # the ClassificationSampler already balances the classes
+# physiology / pathology / noise: ``_CATEGORY_CODES`` minus powerline
+brain_model_output_size: &brain_model_output_size 3
+trainer_config.monitor: val/bal_acc
+trainer_config.mode: max
+# one label per clip, so multiclass (EEG's is multilabel: TUEV's events overlap)
+loss:
+  name: CrossEntropyLoss
+  kwargs:
+    label_smoothing: 0.1
+metrics: !!python/object/apply:neuralbench.metric_configs.get_classification_metric_configs
+  - *brain_model_output_size

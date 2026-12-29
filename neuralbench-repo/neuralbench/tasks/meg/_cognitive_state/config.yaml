@@ -1,0 +1,61 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
+# meg/cognitive_state: which of six NIMH battery tasks a 10 s window comes from
+
+data:
+  study:
+    source:
+      name: Nugent2022NimhBattery
+    # 24 windows per run (air-puff runs last 251 s)
+    crop_timelines:
+      name: CropTimelines
+      event_type: Meg
+      max_duration_s: 240.0
+    # by participant, without the study prefix: the same test participants in
+    # every NIMH task, so pretraining can hold them out of all of them
+    split:
+      name: DeterministicSplit
+      split_by: subject
+      remove_regex: "^[^/]+/"
+      valid_split_ratio: 0.2
+      test_split_ratio: 0.2
+      valid_random_state: 33
+      test_random_state: 33
+  target:
+    =replace=: true
+    name: LabelEncoder
+    event_types: Meg
+    event_field: task
+    predefined_mapping:
+      rest: 0
+      oddball: 1
+      gonogo: 2
+      airpuff: 3
+      sternberg: 4
+      movie: 5
+    return_one_hot: true
+    aggregation: single
+  trigger_event_type: Meg
+  start: 0.0
+  duration: 10.0
+  stride: 10.0
+  stride_drop_incomplete: true
+  summary_columns: [task]
+  # 64 OOMs REVE LP-FT on 80 GB
+  batch_size: 32
+trainer_config.accumulate_grad_batches: 2  # effective batch 64
+# go/no-go vs oddball check (docs: Controls)
+save_test_predictions: true
+brain_model_output_size: &brain_model_output_size 6
+trainer_config.monitor: val/bal_acc
+trainer_config.mode: max
+loss:
+  name: CrossEntropyLoss
+  kwargs:
+    label_smoothing: 0.1
+metrics: !!python/object/apply:neuralbench.metric_configs.get_classification_metric_configs
+  - *brain_model_output_size

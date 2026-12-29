@@ -113,7 +113,8 @@ def test_submit_packed_runs_caches_and_isolates_failures(
     exps.insert(1, FailingExperiment(value=0, infra=infra))
     step = _ExperimentStep(exp_uid=exps[0].infra.uid()).bind(exps[0])
     assert pickle.loads(pickle.dumps(step))._experiment.value == 0  # workers pickle it
-    assert submit_packed(exps, experiments_per_job) == 5  # the failure aborts nothing
+    # the failure aborts nothing, and a duplicate config runs once
+    assert submit_packed([*exps, exps[0]], experiments_per_job) == 5
     assert [e.infra.status() for e in exps] == ["completed", "failed"] + ["completed"] * 3
     assert [e.run() for e in exps if isinstance(e, ValueExperiment)] == [0, 1, 2, 3]
     assert submit_packed(exps, experiments_per_job) == 0  # all cached (failed stays)

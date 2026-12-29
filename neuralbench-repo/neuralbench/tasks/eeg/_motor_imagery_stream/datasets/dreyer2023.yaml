@@ -24,13 +24,14 @@ data:
       valid_split_by: subject
       valid_split_ratio: 0.2
       valid_random_state: 33
-  start: 0.0
+  start: 0.5  # as the core task: after the cue's visual evoked response
 brain_model_output_size: &brain_model_output_size 2
 metrics: !!python/object/apply:operator.add
   - !!python/object/apply:neuralbench.metric_configs.get_classification_metric_configs
     - *brain_model_output_size
   - - log_name: bal_acc_stream_mean
-      name: GroupedMetric
+      name: PerGroupMetric
       metric_name: Accuracy
       kwargs: {task: multiclass, num_classes: *brain_model_output_size, average: macro}
       reduction: mean
+      group_by: stream_id

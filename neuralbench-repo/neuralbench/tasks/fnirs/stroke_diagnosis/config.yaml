@@ -1,0 +1,58 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
+# Acute stroke patients vs healthy older adults (Leger2026Cortical; Léger et al. 2026):
+# vibration-induced movement illusion trials C and D, the only ones the patients ran
+# (12 per participant in both groups; the patients' recordings are half length).
+# Validation (5 participant folds, all 53 participants tested once, 3 seeds): window /
+# participant balanced accuracy fNIRS-T 0.61 / 0.73, covariance 0.61 / 0.71, untrained
+# model 0.50 / 0.45; group-blind acquisition features alone (intensity, scalp coupling,
+# noise, motion, layout) 0.56 per participant. The 16 s before onset decode as well
+# (covariance 0.67 / 0.75): a trait-level difference, mostly smaller hemodynamic
+# fluctuations in the patients, rather than their response to the vibration. The default
+# split tests 11 participants (5 patients).
+
+data:
+  neuro:
+    distance_threshold: 0.012  # leaves out the short-separation pairs (10 mm), which read scalp blood flow rather than cortex
+  study:
+    source:
+      name: Leger2026Cortical
+    select_trials:
+      name: QueryEvents
+      query: "group.isin(['older', 'stroke']) and (type == 'Fnirs' or description.isin(['left_arm_vision', 'left_arm_no_vision']))"
+    split:
+      name: SklearnSplit
+      split_by: subject
+      valid_split_ratio: 0.2
+      test_split_ratio: 0.2
+      valid_random_state: 33
+      test_random_state: 33
+      stratify_by: group
+  target:
+    =replace=: true
+    name: LabelEncoder
+    event_types: Stimulus
+    event_field: group
+    predefined_mapping: {older: 0, stroke: 1}
+    return_one_hot: true
+    aggregation: trigger
+  trigger_event_type: Stimulus
+  start: 0.0
+  # 15 s vibration + hemodynamic lag, a multiple of the 2 s patches of the GeoNIRS
+  # family; the next vibration starts 35 s or more after the onset
+  duration: 16.0
+  summary_columns: [group]
+compute_class_weights: true
+brain_model_output_size: &brain_model_output_size 2
+trainer_config.monitor: val/bal_acc
+trainer_config.mode: max
+loss:
+  name: CrossEntropyLoss
+  kwargs:
+    label_smoothing: 0.1
+metrics: !!python/object/apply:neuralbench.metric_configs.get_classification_metric_configs
+  - *brain_model_output_size

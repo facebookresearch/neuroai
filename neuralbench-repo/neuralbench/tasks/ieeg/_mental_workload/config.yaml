@@ -1,0 +1,55 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
+# Is an object's position alone, or its position and identity, held in working
+# memory?  Read off the delay between the two objects and the go cross.
+
+data:
+  study:
+    source:
+      name: Moraresku2025Neural
+    # Daume2024Control's sub-20 session holds spikes only
+    keep_ieeg_timelines:
+      name: QueryEvents
+      query: "timeline.isin(timeline.where(type == 'Ieeg'))"
+    select_trials:
+      name: QueryEvents
+      query: >-
+        type == 'Ieeg' or (type == 'Stimulus' and Training == 0
+        and Trials2Reject == 0)
+    split:
+      name: SklearnSplit
+      split_by: subject
+      valid_split_ratio: 0.2
+      test_split_ratio: 0.2
+      valid_random_state: 33
+      test_random_state: 33
+  neuro:
+    # a 0.1 Hz highpass needs a 33 s FIR, longer than the 9.9 s epoch
+    on_filter_too_long: drop
+  target:
+    =replace=: true
+    name: LabelEncoder
+    event_types: Stimulus
+    event_field: description
+    return_one_hot: true
+    aggregation: trigger
+  trigger_event_type: Stimulus
+  # 0.5 s past the objects' offset (2 s), ending before the go cross 3.90-4.12 s later
+  start: 2.5
+  duration: 3.35
+  drop_incomplete: true
+  summary_columns: [description]
+# position alone vs position and identity
+brain_model_output_size: &brain_model_output_size 2
+trainer_config.monitor: val/bal_acc
+trainer_config.mode: max
+loss:
+  name: CrossEntropyLoss
+  kwargs:
+    label_smoothing: 0.1
+metrics: !!python/object/apply:neuralbench.metric_configs.get_classification_metric_configs
+  - *brain_model_output_size

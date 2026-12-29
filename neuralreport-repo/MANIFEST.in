@@ -1,0 +1,4 @@
+include CONTRIBUTING.md conftest.py requirements-source.txt
+recursive-include assets *.svg
+include examples/trf.toml
+recursive-include tests *.json *.mjs *.py

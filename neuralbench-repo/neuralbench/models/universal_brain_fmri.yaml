@@ -1,0 +1,25 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
+# the preprocessing of the pretraining
+compatible_spaces: [fslr32k]
+default_space: fslr32k
+data:
+  neuro:
+    frequency: 1.0
+  sample_times:
+    name: SampleTimes
+brain_model_name: UniversalBrainFmri
+brain_model_config:
+  =replace=: true
+  name: UniversalBrain
+  # Base, the largest released size (the paper's Large is coming soon)
+  checkpoint: hf://facebook/universal-brain-base
+  device: fmri
+downstream_model_wrapper:
+  lora_target_modules: [wq, wk, wv, wo]
+trainer_config:
+  precision: bf16-mixed

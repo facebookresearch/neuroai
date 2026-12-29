@@ -1,0 +1,52 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
+# PopT: places each contact by its coordinates over frozen BrainBERT features
+brain_model_name: NtPopulationTransformer
+data:
+  neuro:
+    # BrainBERT's preprocessing, see ``brainbert.yaml``
+    frequency: 512.0
+    filter:
+      - 0.1
+      - null
+    scaler: null
+    clamp: null
+  channel_spectra:  # as brainbert.yaml
+    name: ChannelSpectra
+    nperseg: [100]
+    bins: [[0, 39]]
+    infra:
+      folder: !!python/name:neuralbench.config_manager.CACHE_DIR
+      cluster: null
+  channel_positions:
+    # meters, read as mm: undo the device default's FourierEmb rescaling
+    normalize: false
+    factor: 1.0
+    # unplaced stays INVALID_VALUE, which NtPopulationTransformer maps to its reserved 0
+    zero_unknown: false
+brain_model_config:
+  =replace=: true
+  name: NtPopulationTransformer
+  from_pretrained_name: braindecode/popt-pretrained
+  from_pretrained_revision: 42c21d54fac24705ce9cebf0a08f8972e36cae02
+  feature_encoder:
+    name: NtBrainBERT
+    from_pretrained_name: braindecode/brainbert-pretrained
+    from_pretrained_revision: 8bbd96e5fe414c639be0f658e3dacafc06384b92
+    encoder_output: features
+downstream_model_wrapper:
+  channel_adapter_config: null  # a virtual channel has no coordinate
+  # PopT's attention only (no LoRA in the paper or code): BrainBERT's share the leaf name
+  lora_target_modules:
+    - transformer_encoder.layers.0.self_attn
+    - transformer_encoder.layers.1.self_attn
+    - transformer_encoder.layers.2.self_attn
+    - transformer_encoder.layers.3.self_attn
+    - transformer_encoder.layers.4.self_attn
+    - transformer_encoder.layers.5.self_attn
+
+# Chau et al. 2024: 512-dim, 6 layers, ~20M params, on 768-dim BrainBERT features

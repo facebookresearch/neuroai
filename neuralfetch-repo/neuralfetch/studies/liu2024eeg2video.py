@@ -13,13 +13,13 @@ import mne
 import numpy as np
 import pandas as pd
 
+from neuralfetch.utils.montage import set_template_montage
 from neuralset.events import study
 
 logger = logging.getLogger(__name__)
 
 
 class Liu2024Eeg2video(study.Study):
-    url: tp.ClassVar[str] = "https://bcmi.sjtu.edu.cn/home/eeg2video/"
     """SEED-DV: EEG responses to video clips.
 
     This dataset contains EEG recordings of participants viewing 1,400 two-second
@@ -46,7 +46,12 @@ class Liu2024Eeg2video(study.Study):
     Notes:
         - Part of the SEED dataset collection from BCMI Lab (SJTU).
         - Project page: https://bcmi.sjtu.edu.cn/home/eeg2video/
+        - Electrode positions come from MNE's 10-05 template, as
+          ``channel_62_pos.locs`` only holds the cap's idealized layout (CB1 and
+          CB2 at their published aliases POO7 and POO8)
     """
+
+    url: tp.ClassVar[str] = "https://bcmi.sjtu.edu.cn/home/eeg2video/"
 
     aliases: tp.ClassVar[tuple[str, ...]] = ("SJTU Emotion EEG Dataset DV", "SEED-DV")
 
@@ -158,7 +163,7 @@ class Liu2024Eeg2video(study.Study):
     description: tp.ClassVar[str] = (
         "EEG recordings of 20 participants viewing 1,400 video clips (2s) for 40 concepts"
     )
-    requirements: tp.ClassVar[tp.Tuple[str, ...]] = ("moviepy>=2.1.2",)
+    requirements: tp.ClassVar[tuple[str, ...]] = ("moviepy>=2.1.2",)
     _info: tp.ClassVar[study.StudyInfo] = study.StudyInfo(
         num_subjects=20,
         num_timelines=147,
@@ -323,12 +328,11 @@ class Liu2024Eeg2video(study.Study):
         block = timeline["block"]
         folder = self.path / "SEED-DV"
 
-        # Create info and montage
+        # Create info
         locs_file = folder / "channel_62_pos.locs"
         locs_df = pd.read_csv(locs_file, sep=r"\s+", header=None, index_col=0)
         ch_names = list(locs_df[3].str.replace(" ", "").fillna(""))  # fix names
         info = mne.create_info(ch_names=ch_names, sfreq=200.0, ch_types="eeg")
-        montage = mne.channels.read_custom_montage(locs_file)
 
         # Load EEG data and create Raw mne object
         if session is None:
@@ -337,6 +341,6 @@ class Liu2024Eeg2video(study.Study):
             eeg_file = folder / "EEG" / f"{subject}_{session}.npy"
         eeg_data = np.load(eeg_file)
         raw = mne.io.RawArray(eeg_data[block], info=info)
-        raw = raw.set_montage(montage, on_missing="ignore")
+        set_template_montage(raw)
 
         return raw
