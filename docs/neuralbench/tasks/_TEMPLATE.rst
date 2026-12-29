@@ -1,39 +1,39 @@
-:orphan:
-
-<TASK NAME>
-===========
-
-| **Name**: <NAME>
-| **Category**: <CATEGORY>
-| **Dataset**: <DATASET>
-| **Objective**: :bdg-success:`Regression` / :bdg-info:`Multiclass classification` / :bdg-info:`Multiclass classification` / :bdg-primary:`Multilabel classification` / :bdg-dark:`Retrieval`
-| **Split**: Leave-subjects-out / ???
-
-Usage
-~~~~~
-
-.. code-block:: bash
-
-   neuralbench <DEVICE> <TASK>
+<Task title, e.g. Word decoding>
+================================
 
 ..
-   .. dropdown:: Show ``config.yaml``
+   The directive renders every fact the config or the Study class holds: name,
+   category, dataset, objective, target, metric, split, window, suites, the
+   usage commands, the other datasets and the config itself. Do not restate any
+   of them, nor other choices the config makes (preprocessing, split details):
+   they change between versions and a copy drifts. The reason for a choice goes
+   in a comment next to it in config.yaml, which the page shows.
 
-      .. literalinclude:: ../../../../neuralbench-repo/neuralbench/tasks/<DEVICE>/<TASK>/config.yaml
-         :language: yaml
+   References are labeled footnotes, local to the page: ``[#Key]_`` and
+   ``.. [#Key]``.
+
+.. neuralbench-task:: <device> <task>
 
 Description
 ~~~~~~~~~~~
 
-<DESCRIPTION WITH REFERENCE [ref]_>
+<What participants did and what the task decodes, in two to four sentences, with
+the reference of the paradigm [#Key]_.>
 
-Dataset Notes
+Controls
+~~~~~~~~
+
+<Optional: what a reader needs to interpret the scores and the config cannot
+say: confounds and brain-free references with their numbers, why the headline
+metric departs from its loss's default.>
+
+Dataset notes
 ~~~~~~~~~~~~~
 
-* Note 1
-* ...
+<Optional: facts about the data that neither the Study class nor the config
+states.>
 
 References
 ~~~~~~~~~~
 
-.. [ref] Paper/dataset reference
+.. [#Key] <reference>

@@ -1,0 +1,12 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
+# Neuroprobe cuts each session in two and scores both halves.  A run trains on
+# half of every session and is scored on a quarter of it, the held-out window
+# walking back from the end, so the two folds hold out disjoint time.
+data.study.split.fold:
+  - 0
+  - 1

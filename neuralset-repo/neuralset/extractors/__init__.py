@@ -18,6 +18,17 @@ from .audio import (
 from .base import BaseExtractor as BaseExtractor
 from .base import BaseStatic as BaseStatic
 from .base import EventDetector, EventField, LabelEncoder, Pulse
+from .channels import (
+    ChannelFeatures,
+    ChannelPositions,
+    ChannelRegions,
+    ChannelSpectra,
+    ChannelType,
+    FnirsChannelFeatures,
+    IeegChannelFeatures,
+    MegChannelFeatures,
+    MegChannelPositions,
+)
 from .image import (
     HOG,
     LBP,
@@ -26,8 +37,10 @@ from .image import (
     ColorHistogram,
     HuggingFaceImage,
 )
+from .kinematics import KinematicsExtractor
 from .meta import (
     AggregatedExtractor,
+    ContinuousPCA,
     CroppedExtractor,
     ExtractorPCA,
     TimeAggregatedExtractor,
@@ -36,10 +49,14 @@ from .neuro import (
     DYNAMIC_ROIS,
     AtlasProjector,
     BaseFmriProjector,
-    ChannelPositions,
-    CiftiRoiProjector,
+    BaseReference,
+    BipolarReference,
+    CiftiParcelAverageProjector,
+    CiftiProjector,
+    CommonAverageReference,
     EcgExtractor,
     EegExtractor,
+    EegSpectrogram,
     EmgExtractor,
     FmriCleaner,
     FmriExtractor,
@@ -47,16 +64,24 @@ from .neuro import (
     GlasserProjector,
     HrfConvolve,
     IeegExtractor,
+    IeegSpectrogram,
     MaskProjector,
     MegExtractor,
+    MegSpectrogram,
     MneRaw,
+    PairedFnirsExtractor,
     RawTransform,
+    SampleTimes,
     SpikesExtractor,
     SurfaceProjector,
 )
+from .omni import QwenOmni
+from .steps.fmri import FmriPipeline
 from .text import (
     BaseText,
+    HuggingFaceSentence,
     HuggingFaceText,
+    HuggingFaceWord,
     SentenceTransformer,
     SonarEmbedding,
     SpacyEmbedding,

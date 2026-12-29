@@ -17,7 +17,6 @@ from neuralset.events import study
 
 
 class Xu2025Alljoined(study.Study):
-    url: tp.ClassVar[str] = "https://doi.org/10.82901/nemar.nm000134"
     """Alljoined-1.6M: large-scale EEG responses to static images.
 
     A million-trial EEG dataset from 20 participants viewing static images,
@@ -36,6 +35,8 @@ class Xu2025Alljoined(study.Study):
         - Successor to Alljoined (xu2024.py) with ~10x more data.
         - Markers sharing an onset are dropped as ambiguous; handled in code.
     """
+
+    url: tp.ClassVar[str] = "https://doi.org/10.82901/nemar.nm000134"
 
     aliases: tp.ClassVar[tuple[str, ...]] = ("Alljoined-1.6M",)
 
@@ -73,6 +74,12 @@ class Xu2025Alljoined(study.Study):
         frequency=256.0,
     )
 
+    def model_post_init(self, log__: tp.Any) -> None:
+        super().model_post_init(log__)
+        # v2: events from the NEMAR release (nm000134); "final" caches were built
+        # from the earlier Hugging Face layout, with its stimulus paths
+        self.version = "v2"
+
     def _download(self, overwrite: bool = False) -> None:
         accept = os.environ.get("ALLJOINED_ACCEPT_LICENCE", "").lower() in (
             "1",
@@ -82,7 +89,7 @@ class Xu2025Alljoined(study.Study):
         if not accept:
             raise RuntimeError(
                 f"Alljoined-1.6M is released under {self.licence} (non-commercial use). "
-                "Set ALLJOINED_ACCEPT_LICENCE=1 to accept the licence before downloading."
+                "Set ALLJOINED_ACCEPT_LICENCE=1 to accept the license before downloading."
             )
         download.Nemar(
             study="nm000134",

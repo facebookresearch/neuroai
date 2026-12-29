@@ -11,6 +11,7 @@ import numpy as np
 import pandas as pd
 
 from neuralset.events import study
+from neuralset.events.testing.test2023fmri import word_events
 
 
 class _BaseTest2024Eeg(study.Study):
@@ -32,9 +33,7 @@ class _BaseTest2024Eeg(study.Study):
 
         if not fname.exists():
             montage, eeg_ch_names = None, []
-            if (
-                "eeg" in self.ch_types
-            ):  # Use actual EEG ch_names to enable layout-based extractors
+            if "eeg" in self.ch_types:  # 10-20 names, for layout-based extractors
                 montage = mne.channels.make_standard_montage("standard_1020")
                 eeg_ch_names = montage.ch_names
             ch_names = [
@@ -52,35 +51,13 @@ class _BaseTest2024Eeg(study.Study):
             if montage is not None:
                 raw = raw.set_montage(montage, on_missing="ignore")
 
-            fname.parent.mkdir(exist_ok=True)
+            fname.parent.mkdir(parents=True, exist_ok=True)
             raw.save(fname, verbose=False)
 
         return mne.io.read_raw_fif(fname)
 
     def _load_timeline_events(self, timeline: dict[str, tp.Any]) -> pd.DataFrame:
-        sentences = "hello world. the quick brown fox. they quit. good bye."
-
-        events = []
-        start = 1.0
-        splits = ["train", "test", "val"]
-        for sid, sentence in enumerate(sentences.split(".")):
-            if not sentence:
-                continue
-            sentence += "."
-            for word in sentence.split():
-                events.append(
-                    dict(
-                        start=start,
-                        text=word,
-                        duration=len(word) / 30,
-                        type="Word",
-                        language="english",
-                        modality="heard",
-                        split=splits[sid % 3],
-                    )
-                )
-                start += 0.5
-            start += 2.0
+        events = word_events()
         info = study.SpecialLoader(method=self._load_raw, timeline=timeline).to_json()
         events.append({"type": "Eeg", "filepath": info, "start": 0})
         return pd.DataFrame(events)

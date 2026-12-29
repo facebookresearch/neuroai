@@ -309,7 +309,18 @@ class Hebart2023ThingsBold(_Hebart2023Things):
 
     Data Format:
         - BIDS-compliant dataset structure (OpenNeuro ds004192)
-        - Preprocessed in MNI152NLin2009aSym space
+        - Each run emits its raw BOLD (space ``custom``); the base ``Study`` adds one
+          Fmri event per space of each derivative tree (``derivatives_folder``):
+            * ``derivatives`` (fMRIPrep 23.2.0): MNI152NLin2009aSym and
+              MNI152NLin2009aAsym, with their brain masks (``mask_filepath``,
+              applied by ``FmriExtractor``); fsaverage, fsaverage5 and
+              fsaverage6 for sub-01 only
+            * ``download/derivatives/deepprep`` (DeepPrep): MNI152NLin6Asym
+              (res-02), T1w, fsaverage and fsnative
+            * ``derivatives/fmriprep-24.1.1`` (fMRIPrep 24.1.1): MNI152NLin6Asym
+              (res-2), fsaverage and fsLR (CIFTI 91k) for every subject
+        - fsaverage comes from both trees for sub-01: select one with a
+          ``QueryEvents`` step on ``derivatives_folder``
         - 359 total timelines (3 participants x 12 sessions x ~10 runs)
         - Event types: Fmri, Image
         - Multiple train/test split strategies:
@@ -342,7 +353,6 @@ class Hebart2023ThingsBold(_Hebart2023Things):
     }
 
     @misc{hebart2022things,
-        url = {https://openneuro.org/datasets/ds004192/versions/1.0.5}
         author={Martin N. Hebart AND Oliver Contier AND Lina Teichmann AND Adam H. Rockter AND Charles Zheng AND Alexis Kidder AND Anna Corriveau AND Maryam Vaziri-Pashkam AND Chris I. Baker},
         title={"THINGS-fMRI"},
         year={2022},
@@ -351,6 +361,7 @@ class Hebart2023ThingsBold(_Hebart2023Things):
         url={https://openneuro.org/datasets/ds004192/versions/1.0.5}
     }
     """
+    url: tp.ClassVar[str] = "https://openneuro.org/datasets/ds004192/versions/1.0.5"
     licence: tp.ClassVar[str] = "CC0-1.0"
     description: tp.ClassVar[str] = (
         "THINGS-data: 3T BOLD fMRI from 3 participants viewing 1,854 diverse "
@@ -361,19 +372,28 @@ class Hebart2023ThingsBold(_Hebart2023Things):
     _info: tp.ClassVar[study.StudyInfo] = study.StudyInfo(
         num_timelines=359,
         num_subjects=3,
-        num_events_in_query=83,
+        num_events_in_query=95,
         event_types_in_query={"Fmri", "Image"},
-        data_shape=(77, 94, 80, 284),
+        data_shape=(96, 96, 60, 284),
         frequency=0.667,
-        fmri_spaces=("custom",),
+        fmri_spaces={
+            "MNI152NLin2009aAsym",
+            "MNI152NLin2009aSym",
+            "MNI152NLin6Asym",
+            "T1w",
+            "custom",
+            "fsLR",
+            "fsaverage",
+            "fsaverage5",
+            "fsaverage6",
+            "fsnative",
+        },
     )
 
     SUBJECTS: tp.ClassVar[tuple[int, ...]] = (1, 2, 3)
     SESSIONS_PER_SUBJECT: tp.ClassVar[int] = 12
     RUNS_PER_SESSION: tp.ClassVar[int] = 10
     BIDS_FOLDER: tp.ClassVar[str] = "download/ds004192"
-    DERIVATIVES_FOLDER: tp.ClassVar[str] = "derivatives"
-    BOLD_SPACE: tp.ClassVar[str] = "MNI152NLin2009aSym"
     TASK: tp.ClassVar[str] = "things"
     SESSION_SUFFIX: tp.ClassVar[str] = "things"
     TR_FMRI_S: tp.ClassVar[float] = 1.5
@@ -408,12 +428,13 @@ class Hebart2023ThingsBold(_Hebart2023Things):
         event_df = pd.concat(event_dfs, axis=0)
         test_trials = event_df[event_df.trial_type == "test"]
         test_categories = test_trials.file_path.map(self._get_category).unique()
-        with open(self.path / "test_categories.txt", mode="w", encoding="utf8") as f:
-            f.writelines([f"{category}\n" for category in test_categories])
+        (self.path / "test_categories.txt").write_text(
+            "".join(f"{category}\n" for category in test_categories), encoding="utf8"
+        )
 
-    def _get_test_categories(self) -> tp.Set[str]:
+    def _get_test_categories(self) -> set[str]:
         with (self.path / "test_categories.txt").open(encoding="utf8") as f:
-            return set(line.strip() for line in f)
+            return {line.strip() for line in f}
 
     def iter_timelines(self) -> tp.Iterator[dict[str, tp.Any]]:
         for subject in self.SUBJECTS:
@@ -423,14 +444,25 @@ class Hebart2023ThingsBold(_Hebart2023Things):
                         continue  # Missing data, see hebart2023bold/download/ds004192/sub-02/ses-things03/func/
                     yield dict(subject=subject, session=session, task=self.TASK, run=run)
 
+    def model_post_init(self, log__: tp.Any) -> None:
+        super().model_post_init(log__)
+        self.version = "v2"  # raw BOLD + derivative trees, fMRIPrep 24.1.1's included
+
     def _load_timeline_events(self, timeline: dict[str, tp.Any]) -> pd.DataFrame:
-        info = study.SpecialLoader(method=self._load_raw, timeline=timeline).to_json()
+        bold = nutils.get_bids_filepath(
+            root_path=self.path / self.BIDS_FOLDER,
+            filetype="bold_raw",
+            data_type="Fmri",
+            ses_suffix=self.SESSION_SUFFIX,
+            **timeline,
+        )
+        # Raw BOLD: Study adds one event per derivative tree and space.
         fmri = {
-            "filepath": info,
+            "filepath": str(bold),
             "type": "Fmri",
             "start": 0.0,
             "frequency": self._get_fmri_frequency(),
-            "duration": self._get_bold_image(timeline).shape[-1] * self.TR_FMRI_S,
+            "duration": nibabel.load(bold).shape[-1] * self.TR_FMRI_S,  # type: ignore[attr-defined]
         }
         bids_events_df_fp = nutils.get_bids_filepath(
             root_path=self.path / self.BIDS_FOLDER,
@@ -458,11 +490,6 @@ class Hebart2023ThingsBold(_Hebart2023Things):
 
         return pd.concat([pd.DataFrame([fmri]), ns_events_df], axis=0)
 
-    def _load_raw(self, timeline: dict[str, tp.Any]) -> nibabel.Nifti1Image:
-        return nutils.get_masked_bold_image(
-            self._get_bold_image(timeline), self._get_bold_mask(timeline)
-        )
-
     @classmethod
     def _get_category(cls, file_path: str) -> str:
         return re.sub(r"\d", "", " ".join(Path(file_path).stem.split("_")[:-1]))
@@ -472,7 +499,7 @@ class Hebart2023ThingsBold(_Hebart2023Things):
         bids_events_df: pd.DataFrame,
         stimuli_path: str | Path,
         frequency: float,
-        test_cats: tp.Set[str],
+        test_cats: set[str],
     ) -> pd.DataFrame:
         # Leave out 'catch' trials (used for making sure subject is focused)
         bids_events_df = bids_events_df[bids_events_df.trial_type != "catch"]
@@ -509,28 +536,6 @@ class Hebart2023ThingsBold(_Hebart2023Things):
         sel = ns_events_df.zero_shot_split == "trash"
         ns_events_df.loc[sel, "large_split"] = "test"
         return ns_events_df
-
-    def _get_bold_mask(self, timeline: dict[str, tp.Any]):
-        fp = nutils.get_bids_filepath(
-            root_path=self.path / self.DERIVATIVES_FOLDER,
-            filetype="bold_mask",
-            data_type="Fmri",
-            space=self.BOLD_SPACE,
-            ses_suffix=self.SESSION_SUFFIX,
-            **timeline,
-        )
-        return nibabel.load(fp, mmap=True)
-
-    def _get_bold_image(self, timeline: dict[str, tp.Any]):
-        fp = nutils.get_bids_filepath(
-            root_path=self.path / self.DERIVATIVES_FOLDER,
-            filetype="bold",
-            data_type="Fmri",
-            space=self.BOLD_SPACE,
-            ses_suffix=self.SESSION_SUFFIX,
-            **timeline,
-        )
-        return nibabel.load(fp, mmap=True)
 
     def _get_fmri_frequency(self) -> float:
         return 1.0 / self.TR_FMRI_S

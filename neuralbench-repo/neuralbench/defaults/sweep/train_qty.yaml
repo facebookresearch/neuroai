@@ -1,0 +1,18 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
+# Fraction of the labeled data kept, by a SubsampleTrainVal step appended to
+# the study after its split; test is untouched. The draw is stratified on the
+# target's event field and seeded by the run's seed (sweep.resolve_task_levels).
+# A train split under min_samples is repeated up to it every epoch, so that small
+# fractions still get optimizer steps.
+label: train fraction
+log_x: true
+x: data.study.subsample.fraction
+data.study.subsample.name: [SubsampleTrainVal]
+data.study.subsample.fraction: [0.01, 0.03, 0.1, 1.0]
+data.sampler.name: [MinSamplesSampler]
+data.sampler.min_samples: [1600]  # 25 batches of 64

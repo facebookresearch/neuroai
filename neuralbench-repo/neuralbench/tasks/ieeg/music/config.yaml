@@ -1,0 +1,74 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
+# ieeg/music: retrieve the music heard in 3 s windows, as eeg/music and fmri/music.
+# One song heard once per participant: a chronological cut holds the same stretch of
+# it out of every participant, as on ieeg/speech, so the test music is new to the model.
+data:
+  study:
+    source:
+      name: Bellier2023Music
+    # one Audio event per recording: chunks give the split something to cut and
+    # keep each target's audio context on one side of it; 15 s = five windows,
+    # the last chunk the 10.72 s tail
+    chunk_audio:
+      name: ChunkEvents
+      event_type_to_chunk: Audio
+      max_duration: 15.0
+      min_duration: 3.0
+    # val flanks test, so no train window abuts it
+    split:
+      name: ChronologicalSplit
+      event_type: Audio
+      group_by: timeline
+      valid_split_ratio: 0.2
+      test_split_ratio: 0.2
+  target:
+    =replace=: true
+    name: TimeAggregatedExtractor
+    time_aggregation: mean
+    n_groups_concat: 4
+    extractor:
+      # w2v-BERT 2.0 as on eeg/music and ieeg/speech
+      name: Wav2VecBert
+      model_name: facebook/w2v-bert-2.0
+      layers: 0.6666666666666666  # 2/3
+      frequency: 20.0
+      context: {duration: 30.0, overlap: 0.2, causal: false}
+      aggregation: first
+      infra:
+        cluster: !!python/name:neuralbench.config_manager.CLUSTER
+        keep_in_ram: false
+        slurm_partition: !!python/name:neuralbench.config_manager.SLURM_PARTITION
+        slurm_account: !!python/name:neuralbench.config_manager.SLURM_ACCOUNT
+        slurm_qos: !!python/name:neuralbench.config_manager.SLURM_EXTRACTOR_QOS
+        folder: !!python/name:neuralbench.config_manager.CACHE_DIR
+        cpus_per_task: !!python/name:neuralbench.config_manager.N_CPUS
+  trigger_event_type: Audio
+  group_ids:
+    stimulus_id:
+      name: WindowStimulusId
+      event_types: Audio
+  start: 0.0
+  duration: 3.0
+  # non-overlapping, as on ieeg/video: a retrieval batch ranks its windows
+  # against each other, which near-duplicate neighbors would blur
+  stride: 3.0
+  drop_incomplete: true
+brain_model_output_size: 4096  # 1024 * 4
+target_scaler:
+  dim: 1
+trainer_config.monitor: val/batch_inv_norm_rank_mean
+trainer_config.mode: max
+loss:
+  name: ClipLoss
+  norm_kind: y
+  temperature: false
+  symmetric: false
+# each participant hears each moment once, as on ieeg/speech
+metrics: !!python/object/apply:operator.add
+  - !!python/name:neuralbench.metric_configs.retrieval_metrics
+  - !!python/name:neuralbench.metric_configs.full_retrieval_metrics_per_window

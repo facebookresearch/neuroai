@@ -1,0 +1,82 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
+# Bang! You're Dead: every session watches the same 8-minute excerpt from movie
+# onset, so the chunks line up across sessions and a chronological cut holds the
+# same stretch of the film out of every subject
+
+data:
+  study:
+    source:
+      name: Keles2024Multimodal
+    # chunks that precede the split (the step keeps the name of a variant's span
+    # floor); min_duration drops those too short to host a window
+    drop_short_spans:
+      name: ChunkEvents
+      event_type_to_chunk: Video
+      max_duration: 20.0
+      min_duration: 2.0
+    split:
+      name: ChronologicalSplit
+      event_type: Video
+      group_by: timeline
+      valid_split_ratio: 0.2
+      test_split_ratio: 0.2
+  # V-JEPA 2 at 4 Hz, as on eeg/video, meg/video and fmri/video
+  target:
+    =replace=: true
+    name: TimeAggregatedExtractor
+    time_aggregation: mean
+    extractor:
+      name: HuggingFaceVideo
+      model_name: "facebook/vjepa2-vitl-fpc64-256"
+      frequency: 4
+      num_frames: 64  # matches the fpc64 checkpoint (64 frames per clip)
+      context: {duration: 0.25, overlap: 0}  # one window per output sample
+      aggregation: trigger
+      infra:
+        cluster: !!python/name:neuralbench.config_manager.CLUSTER
+        keep_in_ram: false
+        slurm_partition: !!python/name:neuralbench.config_manager.SLURM_PARTITION
+        slurm_account: !!python/name:neuralbench.config_manager.SLURM_ACCOUNT
+        slurm_qos: !!python/name:neuralbench.config_manager.SLURM_EXTRACTOR_QOS
+        folder: !!python/name:neuralbench.config_manager.CACHE_DIR
+        cpus_per_task: !!python/name:neuralbench.config_manager.N_CPUS
+        # an H100 embeds a second of film in ~6.2 s (one ViT-L encode per 4 Hz
+        # frame), so a variant's longest span takes ~8 h alone in its job
+        timeout_min: 720
+        min_samples_per_job: 8  # the film's 24 chunks in 3 jobs
+        max_jobs: null  # the default 128 packs up to 3 spans per job
+  trigger_event_type: Video
+  group_ids:
+    # per window, not per trigger: one Video event spans a film
+    stimulus_id:
+      name: WindowStimulusId
+      event_types: Video
+  start: 0.0
+  duration: 2.0
+  # a movie plays on without trial structure, so the windows tile each span;
+  # they stay non-overlapping because a retrieval batch ranks its windows
+  # against each other, which near-duplicate neighbors would blur
+  stride: 2.0
+  # dropping the incomplete tail keeps every window inside one span, hence
+  # under one split label
+  stride_drop_incomplete: true
+  drop_incomplete: true
+  summary_columns: [filepath]
+brain_model_output_size: 1024
+target_scaler:
+  dim: 1
+trainer_config.monitor: val/batch_inv_norm_rank_mean
+trainer_config.mode: max
+loss:
+  name: ClipLoss
+  norm_kind: y
+  temperature: false
+  symmetric: false
+metrics: !!python/object/apply:operator.add
+  - !!python/name:neuralbench.metric_configs.retrieval_metrics
+  - !!python/name:neuralbench.metric_configs.full_retrieval_metrics

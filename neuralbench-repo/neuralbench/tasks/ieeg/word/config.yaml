@@ -1,0 +1,59 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
+data:
+  study:
+    source:
+      name: Jie2026Seeg
+    preprocess_text:
+      name: TextPreprocessor
+      neuro_event_type: Ieeg
+    # whole blocks, as on ieeg/sentence and ieeg/speech: an onset cut would
+    # hold out different text per subject (5 miss block 1), and a sentence
+    # split inside blocks put a third of the test windows on a train one
+    split:
+      name: PredefinedSplit
+      test_split_query: "block == 4"
+      valid_split_query: "block == 2"
+  neuro:
+    infra:
+      mem_gb: 480  # sub-08 at 16 kHz (others 2 kHz): 146 GiB in float64, x2.1 filtered
+  # static spaCy vectors, in the language of the study's Word events
+  target:
+    name: SpacyEmbedding
+    aggregation: trigger
+    infra:
+      cluster: !!python/name:neuralbench.config_manager.CLUSTER
+      keep_in_ram: true
+      timeout_min: 180
+      gpus_per_node: 1
+      cpus_per_task: 10
+      min_samples_per_job: 16
+  trigger_event_type: Word
+  group_ids:
+    stimulus_id:
+      name: LabelEncoder
+      event_types: Word
+      event_field: text
+      aggregation: trigger
+  # from word onset: the half-second before it holds the previous word, which
+  # in running speech hints at this one
+  start: 0.0
+  duration: 3.0
+  summary_columns: [text, sentence]
+brain_model_output_size: 300
+target_scaler:
+  dim: 1
+trainer_config.monitor: val/batch_inv_norm_rank_mean
+trainer_config.mode: max
+loss:
+  name: ClipLoss
+  norm_kind: y
+  temperature: false
+  symmetric: false
+metrics: !!python/object/apply:operator.add
+  - !!python/name:neuralbench.metric_configs.retrieval_metrics
+  - !!python/name:neuralbench.metric_configs.full_retrieval_metrics_per_item

@@ -1,0 +1,17 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
+# Fraction of the spatial units of fMRI data kept (fsaverage vertices, atlas
+# regions or voxels), spread over the brain, the others zeroed, on every split: a
+# SpatialSubset as the neuro extractor's batch transform. The fMRI counterpart of
+# the channels axis. The fractions are icosphere levels: on fsaverage5, 1/256 keeps
+# the 42 vertices per hemisphere of icosphere level 1, 1/16 those of fsaverage3. The
+# fraction 1 is the clean anchor.
+label: fraction of spatial units kept
+log_x: true
+x: data.neuro.batch_transform.fraction
+data.neuro.batch_transform.name: [SpatialSubset]
+data.neuro.batch_transform.fraction: [0.00390625, 0.015625, 0.0625, 1.0]

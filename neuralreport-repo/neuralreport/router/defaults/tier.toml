@@ -1,0 +1,22 @@
+# Default [tier.light] / [tier.full] scope overlays stamped onto routed configs.
+#
+# `light` caps the cohort to the first `light_n_subjects` participants for fast
+# iteration; `full` runs every participant and decodes every sample. Both run on
+# SLURM (see infra.toml), so a routed config is immediately --tier-runnable.
+# `default_tier` is the tier applied when the caller passes no --tier.
+#
+# The `{n}` placeholder in the light tier is formatted with the effective
+# light_n_subjects at build time (callers may override the default below).
+
+default_tier = "light"
+light_n_subjects = 3
+
+[light]
+description = "{n} participants, SLURM, fast iteration"
+query = "subject_index < {n}"
+
+[full]
+description = "all participants on SLURM"
+# Decode every sample: replaces the route's coarser [decoding] time_decimation
+# (cheap tiers keep it for speed). See TierOverlay.time_decimation.
+time_decimation = 1

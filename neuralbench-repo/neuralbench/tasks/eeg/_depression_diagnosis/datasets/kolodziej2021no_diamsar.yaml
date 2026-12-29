@@ -1,0 +1,27 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
+# Study III of the deposit (27 participants with mild depression, 65 not diagnosed).
+# Recruitment order aliases the label: 26 of the 27 diagnosed have lab ids >= 128, 64 of
+# the 65 others <= 136, and the files carry the period (EEGLAB boundary vs empty markers
+# and duration alone: 80% balanced accuracy). CovTsLR scores 66% window balanced accuracy
+# on the split (ShallowFBCSPNet 60%, EEGNet 54%).
+data:
+  study:
+    =replace=: true
+    source:
+      name: Kolodziej2021No
+    keep_cohort:
+      name: QueryEvents
+      query: "cohort == 'DiamSar' & diagnosis.notnull()"
+    split:
+      name: SklearnSplit
+      split_by: subject
+      valid_split_ratio: 0.2
+      test_split_ratio: 0.2
+      valid_random_state: 33
+      test_random_state: 33
+      stratify_by: diagnosis

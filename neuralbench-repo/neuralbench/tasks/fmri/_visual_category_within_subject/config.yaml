@@ -1,0 +1,73 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
+# fmri/_visual_category_within_subject (unvalidated): 24-way COCO category decoding on NSD
+# within subjects, one model per subject: subjects 1, 2 and 5 of the four with all 40 sessions
+# (subject 7's fMRIPrep-derived BOLD is misaligned to its anatomy), this config subject 1 and
+# _visual_category_within_subject_s2 / _s5 the others (TASK_FOLDS), so the task's score is the
+# mean over the three subjects; visual_category is its across-subject counterpart (new
+# participants at test). Trials whose image has one of 24 COCO categories
+# (coco_category); test is their shared1000 trials (NSD's shared images, never shown in
+# train). Train and validation take the other trials (label splits train, testid and, for
+# subject 5, test), whose images repeat across sessions: validation is redrawn by image.
+data:
+  study:
+    source:
+      name: Allen2022MassiveRaw
+    select_derivatives:
+      name: QueryEvents
+      query: 'type != "Fmri" or derivatives_folder == "derivatives/deepprep/bids"'
+    filter_fmri_space:
+      name: QueryEvents
+      query: 'type != "Fmri" or space == "MNI152NLin2009cAsym"'
+    filter_subject:
+      name: QueryEvents
+      query: 'subject == "Allen2022MassiveRaw/1"'
+    filter_trials:
+      name: QueryEvents
+      query: 'type != "Image" or coco_category_split.notna()'
+    split:
+      name: PredefinedSplit
+      event_type: Image
+      test_split_query: 'coco_category_split == "shared1000"'
+      valid_split_by: nsd_id
+      valid_split_ratio: 0.12
+  # the BOLD lags the stimulus: offset shifts it alone (as fmri/image)
+  neuro:
+    offset: 2
+  target:
+    =replace=: true
+    name: LabelEncoder
+    event_types: Image
+    event_field: coco_category
+    return_one_hot: true
+    predefined_mapping:  # COCO category order
+      {motorcycle: 0, airplane: 1, bus: 2, train: 3, fire hydrant: 4, stop sign: 5, horse: 6,
+       sheep: 7, cow: 8, elephant: 9, zebra: 10, giraffe: 11, umbrella: 12, skis: 13,
+       snowboard: 14, kite: 15, skateboard: 16, surfboard: 17, tennis racket: 18, pizza: 19,
+       cake: 20, bed: 21, toilet: 22, clock: 23}
+    aggregation: trigger
+  trigger_event_type: Image
+  start: 0.0
+  duration: 7.0
+  summary_columns: [coco_category]
+default_space: fsaverage5
+available_spaces:
+  [fsaverage4, fsaverage5, fsaverage6, mni2fsaverage4, mni2fsaverage5, mni2fsaverage6,
+   mni2schaefer100, mni2difumo64, cifti2flat, fslr32k, mni2brainnetome246]
+compute_class_weights: true
+brain_model_output_size: &brain_model_output_size 24
+trainer_config.monitor: val/bal_acc
+trainer_config.mode: max
+# No early stopping: SiT sits at chance for several hundred steps before it learns, and
+# early noise-level bests stop runs before then. Test uses the best checkpoint.
+trainer_config.patience: 40
+loss:
+  name: CrossEntropyLoss
+  kwargs:
+    label_smoothing: 0.1
+metrics: !!python/object/apply:neuralbench.metric_configs.get_classification_metric_configs
+  - *brain_model_output_size

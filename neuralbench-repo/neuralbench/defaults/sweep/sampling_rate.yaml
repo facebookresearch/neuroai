@@ -1,0 +1,19 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
+# Task-specific models only: a foundation model keeps the preprocessing of its
+# pretraining, whose sampling rate its patch size assumes (see shared_preprocessing).
+# Absolute levels around the 120 Hz of EEG and MEG.
+kind: sensitivity
+label: Sampling rate (Hz)
+devices: [eeg, meg]
+applies_to: [task_specific]
+set:
+  - data.neuro.frequency
+levels:
+  "100": 100.0
+  default: default
+  "200": 200.0

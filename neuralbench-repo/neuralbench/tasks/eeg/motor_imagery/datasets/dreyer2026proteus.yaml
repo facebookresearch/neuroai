@@ -4,13 +4,17 @@
 # This source code is licensed under the license found in the
 # LICENSE file in the root directory of this source tree.
 
-# Local subject-disjoint benchmark on the training release, not the official
-# split or the sealed protocol.
+# Local subject-disjoint benchmark on the training release (CC-BY-4.0) of the
+# EEG/EMG Foundation Challenge 2026 Track 2, which runs until 21 Nov 2026; not
+# the official split or the sealed protocol.
 data:
   study:
     source:
       name: Dreyer2026Proteus
-  start: 1.0  # cue at 0 s, feedback from 3 s, trial end at 8 s
+  # cue at 0 s, trial end at 8 s; every run type shows feedback (sham in the
+  # acquisition runs) from 2.63-3.11 s, so the window ends before it
+  start: 0.5
+  duration: 2.0
 brain_model_output_size: &brain_model_output_size 3
 metrics: !!python/object/apply:neuralbench.metric_configs.get_classification_metric_configs
   - *brain_model_output_size

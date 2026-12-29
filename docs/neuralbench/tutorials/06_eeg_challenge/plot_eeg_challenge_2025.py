@@ -3,8 +3,8 @@ Reproducing tasks from the EEG Foundation Challenge 2025
 ========================================================
 
 The `EEG Foundation Challenge 2025 <https://eeg2025.github.io/>`_ was a
-`NeurIPS 2025 Competition Track challenge focused on advancing cross-task and cross-subject EEG decoding.
-The competition used the
+NeurIPS 2025 Competition Track challenge focused on advancing cross-task
+and cross-subject EEG decoding. The competition used the
 `HBN-EEG dataset <https://openneuro.org/datasets/ds005505>`_
 (Shirazi et al. 2024), which includes recordings from over 3,000
 participants across six cognitive tasks.
@@ -12,14 +12,14 @@ participants across six cognitive tasks.
 The two challenge tasks were:
 
 1. **Challenge 1 -- Cross-Task Transfer Learning (Reaction Time)**:
-   predict behavioural reaction time from EEG recorded during the
+   predict behavioral reaction time from EEG recorded during the
    Contrast Change Detection (CCD) active task.
 2. **Challenge 2 -- Externalizing Factor Prediction**:
    predict continuous externalizing psychopathology scores from EEG
    recorded across experimental paradigms.
 
-Both tasks are scored with **nRMSE** (normalized Root Mean Squared
-Error).
+Both tasks were scored with **nRMSE** (normalized root mean squared
+error).
 
 NeuralBench ships two tasks that closely mirror these challenges:
 ``reaction_time`` and ``psychopathology``.  This tutorial shows how
@@ -28,7 +28,7 @@ setup.
 """
 
 # %%
-# Challenge 1: Reaction Time Prediction
+# Challenge 1: reaction time prediction
 # ---------------------------------------
 #
 # The ``reaction_time`` task predicts per-trial reaction time from
@@ -48,43 +48,11 @@ setup.
 # - **Loss / monitor**: MSE loss, early stopping on
 #   ``val/pearsonr``.
 #
-# Here is the full task config:
+# .. dropdown:: Show ``tasks/eeg/reaction_time/config.yaml``
 #
-# .. code-block:: yaml
-#
-#    data:
-#      study:
-#        source:
-#          name: Shirazi2024Hbn
-#        filter_task:
-#          name: QueryEvents
-#          query: "task=='task-contrastChangeDetection'"
-#        filter_reaction_time:
-#          name: QueryEvents
-#          query: "(reaction_time >= 0.5) | type == 'Eeg'"
-#        split:
-#          name: PredefinedSplit
-#          test_split_query: "release in ['R5']"
-#          col_name: split
-#          valid_split_by: release
-#          valid_split_ratio: 0.091
-#          valid_random_state: 33
-#      target:
-#        =replace=: true
-#        name: EventField
-#        event_types: Stimulus
-#        event_field: reaction_time
-#        aggregation: trigger
-#      trigger_event_type: Stimulus
-#      start: 0.5
-#      duration: 2.0
-#      summary_columns: [release]
-#    brain_model_output_size: &brain_model_output_size 1
-#    trainer_config.monitor: val/pearsonr
-#    loss:
-#      name: MSELoss
-#    metrics: !!python/object/apply:neuralbench.metric_configs.get_regression_metric_configs
-#      - *brain_model_output_size
+#    .. literalinclude:: ../../../../neuralbench-repo/neuralbench/tasks/eeg/reaction_time/config.yaml
+#       :language: yaml
+#       :lines: 7-
 #
 # Running it from the CLI:
 #
@@ -106,7 +74,7 @@ setup.
 #    neuralbench eeg reaction_time -m simpleconv_time_agg
 
 # %%
-# Challenge 2: Externalizing Factor Prediction
+# Challenge 2: externalizing factor prediction
 # ----------------------------------------------
 #
 # The ``psychopathology`` task predicts the continuous externalizing
@@ -117,60 +85,20 @@ setup.
 # - **Dataset**: ``Shirazi2024Hbn``, filtered to resting-state
 #   recordings longer than 180 s that have a non-null externalizing
 #   score.
-# - **Cropping**: the first 60 s are discarded (habituation) and the
-#   next 120 s are kept (``CropTimelines``) to limit the dataset size.
+# - **Cropping**: 120 s per recording are kept (``CropTimelines``) to
+#   limit the dataset size. ``start_offset_s`` moves the recording on the
+#   timeline, not where its file is read, so these are the file's first 120 s.
 # - **Target**: the ``externalizing`` CBCL dimension.
 # - **Epoch window**: non-overlapping 2 s windows
 #   (``start: 0.0``, ``duration: 2.0``, ``stride: 2.0``).
 # - **Split**: same release-based scheme (R5 = test).
 # - **Trainer**: 40 epochs, patience 7.
 #
-# Here is the full task config:
+# .. dropdown:: Show ``tasks/eeg/psychopathology/config.yaml``
 #
-# .. code-block:: yaml
-#
-#    data:
-#      study:
-#        source:
-#          name: Shirazi2024Hbn
-#        filter_resting_state_with_externalizing:
-#          name: QueryEvents
-#          query: >-
-#            (type == 'Eeg') & (task == 'task-RestingState')
-#            & (duration > 180.0) & externalizing.notnull()
-#        crop_timelines:
-#          name: CropTimelines
-#          event_type: Eeg
-#          start_offset_s: 60.0
-#          max_duration_s: 120.0
-#        split:
-#          name: PredefinedSplit
-#          test_split_query: "release in ['R5']"
-#          col_name: split
-#          valid_split_by: release
-#          valid_split_ratio: 0.091
-#          valid_random_state: 33
-#      target:
-#        =replace=: true
-#        name: EventField
-#        event_types: Eeg
-#        event_field: externalizing
-#        aggregation: single
-#      trigger_event_type: Eeg
-#      start: 0.0
-#      duration: 2.0
-#      stride: 2.0
-#      summary_columns: [release, externalizing]
-#    brain_model_output_size: &brain_model_output_size 1
-#    trainer_config:
-#      monitor: val/pearsonr
-#      strategy: auto
-#      patience: 7
-#      n_epochs: 40
-#    loss:
-#      name: MSELoss
-#    metrics: !!python/object/apply:neuralbench.metric_configs.get_regression_metric_configs
-#      - *brain_model_output_size
+#    .. literalinclude:: ../../../../neuralbench-repo/neuralbench/tasks/eeg/psychopathology/config.yaml
+#       :language: yaml
+#       :lines: 7-
 #
 # Running it from the CLI:
 #
@@ -214,7 +142,7 @@ setup.
 # Brain & AI team solution
 # -------------------------
 #
-# This section summarises the approach used by the Brain & AI team and maps each component to its NeuralBench equivalent.
+# This section summarizes the approach used by the Brain & AI team and maps each component to its NeuralBench equivalent.
 #
 # Elements already covered by NeuralBench
 # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -233,13 +161,13 @@ setup.
 # Components that exist in NeuralTrain but require further configuration:
 #
 # - **SimpleConv backbone** (Défossez et al., 2023): a dilated
-#   residual convolutional architecture. The `simpleconv_time_agg`
+#   residual convolutional architecture. The ``simpleconv_time_agg``
 #   model is already available in NeuralTrain and can be further modified.
-# - **OnTheFlyPreprocessor**: a learnable preprocessor module that
-#   applies peak-to-peak thresholding (to zero out bad channels)
-#   and channel-wise standard scaling directly on raw EEG input
-#   inside the model.  It is available in NeuralTrain and can be
-#   activated through the model config.
+# - **OnTheFlyPreprocessor**: a preprocessing module that flags
+#   channels above a peak-to-peak threshold as bad and scales each
+#   channel of the raw EEG input inside the model. It is
+#   available in NeuralTrain and is activated through
+#   ``downstream_model_wrapper.on_the_fly_preprocessor``.
 #
 # Going further
 # ~~~~~~~~~~~~~~
@@ -249,7 +177,7 @@ setup.
 # - **Probabilistic RT formulation**: instead of predicting a single
 #   scalar with MSE loss, the backbone outputs a probability
 #   distribution over *T* input timesteps.  This distribution is
-#   aligned to a target distribution centred on the reaction time
+#   aligned to a target distribution centered on the reaction time
 #   using a KL divergence loss.  At inference the expected value of
 #   the distribution yields the final prediction.
 # - **Auxiliary multi-task heads**: separate projection heads
@@ -262,5 +190,5 @@ setup.
 # These techniques can be implemented by subclassing
 # :class:`~neuralbench.pl_module.BrainModule` (see the
 # :doc:`advanced tutorial
-# </neuralbench/auto_examples/advanced/modify_training_loop>`)
+# </neuralbench/auto_examples/guides/04_modify_training_loop>`)
 # or by writing a custom training script on top of NeuralTrain.

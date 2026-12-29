@@ -7,6 +7,7 @@
 import getpass
 import json
 import os
+import shutil
 import sys
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -14,28 +15,32 @@ from warnings import warn
 
 
 def _is_interactive() -> bool:
-    """Return True when stdin is attached to a terminal."""
     return hasattr(sys.stdin, "isatty") and sys.stdin.isatty()
 
 
 def get_default_config_path() -> Path:
-    """Get the default configuration file path."""
     return Path.home() / ".neuralbench" / "config.json"
 
 
-def prompt_user_for_path(
-    key: str, description: str, default_value: str | None = None
-) -> str:
-    """Prompt user for a path with optional default value."""
-    if default_value:
-        response = input(f"{description}\n[Default: {default_value}]: ").strip()
-        return response if response else default_value
-    else:
-        response = input(f"{description}: ").strip()
-        while not response:
-            print("This field is required. Please provide a path.")
-            response = input(f"{description}: ").strip()
-        return response
+class ConfigNotFoundError(FileNotFoundError):
+    """No config file, and no terminal to run the setup prompt in."""
+
+
+def _available_cpus() -> int:
+    try:
+        return len(os.sched_getaffinity(0))
+    except AttributeError:  # macOS, Windows
+        return os.cpu_count() or 1
+
+
+def resolve_cluster(cluster: str | None) -> str | None:
+    """``"auto"`` without SLURM (no ``srun``) runs in-process, one run after another."""
+    return None if cluster == "auto" and shutil.which("srun") is None else cluster
+
+
+def _prompt_for_path(description: str, default: Path) -> str:
+    response = input(f"{description} [{default}]: ").strip()
+    return str(Path(response or default).expanduser().absolute())
 
 
 def _make_dirs(config: dict[str, Any]) -> list[Path]:
@@ -59,17 +64,8 @@ def _make_dirs(config: dict[str, Any]) -> list[Path]:
 
 
 def setup_config(config_path: Path | None = None) -> dict[str, Any]:
-    """
-    Set up neuralbench configuration.
-
-    If config doesn't exist, prompt user for paths.
-
-    Args:
-        config_path: Path to config file. If None, uses default location.
-
-    Returns:
-        Dictionary with configuration values.
-    """
+    """Load the config at *config_path*, or prompt for one and save it there; with
+    ``None``, prompt for the location too (default ``~/.neuralbench/config.json``)."""
     if config_path is None:
         print("\nNeuralbench Configuration Setup")
         print("=" * 50)
@@ -88,72 +84,47 @@ def setup_config(config_path: Path | None = None) -> dict[str, Any]:
         else:
             config_path = get_default_config_path()
 
-    # If config exists, load and return it
     if config_path.exists():
-        with config_path.open() as f:
+        with config_path.open(encoding="utf8") as f:
             config = json.load(f)
         print(f"\nLoaded configuration from: {config_path}")
         return config
 
-    # Config doesn't exist, prompt for values
     print(f"\nSetting up new configuration at: {config_path}")
     print("-" * 50)
-
-    config = {}
-
-    # Get username and entity name
     username = getpass.getuser()
-    config["USER"] = username
-    config["ENTITY_NAME"] = username
-
-    # Default project name
-    config["PROJECT_NAME"] = "neuralbench"
-
-    # SLURM defaults (can be overridden later in config.json)
-    config["SLURM_PARTITION"] = ""
-    config["SLURM_CONSTRAINT"] = ""
-    config["SLURM_ACCOUNT"] = ""
-    config["SLURM_QOS"] = ""
-    config["N_CPUS"] = 10
-
-    # Execution cluster: "auto" (SLURM if available, else local), null/None
-    # (force local), or "slurm". Can be overridden later in config.json.
-    config["CLUSTER"] = "auto"
-
-    # Prompt for paths
-    print("\nPlease provide the following paths:")
-    print()
-
-    config["CACHE_DIR"] = prompt_user_for_path(
-        "CACHE_DIR",
-        "CACHE_DIR - Where to cache intermediate results from experiments",
+    config = {
+        "USER": username,
+        "ENTITY_NAME": username,
+        "PROJECT_NAME": "neuralbench",
+        # SLURM settings, to edit in config.json
+        **{f"SLURM_{key}": "" for key in ("PARTITION", "CONSTRAINT", "ACCOUNT", "QOS")},
+        **{f"SLURM_{key}": "" for key in ("EXTRACTOR_QOS", "CPU_PARTITION", "CPU_QOS")},
+        "N_CPUS": min(10, _available_cpus()),
+        # "auto": SLURM if available, else local; null: local; "slurm"
+        "CLUSTER": "auto",
+    }
+    print("\nPlease provide the following paths:\n")
+    root = Path.home() / "neuralbench"
+    config["CACHE_DIR"] = _prompt_for_path(
+        "CACHE_DIR - Where to cache intermediate results from experiments", root / "cache"
     )
-
-    config["SAVE_DIR"] = prompt_user_for_path(
-        "SAVE_DIR",
-        "SAVE_DIR - Where to save experiment results",
+    config["SAVE_DIR"] = _prompt_for_path(
+        "SAVE_DIR - Where to save experiment results", root / "results"
     )
-
-    config["DATA_DIR"] = prompt_user_for_path(
-        "DATA_DIR",
-        "DATA_DIR - Where to download and store datasets",
+    config["DATA_DIR"] = _prompt_for_path(
+        "DATA_DIR - Where to download and store datasets", root / "data"
     )
-
     for path in _make_dirs(config):
         print(f"Created directory: {path}")
-
-    # Prompt for W&B host
     print()
     wandb_host = input(
         "WANDB_HOST - Weights & Biases server URL\n"
         "(leave empty to skip, e.g. https://wandb.ai/): "
     ).strip()
     config["WANDB_HOST"] = wandb_host
-
-    # Save configuration
     config_path.parent.mkdir(parents=True, exist_ok=True)
-    with open(config_path, "w") as f:
-        json.dump(config, f, indent=2)
+    config_path.write_text(json.dumps(config, indent=2), encoding="utf8")
 
     print(f"\nConfiguration saved to: {config_path}")
     print("=" * 50)
@@ -163,51 +134,37 @@ def setup_config(config_path: Path | None = None) -> dict[str, Any]:
 
 
 def load_config(config_path: Path | None = None) -> dict[str, Any]:
-    """
-    Load neuralbench configuration.
-
-    The config file location is resolved in order:
-    1. Explicit *config_path* argument
-    2. ``NEURALBENCH_CONFIG`` environment variable
-    3. Default ``~/.neuralbench/config.json``
-
-    Args:
-        config_path: Path to config file. If None, checks env var then default.
-
-    Returns:
-        Dictionary with configuration values.
-    """
+    """Load the config at *config_path*, else ``$NEURALBENCH_CONFIG``, else
+    ``~/.neuralbench/config.json``; a missing one is set up interactively."""
     if config_path is None:
         env_path = os.environ.get("NEURALBENCH_CONFIG")
-        if env_path:
-            config_path = Path(env_path).expanduser()
-        else:
-            config_path = get_default_config_path()
+        config_path = (
+            Path(env_path).expanduser() if env_path else get_default_config_path()
+        )
 
     if not config_path.exists():
         if not _is_interactive():
-            raise FileNotFoundError(
+            raise ConfigNotFoundError(
                 f"No neuralbench config at {config_path}, and stdin is not a "
                 "terminal, so the setup prompt cannot run. Run neuralbench once "
                 "from a terminal, or write a config file and point "
                 "NEURALBENCH_CONFIG at it: https://facebookresearch.github.io/"
-                "neuroai/neuralbench/install.html#first-run-configuration"
+                "neuroai/stable/neuralbench/install.html#first-run-configuration"
             )
         return setup_config(config_path)
 
-    with config_path.open() as f:
+    with config_path.open(encoding="utf8") as f:
         config = json.load(f)
     # a hand-written config names directories the wizard would have created
     _make_dirs(config)
     return config
 
 
-# Global config instance (will be initialized when module is imported)
 _config: dict[str, Any] | None = None
 
 
 def get_config() -> dict[str, Any]:
-    """Get the current configuration, loading it if necessary."""
+    """The configuration, loaded on first use."""
     global _config
     if _config is None:
         _config = load_config()
@@ -226,38 +183,41 @@ if TYPE_CHECKING:
     SLURM_CONSTRAINT: str
     SLURM_ACCOUNT: str | None
     SLURM_QOS: str | None
+    SLURM_EXTRACTOR_QOS: str | None
+    SLURM_CPU_PARTITION: str
+    SLURM_CPU_QOS: str | None
     N_CPUS: int
     CLUSTER: str | None
 
 
 def _initialize_module_vars() -> None:
-    """Initialize module-level variables from config."""
-    global USER, ENTITY_NAME, PROJECT_NAME, DATA_DIR, CACHE_DIR, SAVE_DIR
-    global WANDB_HOST, SLURM_PARTITION, SLURM_CONSTRAINT, SLURM_ACCOUNT, SLURM_QOS
-    global N_CPUS, CLUSTER
     config = get_config()
-    USER = config["USER"]
-    ENTITY_NAME = config["ENTITY_NAME"]
-    PROJECT_NAME = config["PROJECT_NAME"]
-    DATA_DIR = config["DATA_DIR"]
-    CACHE_DIR = config["CACHE_DIR"]
-    SAVE_DIR = config["SAVE_DIR"]
-    WANDB_HOST = config.get("WANDB_HOST", "")
-    SLURM_PARTITION = config.get("SLURM_PARTITION", "")
-    SLURM_CONSTRAINT = config.get("SLURM_CONSTRAINT", "")
+    partition = config.get("SLURM_PARTITION", "")
     # exca forwards "" to sbatch as an explicit empty option; None leaves Slurm's
-    # per-user default. SBATCH_ACCOUNT/SBATCH_QOS cannot replace these: submitit
-    # strips SBATCH_* variables before calling sbatch.
-    SLURM_ACCOUNT = config.get("SLURM_ACCOUNT") or None
-    SLURM_QOS = config.get("SLURM_QOS") or None
-    N_CPUS = config.get("N_CPUS", 10)
-    CLUSTER = config.get("CLUSTER", "auto")
+    # per-user default (submitit strips SBATCH_* variables, which cannot replace these)
+    unset_is_none = ("SLURM_ACCOUNT", "SLURM_QOS", "SLURM_EXTRACTOR_QOS", "SLURM_CPU_QOS")
+    required = (
+        "USER",
+        "ENTITY_NAME",
+        "PROJECT_NAME",
+        "DATA_DIR",
+        "CACHE_DIR",
+        "SAVE_DIR",
+    )
+    globals().update(
+        {key: config[key] for key in required},
+        WANDB_HOST=config.get("WANDB_HOST", ""),
+        SLURM_PARTITION=partition,
+        SLURM_CONSTRAINT=config.get("SLURM_CONSTRAINT", ""),
+        SLURM_CPU_PARTITION=config.get("SLURM_CPU_PARTITION") or partition,
+        N_CPUS=config.get("N_CPUS", 10),
+        CLUSTER=resolve_cluster(config.get("CLUSTER", "auto")),
+        **{key: config.get(key) or None for key in unset_is_none},
+    )
 
 
-# Lazy module-level config variables for YAML compatibility
-# (``!!python/name:neuralbench.config_manager.DATA_DIR`` etc.).
-# Values are resolved on first access via ``__getattr__`` so that
-# importing this module does not trigger file I/O or interactive prompts.
+# The config values YAML configs read (``!!python/name:neuralbench.config_manager.DATA_DIR``),
+# resolved on first access by ``__getattr__``: importing the module prompts for nothing.
 _LAZY_CONFIG_KEYS = {
     "USER",
     "ENTITY_NAME",
@@ -270,6 +230,9 @@ _LAZY_CONFIG_KEYS = {
     "SLURM_CONSTRAINT",
     "SLURM_ACCOUNT",
     "SLURM_QOS",
+    "SLURM_EXTRACTOR_QOS",
+    "SLURM_CPU_PARTITION",
+    "SLURM_CPU_QOS",
     "N_CPUS",
     "CLUSTER",
 }

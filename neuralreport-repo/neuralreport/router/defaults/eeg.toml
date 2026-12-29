@@ -1,0 +1,10 @@
+# Default [neuro] front-end for EEG studies (fast electrophysiology).
+
+extractor = "EegExtractor"
+frontend = "fast"
+frequency = 20.0
+# shared preset (shared cache), see neuralset.presets
+preset = "eeg_100hz"
+clamp = 5.0
+evoked = true
+sensor_3d = true

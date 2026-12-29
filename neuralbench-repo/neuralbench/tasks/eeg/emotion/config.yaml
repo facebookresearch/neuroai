@@ -13,13 +13,25 @@ data:
       query: "type == 'Stimulus'"
       start_offset_from_end: -30.0
       end_offset: 0.0
+    film:
+      # QueryEvents reads `*_index` names as index tokens: copy video_index to `film`
+      name: CreateColumn
+      column: film
+      query_row: "type == 'Stimulus'"
+      query_column_name: video_index
+    held_out_cells:
+      # all participants watched the same films: without held-out films, models score by recognizing the film
+      # Test: participants i % 5 == 0 watching the first film of each category.
+      # Drop the test participants' other films and the other participants' test films.
+      name: QueryEvents
+      query: "type != 'Stimulus' or ((film in ['1', '4', '7', '10', '13', '17', '20', '23', '26']) == (subject in ['Chen2023Large/sub000', 'Chen2023Large/sub005', 'Chen2023Large/sub010', 'Chen2023Large/sub015', 'Chen2023Large/sub020', 'Chen2023Large/sub025', 'Chen2023Large/sub030', 'Chen2023Large/sub035', 'Chen2023Large/sub040', 'Chen2023Large/sub045', 'Chen2023Large/sub050', 'Chen2023Large/sub055', 'Chen2023Large/sub060', 'Chen2023Large/sub065', 'Chen2023Large/sub070', 'Chen2023Large/sub075', 'Chen2023Large/sub080', 'Chen2023Large/sub085', 'Chen2023Large/sub090', 'Chen2023Large/sub095', 'Chen2023Large/sub100', 'Chen2023Large/sub105', 'Chen2023Large/sub110', 'Chen2023Large/sub115', 'Chen2023Large/sub120']))"
     split:
-      name: SklearnSplit
-      split_by: subject
-      valid_split_ratio: 0.2
-      test_split_ratio: 0.2
+      name: PredefinedSplit
+      event_type: Stimulus
+      test_split_query: "film in ['1', '4', '7', '10', '13', '17', '20', '23', '26']"
+      valid_split_by: subject
+      valid_split_ratio: 0.18
       valid_random_state: 33
-      test_random_state: 33
   target:
     =replace=: true
     name: LabelEncoder
@@ -32,7 +44,7 @@ data:
   duration: 5.0
   stride: 5.0
   summary_columns: [description, video_title, valence]
-compute_class_weights: true
+# FACED's 9 emotions: anger / fear / disgust / sadness / neutral / amusement / tenderness / inspiration / joy
 brain_model_output_size: &brain_model_output_size 9
 trainer_config.monitor: val/bal_acc
 trainer_config.mode: max

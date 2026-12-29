@@ -18,6 +18,25 @@ from neuralset.events.utils import extract_events
 
 
 class Mne2013Sample(study.Study):
+    """MNE sample dataset: MEG responses to left and right auditory and visual
+    stimuli.
+
+    One participant sees checkerboards in the left or right visual field,
+    interspersed with tones in the left or right ear, and presses a key with the
+    right index finger when a smiley face appears at fixation. MNE-Python
+    provides the data to learn its software, not to evaluate MEG or MRI systems.
+
+    Experimental Design:
+        - MEG recordings (Neuromag Vectorview, 306-channel, 150.15 Hz: the
+          0.1-40 Hz ``sample_audvis_filt-0-40_raw.fif``), with 60-channel EEG
+          recorded simultaneously (:class:`Mne2013SampleEeg`)
+        - 1 participant, 1 run
+        - Paradigm: auditory and visual stimuli, 750 ms apart
+            * ``Stimulus`` events: left ear, right ear, left visual field, right
+              visual field (triggers 1-4, ``code`` 0-3); the smiley and the
+              button presses are dropped
+    """
+
     # Study level
     url: tp.ClassVar[str] = "https://mne.tools/stable/documentation/datasets.html#sample"
     bibtex: tp.ClassVar[str] = """
@@ -34,6 +53,7 @@ class Mne2013Sample(study.Study):
         langid = {english}
     }
     """
+    licence: tp.ClassVar[str] = "UNKNOWN"
     description: tp.ClassVar[str] = """MNE-Python sample MEG/EEG dataset"""
     _info: tp.ClassVar[study.StudyInfo] = study.StudyInfo(
         num_timelines=1,
@@ -46,31 +66,25 @@ class Mne2013Sample(study.Study):
 
     def model_post_init(self, log__: tp.Any) -> None:
         super().model_post_init(log__)
-        self.version = "v3"  # other option requires overriding _load_events
+        self.version = "v3"  # cache-busting, overriding any version given
 
     def _download_root(self) -> Path:
-        # raw downloads live under <study path>/download (package convention);
-        # absolute: mne.datasets.sample.data_path nests relative paths
+        # <path>/download (package convention); absolute: data_path nests relative paths
         return (self.path / "download").absolute()
 
     def _mne_data_path(self) -> Path:
-        """Resolve (and download if missing) the MNE sample-data directory.
+        """The MNE sample-data directory, downloaded if missing.
 
-        Single source of truth for the dataset root so that ``download()`` and
-        ``run()`` never disagree on where the data lives (see issue #153).
-        ``verbose=True`` so the progress bar shows whether the fetch is
-        triggered by ``download()`` or ``run()``.
+        Shared by ``download()`` and ``run()`` so they never disagree on where the
+        data lives. ``verbose=True`` so the progress bar shows which of them
+        triggers the fetch.
         """
         root = self._download_root()
         root.mkdir(parents=True, exist_ok=True)
         return mne.datasets.sample.data_path(root, verbose=True)
 
     def _download(self, overwrite: bool = False) -> None:
-        """Download the MNE sample dataset.
-
-        The dataset will be automatically downloaded by MNE-Python
-        if not already present at the specified path.
-        """
+        """Download the MNE sample dataset through MNE-Python, unless present."""
         self._mne_data_path()
 
     def iter_timelines(self) -> tp.Iterator[dict[str, tp.Any]]:
@@ -102,14 +116,16 @@ class Mne2013Sample(study.Study):
         df.loc[df.trigger.isin([2, 4]), "side"] = "right"
         df["description"] = df.side + "_" + df.modality  # type: ignore
 
-        # Meg and Eeg events
-        # start="auto": auto-resolve from raw.first_samp
+        # Meg event (Eeg in Mne2013SampleEeg); start="auto": from raw.first_samp
         meg = {"type": "Meg", "filepath": raw_fname, "start": "auto"}
         df = pd.concat([pd.DataFrame([meg]), df])
         return df
 
 
 class Mne2013SampleEeg(Mne2013Sample):
+    """MNE sample dataset, EEG: the 60-channel EEG recorded with the MEG of
+    :class:`Mne2013Sample`, with the same events."""
+
     _info: tp.ClassVar[study.StudyInfo] = study.StudyInfo(
         num_timelines=1,
         num_subjects=1,
@@ -127,19 +143,20 @@ class Mne2013SampleEeg(Mne2013Sample):
 
 class Fake2025Meg(Mne2013Sample):
     """Builds on the Mne2013Sample events and adds:
+
     - Image events during visual stimuli (an image with red right side
-      for right side events, an image with blue left side for left side event)
-    - Word events for each stimulus (visual-right = right, visual-left = left
-      audio-left = "bottom" and audio-right = top)
-    - Text event concatenating all words on sentences of 4 words.
+      for right side events, an image with blue left side for left side events)
+    - Word events for each stimulus (visual-right = "right", visual-left = "left",
+      audio-left = "top" and audio-right = "bottom")
+    - Text event concatenating all words in sentences of 4 words.
     - Sentence events: one per group of 4 words (matching the Text sentence boundaries).
-    - Audio event with a 400Hz tone on the left channel for left-audio stimuli, and
-      600 Hz on the right for right-audio stimuli.
+    - Audio event with a 400 Hz tone on the left channel for left-audio stimuli, and
+      800 Hz on the right for right-audio stimuli.
 
     Note
     ----
     - in the initial study, Stimuli events have duration=0.006 with around 0.6 stride
-    - new events have duration duration=0.2 for Word and Image, and the total duration
+    - new events have duration=0.2 for Word and Image, and the total duration
       of the stimuli period for Text and Audio events.
     """
 
@@ -197,19 +214,18 @@ class Fake2025Meg(Mne2013Sample):
         fps = 8_000
         rng = np.random.RandomState(seed=12)
         audio = 0.002 * rng.randn(int(tot_duration * fps), 2)
-        duration = 0.2  # in the study, duration=0.006 with around 0.6 stride
+        duration = 0.2
         for e in stims:
             kwargs: tp.Any = {"timeline": "x", "start": e.start, "duration": duration}
             side = e.extra["side"]
             if e.modality == "visual":  # type: ignore
+                fp = data_path / f"fake-{side}-image.png"
                 generated.append(etypes.Word(**kwargs, text=side, language="en"))
                 generated.append(etypes.Image(**kwargs, filepath=fp))
-                fp = data_path / f"fake-{side}-image.png"
             else:  # audio
-                # make text different from visual words
+                # differs from visual words
                 text = "top" if side == "left" else "bottom"
                 generated.append(etypes.Word(**kwargs, text=text, language="en"))
-                # add a frequency on left and different on right
                 freq = 400 if side == "left" else 800
                 tone = 0.5 * np.sin(
                     2 * np.pi * freq * np.linspace(0, duration, int(fps * duration))
@@ -221,7 +237,7 @@ class Fake2025Meg(Mne2013Sample):
         if not fp.exists():
             import scipy
 
-            # atomic write: concurrent MapInfra workers race on shared path
+            # atomic write: concurrent timeline workers race on shared path
             with exca.utils.temporary_save_path(fp) as tmp:
                 scipy.io.wavfile.write(tmp, fps, audio)
         generated.append(
@@ -250,7 +266,7 @@ class Fake2025Meg(Mne2013Sample):
                 timeline="x",
             )
         )
-        # sentence events (one per group of 4 words, matching the Text sentence boundaries)
+        # sentence events: one per group of 4 words, matching the Text sentences
         words_list = [e for e in generated if isinstance(e, etypes.Word)]
         for i in range(0, len(words_list), 4):
             group = words_list[i : i + 4]

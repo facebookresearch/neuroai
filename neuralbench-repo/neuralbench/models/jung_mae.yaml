@@ -1,0 +1,25 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
+# Its inputs, GeoNIRS's preprocessing, have no band-pass; here it takes the fNIRS
+# default band-pass: unfiltered inputs let recording-level drift carry the label
+# (task_rest's Morales control).
+# The authors' preprocessing scored lower here (#5145: NB-fNIRS Core LP-FT 20.1 vs 26.8).
+brain_model_config:
+  =replace=: true
+  name: JungMae
+  pair_code_dim: 64  # the pooling probes have no other way to tell the pairs apart
+downstream_model_wrapper:
+  model_output_key: null
+  aggregation: flatten
+  probe_config: linear
+  # every nn.Linear the encoder runs; MultiheadAttention bypasses its out_proj
+  lora_target_modules:
+    - patch_embed
+    - linear1
+    - linear2
+
+# Paper config (the GeoNIRS paper's Jung-MAE baseline, Li et al. 2026): as geonirs.yaml.
