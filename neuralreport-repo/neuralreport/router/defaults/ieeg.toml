@@ -1,0 +1,17 @@
+# Default [neuro] front-end for intracranial EEG studies.
+#
+# The iEEG preset picks the IeegExtractor default channel types (sEEG, ECoG and
+# DBS-lead LFP); the study types its own channels.
+
+extractor = "IeegExtractor"
+frontend = "fast"
+frequency = 20.0
+# shared preset (shared cache), see neuralset.presets
+preset = "ieeg_250hz"
+clamp = 5.0
+# Fixed baseline-correction window, in seconds relative to the *analysis-window
+# start* (MneRaw convention), applied to every iEEG epoch. `[0.0, 0.2]` baselines
+# on the first 200 ms of the window.
+baseline = [0.0, 0.2]
+evoked = true
+sensor_3d = true

@@ -10,7 +10,6 @@ import functools
 import itertools
 import math
 import os
-import re
 import typing as tp
 import warnings
 from pathlib import Path
@@ -23,20 +22,25 @@ from sklearn.model_selection import GroupShuffleSplit
 X = tp.TypeVar("X", covariant=True)
 
 
-def all_subclasses(cls: tp.Type[X]) -> tp.Set[tp.Type[X]]:
+def all_subclasses(cls: type[X]) -> set[type[X]]:
     """Get all subclasses of cls recursively."""
     subs = set(cls.__subclasses__())
     return subs | {s for c in subs for s in all_subclasses(c)}
 
 
 def match_list(A, B, on_replace="delete"):
-    """Match two lists of different sizes and return corresponding indices
+    """Match two lists of different sizes (Levenshtein alignment) and return
+    corresponding indices.
+
     Parameters
     ----------
-    A: list | array, shape (n,)
+    A : str | list | array, shape (n,)
         The values of the first list
-    B: list | array: shape (m, )
+    B : str | list | array, shape (m,)
         The values of the second list
+    on_replace : "delete" or "keep"
+        Whether substituted elements are left unmatched or matched.
+
     Returns
     -------
     A_idx : array
@@ -48,7 +52,7 @@ def match_list(A, B, on_replace="delete"):
 
     if not isinstance(A, str):
         unique = np.unique(np.r_[A, B])
-        label_encoder = dict((k, v) for v, k in enumerate(unique))
+        label_encoder = {k: v for v, k in enumerate(unique)}
 
         def int_to_unicode(array: np.ndarray) -> str:
             return "".join([str(chr(label_encoder[ii])) for ii in array])
@@ -65,11 +69,9 @@ def match_list(A, B, on_replace="delete"):
         elif type_ == "delete":
             A_sel[val_a] = np.nan
         elif on_replace == "delete":
-            # print('delete replace')
             A_sel[val_a] = np.nan
             B_sel[val_b] = np.nan
         elif on_replace == "keep":
-            # print('keep replace')
             pass
         else:
             raise NotImplementedError
@@ -88,10 +90,10 @@ def warn_once(message: str) -> None:
         ISSUED_WARNINGS.add(message)
 
 
-# Define a dummy context manager to suppress output
 @contextlib.contextmanager
 def ignore_all() -> tp.Iterator[None]:
-    with open(os.devnull, "w", encoding="utf8") as fnull:
+    """Silence stdout, stderr and warnings."""
+    with Path(os.devnull).open("w", encoding="utf8") as fnull:
         with contextlib.redirect_stdout(fnull), contextlib.redirect_stderr(fnull):
             with warnings.catch_warnings():
                 warnings.simplefilter("ignore")
@@ -99,9 +101,8 @@ def ignore_all() -> tp.Iterator[None]:
 
 
 class NoApproximateMatch(ValueError):
-    """Error raised when the function could not fully match the two list
-    The error has a 'match' attribute holding the matches so far, for debugging
-    """
+    """Raised by :func:`approx_match_samples` when it cannot fully match the two
+    sequences; ``matches`` holds the matches so far, for debugging."""
 
     def __init__(self, msg: str, matches: tp.Any) -> None:
         super().__init__(msg)
@@ -110,7 +111,8 @@ class NoApproximateMatch(ValueError):
 
 @dataclasses.dataclass
 class Tolerance:
-    """Convenience tool for check if a value is  within tolerance"""
+    """Callable telling whether two values are equal within ``abs_tol``, or
+    ``rel_tol`` of the smaller magnitude."""
 
     abs_tol: float
     rel_tol: float
@@ -153,21 +155,20 @@ def approx_match_samples(
     max_missing: int = 3,
     first_match: tuple[int, int] | None = None,
 ) -> tuple[np.ndarray, np.ndarray]:
-    """Approximate sample sequence matching
-    Eg:
-    seq0 = [1100, 2300, 3600]
-    seq1 = [0, 1110, 3620, 6500]
-    will match on 1100-1110 with tolerance 10,
-    and then on 3600-3620 (as the diffs match with tolerance 10)
+    """Approximate sample sequence matching, e.g.::
+
+        seq0 = [1100, 2300, 3600]
+        seq1 = [0, 1110, 3620, 6500]
+
+    are matched on 1100-1110 with tolerance 10, then on 3600-3620 (as the diffs
+    match with tolerance 10).
 
     Returns
     -------
     tuple of indices which match on the first list and the second list
     """
     if first_match is None:
-        # we need to figure out the first match:
-        # let's try on for several initial matches,
-        # and pick the one that matches the most
+        # unknown first match: keep the initial offsets that match the most
         success: tuple[np.ndarray, np.ndarray] | None = None
         error: tp.Any = None
         for offsets in itertools.product(range(max_missing + 1), repeat=2):
@@ -194,30 +195,27 @@ def approx_match_samples(
         Sequence(s2, first_match[1] + 1, [first_match[1]]),
     )
     while all(s.valid_index() for s in seqs):
-        # if we match within the tolerance limit, then move on
-        # otherwise move the pointer for the less advanced sequence
+        # match within tolerance, else advance the less advanced sequence
         if tolerance(seqs[0].diff(), seqs[1].diff()):
-            for k, s in enumerate(seqs):
+            for s in seqs:
                 s.matches.append(s.current)
                 s.current += 1
         else:
-            # move one step
             seqs[1 if seqs[1].diff() < seqs[0].diff() else 0].current += 1
         # allow for 1 extra (absolute) step if getting closer
         for k, seq in enumerate(seqs):
             other = seqs[(k + 1) % 2]
             if seq.valid_index(shift=1) and other.valid_index():
-                # need to check 2 tolerance so that we can match farther
-                # if it is closer
+                # 2 * abs_tol: skip one sample if the next one is closer
                 if abs(seq.diff(1) - seq.diff()) <= 2 * abs_tol:
                     if abs(seq.diff(1) - other.diff()) < abs(seq.diff() - other.diff()):
                         seq.current += 1
-        # if we are over the limit for matching, then abort
+        # more than max_missing samples skipped: abort
         if any(m.current - m.matches[-1] > max_missing + 1 for m in seqs):
             msg = f"Failed to match after indices {[s.matches[-1] for s in seqs]} "
             msg += f"(values {[s.last_value for s in seqs]}, {first_match=})\n"
-            msg += f"(follows:\n {seqs[0].diff_to(10)}\n {seqs[1].diff_to(10)}"
-            msg += f"(before:\n {seqs[0].diff_to(-10)}\n {seqs[1].diff_to(-10)}"
+            msg += f"follows:\n {seqs[0].diff_to(10)}\n {seqs[1].diff_to(10)}\n"
+            msg += f"before:\n {seqs[0].diff_to(-10)}\n {seqs[1].diff_to(-10)}"
             out = tuple(np.array(s.matches) for s in seqs)  # type: ignore
             raise NoApproximateMatch(msg, matches=out)
     return tuple(np.array(s.matches) for s in seqs)  # type: ignore
@@ -227,7 +225,7 @@ def strided_windows(
     n_samples: int,
     context: int,
     stride: int,
-    mode: tp.Literal["bidirectional", "causal"] = "bidirectional",
+    causal: bool = False,
 ) -> list[tuple[int, int, int]]:
     """Overlapping windows over ``n_samples`` samples, and the samples each one keeps.
 
@@ -236,10 +234,10 @@ def strided_windows(
     others. The kept samples of the windows partition ``[0, n_samples)``, and
     depend on the model reading the windows:
 
-    - ``"bidirectional"``: two overlapping windows split their overlap in its
-      middle, so every kept sample has at least ``(context - stride) // 2``
+    - bidirectional (default): two overlapping windows split their overlap in
+      its middle, so every kept sample has at least ``(context - stride) // 2``
       samples of context on each side (fewer at the edges);
-    - ``"causal"``: each window keeps its samples after the end of the previous
+    - ``causal``: each window keeps its samples after the end of the previous
       window, so every kept sample has at least ``context - stride`` samples of
       past context (fewer at the start).
 
@@ -256,14 +254,12 @@ def strided_windows(
         return [(0, 0, n_samples)]
     n_windows = 1 + math.ceil((n_samples - context) / stride)
     starts = [min(i * stride, n_samples - context) for i in range(n_windows)]
-    if mode == "bidirectional":
-        splits = [
-            (prev + context + start) // 2 for prev, start in zip(starts, starts[1:])
-        ]
-    elif mode == "causal":
+    if causal:
         splits = [prev + context for prev in starts[:-1]]
     else:
-        raise ValueError(f"mode must be 'bidirectional' or 'causal', got {mode!r}")
+        splits = [
+            (prev + context + start) // 2 for prev, start in itertools.pairwise(starts)
+        ]
     bounds = [0, *splits, n_samples]
     return list(zip(starts, bounds[:-1], bounds[1:]))
 
@@ -285,7 +281,7 @@ def get_bids_filepath(
     subj_padding: str = "02",
     run_padding: str = "02",
 ) -> Path:
-    """Helper for loading BIDS format data"""
+    """Path of a BIDS file."""
     root_path = Path(root_path)
     if not root_path.exists():
         raise ValueError(f"Root path does not exist: {root_path}")
@@ -320,33 +316,6 @@ def get_bids_filepath(
     return file_path
 
 
-def get_bids_files(
-    root_path: str | Path,
-    task: str,
-    filetype: tp.Literal["bold", "bold_mask", "bold_raw", "meg", "events"] | str,
-    space: str | None = None,
-    ses_suffix: str = "",
-) -> tp.Iterator[dict[str, str]]:
-    root_path = Path(root_path)
-
-    suffix = _get_bids_file_suffix(filetype, space)
-
-    for bids_file in root_path.glob(f"**/*task-{task}*{suffix}"):
-        match = re.match(
-            r"sub-(\d{2})_ses-"
-            + f"{ses_suffix}"
-            + r"(\d{2})"
-            + f"_task-{task}"
-            + r"_run-(\d{2})"
-            + suffix,
-            bids_file.name,
-        )
-        if match:
-            yield dict(subject=match.group(1), session=match.group(2), run=match.group(3))
-        else:
-            raise ValueError(f"BIDS file {bids_file} does not match BIDS format")
-
-
 def _get_bids_file_suffix(
     filetype: str,
     space: str | None = None,
@@ -365,7 +334,8 @@ def _get_bids_file_suffix(
         suffix = "_meg.fif"
     else:
         raise ValueError(
-            f"filetype must be one of 'events', 'bold', 'bold_mask, 'bold_raw', or 'meg'... but is {filetype}"
+            "filetype must be one of 'events', 'bold', 'bold_mask', 'bold_raw' or "
+            f"'meg', got {filetype!r}"
         )
     return suffix
 
@@ -403,9 +373,8 @@ def get_masked_bold_image(
 
 
 def get_spacy_model(*, model: str = "", language: str = "") -> tp.Any:
-    """Returns a cached version of a spacy model based on either model name or language
-    (defaults to using the language large version of the model)
-    """
+    """Cached spacy model of a model name or a language (see
+    :func:`spacy_model_name`), installed if missing."""
     return _get_model(spacy_model_name(model=model, language=language))
 
 
@@ -413,17 +382,18 @@ def spacy_model_name(*, model: str = "", language: str = "") -> str:
     """Resolve the spacy model name for an explicit *model* or a *language*.
 
     *language* may be a name or an ISO 639-1 code (case-insensitive); it maps to
-    the language's large model.  Raises ``ValueError`` for an unsupported
-    language, without loading or installing anything.
+    the language's large model, English if neither is given. Raises ``ValueError``
+    for an unsupported language, without loading or installing anything.
     """
     if language and model:
         msg = f"Language and model cannot be specified at the same time, got {language=} and {model=}"
         raise ValueError(msg)
     if not language and not model:
-        language = "english"  # default to English model
+        language = "english"
     if language:
         # Map ISO 639-1 codes to full language names
         _iso_to_lang = {
+            "ca": "catalan",
             "en": "english",
             "fr": "french",
             "es": "spanish",
@@ -436,10 +406,9 @@ def spacy_model_name(*, model: str = "", language: str = "") -> str:
             "el": "greek",
         }
         language = _iso_to_lang.get(language.lower(), language.lower())
-        # Large ("_lg") models are used because only they ship static word
-        # vectors (``.vector``); the "_sm" models do not.  This set matches the
-        # languages handled by ``neuralset.extractors.text.WordFrequency``.
+        # _lg models ship static word vectors (``.vector``), _sm ones do not
         defaults = dict(
+            catalan="ca_core_news_lg",
             english="en_core_web_lg",
             french="fr_core_news_lg",
             spanish="es_core_news_lg",
@@ -489,7 +458,8 @@ def train_test_split_by_group(
     test_size: float = 0.25,
     random_state: int | None = None,
 ) -> list[np.ndarray]:
-    """Wrapper around GroupShuffleSplit to imitate train_test_split but with groups."""
+    """Wrapper around GroupShuffleSplit to imitate train_test_split but with groups;
+    the train and test parts of ``groups`` come last in the output."""
     splitter = GroupShuffleSplit(
         test_size=test_size, n_splits=1, random_state=random_state
     )

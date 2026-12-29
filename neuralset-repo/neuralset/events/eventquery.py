@@ -128,8 +128,7 @@ class _EventQueryPredicate:
 
     def _interpret(self, node: ast.AST, event: etypes.Event) -> tp.Any:
         if isinstance(node, ast.BoolOp):
-            # ``all``/``any`` short-circuit, so a name in an unreached branch is
-            # never resolved (matching Python/pandas boolean semantics).
+            # all/any short-circuit: unreached branches resolve no name (as pandas)
             if isinstance(node.op, ast.And):
                 return all(self._interpret(value, event) for value in node.values)
             return any(self._interpret(value, event) for value in node.values)
@@ -153,29 +152,23 @@ class _EventQueryPredicate:
 def compile_event_query(
     expr: str, fields: tp.Collection[str] | None = None
 ) -> tp.Callable[[etypes.Event], bool]:
-    """Compile an event-query expression into a safe object predicate.
+    """Compile an event-query expression into a predicate on :class:`Event` objects.
 
-    The expression is parsed and validated once. Evaluation walks the validated
-    AST directly against an :class:`Event`; it never executes Python code.
-    Supported queries are boolean formulas over simple string comparisons:
-    ``field == "literal"``, ``field != "literal"``, ``field in ["literal"]``,
-    and ``field not in ["literal"]`` combined with ``and``/``or``/``not``.
-    Boolean operators short-circuit, so a name is only resolved when its branch
-    is actually evaluated. Referencing a field that is genuinely absent on an
-    evaluated event raises a clear ``ValueError`` (fail-fast on typos).
+    The expression is validated once, then evaluated by walking its AST, never
+    executing Python code. Supported: ``field == "literal"``,
+    ``field != "literal"``, ``field in ["literal"]`` and
+    ``field not in ["literal"]``, combined with ``and``/``or``/``not``.
 
     Parameters
     ----------
-    expr:
+    expr : str
         The query expression (a deliberate subset of the pandas query dialect).
-    fields:
-        Optional collection of field names the query is allowed to reference.
-        When provided, every referenced name must be in ``fields``, otherwise a
-        ``ValueError`` is raised at compile time. This catches typos early —
-        including names in branches that would short-circuit at evaluation — at
-        the cost of rejecting per-event ``extra`` keys not declared on the event
-        class. When ``None`` (default), names are only checked lazily at
-        evaluation time against each event's declared fields and ``extra``.
+    fields : collection of str, optional
+        Field names the query may reference; any other name raises ``ValueError``
+        at compile time. This catches typos even in branches that short-circuit,
+        but rejects per-event ``extra`` keys not listed. With ``None``, a name is
+        resolved when its branch is evaluated, against the event's fields and
+        ``extra``, raising ``ValueError`` if absent.
     """
     try:
         tree = ast.parse(expr, mode="eval")

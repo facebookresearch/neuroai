@@ -4,36 +4,64 @@
 # This source code is licensed under the license found in the
 # LICENSE file in the root directory of this source tree.
 
-"""Config assembly: mode overlays, grid expansion, and experiment preparation.
+"""Config assembly: the per-experiment configs of a benchmark selection, from the YAML
+defaults, task, dataset, space and model configs, mode overlays and grids."""
 
-This module transforms base YAML configs into concrete per-experiment
-configs ready for ``BenchmarkAggregator``.
-"""
-
+import functools
 import logging
 import os
 import shutil
 import typing as tp
 from itertools import product
 from pathlib import Path
+from types import EllipsisType
 from warnings import warn
 
 import torch
 import yaml
 from exca import ConfDict
+from exca.steps import backends
 
-from neuralbench.config_manager import get_config
+# registers the config classes named in YAML configs (baselines, metrics, encoders)
+from neuralbench import baselines, external, metrics, transforms, utils  # noqa: F401
+from neuralbench.config_manager import (
+    _ensure_initialized,
+    get_config,
+    get_default_config_path,
+    resolve_cluster,
+)
 from neuralbench.registry import (
+    ALL_DOWNSTREAM_WRAPPERS,
+    BASELINE_MODELS,
+    CLASSIC_MODELS,
+    DATASET_INCOMPATIBLE_MODELS,
     DEBUG_STUDY_QUERIES,
+    DEFAULT_DOWNSTREAM_WRAPPER,
     DEFAULTS_DIR,
+    DEVICE_CLASSIC_MODELS,
+    DEVICE_LABELS,
+    DOWNSTREAM_WRAPPER_GROUPS,
+    POOLED_SOURCE,
+    _dataset_label,
+    _device_space_paths,
+    _expand_models,
     _resolve_dataset_stem,
-    _resolve_model_config_path,
+    _resolve_selection,
     _resolve_spaces,
     _resolve_task_dir,
+    _task_datasets,
     _task_variant_paths,
+    _validate_inputs,
     load_default_config,
+    load_model_config,
     load_yaml_config,
+    source_label,
+    source_studies,
 )
+from neuralset.events.study import _resolve_study
+
+if tp.TYPE_CHECKING:
+    from neuralbench.sweep import ModelKind
 
 LOGGER = logging.getLogger(__name__)
 
@@ -45,31 +73,48 @@ ModelSpec = str | dict[str, tp.Any] | None
 # Mode overlays
 # ---------------------------------------------------------------------------
 
+#: The exca steps backend that runs like each ``MapInfra.cluster`` value.
+_STEP_BACKENDS: dict[str | None, str] = {
+    None: "Cached",
+    "auto": "Auto",
+    "local": "LocalProcess",
+    "slurm": "Slurm",
+    "debug": "SubmititDebug",
+    "threadpool": "ThreadPool",
+    "processpool": "ProcessPool",
+}
+
+
+def _set_infra_cluster(config: ConfDict, key: str, cluster: str | None) -> None:
+    """Point the infra at *key* at *cluster*. A steps backend's class is its cluster: it is
+    swapped, once, for the matching class, keeping only the fields that class accepts."""
+    infra = config.get(key, {})
+    if infra is None:  # an uncached extractor
+        return
+    if "backend" not in infra:  # deprecated: MapInfra extractors
+        config[f"{key}.cluster"] = cluster
+        return
+    backend = backends.Backend(**infra).derive(backend=_STEP_BACKENDS[cluster])
+    dump = backend.model_dump(mode="json", exclude_defaults=True)
+    config[key] = {ConfDict.ops.REPLACE: True, **dump}
+
 
 def apply_cluster(config: ConfDict, cluster: str | None) -> None:
-    """Point every infra in *config* at *cluster*.
-
-    ``None`` computes in-process (exca maps it to submitit's debug executor, so
-    a job array runs inline and blocks); ``"auto"`` fans out to SLURM when one
-    is available and falls back to local otherwise.
-
-    The run and the extractor/target caches are set together: leaving a cache
-    on SLURM while the run is local, or the reverse, is never what a caller
-    means and fails confusingly on machines without a cluster.
-    """
+    """Point the run and its extractor / target caches at *cluster*, together: ``None``
+    computes in-process, ``"auto"`` on SLURM when there is one, else in-process."""
+    cluster = resolve_cluster(cluster)
     config["infra.cluster"] = cluster
     if "data" in config:
-        config["data.neuro.infra.cluster"] = cluster
+        _set_infra_cluster(config, "data.neuro.infra", cluster)
     target_cfg = config.get("data", {}).get("target", {})
     if isinstance(target_cfg, dict) and "infra" in target_cfg:
-        config["data.target.infra.cluster"] = cluster
+        _set_infra_cluster(config, "data.target.infra", cluster)
 
 
 def _apply_debug_overlay(config: ConfDict) -> None:
     """Apply debug-mode overrides: disable SLURM/W&B, reduce epochs and batches."""
     LOGGER.info("--- RUNNING IN DEBUG MODE ---")
     config["wandb_config"] = None
-    apply_cluster(config, None)
     config["infra.gpus_per_node"] = 1
     config["infra.tasks_per_node"] = 1
     config["infra.slurm_use_srun"] = False
@@ -83,22 +128,24 @@ def _apply_debug_overlay(config: ConfDict) -> None:
         }
         config["lightning_optimizer_config.scheduler"] = None
         config["data.num_workers"] = 0
-        config["data.study.source.query"] = DEBUG_STUDY_QUERIES.get(
-            config["data.study.source.name"], None
-        )
+        source = config["data.study.source"]
+        if source["name"] == POOLED_SOURCE:  # each pooled study its own subset
+            for key, study in source["steps"].items():
+                config[f"data.study.source.steps.{key}.query"] = DEBUG_STUDY_QUERIES.get(
+                    study["name"], None
+                )
+        else:
+            config["data.study.source.query"] = DEBUG_STUDY_QUERIES.get(
+                source["name"], None
+            )
 
 
 def _apply_prepare_overlay(config: ConfDict) -> None:
     """Apply prepare-mode overrides: single run to warm the preprocessing cache."""
     LOGGER.info("--- RUNNING SINGLE EXPERIMENT TO PREPARE CACHE ---")
-    apply_cluster(config, get_config().get("CLUSTER", "auto"))
     config["infra.gpus_per_node"] = 1
     config["infra.tasks_per_node"] = 1
     config["infra.slurm_use_srun"] = False
-    config["data.neuro.infra.min_samples_per_job"] = 8
-    target_cfg = config.get("data", {}).get("target", {})
-    if isinstance(target_cfg, dict) and "infra" in target_cfg:
-        config["data.target.infra.min_samples_per_job"] = 8
     if "trainer_config" in config:
         config["trainer_config"] = {
             "n_epochs": 1,
@@ -109,14 +156,115 @@ def _apply_prepare_overlay(config: ConfDict) -> None:
         config["wandb_config.name"] = "prepare"
 
 
-def _download_dataset(config: ConfDict) -> None:
-    """Download the study dataset without running experiments."""
+def _apply_mode_cluster(
+    config: ConfDict,
+    *,
+    debug: bool,
+    prepare: bool,
+    cluster: str | None | EllipsisType = ...,
+) -> None:
+    """Point *config* at its final cluster, once, after the mode overlays.
+
+    *cluster* defaults to ``CLUSTER`` with *prepare*, to in-process with *debug*,
+    and otherwise leaves *config* as it is.
+    """
+    if cluster is ...:
+        if not (debug or prepare):
+            return
+        cluster = get_config().get("CLUSTER", "auto") if prepare else None
+    apply_cluster(config, cluster)
+
+
+_DOCS = "https://facebookresearch.github.io/neuroai/stable/neuralbench/"
+_MANUAL_DOWNLOAD_DOCS = f"{_DOCS}run_benchmark.html#manual-download-datasets"
+
+
+def _download_dataset(config: ConfDict, skip_errors: bool = False) -> bool:
+    """Download the study (or each pooled study) of *config*; with *skip_errors*, a
+    failure (typically a manual step) is logged instead of raised. Returns whether
+    every study downloaded."""
     LOGGER.info("--- DOWNLOADING DATASET ---")
     import neuralset as ns
 
-    study_dict = dict(config["data"]["study"]["source"])
-    study_dict["path"] = Path(study_dict["path"]) / study_dict["name"]
-    ns.Study(**study_dict).download()
+    downloaded = True
+    for study_dict in source_studies(config["data"]["study"]["source"]):
+        study_dict["path"] = Path(study_dict["path"]) / study_dict["name"]
+        try:
+            study = ns.Study(**study_dict)
+            # a study may file itself one level down (MOABB: DATA_DIR/moabb/<name>)
+            if study.path.parent.parent.is_dir():
+                study.path.parent.mkdir(exist_ok=True)
+            study.download()
+        except Exception as error:
+            if not skip_errors:
+                raise
+            LOGGER.warning(
+                "Skipping %s (%s), %s: %s (datasets with a manual step: %s)",
+                study_dict["name"],
+                config.get("task_name"),
+                type(error).__name__,
+                error,
+                _MANUAL_DOWNLOAD_DOCS,
+            )
+            downloaded = False
+    return downloaded
+
+
+class UnreleasedDatasetError(ImportError):
+    """Every selected dataset reads a study that no installed package defines."""
+
+
+def _study_defined(name: str) -> bool:
+    """Whether an installed package defines the study *name* (neuralset's lookup)."""
+    try:
+        return _resolve_study(name) is not None
+    except ImportError as error:
+        if error.name is not None:  # a study module failed to import: not a missing study
+            raise
+        return False
+
+
+def _drop_unreleased(
+    device: str, selection: dict[str, list[str | None]]
+) -> dict[str, list[str | None]]:
+    """*selection* without the datasets whose study no installed package defines, i.e.
+    whose loader is not released yet: one warning lists them, an error if none is left."""
+    defined = functools.cache(_study_defined)
+    kept: dict[str, list[str | None]] = {}
+    dropped: list[tuple[str, str]] = []
+    for task_name, datasets in selection.items():
+        pairs = _task_datasets(device, task_name)
+        studies = {stem: name.split("+") for name, stem in pairs}  # pooled: A+B
+        for dataset in datasets:
+            stem = dataset  # None (the default) or a stem, as suites and "all" give them
+            if dataset is not None and dataset not in studies:  # a study name
+                stem = _resolve_dataset_stem(device, task_name, dataset)
+            missing = [name for name in studies[stem] if not defined(name)]
+            if missing:
+                dropped.append((task_name, "+".join(missing)))
+            else:
+                kept.setdefault(task_name, []).append(dataset)
+    if not dropped:
+        return selection
+    bench = f"NeuralBench-{DEVICE_LABELS.get(device, device.upper())}"
+    see = f"see {_DOCS}run_benchmark.html#tasks-datasets-and-suites"
+    if not kept and len(dropped) == 1:
+        ((task_name, study_name),) = dropped
+        if not task_name.startswith("_"):  # an unvalidated task has no page
+            see = f"see {_DOCS}tasks/{device}/{task_name}.html"
+        raise UnreleasedDatasetError(
+            f"{bench} task {task_name!r}: its dataset {study_name} is not released yet "
+            f"(its loader is not in the installed packages); {see}"
+        )
+    items = ", ".join(f"{task_name} ({study_name})" for task_name, study_name in dropped)
+    message = (
+        f"{bench} dataset(s) not released yet (their loaders are not in the installed "
+        f"packages): {items}; {see}"
+    )
+    if not kept:
+        raise UnreleasedDatasetError(message)
+    warn(f"Skipping {len(dropped)} {message}")
+    return kept
 
 
 # ---------------------------------------------------------------------------
@@ -130,12 +278,8 @@ def merge_task_config(
     dataset: str | None = None,
     base: ConfDict | None = None,
 ) -> ConfDict:
-    """Layer a task config, and an optional dataset variant, over the base defaults.
-
-    *base* defaults to ``defaults/config.yaml`` overlaid with *device*'s
-    defaults; callers pass their own copy of it when it already carries
-    run-level overrides (checkpoint, W&B).
-    """
+    """Layer a task config, and an optional dataset variant, over *base*, by default
+    :func:`~neuralbench.registry.load_default_config`."""
     config = ConfDict(load_default_config(device)) if base is None else base.copy()
     task_config_fname = _resolve_task_dir(device, task_name) / "config.yaml"
     config.update(load_yaml_config(task_config_fname))
@@ -147,10 +291,8 @@ def merge_task_config(
 def _merge_dataset_config(
     config: ConfDict, device: str, task_name: str, dataset: str
 ) -> None:
-    """Layer the ``datasets/`` variant that *dataset* selects over *config*, in place.
-
-    The task's default study selects no variant and leaves *config* unchanged.
-    """
+    """Layer the ``datasets/`` variant that *dataset* selects over *config*, in place
+    (none for the task's default study)."""
     stem = _resolve_dataset_stem(device, task_name, dataset)
     if stem is None:
         return
@@ -161,17 +303,43 @@ def _merge_dataset_config(
     # =replace= may wipe source; restore default path/infra
     for k, v in source_defaults.items():
         config["data.study.source"].setdefault(k, v)
+    label = _dataset_label(device, task_name, dataset)
+    if label != source_label(config["data.study.source"]):
+        config["dataset_name"] = label
+
+
+def _carry_neuro_offset(
+    config: ConfDict, variant: ConfDict, overlay: dict[str, tp.Any]
+) -> None:
+    """Give a space that replaces ``data.neuro`` the task's delay (an ``FmriPipeline``'s
+    crop offset) and ``allow_missing``, unless the space sets them."""
+    own = ConfDict(overlay).flat()
+    if not own.get("data.neuro.=replace="):
+        return
+    key = "data.neuro.offset"
+    if variant.get("data.neuro.name") == "FmriPipeline":
+        key = "data.neuro.pipeline.crop.offset"
+    carried = {key: config.get("data.neuro.offset")}
+    carried["data.neuro.allow_missing"] = config.get("data.neuro.allow_missing")
+    for name, value in carried.items():
+        if value is not None and name not in own:
+            variant[name] = value
 
 
 def _space_variants(
-    config: ConfDict, device: str, task_name: str, spaces: list[str | None] | None
+    config: ConfDict,
+    device: str,
+    task_name: str,
+    spaces: list[str | None] | None,
+    dataset_variant: bool = False,
 ) -> dict[str | None, ConfDict]:
     """Split *config* into one config per ``space_name`` it runs in.
 
-    Pops the model's ``default_space`` (used when *spaces* is ``None``) and
-    ``compatible_spaces``, and the dataset's ``available_spaces``.  ``None`` and
-    *config*'s own ``space_name`` both select *config* unchanged; other spaces
-    layer their ``spaces/`` file over it.
+    Pops the dataset's ``default_space`` (what ``None`` selects) and
+    ``available_spaces`` (the shared spaces it offers) and the model's
+    ``compatible_spaces``. The task's own ``spaces/`` files, written for its default
+    study, are not offered to a ``datasets/`` variant (*dataset_variant*). A space's
+    file (the task's, else ``defaults/<device>/spaces/``) is layered over *config*.
     """
     default_space = config.pop("default_space", None)
     compatible = config.pop("compatible_spaces", None)
@@ -180,29 +348,40 @@ def _space_variants(
     available = config.pop("available_spaces", None)
     if spaces is None:
         spaces = [None]
-        if default_space is not None:
-            spaces = _resolve_spaces(device, task_name, default_space)
-    base = config.get("space_name")
-    named = [s for s in spaces if s is not None and s != base]
-    if named and available is None:
-        raise ValueError(
-            f"Space(s) {named} requested, but the dataset config of "
-            f"{device}/{task_name} does not declare available_spaces"
-        )
+    named = [s for s in spaces if s is not None and s != default_space]
+    task_files = (
+        {} if dataset_variant else _task_variant_paths(device, task_name, "spaces")
+    )
+    space_files = {**_device_space_paths(device), **task_files}
+    declared = available is not None
+    available = list(task_files) + [s for s in available or [] if s not in task_files]
     unavailable = sorted(s for s in named if s not in available)
     if unavailable:
-        study = config["data.study.source.name"]
-        warn(f"Skipping space(s) {unavailable}, not available for {study}")
+        # undeclared, the only unavailable spaces are shared ones the task never listed
+        if declared:
+            study = source_label(config["data.study.source"])
+            warn(f"Skipping space(s) {unavailable}, not available for {study}")
         spaces = [s for s in spaces if s not in unavailable]
     variants: dict[str | None, ConfDict] = {}
     for space in spaces:
-        if space is None or space == base:
-            variants.setdefault(base, config)
+        if space is None:
+            space = default_space
+        if space in variants:
+            continue
+        if space is None:
+            variants[space] = config
             continue
         variant = config.copy()
-        variant.update(
-            load_yaml_config(_task_variant_paths(device, task_name, "spaces")[space])
-        )
+        if space in space_files:
+            overlay = load_yaml_config(space_files[space])
+            variant.update(overlay)
+            _carry_neuro_offset(config, variant, overlay)
+        if "filter_fmri_space" not in variant["data.study"]:
+            raise ValueError(
+                f"Space {space!r} of {device}/{task_name} does not say which fMRI "
+                "volume it reads: add a filter_fmri_space QueryEvents study step to "
+                "the task config.yaml or datasets/<Study>.yaml"
+            )
         variant["space_name"] = space
         variants[space] = variant
     # an unlabelled base config is not gated
@@ -216,100 +395,45 @@ def _space_variants(
     return {s: c for s, c in variants.items() if s not in skipped}
 
 
-# ---------------------------------------------------------------------------
-# Grid expansion
-# ---------------------------------------------------------------------------
-
-
 def _expand_grid(
-    config: ConfDict,
-    grid: ConfDict,
-    device: str,
-    task_name: str,
-    use_task_grid: bool,
-    prepare: bool,
-    debug: bool = False,
-    quiet: bool = False,
+    config: ConfDict, grid: ConfDict, device: str, short_run: bool = False
 ) -> list[ConfDict]:
-    """Expand the grid into a list of concrete experiment configs."""
-    if not quiet:
-        LOGGER.info("--- GRID CONFIGURATION ---")
-    if use_task_grid and not prepare and not debug:
-        if not quiet:
-            LOGGER.info("--- USING TASK-SPECIFIC GRID ---")
-        task_grid_fname = _resolve_task_dir(device, task_name) / "grid.yaml"
-        task_grid = load_yaml_config(task_grid_fname)
-        grid.update(task_grid)
+    """One config per point of *grid* over *config*, and per ``_adaptation_overlay``."""
+    from neuralbench.sweep import resolve_task_levels
 
     flat_grid = grid.flat()
-    if not quiet:
-        LOGGER.info("Grid:\n%s", yaml.dump(flat_grid, default_flow_style=None).rstrip())
-    grid_product = list(
-        dict(zip(flat_grid.keys(), v)) for v in product(*flat_grid.values())
-    )
-
+    # multi-key presets, merged whole: flattening them would drop their =replace= keys
+    flat_grid.pop("_adaptation_overlay", None)
+    overlays = grid.get("_adaptation_overlay", [None])
     configs = []
-    for params in grid_product:
+    for values, overlay in product(product(*flat_grid.values()), overlays):
         updated_config = config.copy()
-        # a multi-key preset, not a config key: merge whole, not per-axis
-        overlay = params.pop("_adaptation_overlay", None)
-        updated_config.update(params)
+        updated_config.update(dict(zip(flat_grid, values)))
         if overlay is not None:
             updated_config.update(overlay)
-            # re-null: debug's short run is under OneCycleLR warmup (pct_start div-by-zero)
-            if debug:
+            # re-null: the short debug / prepare runs end inside OneCycleLR's warmup
+            # (pct_start div-by-zero) and before TwoPhaseCosine's unfreeze step
+            if short_run:
                 updated_config["lightning_optimizer_config.scheduler"] = None
+        resolve_task_levels(updated_config, config, device)
         configs.append(updated_config)
-
     return configs
 
 
-# ---------------------------------------------------------------------------
-# Single-task and multi-task config preparation
-# ---------------------------------------------------------------------------
-
-
-def _prepare_single_task_config(
-    config: ConfDict,
-    grid: ConfDict,
-    device: str,
-    task_name: str,
-    use_task_grid: bool,
-    debug: bool,
-    force: bool,
-    prepare: bool,
-    download: bool,
-    dataset_name: str | None = None,
-    quiet: bool = False,
-    retry: bool = False,
-    max_neuro_hours_per_epoch: float | None = None,
-) -> list[ConfDict]:
-    """Assemble experiment configs for a single task, applying mode overlays and grid expansion."""
-    config["task_name"] = task_name
-    if config.get("wandb_config") is not None:
-        config["wandb_config.group"] = f"{device}/{task_name}"
-
-    if max_neuro_hours_per_epoch is not None and "data" in config:
-        config["max_neuro_hours_per_epoch"] = max_neuro_hours_per_epoch
-    if debug:
-        _apply_debug_overlay(config)
-    if force:
-        if not quiet:
-            LOGGER.info("--- USING INFRA.MODE=FORCE ---")
-        config["infra.mode"] = "force"
-    elif retry:
-        if not quiet:
-            LOGGER.info("--- USING INFRA.MODE=RETRY ---")
-        config["infra.mode"] = "retry"
-    if prepare:
-        _apply_prepare_overlay(config)
-    if download:
-        _download_dataset(config)
-        return [config]
-
-    return _expand_grid(
-        config, grid, device, task_name, use_task_grid, prepare, debug=debug, quiet=quiet
-    )
+def _set_window_samples(config: ConfDict) -> None:
+    """Give FmriMlp, which reads a fixed number of samples per window, the window's count at
+    a fixed fMRI rate: ``round(data.duration * rate)``. At native rates it keeps
+    ``brain_model_config.n_repetition_times``, a task's count at its TR."""
+    if config.get("brain_model_config.name") != "FmriMlp":
+        return
+    key = "data.neuro.frequency"
+    if config.get("data.neuro.name") == "FmriPipeline":
+        key = "data.neuro.pipeline.resample.frequency"
+    rate = config.get(key)
+    if isinstance(rate, int | float) and rate > 0:
+        config["brain_model_config.n_repetition_times"] = round(
+            config["data.duration"] * rate
+        )
 
 
 def prepare_task_configs(
@@ -328,19 +452,26 @@ def prepare_task_configs(
     quiet: bool = False,
     retry: bool = False,
     max_neuro_hours_per_epoch: float | None = None,
+    cluster: str | None | EllipsisType = ...,
+    skip_download_errors: bool = False,
 ) -> list[ConfDict]:
-    """Run a specific neuralbench task with given configuration."""
+    """The configs of *task_name* over *config*, per model, dataset, space and *grid*
+    point; arguments as for :func:`build_experiment_configs`."""
     if not quiet:
         LOGGER.info("=== PREDICTING %s FROM %s ===", task_name, device)
-
-    if datasets is None:
-        datasets = [None]
-
+    task_grid = _resolve_task_dir(device, task_name) / "grid.yaml"
+    if use_task_grid and not (debug or prepare) and task_grid.exists():
+        grid = grid.copy()  # the caller's grid serves its other tasks too
+        grid.update(load_yaml_config(task_grid))
+    if not quiet:
+        LOGGER.info("Grid:\n%s", yaml.dump(grid.flat(), default_flow_style=None).rstrip())
     config = merge_task_config(device, task_name, base=config)
 
     configs = []
     for model in models:
         exp_config = config.copy()
+        model_spaces = spaces
+        model_positions = None
         if model is not None:
             # A dict is an inline config: out-of-tree models reach the
             # benchmark through neuralbench.evaluate and have no models/*.yaml.
@@ -348,57 +479,147 @@ def prepare_task_configs(
                 model_config = model
                 label = model.get("brain_model_name", "inline config")
             else:
-                model_config = load_yaml_config(_resolve_model_config_path(model)) or {}
+                model_config = load_model_config(model)
                 label = model
-            if "compatible_spaces" not in model_config and _task_variant_paths(
-                device, task_name, "spaces"
-            ):
+            if "compatible_spaces" not in model_config and config.get("default_space"):
                 raise ValueError(
                     f"Model {label!r} must declare compatible_spaces (a list, or "
                     f"'all') to run on {device}/{task_name}, which defines spaces"
                 )
             if not quiet:
                 LOGGER.info("--- USING MODEL %s ---", label)
-            exp_config.update(model_config)
+            # a model's default_space overrides the dataset's but, like any
+            # requested space, only runs where the dataset offers it
+            model_default = model_config.get("default_space")
+            if spaces is None and model_default is not None:
+                model_spaces = _resolve_spaces(device, task_name, model_default)
+            exp_config.update(
+                {k: v for k, v in model_config.items() if k != "default_space"}
+            )
+            model_positions = ConfDict(model_config).get("data.channel_positions")
 
-        for dataset_name in datasets:
+        for dataset_name in datasets or [None]:
             dataset_exp_config = exp_config.copy()
             if dataset_name is not None:
                 if not quiet:
                     LOGGER.info("~~~ USING DATASET: %s ~~~", dataset_name)
                 _merge_dataset_config(dataset_exp_config, device, task_name, dataset_name)
+            if isinstance(model, str) and device in DATASET_INCOMPATIBLE_MODELS:
+                study = dataset_exp_config.get("data.study.source.name")
+                if model in DATASET_INCOMPATIBLE_MODELS[device].get(study, ()):
+                    warn(f"Skipping model {model!r} on {study}, which it cannot read")
+                    continue
+            if model_positions is not None and _has_no_positions(
+                config, device, task_name, dataset_name
+            ):
+                dataset_exp_config["data.channel_positions"] = _zero_positions(
+                    device, model_positions
+                )
 
-            variants = _space_variants(dataset_exp_config, device, task_name, spaces)
-            for space_name, space_exp_config in variants.items():
+            is_variant = dataset_name is not None and (
+                _resolve_dataset_stem(device, task_name, dataset_name) is not None
+            )
+            variants = _space_variants(
+                dataset_exp_config,
+                device,
+                task_name,
+                model_spaces,
+                dataset_variant=is_variant,
+            )
+            for space_name, cell in variants.items():
                 if space_name is not None and not quiet:
                     LOGGER.info("~~~ USING SPACE: %s ~~~", space_name)
-                configs.extend(
-                    _prepare_single_task_config(
-                        space_exp_config,
-                        grid,
-                        device,
-                        task_name,
-                        use_task_grid,
-                        debug,
-                        force,
-                        prepare,
-                        download,
-                        dataset_name,
-                        quiet=quiet,
-                        retry=retry,
-                        max_neuro_hours_per_epoch=max_neuro_hours_per_epoch,
-                    )
-                )
+                # run-level settings, after the model / dataset / space overlays
+                cell["task_name"] = task_name
+                _set_window_samples(cell)
+                if cell.get("wandb_config") is not None:
+                    cell["wandb_config.group"] = f"{device}/{task_name}"
+                if max_neuro_hours_per_epoch is not None:
+                    cell["max_neuro_hours_per_epoch"] = max_neuro_hours_per_epoch
+                if debug:
+                    _apply_debug_overlay(cell)
+                if force or retry:
+                    cell["infra.mode"] = "force" if force else "retry"
+                if prepare:
+                    _apply_prepare_overlay(cell)
+                _apply_mode_cluster(cell, debug=debug, prepare=prepare, cluster=cluster)
+                if not download:
+                    configs.extend(_expand_grid(cell, grid, device, debug or prepare))
+                elif _download_dataset(cell, skip_download_errors):
+                    configs.append(cell)
 
     return configs
 
 
+def _has_no_positions(
+    config: ConfDict, device: str, task_name: str, dataset: str | None
+) -> bool:
+    """Whether a task (and its *dataset* variant) sets no channel positions, before
+    any model config: ``channel_positions: null``, e.g. no optode positions."""
+    task_config = config.copy()
+    if dataset is not None:
+        _merge_dataset_config(task_config, device, task_name, dataset)
+    return task_config.get("data.channel_positions") is None
+
+
+def _zero_positions(device: str, model_positions: tp.Mapping[str, tp.Any]) -> dict:
+    """The channel positions a model reading them gets on a dataset without any
+    (``channel_positions: null``): its extractor over *device*'s defaults, every
+    missing position read as 0, as NB-iEEG reads its contacts without one."""
+    positions = ConfDict(load_default_config(device)).get("data.channel_positions")
+    merged = ConfDict({"positions": dict(positions or {})})
+    merged.update({"positions": dict(model_positions)})
+    return {**merged["positions"], "zero_unknown": True, "unknown_recordings": True}
+
+
+def _adapt_to_model(config: ConfDict, device: str) -> list[ConfDict]:
+    """*config* as its brain model config class adapts it, if the class defines an
+    ``adapt_neuralbench_config(config) -> list[ConfDict]`` classmethod: e.g. a model
+    that builds from a checkpoint itself takes ``--checkpoint``
+    (``pretrained_weights_fname``) into its own config, one config per checkpoint.
+    The degradation steps of a sweep follow the adapted extractor."""
+    from neuralbench.sweep import follow_extractor
+    from neuraltrain.models.base import BaseModelConfig
+
+    name = config.get("brain_model_config.name")
+    model_class = BaseModelConfig._get_discriminated_subclasses().get(name)
+    adapt = getattr(model_class, "adapt_neuralbench_config", None)
+    if adapt is None:
+        return [config]
+    cells = adapt(config)
+    for cell in cells:
+        follow_extractor(cell, device)
+    return cells
+
+
 def _adapts_a_backbone(model: str) -> bool:
     """Whether *model*'s config describes how to adapt a pretrained backbone."""
-    from neuralbench.registry import _resolve_model_config_path
+    config = load_model_config(model)
+    wrapper = config.get("downstream_model_wrapper") or {}
+    # null (dummy), or setting nothing but the channel adapter (simpleconv_time_agg
+    # on iEEG): no backbone; null-valued keys don't count
+    return any(v is not None for k, v in wrapper.items() if k != "channel_adapter_config")
 
-    config = load_yaml_config(_resolve_model_config_path(model)) or {}
-    return "downstream_model_wrapper" in config
+
+def _model_kind(model: ModelSpec) -> "ModelKind":
+    """Whether *model* adapts a pretrained backbone, is trained from scratch, or is a
+    baseline; an inline config (an out-of-tree model) is a backbone, as for ``-w``."""
+    if isinstance(model, dict):
+        return "foundation"
+    if model is None:
+        return "task_specific"
+    if model in BASELINE_MODELS:  # every device's baselines
+        return "baseline"
+    return "foundation" if _adapts_a_backbone(model) else "task_specific"
+
+
+def _cannot_lora(config: ConfDict) -> bool:
+    """Whether *config* sets LoRA but no target modules: ``DownstreamWrapper`` raises."""
+    wrapper = config.get("downstream_model_wrapper") or {}
+    lora = wrapper.get("lora_config")
+    return lora is not None and not (
+        lora.get("target_modules") or wrapper.get("lora_target_modules")
+    )
 
 
 def build_experiment_configs(
@@ -418,38 +639,25 @@ def build_experiment_configs(
     prepare: bool = False,
     download: bool = False,
     quiet: bool = False,
+    cluster: str | None | EllipsisType = ...,
+    sweep: list[str] | None = None,
 ) -> list[ConfDict]:
-    """Assemble one experiment config per (task, dataset, space, model, grid point).
+    """One experiment config per (task, dataset, space, model, grid point), for
+    :func:`neuralbench.cli.run_benchmark` and :mod:`neuralbench.evaluate`.
 
-    The single home for turning benchmark selections into configs, shared by
-    :func:`neuralbench.cli.run_benchmark` and
-    :mod:`neuralbench.evaluate`.  *model* is a registered name (or ``"all"``
-    and friends) as on the CLI, or an already-loaded config dict for a model
-    with no ``models/*.yaml`` -- see :mod:`neuralbench.evaluate`.
-
-    Arguments mirror :func:`neuralbench.cli.run_benchmark`; see its docstring.
+    Arguments are those of :func:`~neuralbench.cli.run_benchmark`, except that *model*
+    may also be the config dict of a model with no ``models/*.yaml``, and *cluster*,
+    when given, is where every config runs instead of the mode's default.
     """
-    from neuralbench.config_manager import _ensure_initialized
-    from neuralbench.registry import (
-        ALL_DOWNSTREAM_WRAPPERS,
-        _expand_models,
-        _resolve_datasets,
-        _resolve_tasks,
-        _validate_inputs,
-    )
-
     _ensure_initialized()
     inline_model = model if isinstance(model, dict) else None
     _validate_inputs(device, task, None if inline_model else model, downstream_wrapper)  # type: ignore[arg-type]
-    _warn_slurm_partition(debug, prepare=prepare, download=download)
+    if not (debug or prepare or download):
+        _warn_slurm_partition()
     _warn_unsupported_gpu()
 
     config = ConfDict(load_default_config(device))
-    # A blank W&B host means logging is off for the whole pipeline (mirrors
-    # the debug-mode overlay).
-    wandb_cfg = config.get("wandb_config")
-    host = wandb_cfg.get("host") if isinstance(wandb_cfg, dict) else None
-    if not host:
+    if not (config.get("wandb_config") or {}).get("host"):  # a blank host: no W&B
         config["wandb_config"] = None
 
     grid_conf = ConfDict(load_yaml_config(DEFAULTS_DIR / "grid.yaml"))
@@ -459,70 +667,94 @@ def build_experiment_configs(
     if checkpoint is not None:
         config["pretrained_weights_fname"] = checkpoint
 
-    overlays: list[dict[str, tp.Any]] | None = None
-    if downstream_wrapper is not None:
-        wrappers = (
-            [downstream_wrapper]
-            if isinstance(downstream_wrapper, str)
-            else list(downstream_wrapper)
-        )
-        if wrappers == ["all"]:
-            wrappers = list(ALL_DOWNSTREAM_WRAPPERS.keys())
-        overlays = [ALL_DOWNSTREAM_WRAPPERS[name] for name in wrappers]
+    selected = (
+        DEFAULT_DOWNSTREAM_WRAPPER if downstream_wrapper is None else downstream_wrapper
+    )
+    wrappers = [selected] if isinstance(selected, str) else list(selected)
+    names = [n for w in wrappers for n in DOWNSTREAM_WRAPPER_GROUPS.get(w, [w])]
+    overlays = [ALL_DOWNSTREAM_WRAPPERS[name] for name in dict.fromkeys(names)]
 
-    tasks = _resolve_tasks(device, task)
+    selection = _drop_unreleased(device, _resolve_selection(device, task, dataset))
+
+    # each degradation axis is its own grid fragment, not crossed with the others; a
+    # sensitivity axis derives its levels from the default configs, which it runs too
+    sweep_grids: list[ConfDict | None] = [None]
+    sensitivity: list[str] = []
+    if sweep:
+        from neuralbench.sweep import (
+            SEEDS,
+            axis_kind,
+            expand_axes,
+            load_axis,
+            load_sweep_grid,
+        )
+
+        axes = expand_axes(sweep)
+        sensitivity = [a for a in axes if axis_kind(a) == "sensitivity"]
+        for axis in sensitivity:
+            devices = load_axis(axis).get("devices")
+            if devices is not None and device not in devices:
+                raise ValueError(f"Sweep axis {axis!r} is for {devices}, not {device!r}")
+        degradation = [a for a in axes if a not in sensitivity]
+        grids = [load_sweep_grid(axis) for axis in degradation]
+        if not (prepare or debug):  # which keep one seed
+            for axis_grid in grids:
+                axis_grid["seed"] = list(SEEDS)
+        sweep_grids = list(grids)
+        if sensitivity:
+            sweep_grids.insert(0, None)
 
     configs: list[ConfDict] = []
-    task_iter: tp.Iterable[str] = tasks
-    if prepare and len(tasks) > 1:
+    # downloading several datasets: one needing a manual step is skipped, not fatal
+    many_downloads = download and sum(len(d) for d in selection.values()) > 1
+    task_iter: tp.Iterable[str] = selection
+    if prepare and len(selection) > 1:
         from tqdm import tqdm
 
-        task_iter = tqdm(tasks, desc="Preparing tasks")
+        task_iter = tqdm(selection, desc="Preparing tasks")
 
     for task_name in task_iter:
-        # Resolve models per-task so the `all` / `all_baseline` aliases pick
-        # only the task-appropriate sklearn baseline (via FEATURE_BASED_BY_TASK)
-        # instead of launching every pipeline on every task.
+        # per task: all_baseline runs the task's own sklearn pipeline
         models: list[ModelSpec] = (
-            [inline_model]
-            if inline_model is not None
-            else list(_expand_models(model, device=device, task_name=task_name))  # type: ignore[arg-type]
+            [model]
+            if model is None or isinstance(model, dict)
+            else list(_expand_models(model, device, task_name))
         )
-        datasets = _resolve_datasets(device, task_name, dataset)
+        datasets = selection[task_name]
         spaces = None if space is None else _resolve_spaces(device, task_name, space)
-        # adaptation needs a pretrained backbone: the rest get an overlay-free grid
-        model_groups: list[tuple[ConfDict, list[ModelSpec]]]
-        if overlays is not None:
-            # An out-of-tree model is a backbone by assumption: it has no
-            # models/*.yaml to say so, but adaptation is exactly why it is
-            # being run.
-            backbones = {
-                m for m in models if isinstance(m, str) and _adapts_a_backbone(m)
-            }
-            inline = inline_model is not None
-            adapted = [m for m in models if inline or m in backbones]
-            other_models = [m for m in models if not inline and m not in backbones]
-            if not adapted:
-                LOGGER.warning(
-                    "Adaptation wrappers requested (-w) but no selected model "
-                    "adapts a pretrained backbone for task %r; running without "
-                    "adaptation.",
-                    task_name,
-                )
-            model_groups = []
-            if adapted:
-                adapted_grid = grid_conf.copy()
-                adapted_grid["_adaptation_overlay"] = overlays
-                model_groups.append((adapted_grid, adapted))
-            if other_models:
-                model_groups.append((grid_conf, other_models))
-        else:
-            model_groups = [(grid_conf, models)]
-        for group_grid, group_models in model_groups:
-            configs.extend(
-                prepare_task_configs(
+        # adaptation needs a pretrained backbone, which an out-of-tree model is assumed
+        # to be: the other models get an overlay-free grid
+        backbones = {m for m in models if isinstance(m, str) and _adapts_a_backbone(m)}
+        if downstream_wrapper is None:
+            # without -w, classic models keep their YAML read-out
+            backbones -= set(DEVICE_CLASSIC_MODELS.get(device, CLASSIC_MODELS))
+        adapted: list[ModelSpec] = [
+            m for m in models if isinstance(m, dict) or m in backbones
+        ]
+        other_models = [m for m in models if m not in adapted]
+        if not adapted and downstream_wrapper is not None:
+            LOGGER.warning(
+                "Adaptation wrappers requested (-w) but no selected model "
+                "adapts a pretrained backbone for task %r; running without "
+                "adaptation.",
+                task_name,
+            )
+        model_groups: list[tuple[ConfDict, list[ModelSpec]]] = []
+        if adapted:
+            adapted_grid = grid_conf.copy()
+            adapted_grid["_adaptation_overlay"] = overlays
+            model_groups.append((adapted_grid, adapted))
+        if other_models:
+            model_groups.append((grid_conf, other_models))
+        for (group_grid, group_models), sweep_grid in product(model_groups, sweep_grids):
+            run_grid = group_grid.copy()
+            if sweep_grid is not None:
+                run_grid.update(sweep_grid)
+
+            def task_configs(models: list[ModelSpec]) -> list[ConfDict]:
+                return prepare_task_configs(
                     config.copy(),
-                    group_grid,
+                    run_grid,
                     device,
                     task_name,
                     grid,
@@ -530,40 +762,50 @@ def build_experiment_configs(
                     force,
                     prepare,
                     download,
-                    group_models,
+                    models,
                     datasets,
                     spaces,
                     quiet=quiet,
                     retry=retry,
                     max_neuro_hours_per_epoch=max_neuro_hours_per_epoch,
+                    cluster=cluster,
+                    skip_download_errors=many_downloads,
                 )
+
+            if sweep_grid is not None or not sensitivity:
+                configs.extend(task_configs(group_models))
+                continue
+            # the default point, then each sensitivity axis's levels, model by model
+            from neuralbench.sweep import sensitivity_configs
+
+            for m in group_models:
+                default = task_configs([m])
+                configs.extend(default)
+                name = m if isinstance(m, str) else None
+                for axis in sensitivity:
+                    configs.extend(
+                        sensitivity_configs(axis, default, _model_kind(m), name)
+                    )
+    if not download:
+        configs = [c for config in configs for c in _adapt_to_model(config, device)]
+    if inline_model is None:  # evaluate's overrides may name an inline model's targets
+        skipped = [c for c in configs if _cannot_lora(c)]
+        if skipped:
+            LOGGER.info(
+                "Skipping %d LoRA configs of %s: no lora_target_modules",
+                len(skipped),
+                sorted({c["brain_model_config.name"] for c in skipped}),
             )
-    if tasks and not configs:
+            configs = [c for c in configs if not _cannot_lora(c)]
+    if selection and not configs:
         raise ValueError("No experiment left for this selection; see the warnings above.")
     return configs
 
 
-# ---------------------------------------------------------------------------
-# SLURM warning
-# ---------------------------------------------------------------------------
-
-
-def _warn_slurm_partition(
-    debug: bool, *, prepare: bool = False, download: bool = False
-) -> None:
-    """Warn when SLURM is detected but no partition is configured.
-
-    Skipped when the run does not actually submit jobs (``debug``,
-    ``prepare``, ``download``, or ``CLUSTER`` forcing local execution).  The
-    warning surfaces the resolved config path, honoring the
-    ``NEURALBENCH_CONFIG`` environment variable.
-    """
-    from neuralbench.config_manager import get_default_config_path
-
-    if debug or prepare or download:
-        return
+def _warn_slurm_partition() -> None:
+    """Warn when SLURM is detected, jobs would be submitted to it (``CLUSTER`` is not
+    null) and no partition is configured."""
     config = get_config()
-    # CLUSTER=null forces fully local execution, so no SLURM jobs are submitted.
     if config.get("CLUSTER", "auto") is None:
         return
     if not config.get("SLURM_PARTITION") and shutil.which("srun") is not None:
@@ -572,15 +814,11 @@ def _warn_slurm_partition(
         )
         warn(
             "SLURM is available on this machine but SLURM_PARTITION is not set "
-            f"in your neuralbench config ({config_path}). Non-debug runs will "
-            f"fail when submitting jobs. Either set SLURM_PARTITION in "
-            f'{config_path}, set "CLUSTER": null to run locally, or use --debug.'
+            f"in your neuralbench config ({config_path}): training jobs go to the "
+            "cluster's default partition and QOS. Set SLURM_PARTITION (and "
+            f"SLURM_QOS or SLURM_ACCOUNT if your cluster needs them) in {config_path}, "
+            'set "CLUSTER": null to run locally, or use --debug.'
         )
-
-
-# ---------------------------------------------------------------------------
-# GPU capability warning
-# ---------------------------------------------------------------------------
 
 
 def _warn_unsupported_gpu() -> None:

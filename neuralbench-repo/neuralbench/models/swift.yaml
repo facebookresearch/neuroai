@@ -1,0 +1,21 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
+# SwiFT reads the mni6_96 space (MNI6 volumes at 96³, 1 Hz); each task window is padded with
+# its mean to the checkpoint's 20 frames.
+default_space: mni6_96
+compatible_spaces: [mni6_96]
+data:
+  batch_size: 16  # one (96, 96, 96, 20) float32 clip is 71 MB
+brain_model_config:
+  =replace=: true
+  name: NtSwift
+downstream_model_wrapper:
+  aggregation: mean
+  # model.layers.*.blocks.*.attn.{qkv,proj}
+  lora_target_modules:
+    - qkv
+    - attn.proj

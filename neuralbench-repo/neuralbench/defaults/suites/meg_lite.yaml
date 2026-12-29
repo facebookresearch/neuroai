@@ -1,0 +1,36 @@
+# Selected among the default datasets of the NeuralBench-MEG-Extended grid, without its unvalidated items (19 models, 35 items)
+name: NeuralBench-MEG-Lite
+version: '1.0'
+device: meg
+description: 'One default dataset per task category: the one whose normalized scores are closest
+  to the category''s Extended benchmark score across 15 reference models. Spearman rho with the
+  Extended global score: 0.968 (0.942 on held-out models). Selected with python -m neuralbench.lite.'
+evals:
+- task: image
+  dataset: Zhang2025LargeMeg
+  category: Vision
+- task: mismatch_negativity
+  dataset: AlRoumi2023BrainMeg
+  category: Audition & language
+- task: reaction_time
+  dataset: LarsonPrior2013AddingWorkingMemory
+  category: Motor
+- task: feedback_valence
+  dataset: Pirrung2025Hypoactivation
+  category: Executive function
+- task: mental_imagery
+  dataset: Rathee2021Magnetoencephalography
+  category: States
+- task: depression_diagnosis
+  dataset: Pirrung2025Hypoactivation
+  category: Clinical
+- task: age
+  dataset: McNabb2025Wand
+  category: Traits
+selection:
+  criterion: closeness
+  reference_models: 15
+  excluded_models:
+  - REVE (EEG positions)
+  max_minutes: 60.0
+  core: true

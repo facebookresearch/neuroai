@@ -1,0 +1,15 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
+# the paper's BBCI band-pass, butter(3, [0.01 0.1]) forward-backward (Wang et al. 2022)
+data:
+  neuro:
+    filter: [0.01, 0.1]
+brain_model_config:
+  =replace=: true
+  name: NtFnirsT
+
+# Paper config (Wang et al. JBHI 2022, wzhlearning/fNIRS-Transformer@6ebe987): AdamW (lr 1e-3, weight decay 1e-2), CosineAnnealingLR T_max 30, 120 epochs, batch 128, label smoothing 0.1, loss flooding 0.45 / 0.40 / 0.35; dim 64 (128 on UFFT), depth 6, 8 heads, MLP 64; 140-256-sample windows at 10-13.3 Hz (14-20 s).

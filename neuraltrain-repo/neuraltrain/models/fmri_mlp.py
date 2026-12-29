@@ -19,7 +19,9 @@ logger = logging.getLogger(__name__)
 
 
 class FmriMlp(BaseBrainModelConfig):
-    """Residual MLP for fMRI decoding, adapted from MindEye [1]_.
+    """Residual MLP for fMRI decoding.
+
+    Adapted from MindEye [1]_.
 
     Parameters
     ----------

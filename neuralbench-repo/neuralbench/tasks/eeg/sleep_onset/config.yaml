@@ -35,6 +35,7 @@ data:
   start: 0.0
   duration: 5.0
   stride: 5.0
+  # the bMAE bins, drawn equally as the headline metric weighs them
   sampler:
     name: RegressionBinSampler
     bin_edges: [0.0, 40.0, 90.0, 300.0, 600.0]

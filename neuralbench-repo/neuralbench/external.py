@@ -6,6 +6,7 @@
 
 """Model config for an instantiated model defined outside this repo."""
 
+import functools
 import hashlib
 import importlib.metadata
 import inspect
@@ -33,6 +34,11 @@ def model_digest(model: nn.Module) -> str:
     return hashlib.sha256(str(model).encode() + buffer.getvalue()).hexdigest()
 
 
+@functools.cache  # scans every installed distribution: seconds on a large env
+def _installed_packages() -> frozenset[str]:
+    return frozenset(importlib.metadata.packages_distributions())
+
+
 def _pickle_code_by_value(model: nn.Module) -> None:
     """Make the pickle carry the code of *model*'s classes, not just import paths.
 
@@ -44,7 +50,7 @@ def _pickle_code_by_value(model: nn.Module) -> None:
     rebuilds are not the ones the caller passed, which only ``isinstance`` in
     the caller's own process would notice.
     """
-    installed = importlib.metadata.packages_distributions()
+    installed = _installed_packages()
     for name in {type(module).__module__.split(".")[0] for module in model.modules()}:
         module = sys.modules.get(name)
         if module is not None and name not in installed:
@@ -76,7 +82,9 @@ def check_forward(model: nn.Module) -> None:
         f"forward() of {type(model).__name__} does not accept 'channel_positions', "
         "so it cannot tell one montage from another. NeuralBench passes it by "
         f"keyword as (batch, channels, 3), so the name must match exactly; got "
-        f"{sorted(params)}."
+        f"{sorted(params)}. A model built for one montage runs as a model config "
+        "of its own instead: https://facebookresearch.github.io/neuroai/stable/"
+        "neuralbench/auto_examples/guides/03_add_model.html"
     )
 
 

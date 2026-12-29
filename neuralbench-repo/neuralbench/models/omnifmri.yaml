@@ -1,0 +1,23 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
+# Omni-fMRI reads the mni6_96 space shared with SwiFT and NeuroSTORM (MNI6 volumes at 96³,
+# 1 Hz); the model re-centers it to the authors' grid and pads each task window to the
+# checkpoint's 40 frames.
+default_space: mni6_96
+compatible_spaces: [mni6_96]
+data:
+  batch_size: 16  # one (96, 96, 96, 40) float32 clip is 141 MB
+brain_model_config:
+  =replace=: true
+  name: NtOmniFmri
+  fill: mean  # pads with the window's mean: zero frames lowered frozen decoding
+downstream_model_wrapper:
+  aggregation: mean
+  # encoder.blocks.*.attn.{qkv,proj}; attn.proj so the patch embedding's Conv3d is skipped
+  lora_target_modules:
+    - qkv
+    - attn.proj

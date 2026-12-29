@@ -4,9 +4,7 @@
 # This source code is licensed under the license found in the
 # LICENSE file in the root directory of this source tree.
 
-"""Rank box-plot for the NeuralBench-Core summary view."""
-
-from __future__ import annotations
+"""Rank box-plot for the NeuralBench summary view (one dataset per task)."""
 
 import warnings
 from pathlib import Path
@@ -15,16 +13,7 @@ import matplotlib.pyplot as plt
 import pandas as pd
 import seaborn as sns
 
-from neuralbench.plots._style import (
-    add_watermark,
-    apply_two_tone_labels,
-    base_name,
-    bold_legend_titles,
-    build_color_dict,
-    build_grouped_legend_stacked,
-    darken,
-    save_figure,
-)
+from neuralbench.plots import _style
 from neuralbench.plots.ranking import _prepare_rank_data
 
 
@@ -33,14 +22,10 @@ def _render_rank_boxplot(
     model_order: list[str],
     palette: dict[str, str],
     ax: plt.Axes,  # type: ignore[name-defined]
-    n_models: int,
 ) -> None:
-    """Draw a horizontal boxplot chart of per-task normalized ranks.
-
-    Ranks are min-max scaled to ``[0, 1]`` via
-    ``(rank - 1) / (n_models - 1)`` so that the best model lands at 0
-    and the worst at 1, regardless of the number of models.
-    """
+    """Horizontal boxes of each model's per-task ``norm_rank`` (0 = best), with
+    its mean on the right."""
+    n_models = len(model_order)
     box_data = [
         long_df.loc[long_df["model_name"] == m, "norm_rank"].dropna().values
         for m in model_order
@@ -61,7 +46,7 @@ def _render_rank_boxplot(
     )
     for i, (patch, name) in enumerate(zip(bp["boxes"], model_order)):
         fill = palette.get(name, "#888888")
-        edge = darken(fill)
+        edge = _style.darken(fill)
         patch.set_facecolor(fill)
         patch.set_edgecolor(edge)
         bp["medians"][i].set_color(edge)
@@ -121,15 +106,16 @@ def plot_core_rank_boxplot(
     df: pd.DataFrame,
     output_dir: Path,
     *,
-    watermark: str | None = None,
     stem: str = "core_rank_boxplot",
 ) -> Path | None:
-    """Box chart of per-task normalized ranks, sorted by mean, colored by group.
+    """Box chart of per-task normalized ranks, colored by group.
 
     Ranks are min-max normalized to ``[0, 1]`` (best model = 0, worst
     model = 1) so the x-axis scale is independent of the number of
     models being compared.  Returns ``None`` (without writing any file)
-    when fewer than 2 models leave nothing to rank.
+    when fewer than 2 models leave nothing to rank.  Rows go from the best to
+    the worst mean normalized rank, which also orders each group's color
+    gradient and legend.
     """
     long_df = _prepare_rank_data(df)
 
@@ -147,14 +133,15 @@ def plot_core_rank_boxplot(
         return None
     long_df["norm_rank"] = (long_df["rank"] - 1.0) / (n_models - 1)
 
-    display_models = long_df["model_name"].unique().tolist()
-    color_dict = build_color_dict(display_models)
-    # fallback so suffixed variants ("REVE (LoRA r32)") keep their group colour
-    base_color = build_color_dict(sorted({base_name(m) for m in display_models}))
-    palette = {
-        m: color_dict.get(m) or base_color.get(base_name(m), "#888888")
-        for m in model_order
-    }
+    # one color and legend entry per model: its variants ("REVE (LoRA r8 attentive)")
+    # share them, placed at the best variant
+    best: dict[str, str] = {}
+    for model in model_order:  # best first
+        best.setdefault(_style.base_name(model), model)
+    display_models = list(best.values())
+    # worst -> best, so the gradient runs light to dark as in the bar chart
+    color_dict = _style.build_color_dict(display_models[::-1], keep_order=True)
+    palette = {m: _style._color_of(color_dict, m) for m in model_order}
 
     # Sized for a portrait US-letter document with ~1" side margins: full usable
     # width (~6.5") and ~33% of the 11" page height at the usual 10-15 models.
@@ -167,10 +154,10 @@ def plot_core_rank_boxplot(
 
     fig.subplots_adjust(left=0.25, right=0.71, top=0.93, bottom=0.18)
 
-    _render_rank_boxplot(long_df, model_order, palette, ax, n_models)
-    apply_two_tone_labels(fig, ax, fontsize=7)
+    _render_rank_boxplot(long_df, model_order, palette, ax)
+    _style.apply_two_tone_labels(fig, ax, 7)
 
-    handles, labels = build_grouped_legend_stacked(color_dict, display_models)
+    handles, labels = _style.build_grouped_legend_stacked(color_dict, display_models)
 
     ax_pos = ax.get_position()
     legend = fig.legend(
@@ -188,9 +175,5 @@ def plot_core_rank_boxplot(
         labelspacing=0.25,
         borderaxespad=0.0,
     )
-    bold_legend_titles(legend)
-
-    if watermark:
-        add_watermark(fig, watermark)
-
-    return save_figure(fig, output_dir, stem)
+    _style.bold_legend_titles(legend)
+    return _style.save_figure(fig, output_dir, stem)

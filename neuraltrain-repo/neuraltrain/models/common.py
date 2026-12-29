@@ -8,10 +8,16 @@
 
 # pylint: disable=unused-variable
 
+import contextlib
+import importlib.util
 import math
+import re
 import typing as tp
 from collections import deque
+from pathlib import Path
 
+import numpy as np
+import pydantic
 import torch
 from torch import nn
 from torchvision.ops import MLP
@@ -19,6 +25,25 @@ from torchvision.ops import MLP
 from . import base as model_base
 
 INVALID_POS_VALUE = -0.1  # See ns.extractors.ChannelPositions.INVALID_VALUE
+# ns.extractors.MegChannelFeatures: position (3), direction (3), coil class one-hot
+MEG_COIL_CLASSES = ("mag", "grad")  # MegChannelFeatures.COIL_CLASSES
+MEG_POSITION_FEATURES = 3 + 3 + len(MEG_COIL_CLASSES)  # MegChannelFeatures.N_FEATURES
+# ns.extractors.ChannelType: index of each channel's MNE type in CHANNEL_TYPES, else -1
+CHANNEL_TYPES = ("eeg", "ecog", "seeg", "dbs", "mag", "grad", "eog", "ecg", "emg", "misc")
+INVALID_CHANNEL_TYPE = -1  # ChannelType.INVALID_VALUE
+EAR_REFERENCES = {"M1", "M2", "A1", "A2"}  # a channel referred to one sits at its anode
+
+
+# from https://github.com/facebookresearch/mae/blob/main/util/pos_embed.py
+def get_1d_sincos_pos_embed(embed_dim: int, pos: np.ndarray) -> np.ndarray:
+    """Fixed sin-cos embedding of shape ``(len(pos), embed_dim)``."""
+    assert embed_dim % 2 == 0
+    omega = np.arange(embed_dim // 2, dtype=np.float32)
+    omega /= embed_dim / 2.0
+    omega = 1.0 / 10000**omega  # (D/2,)
+    out = np.einsum("m,d->md", pos.reshape(-1), omega)  # (M, D/2)
+    return np.concatenate([np.sin(out), np.cos(out)], axis=1)  # (M, D)
+
 
 _T = tp.TypeVar("_T")
 
@@ -42,7 +67,7 @@ def resolve_with_anode_fallback(
 ) -> tuple[_T | None, bool]:
     """Resolve *name* through *lookup*, retrying with the anode if it fails.
 
-    Shared by the EEG foundation-model wrappers (LaBraM, REVE):
+    Shared by the EEG foundation-model wrappers (LaBraM, REVE, Signal-JEPA):
     bipolar names (CHB-MIT, SleepEDF) are absent from every model vocabulary,
     so the anode stands in for the pair.  *lookup* owns the vocabulary and the
     case policy and returns ``None`` for an unknown name.
@@ -58,6 +83,37 @@ def resolve_with_anode_fallback(
         return None, False
     anode_value = lookup(pair[0])
     return anode_value, anode_value is not None
+
+
+def remap_chs_info(
+    chs_info: list[dict[str, tp.Any]],
+    channel_mapping: dict[str, str] | None,
+) -> list[dict[str, tp.Any]]:
+    """Rename channels in *chs_info* via *channel_mapping*, returning a new list.
+
+    Shared by the foundation-model wrappers that resolve channels by name
+    (REVE, STEEGFormer, Signal-JEPA); channels absent from the mapping are left
+    untouched. MEG sensor names are also tried in either spelling of the
+    mapping: Neuromag / KIT whatever the separator (``MEG0113``, ``MEG-0113`` ->
+    ``MEG 0113`` or ``MEG0113``) and CTF without the serial suffix
+    (``MLC11-4504`` -> ``MLC11``). Other names must match exactly.
+    """
+    if not channel_mapping:
+        return chs_info
+    mapping = channel_mapping
+
+    def remap(name: str) -> str:
+        candidates = [name]
+        if neuromag := re.fullmatch(r"MEG[ -]?(\d+)", name):
+            candidates += [f"MEG {neuromag.group(1)}", f"MEG{neuromag.group(1)}"]
+        elif ctf := re.fullmatch(r"(M[LRZ][FCTPO]\d{2})-\d+", name):
+            candidates.append(ctf.group(1))
+        for candidate in candidates:
+            if candidate in mapping:
+                return mapping[candidate]
+        return name
+
+    return [{**ch, "ch_name": remap(ch["ch_name"])} for ch in chs_info]
 
 
 def compute_temporal_adjustment(n_times: int, patch_size: int) -> tuple[int, int]:
@@ -179,6 +235,8 @@ class SubjectLayers(model_base.BaseModelConfig):
     average_subjects : bool
         At inference time, use the shared dropout-subject weights for all
         examples.  Requires *subject_dropout* to be set.
+    n_output_channels : int or None
+        Number of output channels, when not given to :meth:`build`.
     """
 
     n_subjects: int = 200
@@ -187,10 +245,21 @@ class SubjectLayers(model_base.BaseModelConfig):
     mode: tp.Literal["gather", "for_loop"] = "gather"
     subject_dropout: float | None = None
     average_subjects: bool = False
+    n_output_channels: int | None = None
 
-    def build(self, in_channels: int, out_channels: int) -> nn.Module:
+    def _resolve_out_channels(self, out_channels: int | None) -> int:
+        given = [n for n in (out_channels, self.n_output_channels) if n is not None]
+        if len(given) != 1:
+            raise ValueError(
+                "Give the output channels either as n_output_channels or to build(), "
+                f"got {self.n_output_channels} and {out_channels}."
+            )
+        return given[0]
+
+    def build(self, in_channels: int, out_channels: int | None = None) -> nn.Module:
         kwargs = self.model_dump()
-        del kwargs["name"]
+        del kwargs["name"], kwargs["n_output_channels"]
+        out_channels = self._resolve_out_channels(out_channels)
         return SubjectLayersModel(in_channels, out_channels, **kwargs)
 
 
@@ -200,7 +269,8 @@ class SubjectLayersModel(nn.Module):
     Parameters
     ----------
     in_channels :
-        Number of input channels.
+        Maximum number of input channels. A narrower input is projected with
+        the weights of its first channels, e.g. per-recording channel slots.
     out_channels :
         Number of output channels.
     n_subjects :
@@ -280,47 +350,142 @@ class SubjectLayersModel(nn.Module):
         else:
             has_time_dimension = True
         B, C, T = x.shape
-        N, C, D = self.weights.shape
+        N, max_channels, D = self.weights.shape
+        if C > max_channels:
+            raise ValueError(
+                f"Input has {C} channels but the layer was built for at most "
+                f"{max_channels}; build it with the widest input's channel count."
+            )
+        subject_weights = self.weights[:, :C]
 
         if self.average_subjects:
             if not self.subject_dropout:
                 raise ValueError("subject_dropout must be set to average subjects.")
-            weights = self.weights[self.n_subjects]
+            weights = subject_weights[self.n_subjects]
             out = torch.einsum("bct,cd->bdt", x, weights)
             if self.bias is not None:
                 out += self.bias[self.n_subjects].view(1, D, 1)
             return out if has_time_dimension else out.squeeze(2)
+        if self.training and self.subject_dropout:
+            subject_dropout_mask = (
+                torch.rand(subjects.shape, device=subjects.device) < self.subject_dropout
+            )
+            subjects = subjects.clone()
+            subjects[subject_dropout_mask] = self.n_subjects
+        if subjects.max() >= N:
+            raise ValueError(
+                f"Subject index {subjects.max()} out of range for {N} weight slots"
+            )
+        if self.mode == "gather":
+            weights = subject_weights.index_select(0, subjects.flatten())
+            out = torch.einsum("bct,bcd->bdt", x, weights)
+            if self.bias is not None:
+                out += self.bias.index_select(0, subjects.flatten()).view(B, D, 1)
         else:
-            if self.training and self.subject_dropout:
-                subject_dropout_mask = (
-                    torch.rand(subjects.shape, device=subjects.device)
-                    < self.subject_dropout
-                )
-                subjects = subjects.clone()
-                subjects[subject_dropout_mask] = self.n_subjects
-            if subjects.max() >= N:
-                raise ValueError(
-                    f"Subject index {subjects.max()} out of range for {N} weight slots"
-                )
-            if self.mode == "gather":
-                weights = self.weights.index_select(0, subjects.flatten())
-                out = torch.einsum("bct,bcd->bdt", x, weights)
+            out = torch.empty((B, D, T), device=x.device)
+            for subject in subjects.unique():
+                mask = subjects.reshape(-1) == subject
+                out[mask] = torch.einsum("bct,cd->bdt", x[mask], subject_weights[subject])
                 if self.bias is not None:
-                    out += self.bias.index_select(0, subjects.flatten()).view(B, D, 1)
-            else:
-                out = torch.empty((B, D, T), device=x.device)
-                for subject in subjects.unique():
-                    mask = subjects.reshape(-1) == subject
-                    out[mask] = torch.einsum(
-                        "bct,cd->bdt", x[mask], self.weights[subject]
-                    )
-                    if self.bias is not None:
-                        out[mask] += self.bias[subject].view(1, D, 1)
+                    out[mask] += self.bias[subject].view(1, D, 1)
         return out if has_time_dimension else out.squeeze(2)
 
     def __repr__(self):
         S, C, D = self.weights.shape
         return f"SubjectLayersModel({C}, {D}, {S})"
+
+
+class LowRankSubjectLayers(SubjectLayers):
+    """:class:`SubjectLayers` factorized as RaBBIT's shared-idiosyncratic decomposition
+    (Moussa & Toneva, 2026, arXiv:2607.05171). For an input ``x`` of subject ``s``::
+
+        y = x @ W_shared + (x @ A) @ D[s] + b[s]
+
+    - ``W_shared``: (in_channels, out_channels), shared across subjects; factorized as
+      (in_channels, shared_rank) @ (shared_rank, out_channels) if ``shared_rank`` is set
+    - ``A``: (in_channels, subject_rank), shared across subjects
+    - ``D[s]``: (subject_rank, out_channels) and ``b[s]``: (out_channels,), per subject
+      and initialized to zero
+
+    Per-subject parameters thus scale with ``n_subjects * subject_rank * out_channels``
+    instead of ``n_subjects * in_channels * out_channels``.
+
+    Parameters
+    ----------
+    shared_rank : int or None
+        Rank of ``W_shared``, or None for a full-rank one.
+    subject_rank : int
+        Rank of each subject's deviation ``A @ D[s]``.
+    """
+
+    shared_rank: int | None = None
+    subject_rank: int = 64
+
+    def model_post_init(self, __context: tp.Any) -> None:
+        if self.init_id:
+            raise ValueError("init_id is not supported by LowRankSubjectLayers.")
+        super().model_post_init(__context)
+
+    def build(self, in_channels: int, out_channels: int | None = None) -> nn.Module:
+        kwargs = self.model_dump()
+        del kwargs["name"], kwargs["init_id"], kwargs["n_output_channels"]
+        out_channels = self._resolve_out_channels(out_channels)
+        return LowRankSubjectLayersModel(in_channels, out_channels, **kwargs)
+
+
+class LowRankSubjectLayersModel(nn.Module):
+    """Per subject linear projection ``y = x @ W_shared + (x @ A) @ D[s] + b[s]`` (see
+    :class:`LowRankSubjectLayers`): ``W_shared`` is ``shared_in`` (``@ shared_out``),
+    ``A`` is ``subject_in``, and ``D`` and ``b`` are the weights and bias of
+    ``subject_layers``, a :class:`SubjectLayersModel` that takes the other keyword
+    arguments.
+    """
+
+    def __init__(
+        self,
+        in_channels: int,
+        out_channels: int,
+        *,
+        shared_rank: int | None = None,
+        subject_rank: int = 64,
+        **kwargs: tp.Any,
+    ):
+        super().__init__()
+        shared_dim = out_channels if shared_rank is None else shared_rank
+        self.shared_in = nn.Parameter(
+            torch.randn(in_channels, shared_dim) / in_channels**0.5
+        )
+        self.shared_out = (
+            None
+            if shared_rank is None
+            else nn.Parameter(torch.randn(shared_rank, out_channels) / shared_rank**0.5)
+        )
+        self.subject_in = nn.Parameter(
+            torch.randn(in_channels, subject_rank) / in_channels**0.5
+        )
+        self.subject_layers = SubjectLayersModel(subject_rank, out_channels, **kwargs)
+        self.subject_layers.weights.data.zero_()
+        if self.subject_layers.bias is not None:
+            self.subject_layers.bias.data.zero_()
+
+    def forward(
+        self,
+        x: torch.Tensor,  # (batch_size, in_channels) or (batch_size, in_channels, n_times)
+        subjects: torch.Tensor,  # (batch_size,)
+    ) -> (
+        torch.Tensor
+    ):  # (batch_size, out_channels) or (batch_size, out_channels, n_times)
+        C, max_channels = x.shape[1], self.shared_in.shape[0]
+        if C > max_channels:
+            raise ValueError(
+                f"Input has {C} channels but the layer was built for at most "
+                f"{max_channels}; build it with the widest input's channel count."
+            )
+        shared = torch.einsum("bc...,ck->bk...", x, self.shared_in[:C])
+        if self.shared_out is not None:
+            shared = torch.einsum("bk...,kd->bd...", shared, self.shared_out)
+        coeffs = torch.einsum("bc...,cr->br...", x, self.subject_in[:C])
+        return shared + self.subject_layers(coeffs, subjects)
 
 
 class FourierEmb(model_base.BaseModelConfig):
@@ -458,6 +623,23 @@ class ChannelMerger(model_base.BaseBrainModelConfig):
         therefore some channels need to be ignored for some of the examples.
 
         NOTE: `ns.extractors.ChannelPositions` defines this value as well.
+    select_first_if_positions_equal :
+        If True, examples whose valid channels all have the same position (e.g. all filled with 0
+        by `ns.extractors.ChannelPositions(zero_unknown=True)`) skip the attention and select their
+        first `n_virtual_channels` valid channels instead.
+    n_extra_features :
+        Number of per-channel features after the coordinates in ``positions``, appended
+        to their Fourier embedding, e.g. the direction and coil class of
+        ``ns.extractors.MegChannelFeatures``, which tell apart the co-located channels
+        of a Neuromag triplet.
+    subject_layer :
+        Optional per-subject projection of Fourier embeddings to attention scores. Its
+        configuration controls subject count, bias, initialization, execution mode, subject
+        dropout and explicit average-subject selection. If None, use one shared attention head.
+    adapter :
+        As a pretraining tokenizer's projection: a learned linear adapter when the virtual
+        channels (``n_virtual_channels`` per sample of a patch) differ from the width they
+        map to or from; matching widths need none.
     """
 
     n_virtual_channels: int = 270
@@ -469,11 +651,13 @@ class ChannelMerger(model_base.BaseBrainModelConfig):
     dropout: float = 0
     dropout_around_channel: bool = False
     usage_penalty: float = 0.0
-    n_subjects: int = 200
-    per_subject: bool = False
+    n_extra_features: int = 0
+    subject_layer: SubjectLayers | None = None
     embed_ref: bool = False
     unmerge: bool = False
     invalid_value: float = INVALID_POS_VALUE
+    select_first_if_positions_equal: bool = False
+    adapter: bool = False
 
     def build(self) -> "ChannelMergerModel":
         return ChannelMergerModel(self)
@@ -492,26 +676,31 @@ class ChannelMergerModel(nn.Module):
         pos_dim = self.embedding.total_dim
         assert isinstance(pos_dim, int)  # for mypy
 
-        self.per_subject = config.per_subject
+        self.n_virtual_channels = config.n_virtual_channels
         self.embed_ref = config.embed_ref
-        n_params_pos_dim = pos_dim * 2 if self.embed_ref else pos_dim
-        if self.per_subject:
-            self.heads = nn.Parameter(
-                torch.randn(
-                    config.n_subjects, config.n_virtual_channels, n_params_pos_dim
-                )
+        self.n_extra_features = config.n_extra_features
+        n_params_pos_dim = (
+            pos_dim * 2 if self.embed_ref else pos_dim
+        ) + self.n_extra_features
+        self.subject_layer = (
+            config.subject_layer.build(n_params_pos_dim, config.n_virtual_channels)
+            if config.subject_layer is not None
+            else None
+        )
+        self.heads = (
+            nn.Parameter(
+                torch.randn(config.n_virtual_channels, n_params_pos_dim) / pos_dim**0.5
             )
-        else:
-            self.heads = nn.Parameter(
-                torch.randn(config.n_virtual_channels, n_params_pos_dim)
-            )
+            if self.subject_layer is None
+            else None
+        )
         self.invalid_value = config.invalid_value
-        self.heads.data /= pos_dim**0.5  # XXX Double check
         self.dropout = config.dropout
         self.dropout_around_channel = config.dropout_around_channel
         self.usage_penalty = config.usage_penalty
         self._penalty = torch.tensor(0.0)
         self.unmerge = config.unmerge
+        self.select_first_if_positions_equal = config.select_first_if_positions_equal
 
     @property
     def training_penalty(self):
@@ -524,31 +713,38 @@ class ChannelMergerModel(nn.Module):
         device: torch.device,
     ) -> torch.Tensor:
         B, C, _ = positions.shape
+        n_coords = positions.shape[2] - self.n_extra_features
+        coords, extra = positions.split([n_coords, self.n_extra_features], dim=2)
         if self.embed_ref:
-            if positions.shape[2] == self.n_dims:
+            if n_coords == self.n_dims:
                 ref_pad = torch.full(
                     (B, C, self.n_dims),
                     self.invalid_value,
                     dtype=positions.dtype,
                     device=positions.device,
                 )
-                positions = torch.cat([positions, ref_pad], dim=2)
-            if positions.shape[2] != self.n_dims * 2:  # type: ignore
-                got = positions.shape[2]
-                raise ValueError(f"embed_ref needs {self.n_dims * 2} dims, got {got}")
+                coords = torch.cat([coords, ref_pad], dim=2)
+            if coords.shape[2] != self.n_dims * 2:  # type: ignore
+                got = coords.shape[2]
+                raise ValueError(
+                    f"embed_ref needs {self.n_dims * 2} dims (+ {self.n_extra_features} "
+                    f"extra features), got {got}"
+                )
             embedding = torch.cat(
                 [
-                    self.embedding(positions[..., : self.n_dims]),  # type: ignore
-                    self.embedding(positions[..., self.n_dims :]),  # type: ignore
+                    self.embedding(coords[..., : self.n_dims]),  # type: ignore
+                    self.embedding(coords[..., self.n_dims :]),  # type: ignore
                 ],
                 dim=2,
             )
         else:
-            if positions.shape[2] != self.n_dims:
+            if n_coords != self.n_dims:
                 raise ValueError(
-                    f"Expected {self.n_dims} spatial dimensions, got {positions.shape[2]}"
+                    f"Expected {self.n_dims} spatial dimensions (+ {self.n_extra_features} "
+                    f"extra features), got {positions.shape[2]}"
                 )
-            embedding = self.embedding(positions)
+            embedding = self.embedding(coords)
+        embedding = torch.cat([embedding, extra.to(embedding)], dim=2)
 
         score_offset = torch.zeros(B, C, device=device)
         invalid_mask = (positions == self.invalid_value).all(dim=-1)
@@ -571,19 +767,42 @@ class ChannelMergerModel(nn.Module):
             ) <= radius_to_ban
             score_offset = score_offset.masked_fill(banned, float("-inf"))
 
-        if self.per_subject:
-            _, cout, pos_dim = self.heads.shape
-            heads = self.heads.gather(
-                0, subject_ids.view(-1, 1, 1).expand(-1, cout, pos_dim)
-            )
+        if self.subject_layer is not None:
+            scores = self.subject_layer(embedding.transpose(1, 2), subject_ids)
         else:
-            heads = self.heads[None].expand(B, -1, -1)
-
-        scores = torch.einsum("bcd,bod->boc", embedding, heads)
-        scores += score_offset[:, None]
+            assert self.heads is not None
+            scores = torch.einsum(
+                "bcd,od->boc", embedding, self.heads
+            )  # (batch, virtual_channels, physical_channels)
         if self.unmerge:
-            scores = scores.transpose(1, 2)
-        return torch.softmax(scores, dim=2).nan_to_num()  # Replace nans by 0
+            weights = torch.softmax(
+                scores.transpose(1, 2), dim=2
+            )  # (batch, physical_channels, virtual_channels)
+            # mask physical channels that are padded, after softmax to prevent NaN gradients
+            weights = weights.masked_fill(invalid_mask[..., None], 0.0)
+        else:
+            # set padded physical channel scores to -inf so softmax gives them zero weight
+            scores += score_offset[:, None]
+            # an example with no channel left (all padded or dropped out) gets zero weights
+            # without a NaN softmax: its gradient would turn every head NaN
+            empty = score_offset.isinf().all(dim=1)[:, None, None]
+            weights = torch.softmax(scores.masked_fill(empty, 0.0), dim=2)
+            weights = weights.masked_fill(empty, 0.0)
+        if self.select_first_if_positions_equal:
+            invalid = invalid_mask[..., None]
+            pos_max = positions.masked_fill(invalid, float("-inf")).amax(dim=1)
+            pos_min = positions.masked_fill(invalid, float("inf")).amin(dim=1)
+            all_equal = (pos_max == pos_min).all(dim=-1)  # False if no valid channel
+            valid = score_offset.isfinite()  # not invalid nor dropped out
+            valid_rank = valid.cumsum(dim=1) - 1  # shape: (B, C)
+            virtual = torch.arange(self.n_virtual_channels, device=device)
+            select_first = valid[:, None] & (valid_rank[:, None] == virtual[:, None])
+            if self.unmerge:
+                select_first = select_first.transpose(1, 2)
+            weights = torch.where(
+                all_equal[:, None, None].to(device), select_first.to(weights), weights
+            )
+        return weights
 
     def forward(
         self,
@@ -599,6 +818,8 @@ class ChannelMergerModel(nn.Module):
             Normalized (x, y) coordinates for each channel in `meg`, of shape (B, C, 2).
             If shape is (B, C, 4), the additional two coordinates per channel indicate the
             position of the reference electrode. See `ns.extractors.ChannelPositions`.
+            ``n_extra_features`` more columns follow, e.g. the sensor direction and coil
+            class of `ns.extractors.MegChannelFeatures`.
         """
         weights = self._get_weights(subject_ids, positions, meg.device)
         out = weights @ meg
@@ -610,7 +831,7 @@ class ChannelMergerModel(nn.Module):
 
 class LayerScale(nn.Module):
     """Layer scale from [Touvron et al 2021] (https://arxiv.org/pdf/2103.17239.pdf).
-    This rescales diagonally residual outputs close to 0 initially, then learnt.
+    This rescales diagonally residual outputs close to 0 initially, then learned.
     """
 
     def __init__(self, channels: int, init: float = 0.1, boost: float = 5.0):
@@ -712,7 +933,7 @@ class Mlp(model_base.BaseModelConfig):
     dropout: float = 0.0
 
     @staticmethod
-    def _get_norm_layer(kind: str | None) -> tp.Type[nn.Module] | None:
+    def _get_norm_layer(kind: str | None) -> type[nn.Module] | None:
         return {
             "batch": nn.BatchNorm1d,
             "layer": nn.LayerNorm,
@@ -722,7 +943,7 @@ class Mlp(model_base.BaseModelConfig):
         }[kind]
 
     @staticmethod
-    def _get_activation_layer(kind: str | None) -> tp.Type[nn.Module]:
+    def _get_activation_layer(kind: str | None) -> type[nn.Module]:
         return {
             "gelu": nn.GELU,
             "relu": nn.ReLU,
@@ -814,3 +1035,251 @@ class TemporalDownsamplingModel(nn.Module):
         if self.gelu:
             x = self.gelu(x)
         return x
+
+
+class PatchLayers(model_base.BaseModelConfig):
+    """One linear projection per patch of the ``dim`` patch dimension, e.g. one
+    readout per cortical patch, and per subject if ``n_subjects`` is set.
+
+    A projection shared by every patch (``Mlp``) must produce each patch's own
+    output pattern from its token, i.e. learn patch × content interactions in the
+    transformer; one projection per patch makes the readout linear per patch, as a
+    per-vertex whole-brain readout is per vertex. Only for patch dimensions whose
+    positions mean the same everywhere, e.g. fixed fsaverage patches.
+
+    ``subject_dropout`` replaces a subject's index by a shared extra subject with
+    this probability during training, as in ``SubjectLayers``.
+
+    ``rank`` makes the projections low rank: two linear maps through ``rank``
+    dimensions, one shared by every patch and subject, the other one per patch (and
+    subject). ``shared_stage="first"`` shares the first, for outputs that differ per
+    patch, e.g. a readout of a patch's vertices from its token; ``"second"`` shares
+    the second, for inputs that differ per patch, e.g. a token read from the
+    grayordinates of a cortical area, whose order means something else in every area.
+    E.g. 160 fsaverage1 patches of 153 fsaverage5 vertices read from 192 dimensions:
+    4.7M parameters at full rank, 0.8M at rank 32.
+    """
+
+    dim: str = "space"
+    n_subjects: int | None = None
+    subject_dropout: float | None = None
+    bias: bool = True
+    rank: int | None = pydantic.Field(default=None, gt=0)
+    shared_stage: tp.Literal["first", "second"] = "first"
+
+    def model_post_init(self, __context: tp.Any) -> None:
+        super().model_post_init(__context)
+        if self.shared_stage != "first" and self.rank is None:
+            raise ValueError(f"shared_stage={self.shared_stage!r} needs a rank")
+
+    def build(
+        self, in_channels: int, out_channels: int, n_patches: int
+    ) -> "PatchLayersModel":
+        return PatchLayersModel(self, in_channels, out_channels, n_patches)
+
+
+class PatchLayersModel(nn.Module):
+    """Module of :class:`PatchLayers`, on ``(batch, channels, patches, *rest)``
+    tensors."""
+
+    def __init__(
+        self,
+        config: PatchLayers,
+        in_channels: int,
+        out_channels: int,
+        n_patches: int,
+    ) -> None:
+        super().__init__()
+        self.config = config
+        n_subjects = config.n_subjects
+        if n_subjects is not None and config.subject_dropout:
+            n_subjects += 1  # the shared dropout subject
+        lead = () if n_subjects is None else (n_subjects,)
+        self.down: nn.Linear | None = None
+        self.up: nn.Linear | None = None
+        if config.rank is not None and config.shared_stage == "first":
+            self.down = nn.Linear(in_channels, config.rank, bias=False)
+            in_channels = config.rank
+        elif config.rank is not None:
+            self.up = nn.Linear(config.rank, out_channels, bias=False)
+            out_channels = config.rank
+        self.weight = nn.Parameter(
+            torch.randn(*lead, n_patches, in_channels, out_channels) / in_channels**0.5
+        )
+        self.bias = (
+            nn.Parameter(torch.zeros(*lead, n_patches, out_channels))
+            if config.bias
+            else None
+        )
+
+    def forward(
+        self,
+        x: torch.Tensor,  # (batch, channels, patches, *rest)
+        subject_ids: torch.Tensor | None = None,
+        rows: torch.Tensor | None = None,
+        skip: torch.Tensor | None = None,  # (batch, patches, *rest)
+    ) -> torch.Tensor:
+        """``rows``: ``(batch, patches)`` rows of sampled patches in the patch table
+        (:attr:`~neuraltrain.pretrain.named.NamedTensor.dim_indices`); None for the
+        whole table. ``skip``: the tokens left out, zeros in the output."""
+        if self.down is not None:
+            x = self.down(x.movedim(1, -1)).movedim(-1, 1)
+        if rows is None and skip is None:
+            out = self._project(x, subject_ids)
+        else:
+            out = self._project_tokens(x, subject_ids, rows, skip)
+        if self.up is not None:
+            out = self.up(out.movedim(1, -1)).movedim(-1, 1)
+        return out
+
+    def _subjects(
+        self, subject_ids: torch.Tensor | None, device: torch.device
+    ) -> torch.Tensor:
+        n_subjects = self.config.n_subjects
+        if subject_ids is None or n_subjects is None:
+            raise ValueError("subject_ids is required by PatchLayers per subject")
+        subjects = subject_ids.reshape(-1).long().to(device)
+        if self.training and self.config.subject_dropout:
+            drop = torch.rand(subjects.shape, device=device) < self.config.subject_dropout
+            subjects = subjects.masked_fill(drop, n_subjects)
+        return subjects
+
+    def _project(self, x: torch.Tensor, subject_ids: torch.Tensor | None) -> torch.Tensor:
+        rest = "".join("xyzw"[: x.ndim - 3])
+        weight, bias = self.weight, self.bias
+        if self.config.n_subjects is None:
+            out = torch.einsum(f"bcp{rest},pcd->bdp{rest}", x, weight)
+            if bias is not None:
+                out = out + bias.T.reshape(1, *bias.T.shape, *[1] * len(rest))
+            return out
+        subjects = self._subjects(subject_ids, x.device)
+        out = torch.einsum(f"bcp{rest},bpcd->bdp{rest}", x, weight[subjects])
+        if bias is not None:
+            out = out + bias[subjects].transpose(1, 2).reshape(
+                *out.shape[:3], *[1] * len(rest)
+            )
+        return out
+
+    def _project_tokens(
+        self,
+        x: torch.Tensor,
+        subject_ids: torch.Tensor | None,
+        rows: torch.Tensor | None,
+        skip: torch.Tensor | None,
+    ) -> torch.Tensor:
+        """Project the tokens not in ``skip``, as one matmul per patch (and subject)."""
+        tokens = x.movedim(1, -1)  # (batch, patches, *rest, channels)
+        batch, n_patches = tokens.shape[:2]
+        if rows is None:
+            rows = torch.arange(n_patches, device=x.device).expand(batch, -1)
+        lead = [1] * (tokens.ndim - 3)
+        group = rows.to(x.device).reshape(batch, n_patches, *lead)
+        weight: torch.Tensor = self.weight
+        bias: torch.Tensor | None = self.bias
+        if self.config.n_subjects is not None:
+            subjects = self._subjects(subject_ids, x.device).reshape(batch, 1, *lead)
+            group = group + subjects * weight.shape[-3]
+            used, group = torch.unique(group, return_inverse=True)
+            weight = weight.flatten(0, 1)[used]
+            bias = None if bias is None else bias.flatten(0, 1)[used]
+        group = group.expand(tokens.shape[:-1])
+        keep = torch.ones_like(group, dtype=torch.bool) if skip is None else ~skip
+        kept = keep.to(x.device).nonzero(as_tuple=True)  # syncs, once for all three uses
+        group = group[kept]
+        # slot: rank of each token among its group's tokens
+        order = group.argsort(stable=True)
+        counts = torch.bincount(group, minlength=weight.shape[0])
+        slot = torch.empty_like(group)
+        slot[order] = (
+            torch.arange(len(group), device=x.device)
+            - (counts.cumsum(0) - counts)[group[order]]
+        )
+        buckets = tokens.new_zeros(weight.shape[0], int(counts.max()), tokens.shape[-1])
+        buckets = buckets.index_put((group, slot), tokens[kept])
+        projected = torch.bmm(buckets, weight)  # (groups, tokens, out)
+        if bias is not None:
+            projected = projected + bias[:, None]
+        out = projected.new_zeros(*keep.shape, weight.shape[-1])
+        out = out.index_put(kept, projected[group, slot])
+        return out.movedim(-1, 1)
+
+
+class FourierResample(nn.Module):
+    """Band-limited resampling of the time axis by *ratio*, by zero-padding or truncating
+    its spectrum."""
+
+    def __init__(self, ratio: float):
+        super().__init__()
+        self.ratio = ratio
+
+    @classmethod
+    def between(cls, frequency: float | None, target: float | None) -> tp.Self | None:
+        """Resampler from *frequency* to *target*, ``None`` if unset or equal."""
+        if target is None or frequency is None or frequency == target:
+            return None
+        return cls(target / frequency)
+
+    def n_out(self, n_in: int) -> int:
+        return round(n_in * self.ratio)
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        n_in = x.shape[-1]
+        n_out = self.n_out(n_in)
+        # fp32: cuFFT takes fp16 only at power-of-two lengths
+        spec = torch.fft.rfft(x.float().contiguous(), dim=-1)
+        n_kept = min(n_in, n_out)
+        spec = spec[..., : n_kept // 2 + 1]
+        if n_kept % 2 == 0 and n_in != n_out:
+            # Nyquist bin of the shorter length: +/- pair joined (down) or split (up)
+            nyquist_gain = 2.0 if n_out < n_in else 0.5
+            spec = torch.cat([spec[..., :-1], spec[..., -1:] * nyquist_gain], dim=-1)
+        spec = nn.functional.pad(spec, (0, n_out // 2 + 1 - spec.shape[-1]))
+        return torch.fft.irfft(spec, n=n_out, dim=-1) * (n_out / n_in)
+
+
+def real_channels(x: torch.Tensor) -> torch.Tensor:
+    """``(B, C)`` mask of the channels of ``x`` ``(B, C, T)`` that are not padding.
+
+    A channel that is zero over the window is padding (``channel_order:
+    per_recording`` zero-pads a batch to its widest recording), unless every
+    channel of its sample is: a sample holds at least one real channel, here a
+    flat one (e.g. a dead contact a ``TriggerChannelIeeg`` task reads alone).
+    """
+    real = x.abs().amax(dim=-1) > 0
+    return real | ~real.any(dim=1, keepdim=True)
+
+
+@contextlib.contextmanager
+def full_fp32(device_type: str) -> tp.Iterator[None]:
+    """IEEE fp32 within the block: no autocast, and no TF32 in cuDNN (its default on
+    Ampere and newer) nor in matmuls."""
+    backends: tp.Any = torch.backends  # fp32_precision is untyped in torch's stubs
+    flags: tuple[tp.Any, ...] = (backends.cudnn, backends.cuda.matmul)
+    attr, ieee = "allow_tf32", tp.cast(str | bool, False)
+    if hasattr(getattr(backends.cudnn, "conv", None), "fp32_precision"):  # newer torch
+        flags = (backends.cudnn.conv, backends.cudnn.rnn, backends.cuda.matmul)
+        attr, ieee = "fp32_precision", "ieee"
+    saved = [getattr(flag, attr) for flag in flags]
+    try:
+        for flag in flags:
+            setattr(flag, attr, ieee)
+        with torch.autocast(device_type, enabled=False):
+            yield
+    finally:
+        for flag, value in zip(flags, saved):
+            setattr(flag, attr, value)
+
+
+def require(package: str, extra: str = "models") -> None:
+    """Raise an ImportError naming the extra that installs *package*, if it is missing."""
+    if importlib.util.find_spec(package) is None:
+        raise ImportError(
+            f"{package} is not installed: pip install 'neuraltrain[{extra}]'"
+        )
+
+
+def weights_cache(model: str) -> Path:
+    """Default folder of *model*'s downloaded weights: ``~/.cache/neuraltrain/<model>``."""
+    legacy = Path.home() / ".cache" / "brainai" / model
+    # weights an earlier internal install downloaded there are not fetched again
+    return legacy if legacy.is_dir() else Path.home() / ".cache" / "neuraltrain" / model

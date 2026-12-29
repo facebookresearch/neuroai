@@ -1,40 +1,138 @@
 Task,Level,Device,Study,Window size (s),#channels,Objective,#outputs,#examples (total),#train examples,#steps/epoch (bs=128),Total steps (40 ep.),#subjects (total),Additional datasets
-Age,:bdg-danger:`subject`,EEG,:py:class:`~neuralset.studies.Shirazi2024Hbn`,2.0,129,Regression,1,171480,123120,962,38480,2858,
-Artifact,:bdg-success:`event`,EEG,:py:class:`~neuralset.studies.Hamid2020Tuar`,3.0,26,Binary classification,5,360246,223501,1747,69880,213,
-Audiovisual stimulus,:bdg-success:`event`,EEG,:py:class:`~neuralset.studies.Mne2013SampleEeg`,1.0,60,Classification,4,288,172,2,80,1,
-Clinical event,:bdg-success:`event`,EEG,:py:class:`~neuralset.studies.Harati2015Tuev`,3.0,21,Binary classification,6,24068,14375,113,4520,370,
-Cvep,:bdg-success:`event`,EEG,:py:class:`~neuralset.studies.Thielen2021From`,4.0,8,Classification,20,45000,27000,211,8440,30,Castillos2023BurstVep100; Castillos2023BurstVep40; Castillos2023BurstCvep40; MartinezCagigal2023Dataset; Martinezcagigal2024Dataset; Thielen2015Broad; Castillos2023BurstCvep100
+Age,:bdg-danger:`subject`,EEG,:py:class:`~neuralset.studies.Getzmann2024Resting`,2.0,64,Regression,1,135060,81120,634,25360,595,Shirazi2024Hbn
+Artifact,:bdg-success:`event`,EEG,:py:class:`~neuralset.studies.Hamid2020Tuar`,3.0,26,Binary classification,5,360246,203944,1594,63760,213,
+Audiovisual stimulus,:bdg-success:`event`,EEG,:py:class:`~neuralset.studies.Mne2013SampleEeg`,1.0,60,Classification,4,288,173,2,80,1,
+Clinical event,:bdg-success:`event`,EEG,:py:class:`~neuralset.studies.Harati2015Tuev`,3.0,21,Binary classification,6,18696,10245,81,3240,345,
+Cvep,:bdg-success:`event`,EEG,:py:class:`~neuralset.studies.Thielen2021From`,4.0,8,Classification,20,45000,27000,211,8440,30,CabreraCastillos2023BurstCvep100; CabreraCastillos2023BurstVep100; CabreraCastillos2023BurstVep40; CabreraCastillos2023BurstCvep40; MartinezCagigal2023Dataset; MartinezCagigal2024Dataset
 Dementia diagnosis,:bdg-danger:`subject`,EEG,:py:class:`~neuralset.studies.Miltiadous2023Dice`,5.0,19,Classification,3,14074,8323,66,2640,88,
-Depression diagnosis,:bdg-danger:`subject`,EEG,:py:class:`~neuralset.studies.Mumtaz2018Machine`,5.0,19,Classification,2,14683,8756,69,2760,64,
-Emotion,:bdg-success:`event`,EEG,:py:class:`~neuralset.studies.Chen2023Large`,5.0,32,Classification,9,20664,12264,96,3840,123,
-Error-related negativity,:bdg-success:`event`,EEG,:py:class:`~neuralset.studies.Kappenman2021ErpErn`,1.0,30,Classification,2,15972,9591,75,3000,40,Chavarriaga2010Learning; Kueper2024Eeg
-Image,:bdg-success:`event`,EEG,:py:class:`~neuralset.studies.Gifford2022Large`,1.0,63,Retrieval,1536,830640,534720,4178,167120,10,Xu2024Alljoined; Xu2025Alljoined
-Lrp,:bdg-success:`event`,EEG,:py:class:`~neuralset.studies.Kappenman2021ErpLrp`,1.0,30,Classification,2,15972,9591,75,3000,40,
-Mental arithmetic,:bdg-success:`event`,EEG,:py:class:`~neuralset.studies.Zyma2019Electroencephalograms`,5.0,20,Classification,2,1707,1007,8,320,36,Shin2017OpenB
+Emotion,:bdg-success:`event`,EEG,:py:class:`~neuralset.studies.Chen2023Large`,5.0,32,Classification,9,12522,9120,72,2880,123,a dataset not named here (review pending)
+Ern,:bdg-success:`event`,EEG,:py:class:`~neuralset.studies.Kappenman2021ErpErn`,1.0,30,Classification,2,15972,9589,75,3000,40,Chavarriaga2010Learning; Kueper2024Eeg
+Image,:bdg-success:`event`,EEG,:py:class:`~neuralset.studies.Zhang2025LargeEeg`,1.0,62,Retrieval,1024,56000,30000,235,9400,19,Gifford2022Large; Grootswagers2022Human; Xu2024Alljoined; Xu2025Alljoined
+Lrp,:bdg-success:`event`,EEG,:py:class:`~neuralset.studies.Kappenman2021ErpLrp`,1.0,30,Classification,2,15972,9589,75,3000,40,
+Mental arithmetic,:bdg-success:`event`,EEG,:py:class:`~neuralset.studies.Zyma2019Electroencephalograms`,5.0,19,Classification,2,1707,1007,8,320,36,Shin2017OpenB
 Mental imagery,:bdg-success:`event`,EEG,:py:class:`~neuralset.studies.Scherer2015Individually`,4.0,30,Classification,5,3550,1620,13,520,9,
-Mental workload,:bdg-success:`event`,EEG,:py:class:`~neuralset.studies.Hinss2023Open`,5.0,63,Classification,3,15399,9027,71,2840,29,Hinss2021Open; Jao2023Eeg
+Mental workload,:bdg-success:`event`,EEG,:py:class:`~neuralset.studies.Hinss2023Open`,5.0,63,Classification,3,15399,9027,71,2840,29,
 Mismatch negativity,:bdg-success:`event`,EEG,:py:class:`~neuralset.studies.Kappenman2021ErpMmn`,1.0,30,Classification,2,39835,23835,187,7480,40,
-Motor execution,:bdg-success:`event`,EEG,:py:class:`~neuralset.studies.Srisrisawang2024Simultaneous`,3.0,60,Classification,16,19157,11496,90,3600,20,Ofner2017UpperExecution; Schirrmeister2017Deep
-Motor imagery,:bdg-success:`event`,EEG,:py:class:`~neuralset.studies.Stieger2021Continuous`,4.0,60,Classification,4,127313,73014,571,22840,62,Barachant2012Robust; Cho2017Supporting; Dornhege2004Boosting; Dreyer2023Large; Dreyer2026Proteus; Faller2012Autocalibration; Grossewentrup2009Beamforming; Lee2019EegMi; Leeb2007Brain; Liu2024Eeg; Schalk2004Bci; Schwarz2020Analyzing; Shin2017OpenA; Scherer2012Brain; Tangermann2012Review; Wei2022BeetlA; Wei2022BeetlB; Zhou2016Fully
+Motor execution,:bdg-success:`event`,EEG,:py:class:`~neuralset.studies.Srisrisawang2024Simultaneous`,3.0,60,Classification,16,19157,11493,90,3600,20,Ofner2017UpperExecution; Schirrmeister2017Deep
+Motor imagery,:bdg-success:`event`,EEG,:py:class:`~neuralset.studies.Dreyer2023Large`,4.0,27,Classification,2,19352,11432,90,3600,81,Barachant2012Robust; Dornhege2004Boosting; Dreyer2026Proteus; Faller2012Autocalibration; GrosseWentrup2009Beamforming; Leeb2007Brain; Scherer2012Brain; Schwarz2020Analyzing; Stieger2021Continuous; Tangermann2012Review; Wei2022BeetlA; Wei2022BeetlB; Zhou2016Fully
+Music,:bdg-success:`event`,EEG,a dataset not named here (review pending),3.0,64,Retrieval,4096,31740,18540,145,5800,20,
 N170,:bdg-success:`event`,EEG,:py:class:`~neuralset.studies.Kappenman2021ErpN170`,1.0,30,Classification,2,12800,7680,60,2400,40,
 N2pc,:bdg-success:`event`,EEG,:py:class:`~neuralset.studies.Kappenman2021ErpN2pc`,1.0,30,Classification,2,12807,7677,60,2400,40,Reichert2020Impact
 N400,:bdg-success:`event`,EEG,:py:class:`~neuralset.studies.Kappenman2021ErpN400`,1.0,30,Classification,2,4800,2880,23,920,40,
-P3,:bdg-success:`event`,EEG,:py:class:`~neuralset.studies.Schreuder2010New`,1.0,60,Classification,2,253800,134190,1049,41960,21,Acqualagna2013Gaze; Arico2014Influence; Cattan2019Dataset; Guger2009How; Haufe2011Eeg; Hoffmann2008Efficient; Hubner2017Learning; Hubner2016Eeg; Kappenman2021ErpP3; Kojima2024ReplicationA; Kojima2024ReplicationB; Korczowski2019BrainBi2014A; Korczowski2019BrainBi2014B; Korczowski2019BrainBi2015A; Korczowski2019BrainBi2015B; Lee2019EegErp; Riccio2013Attention; Romani2025Brainform; Schaeff2012Exploring; Sosulski2019Electroencephalogram; Treder2011Gaze; Treder2014Decoding; Vanveen2019Building
-Parkinsons diagnosis,:bdg-danger:`subject`,EEG,:py:class:`~neuralset.studies.Singh2021Timing`,5.0,60,Classification,2,39543,23226,182,7280,129,
-Pathology,:bdg-danger:`subject`,EEG,:py:class:`~neuralset.studies.Lopez2017Tuab`,5.0,21,Classification,2,699596,506690,3959,158360,2329,
-Psychopathology,:bdg-danger:`subject`,EEG,:py:class:`~neuralset.studies.Shirazi2024Hbn`,2.0,129,Regression,1,169200,121560,950,38000,2820,
-Reaction time,:bdg-success:`event`,EEG,:py:class:`~neuralset.studies.Shirazi2024Hbn`,2.0,129,Regression,1,127411,106662,834,33360,1945,
-Schizophrenia diagnosis,:bdg-danger:`subject`,EEG,:py:class:`~neuralset.studies.Albrecht2019Increased`,5.0,62,Classification,2,24928,14688,115,4600,77,
-Seizure,:bdg-success:`event`,EEG,:py:class:`~neuralset.studies.Dan2023Bids`,5.0,24,Classification,2,707683,422075,3298,131920,23,
-Sentence,:bdg-success:`event`,EEG,:py:class:`~neuralset.studies.Hollenstein2018Zuco`,3.0,128,Retrieval,768,25819,17181,135,5400,12,
-Sex,:bdg-danger:`subject`,EEG,:py:class:`~neuralset.studies.Shirazi2024Hbn`,2.0,129,Classification,2,171480,123120,962,38480,2858,
+P3,:bdg-success:`event`,EEG,:py:class:`~neuralset.studies.Kappenman2021ErpP3`,1.0,30,Classification,2,8000,4800,38,1520,40,Acqualagna2013Gaze; Arico2014Influence; Cattan2019Dataset; Guger2009How; Haufe2011Eeg; Hoffmann2008Efficient; Hubner2016Eeg; Hubner2017Learning; Kojima2024ReplicationA; Kojima2024ReplicationB; Korczowski2019BrainBi2014A; Korczowski2019BrainBi2014B; Korczowski2019BrainBi2015A; Korczowski2019BrainBi2015B; Lee2019EegErp; Riccio2013Attention; Romani2025Brainform; Schaeff2012Exploring; Schreuder2010New; Sosulski2019Electroencephalogram; Treder2011Gaze; Treder2014Decoding; VanVeen2019Building
+Pathology,:bdg-danger:`subject`,EEG,:py:class:`~neuralset.studies.Lopez2017Tuab`,5.0,21,Classification,2,699596,507886,3968,158720,2329,
+Perception imagination,:bdg-success:`event`,EEG,:py:class:`~neuralset.studies.Wilson2023Eeg`,2.0,124,Classification,2,4140,2010,16,640,12,
+Psychopathology,:bdg-danger:`subject`,EEG,:py:class:`~neuralset.studies.Shirazi2024Hbn`,2.0,129,Regression,1,169200,136560,1067,42680,2820,
+Reaction time,:bdg-success:`event`,EEG,:py:class:`~neuralset.studies.Shirazi2024Hbn`,2.0,129,Regression,1,112121,87359,683,27320,1945,
+Seizure,:bdg-success:`event`,EEG,:py:class:`~neuralset.studies.Dan2023Bids`,5.0,24,Classification,2,707683,422075,3298,131920,23,Detti2020Eeg
+Sentence,:bdg-success:`event`,EEG,:py:class:`~neuralset.studies.Hollenstein2018Zuco`,3.0,128,Retrieval,1024,13545,8252,65,2600,11,
+Sex,:bdg-danger:`subject`,EEG,:py:class:`~neuralset.studies.Getzmann2024Resting`,2.0,64,Classification,2,135060,80100,626,25040,595,Shirazi2024Hbn
 Sleep arousal,:bdg-success:`event`,EEG,:py:class:`~neuralset.studies.Ghassemi2018You`,15.0,6,Classification,2,1838941,1106687,8646,345840,994,
-Sleep stage,:bdg-success:`event`,EEG,:py:class:`~neuralset.studies.Kemp2000Analysis`,30.0,2,Classification,5,196220,116493,911,36440,78,Ghassemi2018You; Alvarez2022Haaglanden
-Speech,:bdg-success:`event`,EEG,:py:class:`~neuralset.studies.Brennan2019Hierarchical`,3.0,60,Retrieval,4096,70257,46827,366,14640,33,
-Ssvep,:bdg-success:`event`,EEG,:py:class:`~neuralset.studies.Wang2017Benchmark`,4.0,64,Classification,40,8160,4800,38,1520,34,Kalunga2016Online; Lee2019EegSsvep; Nakanishi2015Comparison; Oikonomou2016ComparativeA; Oikonomou2016ComparativeB; Oikonomou2016ComparativeC; Wang2017Benchmark
-Typing,:bdg-success:`event`,EEG,:py:class:`~neuralset.studies.Levy2026NoninvasiveEeg`,1.0,61,Classification,29,146551,87650,685,27400,20,
-Video,:bdg-success:`event`,EEG,:py:class:`~neuralset.studies.Liu2024Eeg2video`,2.0,62,Retrieval,1408,29400,17640,138,5520,20,
-Word,:bdg-success:`event`,EEG,:py:class:`~neuralset.studies.Nieuwland2018Large`,3.0,74,Retrieval,1024,529730,425399,3324,132960,222,
-Image,:bdg-success:`event`,MEG,:py:class:`~neuralset.studies.Hebart2023ThingsMeg`,1.0,300,Retrieval,1536,98592,71201,557,22280,4,
-Typing,:bdg-success:`event`,MEG,:py:class:`~neuralset.studies.Levy2026NoninvasiveMeg`,1.0,306,Classification,29,193051,119479,934,37360,23,
-Image,:bdg-success:`event`,fMRI,:py:class:`~neuralset.studies.Allen2022Nsd`,7.0,,Retrieval,1536,213000,153559,1200,48000,8,Chang2019Bold5000; Hebart2023ThingsBold
+Sleep onset,:bdg-success:`event`,EEG,:py:class:`~neuralset.studies.Kemp2000Analysis`,5.0,2,Unknown,1,36720,21840,171,6840,78,Alvarez2022Haaglanden; Ghassemi2018You; Interaxon2026Muse
+Sleep stage,:bdg-success:`event`,EEG,:py:class:`~neuralset.studies.Kemp2000Analysis`,30.0,2,Classification,5,196220,116784,913,36520,78,Alvarez2022Haaglanden; Ghassemi2018You
+Speech,:bdg-success:`event`,EEG,:py:class:`~neuralset.studies.Brennan2019Hierarchical`,3.0,60,Retrieval,4096,70257,43461,340,13600,33,Momenian2024PetitEeg; a dataset not named here (review pending)
+Ssvep,:bdg-success:`event`,EEG,:py:class:`~neuralset.studies.Wang2017Benchmark`,4.0,17,Classification,40,8160,4800,38,1520,34,Kalunga2016Online; Lee2019EegSsvep; Nakanishi2015Comparison; Oikonomou2016ComparativeA; Oikonomou2016ComparativeB; Oikonomou2016ComparativeC
+Typing,:bdg-success:`event`,EEG,:py:class:`~neuralset.studies.Levy2026NoninvasiveEeg`,1.0,61,Classification,29,146551,90472,707,28280,20,
+Video,:bdg-success:`event`,EEG,:py:class:`~neuralset.studies.Gifford2026Large`,2.0,127,Retrieval,1024,50685,28798,225,9000,6,
+Word,:bdg-success:`event`,EEG,:py:class:`~neuralset.studies.Nieuwland2018Large`,3.0,74,Retrieval,300,529730,420206,3283,131320,222,Stoll2025Auditory
+Acoustic change,:bdg-success:`event`,MEG,:py:class:`~neuralset.studies.McNabb2025Wand`,1.0,274,Classification,5,140136,88834,695,27800,156,
+Age,:bdg-danger:`subject`,MEG,:py:class:`~neuralset.studies.McNabb2025Wand`,2.0,274,Regression,1,10020,6420,51,2040,167,
+Audiovisual stimulus,:bdg-success:`event`,MEG,:py:class:`~neuralset.studies.Mne2013Sample`,1.0,306,Classification,4,288,173,2,80,1,
+Depression diagnosis,:bdg-danger:`subject`,MEG,:py:class:`~neuralset.studies.Pirrung2025Hypoactivation`,5.0,306,Classification,2,20787,12626,99,3960,81,
+Feedback valence,:bdg-success:`event`,MEG,:py:class:`~neuralset.studies.Pirrung2025Hypoactivation`,1.0,306,Classification,2,18277,10845,85,3400,81,
+Go nogo,:bdg-success:`event`,MEG,:py:class:`~neuralset.studies.Nugent2022NimhGonogo`,1.0,272,Classification,2,32564,20905,164,6560,109,
+Image,:bdg-success:`event`,MEG,:py:class:`~neuralset.studies.Zhang2025LargeMeg`,1.0,273,Retrieval,1024,57000,36000,282,11280,30,Hebart2023ThingsMeg
+Lrp,:bdg-success:`event`,MEG,:py:class:`~neuralset.studies.McNabb2025Wand`,1.0,274,Classification,2,54286,33319,261,10440,142,
+Mental arithmetic,:bdg-success:`event`,MEG,:py:class:`~neuralset.studies.LarsonPrior2013AddingStoryMath`,3.0,248,Classification,2,8393,5320,42,1680,82,
+Mental imagery,:bdg-success:`event`,MEG,:py:class:`~neuralset.studies.Rathee2021Magnetoencephalography`,3.0,306,Classification,4,6800,3600,29,1160,17,
+Mental workload,:bdg-success:`event`,MEG,:py:class:`~neuralset.studies.LarsonPrior2013AddingWorkingMemory`,1.0,248,Classification,2,24686,15150,119,4760,83,
+Mismatch negativity,:bdg-success:`event`,MEG,a dataset not named here (review pending),1.0,306,Classification,2,18288,10728,84,3360,19,
+Motor execution,:bdg-success:`event`,MEG,:py:class:`~neuralset.studies.LarsonPrior2013AddingMotor`,1.0,248,Classification,4,37282,25664,201,8040,61,
+N170,:bdg-success:`event`,MEG,:py:class:`~neuralset.studies.LarsonPrior2013AddingWorkingMemory`,1.0,248,Classification,2,24686,15150,119,4760,83,
+Object position,:bdg-success:`event`,MEG,:py:class:`~neuralset.studies.Teichmann2022Nature`,1.0,271,Classification,4,25344,13824,108,4320,22,
+P3,:bdg-success:`event`,MEG,:py:class:`~neuralset.studies.Nugent2022NimhOddball`,1.0,272,Classification,2,26985,17373,136,5440,110,
+Reaction time,:bdg-success:`event`,MEG,:py:class:`~neuralset.studies.LarsonPrior2013AddingWorkingMemory`,1.0,248,Regression,1,19529,11994,94,3760,83,
+Sentence,:bdg-success:`event`,MEG,a dataset not named here (review pending),3.0,269,Retrieval,1024,33977,24014,188,7520,3,
+Sex,:bdg-danger:`subject`,MEG,:py:class:`~neuralset.studies.Schoffelen2019TwoRest`,2.0,275,Classification,2,11940,7440,59,2360,199,
+Speech,:bdg-success:`event`,MEG,a dataset not named here (review pending),3.0,269,Retrieval,4096,247238,196278,1534,61360,3,
+Sustained processing negativity,:bdg-success:`event`,MEG,:py:class:`~neuralset.studies.Fadeev2024Attenuated`,1.0,306,Classification,4,80299,47976,375,15000,73,
+Typing,:bdg-success:`event`,MEG,:py:class:`~neuralset.studies.Levy2026NoninvasiveMeg`,1.0,306,Classification,29,193087,112090,876,35040,23,
+Video,:bdg-success:`event`,MEG,a dataset not named here (review pending),2.0,273,Retrieval,1024,20893,12509,98,3920,30,
+Word,:bdg-success:`event`,MEG,a dataset not named here (review pending),3.0,269,Retrieval,300,247238,196278,1534,61360,3,
+Age,:bdg-danger:`subject`,iEEG,:py:class:`~neuralset.studies.Duan2026OmniIeeg`,2.0,5269,Regression,1,17374,11382,89,3560,296,
+Anatomical region,:bdg-info:`channel`,iEEG,:py:class:`~neuralset.studies.Duan2026OmniIeeg`,30.0,1933,Classification,5,181220,109280,854,34160,185,
+Arm emg,:bdg-success:`event`,iEEG,:py:class:`~neuralset.studies.Pollina2026Decoupling`,1.0,64,Regression,60,17670,10480,82,3280,1,
+Attention direction,:bdg-success:`event`,iEEG,:py:class:`~neuralset.studies.Hammer2024Antagonistic`,2.0,595,Classification,2,3101,1849,15,600,25,
+Audiovisual stimulus,:bdg-success:`event`,iEEG,a dataset not named here (review pending),1.0,786,Classification,3,6464,3200,25,1000,14,
+Clinical event,:bdg-success:`event`,iEEG,:py:class:`~neuralset.studies.Nejedly2020MulticenterMayo`,3.0,133,Classification,3,113260,82255,643,25720,18,
+Cursor position,:bdg-success:`event`,iEEG,:py:class:`~neuralset.studies.Miller2019Library`,1.0,64,Regression,8,2108,1290,11,440,4,
+High freq oscillation,:bdg-success:`event`,iEEG,:py:class:`~neuralset.studies.Duan2026OmniIeegHfo`,0.57,1922,Classification,3,36177,22036,173,6920,49,
+Image,:bdg-success:`event`,iEEG,:py:class:`~neuralset.studies.Woolnough2022Dataset`,0.8,2439,Retrieval,1024,6668,5268,42,1680,50,
+Intonation,:bdg-success:`event`,iEEG,a dataset not named here (review pending),3.0,320,Classification,4,2592,1296,11,440,10,
+Meg sensors,:bdg-success:`event`,iEEG,:py:class:`~neuralset.studies.Rassoulou2024Exploring`,1.0,16,Regression,5050,65677,37467,293,11720,20,
+Mental arithmetic,:bdg-success:`event`,iEEG,a dataset not named here (review pending),1.5,848,Classification,2,3486,2082,17,680,20,
+Motor execution,:bdg-success:`event`,iEEG,:py:class:`~neuralset.studies.Miller2019Library`,3.0,64,Classification,2,1124,674,6,240,19,
+Motor imagery,:bdg-success:`event`,iEEG,:py:class:`~neuralset.studies.Miller2019Library`,3.0,64,Classification,2,420,252,2,80,7,
+Music,:bdg-success:`event`,iEEG,:py:class:`~neuralset.studies.Bellier2023Music`,3.0,250,Retrieval,4096,1827,1160,10,400,29,
+N170,:bdg-success:`event`,iEEG,a dataset not named here (review pending),0.5,448,Classification,2,4236,2016,16,640,12,
+Phoneme,:bdg-success:`event`,iEEG,a dataset not named here (review pending),1.0,1322,Classification,216,519827,384490,3004,120160,19,
+Pose,:bdg-success:`event`,iEEG,:py:class:`~neuralset.studies.Miller2019Library`,1.0,84,Regression,20,6331,3840,30,1200,10,Peterson2022Ajile12
+Produced speech,:bdg-success:`event`,iEEG,:py:class:`~neuralset.studies.Angrick2025Real`,3.5,128,Retrieval,4096,2000,1500,12,480,1,
+Produced word,:bdg-success:`event`,iEEG,:py:class:`~neuralset.studies.Angrick2025Real`,3.5,128,Retrieval,300,2000,1500,12,480,1,
+Reaction time,:bdg-success:`event`,iEEG,a dataset not named here (review pending),2.0,442,Regression,1,7016,3882,31,1240,21,
+Scalp eeg,:bdg-success:`event`,iEEG,:py:class:`~neuralset.studies.Boran2020Dataset`,1.0,80,Regression,1050,14224,11368,89,3560,9,
+Seizure,:bdg-success:`event`,iEEG,:py:class:`~neuralset.studies.Duan2026OmniIeeg`,5.0,534,Classification,2,2531,1599,13,520,14,
+Seizure onset zone,:bdg-info:`channel`,iEEG,:py:class:`~neuralset.studies.Duan2026OmniIeeg`,60.0,4518,Classification,2,96345,59562,466,18640,237,
+Sentence,:bdg-success:`event`,iEEG,a dataset not named here (review pending),3.0,1322,Retrieval,1024,28820,21201,166,6640,19,
+Sleep stage,:bdg-success:`event`,iEEG,a dataset not named here (review pending),20.0,8,Classification,5,25479,15725,123,4920,15,
+Speech,:bdg-success:`event`,iEEG,a dataset not named here (review pending),3.0,1322,Retrieval,4096,140986,130201,1018,40720,19,
+Spikes,:bdg-success:`event`,iEEG,:py:class:`~neuralset.studies.Boran2020Dataset`,1.0,80,Regression,4,11040,8824,69,2760,9,
+Syllable,:bdg-success:`event`,iEEG,:py:class:`~neuralset.studies.Bouchard2013Functional`,1.0,257,Classification,57,10981,6305,50,2000,4,
+Video,:bdg-success:`event`,iEEG,:py:class:`~neuralset.studies.Keles2024Multimodal`,2.0,128,Retrieval,1024,6931,4060,32,1280,16,a dataset not named here (review pending)
+Word,:bdg-success:`event`,iEEG,a dataset not named here (review pending),3.0,1322,Retrieval,300,261292,192987,1508,60320,19,
+Adhd diagnosis,:bdg-danger:`subject`,fMRI,:py:class:`~neuralset.studies.Brown2012Adhd200`,14.0,,Classification,2,22148,13310,104,4160,674,
+Age group,:bdg-danger:`subject`,fMRI,:py:class:`~neuralset.studies.VanEssen2012HumanRest`,5.04,,Classification,3,185271,148848,1163,46520,1084,
+Asd diagnosis,:bdg-danger:`subject`,fMRI,:py:class:`~neuralset.studies.DiMartino2014Autism`,14.0,,Classification,2,31786,19011,149,5960,1094,
+Cognitive state,:bdg-success:`event`,fMRI,:py:class:`~neuralset.studies.King2019Functional`,11.52,,Classification,26,12512,7072,56,2240,23,
+Crystallized intelligence,:bdg-danger:`subject`,fMRI,:py:class:`~neuralset.studies.VanEssen2012HumanRest`,5.04,,Regression,1,183732,147480,1153,46120,1075,
+Dementia diagnosis,:bdg-danger:`subject`,fMRI,:py:class:`~neuralset.studies.Jack2008Alzheimers`,21.0,,Classification,3,61407,37635,295,11800,896,
+Emotion,:bdg-success:`event`,fMRI,:py:class:`~neuralset.studies.Pinho2018Individual`,6.0,,Classification,3,660,360,3,120,11,
+Face perception,:bdg-success:`event`,fMRI,:py:class:`~neuralset.studies.Pinho2018Individual`,4.0,,Classification,2,1080,600,5,200,9,
+Fluid reasoning,:bdg-danger:`subject`,fMRI,:py:class:`~neuralset.studies.VanEssen2012HumanRest`,5.04,,Regression,1,184074,147822,1155,46200,1077,
+Go nogo,:bdg-success:`event`,fMRI,:py:class:`~neuralset.studies.Poldrack2016Phenome`,4.0,,Classification,2,33152,18944,148,5920,259,
+Image,:bdg-success:`event`,fMRI,:py:class:`~neuralset.studies.Gong2023Large`,7.0,,Retrieval,1024,57000,36000,282,11280,30,Allen2022MassiveRaw; Hebart2023ThingsBold; Chang2019Bold5000
+Inhibitory control,:bdg-danger:`subject`,fMRI,:py:class:`~neuralset.studies.VanEssen2012HumanRest`,5.04,,Regression,1,185271,148848,1163,46520,1084,
+Linguistic structure,:bdg-success:`event`,fMRI,:py:class:`~neuralset.studies.Pinho2018Individual`,8.0,,Classification,5,4675,2876,23,920,13,
+Mental arithmetic,:bdg-success:`event`,fMRI,:py:class:`~neuralset.studies.Pinho2018Individual`,6.0,,Classification,2,1003,586,5,200,12,
+Mental workload,:bdg-success:`event`,fMRI,:py:class:`~neuralset.studies.Pinho2018Individual`,8.0,,Classification,3,516,288,3,120,11,
+Motor execution,:bdg-success:`event`,fMRI,a dataset not named here (review pending),12.0,,Classification,12,4464,2592,21,840,62,
+Music,:bdg-success:`event`,fMRI,:py:class:`~neuralset.studies.Sachs2025Emotions`,8.0,,Retrieval,4096,9632,3808,30,1200,43,
+Neuroticism,:bdg-danger:`subject`,fMRI,:py:class:`~neuralset.studies.VanEssen2012HumanRest`,5.04,,Regression,1,184416,148164,1158,46320,1079,
+Object position,:bdg-success:`event`,fMRI,:py:class:`~neuralset.studies.Pinho2018Individual`,4.0,,Classification,8,1944,1134,9,360,12,
+Openness,:bdg-danger:`subject`,fMRI,:py:class:`~neuralset.studies.VanEssen2012HumanRest`,5.04,,Regression,1,184416,148164,1158,46320,1079,
+Risk feedback,:bdg-success:`event`,fMRI,:py:class:`~neuralset.studies.Poldrack2016Phenome`,4.0,,Classification,2,4834,2753,22,880,262,
+Sex,:bdg-danger:`subject`,fMRI,:py:class:`~neuralset.studies.VanEssen2012HumanRest`,10.08,,Classification,2,92095,73990,579,23160,1084,
+Speech,:bdg-success:`event`,fMRI,a dataset not named here (review pending),8.0,,Retrieval,4096,37391,26565,208,8320,8,
+Video,:bdg-success:`event`,fMRI,:py:class:`~neuralset.studies.Lahner2024Modeling`,7.0,,Retrieval,1024,40170,23977,188,7520,10,
+Visual category,:bdg-success:`event`,fMRI,:py:class:`~neuralset.studies.Allen2022MassiveRaw`,7.0,,Classification,24,43347,32539,255,10200,8,
+Word,:bdg-success:`event`,fMRI,a dataset not named here (review pending),8.0,,Retrieval,300,37317,26551,208,8320,8,
+Action observation,:bdg-success:`event`,fNIRS,:py:class:`~neuralset.studies.Li2020Brain`,10.0,104,Classification,2,1728,972,8,320,21,
+Age group,:bdg-danger:`subject`,fNIRS,:py:class:`~neuralset.studies.Moffat2026Longitudinal`,30.0,18,Classification,2,31393,18562,146,5840,122,
+Attention direction,:bdg-success:`event`,fNIRS,a dataset not named here (review pending),16.0,1134,Classification,2,1698,986,8,320,30,
+Audiovisual stimulus,:bdg-success:`event`,fNIRS,:py:class:`~neuralset.studies.Shader2021Use`,10.0,88,Classification,3,368,184,2,80,8,
+Auditory stimulus,:bdg-success:`event`,fNIRS,:py:class:`~neuralset.studies.Luke2021Analysis`,14.0,50,Classification,3,1020,540,5,200,17,
+Breath hold,:bdg-success:`event`,fNIRS,:py:class:`~neuralset.studies.Goodrick2026Multimodal`,30.0,48,Classification,2,800,460,4,160,52,
+Cognitive state,:bdg-success:`event`,fNIRS,:py:class:`~neuralset.studies.Ajra2026Multimodal`,30.0,32,Classification,7,3114,1950,16,640,30,
+Mental arithmetic,:bdg-success:`event`,fNIRS,:py:class:`~neuralset.studies.Shin2017OpenFnirs`,10.0,72,Classification,2,1740,1020,8,320,29,
+Mental workload,:bdg-success:`event`,fNIRS,:py:class:`~neuralset.studies.Artemenko2026No`,10.0,32,Classification,2,18944,11264,88,3520,148,
+Migraine diagnosis,:bdg-danger:`subject`,fNIRS,a dataset not named here (review pending),20.0,60,Classification,2,564,336,3,120,94,
+Motor execution,:bdg-success:`event`,fNIRS,:py:class:`~neuralset.studies.MoralesCervantes2025Exploring`,16.0,40,Classification,2,708,407,4,160,37,Yucel2025Quantifying
+Motor imagery,:bdg-success:`event`,fNIRS,:py:class:`~neuralset.studies.Mokienko2026Eeg`,10.0,60,Classification,2,1932,1173,10,400,16,
+Movement,:bdg-success:`event`,fNIRS,:py:class:`~neuralset.studies.Medvedeva2026Multisession`,10.0,140,Classification,2,5638,3359,27,1080,16,
+Pain,:bdg-success:`event`,fNIRS,:py:class:`~neuralset.studies.Geisler2026Profound`,10.0,96,Classification,2,834,477,4,160,42,
+Stroke diagnosis,:bdg-danger:`subject`,fNIRS,:py:class:`~neuralset.studies.Leger2026Cortical`,16.0,84,Classification,2,636,372,3,120,53,
+Task rest,:bdg-success:`event`,fNIRS,:py:class:`~neuralset.studies.Goodrick2026Multimodal`,30.0,48,Classification,2,2240,1298,11,440,52,
+Touch agent,:bdg-success:`event`,fNIRS,a dataset not named here (review pending),16.0,48,Classification,2,1840,1140,9,360,61,
+Video,:bdg-success:`event`,fNIRS,a dataset not named here (review pending),12.0,280,Retrieval,1024,6174,3234,26,1040,6,
+Visual hemifield,:bdg-success:`event`,fNIRS,:py:class:`~neuralset.studies.Fogarty2025Functional`,16.0,230,Classification,2,248,136,2,80,8,
+Word generation,:bdg-success:`event`,fNIRS,:py:class:`~neuralset.studies.Shin2018SimultaneousFnirs`,10.0,72,Classification,2,1560,900,8,320,26,

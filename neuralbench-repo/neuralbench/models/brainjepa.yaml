@@ -1,0 +1,19 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
+# Brain-JEPA reads the shared schaefer400_tians3 space. The authors resample to
+# 1 / (3 x 0.735 s), robust-scale each ROI and add layer and batch norms before the head.
+default_space: schaefer400_tians3
+compatible_spaces: [schaefer400_tians3]
+brain_model_config:
+  =replace=: true
+  name: NtBrainJepaVitB
+downstream_model_wrapper:
+  aggregation: mean
+  # encoder.blocks.*.attn.{qkv,proj}; attn.proj so the patch-embed Conv2d is skipped
+  lora_target_modules:
+    - qkv
+    - attn.proj

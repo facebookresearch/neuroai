@@ -1,0 +1,45 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
+data:
+  batch_size: 32  # LP-FT on 30 s sleep windows ran out of 80 GB at 64
+  neuro:
+    # as the paper
+    frequency: 256.0
+    filter:
+      - 0.1
+      - 96.0
+    notch_filter:
+      - 50.0
+      - 60.0
+    baseline: null
+    scaler: null  # NtBrainOmni normalizes each segment per sensor type, as the released code
+    scale_factor: null  # SI units, as the released std floors assume
+    clamp: null
+  channel_positions:
+    normalize: null  # NtBrainOmni centers and rescales positions itself
+brain_model_config:
+  =replace=: true
+  name: NtBrainOmni
+  from_pretrained_name: braindecode/brainomni-base-pretrained
+# Fine-tuning lr in the paper's 3e-6-3e-5 range (Xiao et al., NeurIPS 2025), not the shared 1e-4/5e-4; wins over task-level lr
+lightning_optimizer_config:
+  optimizer:
+    lr: 1.0e-5
+  scheduler:
+    kwargs:
+      max_lr: 1.0e-5
+downstream_model_wrapper:
+  aggregation: mean
+  # blocks.*.{time,spatial}_attn.{qkv,proj}; the frozen tokenizer is excluded
+  lora_target_modules:
+    - qkv
+    - time_attn.proj
+    - spatial_attn.proj
+
+# Paper config (Xiao et al., NeurIPS 2025): AdamW (betas 0.9/0.99, wd 5e-2), warmup-cosine, 30ep, batch 128, label smoothing 0.1, lr best of {3e-6, 1e-5, 3e-5}, Dropout + MLP head, full FT with the tokenizer frozen.
+trainer_config:
+  accumulate_grad_batches: 2  # effective batch 32 * 2 = 64

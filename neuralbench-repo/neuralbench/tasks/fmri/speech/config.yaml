@@ -1,0 +1,82 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
+data:
+  study:
+    source:
+      name: Lebel2023Natural
+    # Several of Lebel's derivative trees provide the same spaces: keep the fMRIPrep run
+    # that wrote every space of every run (MNI volumes, fsaverage, fsLR 91k).
+    select_derivatives:
+      name: QueryEvents
+      query: 'type != "Fmri" or derivatives_folder == "download/ds003020-fmriprep-fsaverage-full"'
+    filter_fmri_space:
+      name: QueryEvents
+      query: 'type != "Fmri" or space == "MNI152NLin2009cAsym"'
+    # the study's test story ('wheretheressmoke', heard in every session); val holds out whole runs
+    split:
+      name: PredefinedSplit
+      test_split_query: null
+      col_name: split
+      valid_split_by: timeline
+      valid_split_ratio: 0.2
+      valid_random_state: 33
+    modality:
+      name: QueryEvents
+      query: 'type in ["Fmri", "Audio"]'
+  neuro:
+    offset: 5  # the hemodynamic delay
+    allow_missing: true
+  target:
+    =replace=: true
+    name: TimeAggregatedExtractor
+    time_aggregation: mean
+    n_groups_concat: 4
+    extractor:
+      # w2v-BERT 2.0 as in TRIBE (neuralset.presets audio_w2vbert_2hz)
+      name: Wav2VecBert
+      model_name: facebook/w2v-bert-2.0
+      layers: 0.6666666666666666  # 2/3
+      frequency: 2.0
+      context: {duration: 30.0, overlap: 0.2, causal: false}
+      aggregation: first
+      infra:
+        cluster: !!python/name:neuralbench.config_manager.CLUSTER
+        keep_in_ram: false
+        slurm_partition: !!python/name:neuralbench.config_manager.SLURM_PARTITION
+        slurm_account: !!python/name:neuralbench.config_manager.SLURM_ACCOUNT
+        slurm_qos: !!python/name:neuralbench.config_manager.SLURM_EXTRACTOR_QOS
+        folder: !!python/name:neuralbench.config_manager.CACHE_DIR
+        cpus_per_task: !!python/name:neuralbench.config_manager.N_CPUS
+        timeout_min: 180
+        min_samples_per_job: 1
+  trigger_event_type: Audio
+  group_ids:
+    stimulus_id:
+      name: WindowStimulusId
+      event_types: Audio
+  start: 0.0
+  duration: 8.0
+  stride: 8.0
+  drop_incomplete: true
+default_space: fsaverage5
+available_spaces:
+  [fsaverage4, fsaverage5, fsaverage6, mni2fsaverage4, mni2fsaverage5, mni2fsaverage6,
+   mni2schaefer100, mni2difumo64, mni2schaefer400x7_tians3_buckner7, schaefer400x17,
+   mni6_96, cifti2flat, fslr32k, mni2brainnetome246, schaefer400_tians3]
+brain_model_output_size: 4096
+target_scaler:
+  dim: 1
+trainer_config.monitor: val/batch_inv_norm_rank_mean
+trainer_config.mode: max
+loss:
+  name: ClipLoss
+  norm_kind: y
+  temperature: false
+  symmetric: false
+metrics: !!python/object/apply:operator.add
+  - !!python/name:neuralbench.metric_configs.retrieval_metrics
+  - !!python/name:neuralbench.metric_configs.full_retrieval_metrics

@@ -19,7 +19,6 @@ logger = logging.getLogger(__name__)
 
 
 class Mumtaz2018Machine(study.Study):
-    url: tp.ClassVar[str] = "https://figshare.com/articles/dataset/EEG_Data_New/4244171"
     """EEG responses from patients with major depressive disorder and healthy controls.
 
     This dataset contains resting-state and task EEG recordings from 34 participants
@@ -37,6 +36,8 @@ class Mumtaz2018Machine(study.Study):
         - 12 recordings are missing from the dataset. The author and Figshare
           support have been notified.
     """
+
+    url: tp.ClassVar[str] = "https://figshare.com/articles/dataset/EEG_Data_New/4244171"
 
     licence: tp.ClassVar[str] = "CC-BY-4.0"
     bibtex: tp.ClassVar[str] = """

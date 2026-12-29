@@ -4,59 +4,48 @@
 # This source code is licensed under the license found in the
 # LICENSE file in the root directory of this source tree.
 
-"""NeuralBench plot orchestrator.
+"""Every plot and table ``neuralbench`` ships, from the results of one device
+(:func:`plot_all_results`)."""
 
-This module is the entry point for building every plot and table that
-``neuralbench`` ships.  Public plot functions live in cohesive sibling
-modules (``bar_charts``, ``rank_chart``, ``ranking``,
-``tables``, ``variability``, ``normalized_summary``); this file is the
-thin orchestrator on top.
-"""
-
-from __future__ import annotations
-
+import importlib.metadata
+import types
 import typing as tp
-from dataclasses import dataclass
 from pathlib import Path
 
 import matplotlib
 import seaborn as sns
 from tqdm import tqdm
 
-from neuralbench.plots._constants import DEFAULT_EVAL_MODE
+from neuralbench import registry
+from neuralbench.plots import tables
+from neuralbench.plots._constants import (
+    DEFAULT_EVAL_MODE,
+    DEVICE_TASK_METRICS,
+    eval_mode_label,
+)
 from neuralbench.plots._filters import filter_core_dataset
 from neuralbench.plots.adaptation import plot_adaptation_comparison
-from neuralbench.plots.bar_charts import (  # noqa: F401  (re-exports)
-    LETTER_STYLE,
-    _FullGridStyle,
-    plot_bar_chart,
-    plot_full_bar_chart,
+from neuralbench.plots.bar_charts import plot_bar_chart, plot_full_bar_chart
+from neuralbench.plots.category_summary import (
+    make_tidy_results_csv,
+    plot_category_dotplot,
+    plot_rank_intervals,
+    save_category_leaderboard,
 )
 from neuralbench.plots.normalized_summary import plot_normalized_lines_summary
 from neuralbench.plots.rank_chart import plot_core_rank_boxplot
-from neuralbench.plots.ranking import (  # noqa: F401  (re-exports)
-    _prepare_rank_data,
-    compute_task_ranks,
-)
-from neuralbench.plots.tables import (
-    build_results_df,
-    filter_results_for_eval_mode,
-    foundation_eval_modes,
-    make_full_table,
-    make_rank_table,
-    make_results_table,
-)
-from neuralbench.plots.variability import plot_full_variability_panel
 
-OUTPUT_SUBFOLDERS: tuple[str, str, str] = ("core", "full", "other")
+OUTPUT_SUBFOLDERS: tuple[str, ...] = ("core", "full", "lite", "other")
 """Output groups written by :func:`plot_all_results`.
 
-* ``core/<eval_mode>/`` -- single-dataset (core-study) plots and tables for the
-  NeuralBench-Core variant (one dataset per task).
-* ``core/all_strategies/`` -- cross-strategy foundation-model views (per-task
-  comparison + global rank boxplot), only with several FM ``eval_mode`` values.
-* ``full/<eval_mode>/`` -- per-dataset breakdowns and variability analyses for
-  the NeuralBench-Full variant (all datasets per task).
+* ``core/<eval_mode>/`` -- single-dataset (default-study) plots and tables for
+  NeuralBench (one dataset per task).
+* ``core/all_strategies/`` -- cross-strategy foundation-model views (summary
+  + global rank boxplot), only with several FM ``eval_mode`` values.
+* ``full/<eval_mode>/`` -- per-dataset breakdowns for NeuralBench-Extended
+  (all datasets per task).
+* ``lite/all_strategies/`` -- the cross-strategy adaptation figures on the
+  device's Lite suite items, only with several FM ``eval_mode`` values.
 * ``other/`` -- everything else (data scaling, computational stats).
 
 There is one ``<eval_mode>`` folder per foundation-model adaptation strategy
@@ -65,106 +54,65 @@ every baseline and task-specific model as the shared reference.
 """
 
 
-@dataclass(frozen=True)
-class _Step:
-    """One artefact produced by :func:`plot_all_results`.
-
-    Steps are executed in order and short-circuit gracefully when the
-    underlying plot/table function returns ``None`` (e.g. no multi-dataset task).
-    """
-
-    label: str
-    group: tp.Literal["core", "full"]
-    fn: tp.Callable[[], tp.Any]
-
-
 def _core_full_steps(
     core_df,
     full_df,
     core_dir: Path,
     full_dir: Path,
-) -> list[_Step]:
-    """Core + full artefacts for one result frame (a single adaptation strategy).
-
-    Cross-strategy artefacts and data-scaling extras are emitted once by
-    :func:`plot_all_results` instead.
-    """
-    return [
-        # ---------------- NeuralBench-Core outputs ----------------
-        _Step("core_bar_chart", "core", lambda: plot_bar_chart(core_df, core_dir)),
-        _Step(
-            "core_rank_boxplot",
-            "core",
-            lambda: plot_core_rank_boxplot(core_df, core_dir),
+) -> dict[str, tp.Callable[[], tp.Any]]:
+    """The core and full artifacts of one result frame (a single adaptation
+    strategy), by label; :func:`plot_all_results` adds the cross-strategy ones."""
+    return {
+        "core_bar_chart": lambda: plot_bar_chart(core_df, core_dir),
+        "core_rank_boxplot": lambda: plot_core_rank_boxplot(core_df, core_dir),
+        "core_results_table": lambda: tables.make_results_table(core_df, core_dir),
+        "core_rank_table": lambda: tables.make_rank_table(core_df, core_dir),
+        "core_normalized_summary": lambda: plot_normalized_lines_summary(
+            core_df, core_dir
         ),
-        _Step(
-            "core_results_table", "core", lambda: make_results_table(core_df, core_dir)
+        "core_normalized_summary_task_max": lambda: plot_normalized_lines_summary(
+            core_df, core_dir, ceiling="task_max"
         ),
-        _Step("core_rank_table", "core", lambda: make_rank_table(core_df, core_dir)),
-        _Step(
-            "core_normalized_summary",
-            "core",
-            lambda: plot_normalized_lines_summary(
-                core_df, core_dir, group_by_category=True
-            ),
+        # seed-level numeric results, for offline aggregation
+        "core_results_long": lambda: make_tidy_results_csv(core_df, core_dir),
+        "core_category_leaderboard": lambda: save_category_leaderboard(core_df, core_dir),
+        "core_category_dotplot": lambda: plot_category_dotplot(core_df, core_dir),
+        "core_category_rank_intervals": lambda: plot_rank_intervals(core_df, core_dir),
+        "full_bar_chart_letter": lambda: plot_full_bar_chart(full_df, full_dir),
+        "full_table": lambda: tables.make_full_table(full_df, full_dir),
+        # input of ``python -m neuralbench.lite``
+        "full_results_long": lambda: make_tidy_results_csv(
+            full_df, full_dir, filename="full_results_long.csv"
         ),
-        _Step(
-            "core_normalized_summary_task_max",
-            "core",
-            lambda: plot_normalized_lines_summary(
-                core_df, core_dir, group_by_category=True, ceiling="task_max"
-            ),
-        ),
-        # ---------- NeuralBench-Full breakdowns + variability ----------
-        _Step(
-            "full_bar_chart_letter",
-            "full",
-            lambda: plot_full_bar_chart(full_df, full_dir),
-        ),
-        _Step("full_table", "full", lambda: make_full_table(full_df, full_dir)),
-        _Step(
-            "full_variability_panel",
-            "full",
-            lambda: plot_full_variability_panel(core_df, full_df, full_dir),
-        ),
-    ]
+    }
 
 
-def _load_optional_scaling() -> tuple[
-    tp.Callable[..., tp.Any] | None, tp.Callable[..., tp.Any] | None
-]:
-    """Return the optional brainai data-scaling plot/table, if importable."""
-    try:
-        from brainai.bench.plots.scaling import (  # type: ignore[import-not-found]
-            make_data_scaling_table,
-            plot_data_scaling,
-        )
-    except ImportError:
-        return None, None
-    return plot_data_scaling, make_data_scaling_table
-
-
-def _run_steps(steps: list[_Step]) -> None:
-    """Execute *steps* in order, under a shared progress bar."""
-    for step in tqdm(steps, desc="Generating plots"):
-        step.fn()
+def _plugin_scaling_modules() -> list[types.ModuleType]:
+    """The ``plots.scaling`` module of each ``neuralbench.tasks`` plugin that has one:
+    its ``plot_data_scaling`` and ``make_data_scaling_table`` write to ``other/``."""
+    modules = []
+    for ep in importlib.metadata.entry_points(group="neuralbench.tasks"):
+        try:
+            modules.append(importlib.import_module(f"{ep.value}.plots.scaling"))
+        except ImportError:
+            pass
+    return modules
 
 
 def plot_all_results(
     results: list[dict[str, tp.Any]],
     loss_to_metric_mapping: dict[str, str],
     output_dir: str | Path,
+    device: str | None = None,
 ) -> None:
     """Build a results DataFrame and produce all plots and tables.
 
-    Artefacts are written into subfolders of *output_dir*; see
-    :data:`OUTPUT_SUBFOLDERS` for the layout.
+    Artifacts are written into subfolders of *output_dir*; see
+    :data:`OUTPUT_SUBFOLDERS` for the layout.  *device* selects its
+    per-task headline metrics (:data:`~neuralbench.plots._constants.DEVICE_TASK_METRICS`),
+    and the Lite suite of the ``lite/`` figures (skipped if it has none).
     """
-    # Use matplotlib's default font (``font.family = ["sans-serif"]`` ->
-    # DejaVu Sans on most systems) so every text element -- including
-    # legend, mathtext, anchor labels, and tick labels -- shares a
-    # single consistent font family.  ``pdf.fonttype = 42`` keeps text
-    # selectable / searchable in the rendered PDF.
+    # one font family for every text element; TrueType (selectable) text in PDFs
     sns.set_theme(context="paper", style="white", font="sans-serif")
     matplotlib.rcParams.update(
         {
@@ -173,31 +121,36 @@ def plot_all_results(
         }
     )
 
-    full_df = build_results_df(results, loss_to_metric_mapping)
+    task_metrics = DEVICE_TASK_METRICS.get(device or "", {})
+    full_df = tables.build_results_df(
+        results, loss_to_metric_mapping, task_metrics=task_metrics
+    )
     out_dir = Path(output_dir)
     core_dir = out_dir / "core"
     full_dir = out_dir / "full"
     other_dir = out_dir / "other"
     other_dir.mkdir(parents=True, exist_ok=True)
 
-    core_df = filter_core_dataset(full_df)
-    fm_modes = foundation_eval_modes(results) or [DEFAULT_EVAL_MODE]
+    core_df = filter_core_dataset(full_df, device=device)
+    fm_modes = tables.foundation_eval_modes(results) or [DEFAULT_EVAL_MODE]
 
     # one unsuffixed set per strategy, each keeping every baseline / classic
-    steps: list[_Step] = []
+    steps: list[tp.Callable[[], tp.Any]] = []
     for mode in fm_modes:
-        sub_full = build_results_df(
-            filter_results_for_eval_mode(results, mode),
+        sub_full = tables.build_results_df(
+            tables.filter_results_for_eval_mode(results, mode),
             loss_to_metric_mapping,
             suffix_eval_mode=False,
+            task_metrics=task_metrics,
         )
-        sub_core = filter_core_dataset(sub_full)
+        sub_core = filter_core_dataset(sub_full, device=device)
         core_m = core_dir / mode
         full_m = full_dir / mode
         core_m.mkdir(parents=True, exist_ok=True)
         full_m.mkdir(parents=True, exist_ok=True)
-        steps += _core_full_steps(sub_core, sub_full, core_m, full_m)
-    _run_steps(steps)
+        steps += _core_full_steps(sub_core, sub_full, core_m, full_m).values()
+    for step in tqdm(steps, desc="Generating plots"):
+        step()
 
     if len(fm_modes) > 1:
         # every model x strategy together, on the suffixed names
@@ -205,12 +158,33 @@ def plot_all_results(
         strategies_dir.mkdir(parents=True, exist_ok=True)
         plot_core_rank_boxplot(core_df, strategies_dir, stem="adaptation_rank_boxplot")
         plot_adaptation_comparison(core_df, strategies_dir)
+        # the same comparison on the device's Lite suite items, if it has one
+        suites = registry.SUITES.get(device or "", {})
+        if device is not None and "lite" in suites and "dataset_name" in full_df:
+            evals = registry.load_suite(device, "lite")["evals"]
+            items = {
+                (e["task"], registry._dataset_label(device, e["task"], e["dataset"]))
+                for e in evals
+            }
+            pairs = zip(full_df["task_name"], full_df["dataset_name"])
+            lite_df = full_df[[pair in items for pair in pairs]]
+            plot_adaptation_comparison(lite_df, out_dir / "lite" / "all_strategies")
 
-    # brainai-only extras, emitted once
-    plot_data_scaling, make_data_scaling_table = _load_optional_scaling()
-    if plot_data_scaling is not None:
-        plot_data_scaling(full_df, other_dir)
-    if make_data_scaling_table is not None:
-        make_data_scaling_table(full_df, other_dir)
+    for scaling in _plugin_scaling_modules():
+        scaling.plot_data_scaling(full_df, other_dir)
+        scaling.make_data_scaling_table(full_df, other_dir)
 
-    print(f"\nOutputs saved under {out_dir.resolve()} in subfolders {OUTPUT_SUBFOLDERS}")
+    first = f"core/{fm_modes[0]}"
+    modes = ", ".join(f"`{m}/` ({eval_mode_label(m)})" for m in fm_modes)
+    (out_dir / "README.md").write_text(
+        f"""# NeuralBench outputs
+
+Open first `{first}/category_leaderboard_perfect.md` (NeuralBench and category scores), then `{first}/core_bar_chart.png` (each task's score per model).
+
+`core/` holds NeuralBench (one dataset per task), `full/` NeuralBench-Extended (every dataset), `lite/` the Lite suite, `other/` compute and data scaling; inside `core/` and `full/`, one folder per foundation-model adaptation strategy: {modes}.
+
+`_perfect` scores run from Dummy (0) to the metric's perfect score, `_task_max` ones to the task's best model: 0-100 in the leaderboards, 0-1 in the CSV files and figures. The results tables keep each task's own metric.
+""",
+        encoding="utf8",
+    )
+    print(f"\nOutputs (README.md first) under {out_dir.resolve()}: {OUTPUT_SUBFOLDERS}")

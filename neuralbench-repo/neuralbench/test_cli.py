@@ -4,156 +4,99 @@
 # This source code is licensed under the license found in the
 # LICENSE file in the root directory of this source tree.
 
+import argparse
+import json
 import shutil
 import typing as tp
 import warnings
 from collections.abc import Callable
+from pathlib import Path
 
 import pytest
 import torch
 from exca import ConfDict
 
-import neuralset as ns
+from neuralset.base import MissingRequirementError
 
-from . import transforms as _transforms  # noqa: F401  — registers Step subclasses
-from .cli import run_benchmark
-from .experiment_config import (
-    _apply_prepare_overlay,
-    _warn_slurm_partition,
-    _warn_unsupported_gpu,
-    prepare_task_configs,
+from . import cli, config_manager, experiment_config, registry
+
+
+@pytest.mark.parametrize(
+    "cluster,account,qos",
+    [(None, "lab", "gpu_high"), ("auto", "", ""), ("slurm", "a", "q")],
 )
-from .main import Data
-from .registry import (
-    ALL_DATASETS,
-    ALL_TASKS,
-    DEFAULTS_DIR,
-    _resolve_task_dir,
-    load_default_config,
-    load_yaml_config,
-)
-
-
-def test_build_all_datasets() -> None:
-    """Import-time _build_all_datasets parses every config with 'source' key."""
-    assert len(ALL_TASKS) > 30
-    total_studies = sum(
-        len(studies) for tasks in ALL_DATASETS.values() for studies in tasks.values()
-    )
-    assert total_studies > 50
-
-
-@pytest.mark.parametrize("dataset", [None, "schalk2004bci2000"])
-def test_prepare_task_configs(dataset: str | None) -> None:
-    """Merged config produces a valid Data with a Chain study.
-
-    schalk2004bci2000 uses =replace= which wipes the study dict; _restore_default_source
-    must re-inject path and infra from the defaults.
-    """
-    config = ConfDict(load_default_config("eeg"))
-    grid = ConfDict(load_yaml_config(DEFAULTS_DIR / "grid.yaml"))
-    datasets: list[str | None] | None = [dataset] if dataset is not None else None
-    configs = prepare_task_configs(
-        config,
-        grid,
-        "eeg",
-        "motor_imagery",
-        use_task_grid=False,
-        debug=False,
-        force=False,
-        prepare=False,
-        download=False,
-        models=[None],
-        datasets=datasets,
-    )
-    data = Data(**configs[0]["data"])
-    assert isinstance(data.study, ns.Chain)
-    steps: tp.Any = data.study.steps
-    assert isinstance(steps, dict)
-    source: tp.Any = steps["source"]
-    assert source.path is not None
-    assert source.infra is not None
-
-
-@pytest.mark.parametrize("cluster", [None, "auto", "slurm"])
+@pytest.mark.usefixtures("slurm_available")
 def test_cluster_config_wires_all_infra_clusters(
-    patch_config: Callable[..., None], cluster: str | None
+    patch_config: Callable[..., None], cluster: str | None, account: str, qos: str
 ) -> None:
-    """The CLUSTER config value drives training + both cache infra.cluster fields."""
-    patch_config(CLUSTER=cluster)
-    raw = load_yaml_config(DEFAULTS_DIR / "config.yaml")
-    assert raw is not None
-    assert raw["infra"]["cluster"] == cluster
-    assert raw["data"]["neuro"]["infra"]["cluster"] == cluster
-    assert raw["data"]["target"]["infra"]["cluster"] == cluster
-
-
-@pytest.mark.parametrize(("account", "qos"), [("my_account", "my_qos"), ("", "")])
-def test_slurm_account_and_qos_wire_training_infra_only(
-    patch_config: Callable[..., None], account: str, qos: str
-) -> None:
-    """SLURM_ACCOUNT/SLURM_QOS reach the training infra (empty means None); the
-    feature-extraction cache infras keep Slurm's default account and QoS."""
-    patch_config(SLURM_ACCOUNT=account, SLURM_QOS=qos)
-    raw = load_yaml_config(DEFAULTS_DIR / "config.yaml")
-    assert raw is not None
+    patch_config(CLUSTER=cluster, SLURM_ACCOUNT=account, SLURM_QOS=qos)
+    raw = registry.load_yaml_config(registry.DEFAULTS_DIR / "config.yaml")
     assert raw["infra"]["slurm_account"] == (account or None)
     assert raw["infra"]["slurm_qos"] == (qos or None)
-    for infra in (raw["data"]["neuro"]["infra"], raw["data"]["target"]["infra"]):
-        assert "slurm_account" not in infra
-        assert "slurm_qos" not in infra
+    config = ConfDict(raw)
+    for prepare in (False, True):
+        if prepare:
+            experiment_config._apply_prepare_overlay(config)
+            experiment_config._apply_mode_cluster(config, debug=False, prepare=True)
+        flat = config.flat()
+        for key in ("infra", "data.neuro.infra", "data.target.infra"):
+            assert flat[f"{key}.cluster"] == cluster, f"{key}, prepare={prepare}"
 
 
-@pytest.mark.parametrize("cluster", [None, "slurm"])
-def test_task_configs_do_not_override_infra_cluster(
-    patch_config: Callable[..., None], cluster: str | None
-) -> None:
-    """No task config may hardcode *.infra.cluster, overriding the user config."""
-    patch_config(CLUSTER=cluster)
-    defaults = load_yaml_config(DEFAULTS_DIR / "config.yaml")
-    assert defaults is not None
-    base = ConfDict(defaults)
-    for device, tasks in ALL_DATASETS.items():
+def test_task_configs_keep_the_user_infra(patch_config: Callable[..., None]) -> None:
+    cluster = "from-config"  # a value no YAML hard-codes
+    patch_config(
+        CLUSTER=cluster,
+        SLURM_ACCOUNT="acct",
+        SLURM_EXTRACTOR_QOS="gpu_q",
+        SLURM_CPU_PARTITION="cpu",
+        SLURM_CPU_QOS="cpu_q",
+    )
+    for device, tasks in registry.ALL_DATASETS.items():
         for task_name in tasks:
-            merged = base.copy()
-            task_dir = _resolve_task_dir(device, task_name)
-            task_cfg = load_yaml_config(task_dir / "config.yaml")
-            if task_cfg is None:
-                continue
-            merged.update(task_cfg)
-            flat = merged.flat()
+            config = experiment_config.merge_task_config(device, task_name)
+            flat = config.flat()
             for key, value in flat.items():
                 if key.endswith("infra.cluster"):
-                    assert value == cluster, (
-                        f"{device}/{task_name}: {key} is {value!r}, expected {cluster!r}"
-                    )
+                    assert value == cluster, f"{device}/{task_name}: {key} is {value!r}"
+            infra_keys = {
+                key[: key.index(".infra.") + len(".infra")]
+                for key in flat
+                if key.startswith(("data.neuro.", "data.target.")) and ".infra." in key
+            }
+            for infra_key in infra_keys:
+                infra = config[infra_key]
+                where = f"{device}/{task_name}: {infra_key}"
+                assert infra.get("slurm_account") == "acct", where
+                assert infra.get("slurm_qos") in ("gpu_q", "cpu_q"), where
+                if infra["slurm_qos"] == "cpu_q":
+                    assert not infra.get("gpus_per_node"), f"{where}: GPU on CPU QoS"
+                    assert infra.get("slurm_partition") == "cpu", where
 
 
-@pytest.mark.parametrize("cluster", [None, "auto", "slurm"])
-def test_prepare_overlay_respects_cluster(
-    patch_config: Callable[..., None], cluster: str | None
+@pytest.mark.usefixtures("slurm_available")
+def test_debug_prepare_swaps_step_backend_once(patch_config: Callable[..., None]) -> None:
+    patch_config(CLUSTER="auto")
+    config = ConfDict(registry.load_yaml_config(registry.DEFAULTS_DIR / "config.yaml"))
+    config["data.study.source.name"] = "Study"  # the debug overlay looks up its subset
+    infra = {"backend": "Slurm", "folder": "/cache", "timeout_min": 60}
+    config["data.neuro.infra"] = {ConfDict.ops.REPLACE: True, **infra}
+    experiment_config._apply_debug_overlay(config)
+    experiment_config._apply_prepare_overlay(config)
+    experiment_config._apply_mode_cluster(config, debug=True, prepare=True)
+    expected = {**infra, "backend": "Auto"}
+    assert dict(config["data.neuro.infra"]) == expected
+
+
+@pytest.mark.parametrize("host", ["", "https://wandb.example.com"])
+def test_run_benchmark_wandb_host(
+    monkeypatch: pytest.MonkeyPatch, patch_config: Callable[..., None], host: str
 ) -> None:
-    """``--prepare`` uses the configured CLUSTER for the run and both caches.
-
-    "auto" fans out to SLURM when available and runs locally otherwise, so the
-    cache infra is never hard-coded to "slurm" (which would fail without SLURM).
-    """
-    patch_config(CLUSTER=cluster)
-    config = ConfDict(load_yaml_config(DEFAULTS_DIR / "config.yaml"))
-    _apply_prepare_overlay(config)
-    flat = config.flat()
-    assert flat["infra.cluster"] == cluster
-    assert flat["data.neuro.infra.cluster"] == cluster
-    assert flat["data.target.infra.cluster"] == cluster
-
-
-def _capture_assembled_experiments(
-    monkeypatch: pytest.MonkeyPatch,
-) -> list[ConfDict]:
-    """Run ``run_benchmark`` with a stubbed aggregator, returning assembled configs."""
     captured: dict[str, tp.Any] = {}
 
     class _FakeAggregator:
+        experiments: list[tp.Any] = []  # nothing ran, for the closing summary
+
         def __init__(self, experiments: list[ConfDict], **_: tp.Any) -> None:
             captured["experiments"] = experiments
 
@@ -161,51 +104,31 @@ def _capture_assembled_experiments(
             pass
 
     monkeypatch.setattr("neuralbench.main.BenchmarkAggregator", _FakeAggregator)
-    run_benchmark("eeg", "motor_imagery")
-    return captured["experiments"]
-
-
-def test_run_benchmark_disables_wandb_when_host_blank(
-    monkeypatch: pytest.MonkeyPatch, patch_config: Callable[..., None]
-) -> None:
-    """A blank WANDB_HOST nulls wandb_config across all assembled experiments."""
-    patch_config(WANDB_HOST="", SLURM_PARTITION="dummy")
-    experiments = _capture_assembled_experiments(monkeypatch)
-    assert experiments
-    assert all(cfg.get("wandb_config") is None for cfg in experiments)
-
-
-def test_run_benchmark_keeps_wandb_when_host_set(
-    monkeypatch: pytest.MonkeyPatch, patch_config: Callable[..., None]
-) -> None:
-    """A configured WANDB_HOST is preserved in assembled experiments."""
-    host = "https://wandb.example.com"
     patch_config(WANDB_HOST=host, SLURM_PARTITION="dummy")
-    experiments = _capture_assembled_experiments(monkeypatch)
-    wandb_cfg = experiments[0].get("wandb_config")
-    assert wandb_cfg is not None
-    assert wandb_cfg["host"] == host
+    cli.run_benchmark("eeg", "motor_imagery")
+    wandb = [cfg.get("wandb_config") for cfg in captured["experiments"]]
+    assert wandb
+    if host:
+        assert all(cfg is not None and cfg["host"] == host for cfg in wandb)
+    else:
+        assert all(cfg is None for cfg in wandb), "a blank host must disable wandb"
 
 
-def test_warn_slurm_partition_suppressed_when_cluster_local(
-    monkeypatch: pytest.MonkeyPatch, patch_config: Callable[..., None]
+@pytest.mark.parametrize("cluster", [None, "auto"])
+def test_warn_slurm_partition(
+    monkeypatch: pytest.MonkeyPatch,
+    patch_config: Callable[..., None],
+    cluster: str | None,
 ) -> None:
-    """No SLURM warning when CLUSTER forces local execution, even with srun present."""
-    patch_config(CLUSTER=None, SLURM_PARTITION="")
+    patch_config(CLUSTER=cluster, SLURM_PARTITION="")
     monkeypatch.setattr(shutil, "which", lambda name: "/usr/bin/srun")
-    with warnings.catch_warnings():
-        warnings.simplefilter("error")
-        _warn_slurm_partition(debug=False)
-
-
-def test_warn_slurm_partition_fires_without_partition(
-    monkeypatch: pytest.MonkeyPatch, patch_config: Callable[..., None]
-) -> None:
-    """SLURM warning still fires under CLUSTER='auto' with srun but no partition."""
-    patch_config(CLUSTER="auto", SLURM_PARTITION="")
-    monkeypatch.setattr(shutil, "which", lambda name: "/usr/bin/srun")
-    with pytest.warns(UserWarning, match="SLURM is available"):
-        _warn_slurm_partition(debug=False)
+    if cluster is None:  # local execution, even with srun available
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            experiment_config._warn_slurm_partition()
+    else:
+        with pytest.warns(UserWarning, match="SLURM is available"):
+            experiment_config._warn_slurm_partition()
 
 
 @pytest.mark.parametrize(
@@ -215,47 +138,145 @@ def test_warn_slurm_partition_fires_without_partition(
         ((12, 0), ["sm_50", "sm_60", "sm_90"], "--upgrade"),
         ((9, 0), ["sm_75", "sm_80", "sm_90"], None),
         ((8, 6), ["sm_80", "compute_80"], None),
+        (None, ["sm_90"], "driver too old"),  # the query itself fails
     ],
 )
 def test_warn_unsupported_gpu(
     monkeypatch: pytest.MonkeyPatch,
-    capability: tuple[int, int],
+    capability: tuple[int, int] | None,
     arch_list: list[str],
     remedy: str | None,
 ) -> None:
+    def get_device_capability(index: int | None = None) -> tuple[int, int]:
+        if capability is None:
+            raise RuntimeError("driver too old")
+        return capability
+
     monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
     monkeypatch.setattr(torch.cuda, "device_count", lambda: 2)
     monkeypatch.setattr(torch.cuda, "get_arch_list", lambda: arch_list)
-    monkeypatch.setattr(
-        torch.cuda, "get_device_capability", lambda index=None: capability
-    )
+    monkeypatch.setattr(torch.cuda, "get_device_capability", get_device_capability)
     monkeypatch.setattr(torch.cuda, "get_device_name", lambda index=None: "TestGPU")
     if remedy is None:
         with warnings.catch_warnings():
             warnings.simplefilter("error")
-            _warn_unsupported_gpu()
+            experiment_config._warn_unsupported_gpu()
         return
-    with pytest.warns(UserWarning, match="not built for") as record:
-        _warn_unsupported_gpu()
+    with pytest.warns(UserWarning) as record:
+        experiment_config._warn_unsupported_gpu()
     assert len(record) == 1, "identical GPUs must warn once, not once per device"
-    message = str(record[0].message)
-    assert remedy in message, f"remedy must suit sm_{capability[0]}{capability[1]}"
+    assert remedy in str(record[0].message), f"remedy must suit {capability}"
 
 
-def test_run_benchmark_cli_help_smoke(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+@pytest.mark.parametrize(
+    ("flag", "expected"),
+    [
+        ("--help", ["available datasets per task:", "eeg"]),
+        (
+            "--version",
+            [f"NeuralBench-EEG v{registry.BENCHMARK_VERSIONS['eeg']}", "EEG-Lite v"],
+        ),
+    ],
+)
+def test_run_benchmark_cli_help_and_version(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    flag: str,
+    expected: list[str],
 ) -> None:
-    """``neuralbench --help`` exits 0 and lists devices/tasks via the epilog.
-
-    Smoke-tests that the CLI parser builds, the registry loads, and
-    ``_format_datasets_epilog`` renders without crashing.
-    """
-    from .cli import run_benchmark_cli
-
-    monkeypatch.setattr("sys.argv", ["neuralbench", "--help"])
+    monkeypatch.setattr("sys.argv", ["neuralbench", flag])
     with pytest.raises(SystemExit) as exc:
-        run_benchmark_cli()
+        cli.run_benchmark_cli()
     assert exc.value.code == 0
     out = capsys.readouterr().out
-    assert "available datasets per task:" in out
-    assert "eeg" in out
+    assert all(text in out for text in expected), out
+
+
+@pytest.mark.parametrize(
+    ("task", "dataset", "suite"),
+    [
+        ("lite", None, "NeuralBench-EEG-Lite"),
+        ("all", "all", "NeuralBench-EEG-Extended"),
+        ("n170", None, None),
+    ],
+)
+def test_plot_cached_records_the_suite_version(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    task: str,
+    dataset: str | None,
+    suite: str | None,
+) -> None:
+    class _FakeAggregator:
+        device_output_dir = tmp_path
+
+        def __init__(self, **_: tp.Any) -> None:
+            pass
+
+        def run(self, cached_only: bool) -> list[dict[str, tp.Any]]:
+            return [{"task_name": task}]
+
+    monkeypatch.setattr(
+        experiment_config, "build_experiment_configs", lambda *args, **kwargs: []
+    )
+    monkeypatch.setattr("neuralbench.main.BenchmarkAggregator", _FakeAggregator)
+    monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "")  # --plot-cached sets it
+    cli.run_benchmark("eeg", task, dataset=dataset, plot_cached=True)
+    info = json.loads((tmp_path / "version.json").read_text("utf8"))
+    assert set(info) == {"suite", "version", "neuralbench", "commit"}
+    assert info["suite"] == suite
+    selected = registry.selected_suite("eeg", task, dataset) or (None, None)
+    assert (info["suite"], info["version"]) == selected
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        experiment_config.UnreleasedDatasetError,
+        MissingRequirementError,
+        config_manager.ConfigNotFoundError,
+    ],
+)
+def test_run_benchmark_cli_reports_user_errors(
+    monkeypatch: pytest.MonkeyPatch, error: type[Exception]
+) -> None:
+    def build(*args: tp.Any, **kwargs: tp.Any) -> None:
+        raise error("its dataset is not released yet")
+
+    monkeypatch.setattr(experiment_config, "build_experiment_configs", build)
+    monkeypatch.setattr("sys.argv", ["neuralbench", "eeg", "n170"])
+    with pytest.raises(SystemExit) as exc:  # a message and exit status 1, no traceback
+        cli.run_benchmark_cli()
+    assert exc.value.code == "neuralbench: error: its dataset is not released yet"
+
+
+def test_task_arg_accepts_dataset_tokens() -> None:
+    assert cli._task_arg("image:gifford2022,xu2025alljoined") == (
+        "image:gifford2022,xu2025alljoined"
+    )
+    assert cli._task_arg("all") == "all"
+    with pytest.raises(argparse.ArgumentTypeError):
+        cli._task_arg("image:gifford2022,")
+
+
+@pytest.mark.parametrize(
+    "tasks,models,expected",
+    [
+        (["audiovisual"], None, "Did you mean 'audiovisual_stimulus'?"),
+        (["imag:gifford2022"], None, "Did you mean 'image'"),
+        (["breath_hold"], None, "(a task of fnirs)"),
+        (["p3"], ["reev"], "unknown model 'reev'. Did you mean 'reve'?"),
+        (["audiovisual_stimulus", "lite"], ["reve", "all"], "None"),
+    ],
+)
+def test_check_names_suggests_the_names_meant(
+    tasks: list[str], models: list[str] | None, expected: str
+) -> None:
+    assert expected in str(cli._check_names("eeg", tasks, models))
+
+
+def test_package_api_loads_on_first_use() -> None:
+    import neuralbench
+
+    assert callable(neuralbench.evaluate_model) and callable(neuralbench.run_benchmark)
+    assert neuralbench.__version__

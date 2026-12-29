@@ -1,0 +1,28 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
+# Right-finger, left-finger and foot tapping in 10 s blocks (Bak2019Open, NEMAR nm000891).
+
+data:
+  study:
+    source:
+      name: Bak2019Open
+    filter_left_right_taps: null
+  # nm000891 ships no optode coordinates (optodes.tsv: n/a)
+  channel_positions: null
+  target:
+    =replace=: true
+    name: LabelEncoder
+    event_types: Stimulus
+    event_field: code
+    return_one_hot: true
+    aggregation: trigger
+  duration: 10.0
+  summary_columns: [code]
+compute_class_weights: true
+brain_model_output_size: &brain_model_output_size 3
+metrics: !!python/object/apply:neuralbench.metric_configs.get_classification_metric_configs
+  - *brain_model_output_size

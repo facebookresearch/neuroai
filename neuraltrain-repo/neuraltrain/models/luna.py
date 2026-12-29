@@ -4,21 +4,7 @@
 # This source code is licensed under the license found in the
 # LICENSE file in the root directory of this source tree.
 
-"""Neuraltrain custom configuration for LUNA.
-
-Includes the following adaptations over the raw braindecode LUNA model:
-
-* **Keyword mapping** — the data pipeline provides per-sample 3-D
-  electrode positions as ``channel_positions``, whereas braindecode's LUNA
-  forward signature expects ``channel_locations``.  The wrapper transparently
-  maps between the two.
-* **Time padding** — zero-pads the time dimension so it is a multiple of
-  LUNA's ``patch_size``.
-* **Encoder-only output** — when ``n_outputs`` is not provided (i.e. the
-  downstream classification head is handled externally), the classification
-  head is replaced with ``nn.Identity()`` so the model returns the normalised
-  encoder latent of shape ``(B, n_patches, num_queries * embed_dim)``.
-"""
+"""Neuraltrain wrapper for LUNA (Döner et al., NeurIPS 2025)."""
 
 import logging
 import typing as tp
@@ -33,8 +19,8 @@ logger = logging.getLogger(__name__)
 
 
 class _LunaEncoderWrapper(nn.Module):
-    """Wraps a braindecode ``LUNA`` to accept ``channel_positions`` instead of
-    ``channel_locations`` and to zero-pad the time dimension.
+    """Wraps a braindecode ``LUNA`` to accept ``channel_positions`` as its ``pos`` and
+    to zero-pad the time dimension.
     """
 
     def __init__(self, model: nn.Module) -> None:
@@ -61,22 +47,21 @@ class _LunaEncoderWrapper(nn.Module):
         channel_positions: torch.Tensor | None = None,
     ) -> torch.Tensor:
         X = self._pad_to_patch_size(X, self.model.patch_size)  # type: ignore[union-attr,arg-type]
-        return self.model(X, channel_locations=channel_positions)
+        return self.model(X, pos=channel_positions)
 
 
 class NtLuna(BaseBrainDecodeModel):
     """Config for the braindecode LUNA model.
 
-    Extends :class:`BaseBrainDecodeModel` with LUNA-specific logic:
+    Extends :class:`BaseBrainDecodeModel` with:
 
-    1. **Keyword mapping** — wraps the model so its forward accepts
-       ``channel_positions`` and maps it to LUNA's ``channel_locations``.
-    2. **Time padding** — zero-pads the time dimension to a multiple of
+    1. **Channel handling** -- the forward takes the batch's
+       ``channel_positions`` as LUNA's ``pos``.
+    2. **Time padding** -- zero-pads the time dimension to a multiple of
        ``patch_size``.
-    3. **Encoder-only output** — when ``n_outputs`` is not passed (i.e. when
-       a ``DownstreamWrapperModel`` handles the classification head), the
-       classification head is replaced with ``nn.Identity()`` so the model
-       returns the encoder latent.
+    3. **Encoder-only output** -- when ``n_outputs`` is ``None``, the
+       classification head is replaced with ``nn.Identity`` and the model
+       returns the encoder latent ``(B, n_patches, num_queries * embed_dim)``.
 
     Parameters
     ----------

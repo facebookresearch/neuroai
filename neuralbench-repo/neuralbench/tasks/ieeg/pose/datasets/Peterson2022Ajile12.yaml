@@ -1,0 +1,86 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
+# How did the wrist reach?  AJILE12 pose-detects the reaches a patient makes over
+# a day of unconstrained hospital-room behavior and annotates each one, so the
+# graded targets come off spontaneous movement rather than a cued trial.
+
+data:
+  study:
+    =replace=: true
+    source:
+      name: Peterson2022Ajile12
+    # a day of continuous recording per timeline, so cutting each by onset
+    # holds out unseen hours; the cut lands mid-recording, leaving training
+    # reaches either side of it for the normalization below
+    split:
+      name: ChronologicalSplit
+      event_type: Action
+      group_by: timeline
+      valid_split_ratio: 0.1
+      test_split_ratio: 0.1
+    # reaches are sized in video pixels, so a camera's placement and zoom set
+    # the scale: raw, a constant prediction per recording already correlates
+    # 0.53, which is the montage giving the recording away
+    normalize_magnitude:
+      name: NormalizeEventField
+      event_field: reach_magnitude_px
+      event_types: Action
+      group_by: timeline
+    normalize_onset_speed:
+      name: NormalizeEventField
+      event_field: onset_speed_px_per_sec
+      event_types: Action
+      group_by: timeline
+    # a quarter of its variance is the recording's: how much the patient talks
+    normalize_speech_ratio:
+      name: NormalizeEventField
+      event_field: speech_ratio
+      event_types: Action
+      group_by: timeline
+  neuro:
+    # a sample is one of the 55 day-long recordings, 8-20 GB apiece, so the
+    # default 8 leaves seven jobs to resample eight days of 500 Hz data each
+    infra:
+      min_samples_per_job: 2
+  # every reach annotation but the angle, which wraps around at +-180 degrees
+  target:
+    =replace=: true
+    name: AggregatedExtractor
+    extractors:
+      - name: EventField
+        event_types: Action
+        event_field: reach_magnitude_px_z
+        aggregation: trigger
+      - name: EventField
+        event_types: Action
+        event_field: onset_speed_px_per_sec_z
+        aggregation: trigger
+      - name: EventField
+        event_types: Action
+        event_field: duration
+        aggregation: trigger
+      - name: EventField
+        event_types: Action
+        event_field: bimanual_ratio
+        aggregation: trigger
+      - name: EventField
+        event_types: Action
+        event_field: bimanual_overlap
+        aggregation: trigger
+      - name: EventField
+        event_types: Action
+        event_field: speech_ratio_z
+        aggregation: trigger
+  trigger_event_type: Action
+  start: -0.5
+  # the reach itself runs a median 1.1 s, and the study keeps only onsets with
+  # 2 s of signal either side; the next onset is 2 s away at the closest
+  duration: 2.0
+  stride: =delete=
+  stride_drop_incomplete: =delete=
+  summary_columns: [description, reach_magnitude_px]
+brain_model_output_size: 6

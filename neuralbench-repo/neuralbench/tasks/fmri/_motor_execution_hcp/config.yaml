@@ -1,0 +1,74 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
+# fmri/_motor_execution_hcp: which body part moves in each block of HCP-YA's MOTOR task (left / right
+# hand, left / right foot, tongue), with LR runs, one window per block and the HCP-YA family split,
+# as cognitive_state's HCP-YA version. Out of the scores: every participant's LR runs share one
+# block schedule, so a block's time in its run gives its label, and the task is saturated;
+# motor_execution reads ds004044 (Ma2022Fmri).
+data:
+  study:
+    source:
+      name: VanEssen2012HumanTask
+    filter_fmri_space:
+      name: QueryEvents
+      query: 'type != "Fmri" or space == "fsaverage"'
+    filter_runs:
+      name: QueryEvents
+      query: 'task == "MOTOR" and phase == "LR" and family_group.notnull() and (type != "Fmri" or spec == "registration=msmall")'
+    filter_conditions:
+      name: QueryEvents
+      query: 'type != "Stimulus" or description in ["lf", "lh", "rf", "rh", "t"]'
+    drop_windows_beyond_recording:
+      name: DropWindowsBeyondRecording
+      event_type: Stimulus
+      window_start: &bold_delay 4.0  # the window is read neuro.offset after the block onset
+      window_duration: &window_duration 11.52
+    # By family group (whole families on one side): train 0-15, validation 16-17, test 18-19
+    # (Brainmarks' validation and test batches; CortexMAE-F's pretraining leaves out 18-19),
+    # the same in every HCP-YA task, so pretraining can hold out the test participants
+    split:
+      name: PredefinedSplit
+      test_split_query: 'family_group >= 18'
+      valid_split_query: 'family_group >= 16'
+  # the BOLD 4 s after each block onset (past the hemodynamic rise), as cognitive_state
+  neuro:
+    offset: *bold_delay
+    infra:
+      keep_in_ram: false
+  target:
+    =replace=: true
+    name: LabelEncoder
+    event_types: Stimulus
+    event_field: description
+    return_one_hot: true
+    aggregation: trigger
+    predefined_mapping: {lf: 0, lh: 1, rf: 2, rh: 3, t: 4}
+  # One window per block, read 4 s after its onset (neuro.offset); 16 TRs at TR = 0.72 s
+  # (11.52 s), as cognitive_state: within the 12 s block (with 22 TRs, 70 % of the windows read
+  # the cue and the start of the next block, whose body part differs)
+  trigger_event_type: Stimulus
+  start: 0.0
+  duration: *window_duration
+  drop_incomplete: true
+  summary_columns: [description]
+brain_model_config:
+  n_repetition_times: 16
+default_space: fsaverage5
+available_spaces:
+  [fsaverage4, fsaverage5, fsaverage6, schaefer400_tians3,
+   schaefer400x7_tians3, schaefer400x17,
+   mni6_96, cifti2flat, fslr32k, mni2brainnetome246, mni2schaefer100]
+# left / right foot, left / right hand, tongue
+brain_model_output_size: &brain_model_output_size 5
+trainer_config.monitor: val/bal_acc
+trainer_config.mode: max
+loss:
+  name: CrossEntropyLoss
+  kwargs:
+    label_smoothing: 0.1
+metrics: !!python/object/apply:neuralbench.metric_configs.get_classification_metric_configs
+  - *brain_model_output_size

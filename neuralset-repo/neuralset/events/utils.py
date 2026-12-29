@@ -6,9 +6,12 @@
 
 """Event utilities: extraction, validation, and BIDS entity constants."""
 
+import functools
 import inspect
+import io
 import logging
 import re
+import tokenize
 import typing as tp
 import warnings
 from collections import defaultdict
@@ -16,39 +19,38 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
+import pydantic
 import ujson
 from exca.cachedict import DumpContext
 from exca.cachedict.handlers import ParquetPandasDataFrame
 
 from neuralset import utils
 
-from .etypes import Event, EventTypesHelper
+from .base import Event, EventTypesHelper
 
 logger = logging.getLogger(__name__)
-TypesParam = str | tp.Sequence[str] | tp.Type[Event] | EventTypesHelper
+TypesParam = str | tp.Sequence[str] | type[Event] | EventTypesHelper
 
-# Standard BIDS entity columns enforced on all events DataFrames
-# (not fields on Event classes -- managed at the DataFrame level)
+_VALIDATED = "neuralset_validated"  # DataFrame.attrs flag
+
+# BIDS entity columns of every events DataFrame (DataFrame-level, not Event fields)
 BIDS_ENTITIES = ("subject", "session", "task", "run")
 BIDS_ENTITY_DEFAULT = ""
 
 
 def extract_events(obj: tp.Any, types: TypesParam | None = None) -> list[Event]:
-    """Returns a list of neuralset events extracted from the input parameter.
+    """Events of a dataframe, event, dict/row, list of events, Segment or SegmentList.
 
     Parameters
     ----------
-    obj: dataframe, event, or list of events/segments
-        the object to extract the list of events from, generally a dataframe or a list of
-        segments
-    types: optional str/list of str/ Event type/EventTypesHelper
-        filters only the provided type(s)
+    obj : DataFrame, Event, dict, pandas.Series, list of Event, Segment or SegmentList
+        The object to extract events from, generally a dataframe or a SegmentList.
+    types : str, sequence of str, Event class or EventTypesHelper, optional
+        Keep only events of these types (subclasses included).
 
     Returns
     -------
     list of Event
-        the list of events extracted from the input object, possibly filtered by the
-        provided type
     """
     from neuralset import segments  # lazy to avoid circular imports
 
@@ -57,7 +59,7 @@ def extract_events(obj: tp.Any, types: TypesParam | None = None) -> list[Event]:
         helper = types
     elif types is not None:
         helper = EventTypesHelper(types)
-    # fast track for lists as it's the most common
+    # fast path: list of events, the most common input
     if isinstance(obj, (list, tuple)):
         if not obj:
             return []
@@ -72,7 +74,7 @@ def extract_events(obj: tp.Any, types: TypesParam | None = None) -> list[Event]:
         if unknown:
             logger.warning("Ignoring unknown event types: %s", unknown)
             obj = obj.loc[~obj.type.isin(unknown), :]
-        # skip itertuple if only one/two event :) (pandas is slooow)
+        # iloc beats itertuples for up to 2 rows
         num = len(obj)
         iterable = (obj.iloc[k, :] for k in range(num)) if num <= 2 else obj.itertuples()
         out = [Event.from_dict(r) for r in iterable]
@@ -84,18 +86,15 @@ def extract_events(obj: tp.Any, types: TypesParam | None = None) -> list[Event]:
     elif isinstance(obj, (dict, pd.Series)):
         obj = [Event.from_dict(obj)]
     if isinstance(obj, segments.Segment):
-        obj = [obj]
+        obj = obj.ns_events + [obj.trigger]
+    if isinstance(obj, segments.SegmentList):
+        obj = obj.ns_events + obj.unique_triggers()[0]
+    if isinstance(obj, list):  # the triggers may be among the events
+        obj = list({id(e): e for e in obj}.values())
     if not isinstance(obj, (list, tuple)):
         raise NotImplementedError(f"Conversion of {type(obj)} is not supported")
     if not obj:
         return []
-    if isinstance(obj[0], segments.Segment):
-        event_dict = {}
-        for segment in obj:
-            event_dict.update({id(e): e for e in segment.ns_events})
-            if segment.trigger is not None:
-                event_dict[id(segment.trigger)] = segment.trigger
-        obj = list(event_dict.values())
     if not isinstance(obj[0], Event):
         raise NotImplementedError(f"Unexpected list of {type(obj[0])} is not supported")
     return extract_events(obj, types=helper)
@@ -164,9 +163,7 @@ def expand_bids_fmri(
             "preproc": preproc,
             "type": "Fmri",
         }
-        if "left" in parts:
-            # Only the left-hemi path is stored; Fmri._read() derives
-            # the right hemisphere by replacing hemi-L with hemi-R.
+        if "left" in parts:  # left path only: Fmri._read derives the hemi-R one
             kw.update(filepath=parts["left"])
         elif "data" in parts:
             kw.update(filepath=parts["data"])
@@ -183,9 +180,8 @@ def expand_bids_fmri(
 def query_with_index(df: pd.DataFrame, query: str) -> pd.DataFrame:
     """Execute a pandas query with auto-generated index columns.
 
-    Recognises ``<col>_index`` and ``<col1>_<col2>_index`` tokens in the
-    query string and materialises them as temporary columns before executing
-    the query. Temporary columns are dropped from the result.
+    Recognizes ``<col>_index`` and ``<col1>_<col2>_index`` names in the
+    query and resolves them as virtual columns, absent from the result.
 
     Example::
 
@@ -198,13 +194,15 @@ def query_with_index(df: pd.DataFrame, query: str) -> pd.DataFrame:
         # Keep only the first timeline per subject
         query_with_index(df, "subject_timeline_index < 1")
     """
-    out = df.copy()
-    temp_cols: list[str] = []
+    index_columns: dict[str, pd.Series] = {}
     columns = set(df.columns)
 
-    for token in re.findall(r"\b(\w+_index)\b", query):
-        if token in temp_cols:
-            continue
+    names = {
+        tok.string
+        for tok in tokenize.generate_tokens(io.StringIO(query).readline)
+        if tok.type == tokenize.NAME
+    }
+    for token in sorted(name for name in names if re.fullmatch(r"\w+_index", name)):
         if token in columns:
             raise ValueError(
                 f"Ambiguous index token {token!r}: a column with that name "
@@ -212,8 +210,7 @@ def query_with_index(df: pd.DataFrame, query: str) -> pd.DataFrame:
             )
         prefix = token.rsplit("_index", 1)[0]
         if prefix in columns:
-            out.loc[:, token] = out.groupby(prefix, sort=False).ngroup()
-            temp_cols.append(token)
+            index_columns[token] = df.groupby(prefix, sort=False).ngroup()
         else:
             matched = False
             for col in sorted(columns, key=len, reverse=True):
@@ -221,10 +218,9 @@ def query_with_index(df: pd.DataFrame, query: str) -> pd.DataFrame:
                     continue
                 remainder = prefix[len(col) + 1 :]
                 if remainder in columns:
-                    out.loc[:, token] = out.groupby(col, sort=False)[remainder].transform(
-                        lambda x: pd.factorize(x)[0]
-                    )
-                    temp_cols.append(token)
+                    index_columns[token] = df.groupby(col, sort=False)[
+                        remainder
+                    ].transform(lambda x: pd.factorize(x)[0])
                     matched = True
                     break
             if not matched:
@@ -233,10 +229,7 @@ def query_with_index(df: pd.DataFrame, query: str) -> pd.DataFrame:
                     "no matching columns found in the dataframe"
                 )
 
-    result = out.query(query, engine="python")
-    if temp_cols:
-        result = result.drop(columns=temp_cols)
-    return result
+    return df.query(query, engine="python", resolvers=[index_columns])
 
 
 def _propagate_bids(df: pd.DataFrame) -> pd.DataFrame:
@@ -246,8 +239,7 @@ def _propagate_bids(df: pd.DataFrame) -> pd.DataFrame:
     Mutates ``df`` in place.
     """
     invariants = BIDS_ENTITIES + ("study",)
-    # Fast path: skip factorize when every column is fully populated or
-    # fully empty (nothing to propagate in either case).
+    # fast path: nothing to propagate if each column is all filled or all empty
     any_work = False
     for col in invariants:
         if col not in df.columns:
@@ -268,8 +260,7 @@ def _propagate_bids(df: pd.DataFrame) -> pd.DataFrame:
         has = codes != empty_code
         if not has.any():
             continue
-        # First non-empty index per timeline: reverse-assign so smallest wins
-        # (equivalent to groupby(timeline)[col].first() but vectorized).
+        # vectorized groupby(timeline).first(): reverse-assign so the smallest index wins
         first_idx = np.full(n_tls, -1, dtype=np.int64)
         wh = np.flatnonzero(has)
         first_idx[tl_codes[wh[::-1]]] = wh[::-1]
@@ -316,20 +307,14 @@ def standardize_events(
         DataFrame containing events. Must have at least a ``type`` column
         with string values.
     auto_fill : bool
-        If True (default), round-trip each row through its pydantic Event
-        model (``from_dict`` → ``to_dict``). This fills missing fields
-        with defaults, validates types, and coerces values. This is
-        **significantly slower** than the rest of the normalization
-        (~10 s on 100k rows vs ~60 ms) and is only needed the first time
-        raw events are ingested. Pass ``False`` when the data has already
-        been through ``auto_fill`` (e.g. post-concat re-normalization,
-        transform wrapper, cache load).
+        Validate the events against their Event model, filling defaults and coercing
+        types. Skipped for frames this function already validated: flagged in
+        ``DataFrame.attrs``, which pandas keeps through filtering and edits.
 
     Returns
     -------
     pd.DataFrame
-        Normalized DataFrame. The ``stop`` column (``start + duration``)
-        signals that normalization has been applied.
+        Normalized DataFrame, flagged if its rows are validated.
     """
     if events.empty:
         raise ValueError("Cannot normalize an empty events DataFrame.")
@@ -341,14 +326,14 @@ def standardize_events(
             warnings.warn(msg)
             events = events.drop(columns=[name])
     msg = 'events DataFrame must have a "type" column with strings'
-    if "type" not in events.keys():
+    if "type" not in events:
         raise ValueError(msg)
     types = events["type"].unique()
     if not all(isinstance(typ, str) for typ in types):
         raise ValueError(msg)
-    if auto_fill:
-        validated = events.apply(_coerce_event, axis=1)
-        df = pd.DataFrame(validated.tolist(), index=events.index)
+    validated = events.attrs.get(_VALIDATED, False)
+    if auto_fill and not validated:
+        df = _validate_events(events)
         null = df.loc[df.duration <= 0, :]
         if not null.empty:
             types = null["type"].unique()
@@ -365,13 +350,15 @@ def standardize_events(
                 f"Events DataFrame has {n} row(s) with NaN {col}. "
                 f"Use auto_fill=True if events were built without {col}."
             )
+    if (df["duration"] < 0).any():
+        bad = df.loc[df["duration"] < 0, ["type", "start", "duration"]].head(3)
+        raise ValueError(f"Events DataFrame has negative durations:\n{bad}")
     if "timeline" in df.columns and df["timeline"].isna().any():
         n = df["timeline"].isna().sum()
         raise ValueError(
             f"Events DataFrame contains {n} row(s) with NaN timeline. "
             "All events must have a valid 'timeline' value."
         )
-    # Sort by (timeline, start ASC, duration DESC) preserving first-seen timeline order
     tl_order = pd.Categorical(
         df["timeline"], categories=df["timeline"].unique(), ordered=True
     )
@@ -387,54 +374,89 @@ def standardize_events(
     columns = important + [c for c in df.columns if c not in important]
     df = df.loc[:, columns]
     df = df.assign(stop=lambda x: x.start + x.duration)
+    df.attrs[_VALIDATED] = auto_fill or validated
     return df
 
 
-def _coerce_event(event: pd.Series) -> dict[str, tp.Any]:
-    """Coerce a single event row through its pydantic Event model.
+def _validate_events(events: pd.DataFrame) -> pd.DataFrame:
+    lower = {name.lower(): name for name in Event._CLASSES}
+    parts = []
+    frame = events.reset_index(drop=True)  # labels may repeat (e.g. after pd.concat)
+    for name, part in frame.groupby("type", sort=False):
+        name = str(name)
+        if name in Event._CLASSES:
+            part = _validate_type(Event._CLASSES[name], part)
+        elif (close := lower.get(name.lower())) is not None:
+            raise ValueError(f"Unknown event type {name!r} (did you mean {close!r}?)")
+        else:
+            utils.warn_once(
+                f'Unexpected type "{name}". Support for new event types can be added '
+                "by creating new `Event` subclasses."
+            )
+        parts.append(part)
+    return pd.concat(parts).sort_index().infer_objects()  # rows back in input order
 
-    Instantiates the Event subclass for this row's ``type``, which validates
-    fields and fills defaults, then converts back to a dict.
-    """
-    from . import etypes
 
-    event_type = event["type"]
-    lower = {x.lower() for x in etypes.Event._CLASSES}
-    if event_type in etypes.Event._CLASSES:
-        event_class = etypes.Event._CLASSES[event_type]
-        event_obj = event_class.from_dict(event).to_dict()
-        event_dict = {**event, **event_obj}
-    elif event_type in lower:
-        raise ValueError(
-            f"Unknown event type {event_type!r} (did you mean {event_type.title()!r}?)"
-        )
-    else:
-        utils.warn_once(
-            f'Unexpected type "{event["type"]}". Support for new event '
-            "types can be added by creating new `Event` classes in "
-            "`neuralset.events`."
-        )
-        event_dict = {**event}
+def _validate_type(cls: type[Event], events: pd.DataFrame) -> pd.DataFrame:
+    has_own_validation = (
+        inspect.unwrap(cls.model_post_init) is not inspect.unwrap(Event.model_post_init)
+        or cls.__pydantic_decorators__.field_validators
+        or cls.__pydantic_decorators__.model_validators
+    )
+    if has_own_validation:
+        rows = events.to_dict("records")
+        records = [{**row, **cls.from_dict(row).to_dict()} for row in rows]
+        return pd.DataFrame(records, index=events.index)
+    out = events.copy()
+    for name, field in cls.model_fields.items():
+        if name == "extra":
+            continue
+        column = out[name] if name in out else pd.Series(np.nan, index=out.index)
+        values, missing = column.tolist(), column.isna()
+        if missing.any():
+            if field.is_required():
+                rows = out.index[missing].tolist()
+                raise ValueError(
+                    f"{cls.__name__}.{name} is required, missing in {len(rows)} of "
+                    f"{len(out)} {cls.__name__} events (rows {rows[:5]})"
+                )
+            default = field.get_default(call_default_factory=True)
+            values = [default if m else v for v, m in zip(values, missing)]
+        try:
+            values = _column_validator(cls, name).validate_python(values)
+        except pydantic.ValidationError as e:
+            e.add_note(f"in column {name!r} of {cls.__name__} events")
+            raise
+        out[name] = pd.Series(values, index=out.index)
+    return out
 
-    return event_dict
+
+@functools.cache
+def _column_validator(cls: type[Event], name: str) -> pydantic.TypeAdapter[tp.Any]:
+    field = cls.model_fields[name]
+    ann = (
+        tp.Annotated[(field.annotation, *field.metadata)]  # type: ignore[valid-type]
+        if field.metadata
+        else field.annotation
+    )
+    return pydantic.TypeAdapter(list[ann])  # type: ignore[valid-type]
 
 
 @DumpContext.register
 class ValidatedParquet(ParquetPandasDataFrame):
-    """Parquet cache type that coerces events before dumping and
-    normalizes on load.
+    """Parquet cache type of events dataframes, normalized on dump and load.
 
-    Dump: coerces each event through its pydantic model (safety net),
-    strips the derived ``stop`` column before writing.
-    Load: normalizes (re-sorts, fills BIDS columns, recomputes ``stop``).
+    Dump: :func:`standardize_events` (validating frames not yet validated),
+    without the derived ``stop`` column.
+    Load: :func:`standardize_events` without validation (re-sorts, fills BIDS
+    columns, recomputes ``stop``).
     """
 
     @classmethod
     def __dump_info__(cls, ctx: DumpContext, value: tp.Any) -> dict[str, tp.Any]:
         value = standardize_events(value)
         value = value.drop(columns=["stop"], errors="ignore")
-        # Cast object-dtype columns with mixed types (e.g. int + str) to str
-        # so pyarrow can serialize them without ArrowInvalid errors.
+        # mixed-type object columns (e.g. int + str) -> str, else ArrowInvalid
         for col in value.columns:
             if value[col].dtype == object:
                 types = {type(v) for v in value[col].dropna()}
@@ -449,16 +471,16 @@ class ValidatedParquet(ParquetPandasDataFrame):
 
 
 class SpecialLoader:
-    """Loader for special methods that need to be serialized and called later.
+    """Loader for study methods, serialized (:meth:`to_json`) as an event filepath.
 
     Parameters
     ----------
-    method: method
-        method to use for loading
-    timeline: dict[str, Any]
-        parameters defining the timeline (subject, task etc)
-    **kwargs: Any
-        any additional (json-able) parameters used to call the method
+    method : bound method of a Study
+        Method to use for loading.
+    timeline : dict[str, Any]
+        Parameters defining the timeline (subject, task, etc.).
+    **kwargs : Any
+        Additional (JSON-able) parameters used to call the method.
 
     Example
     -------

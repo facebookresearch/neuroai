@@ -1,0 +1,71 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
+# Is the participant a younger (18-35) or an older (69+) adult?  One label per
+# participant (Moffat2026Longitudinal), read from 30 s windows of every recording.
+
+data:
+  neuro:
+    # the 9 source-detector pairs that channels.tsv marks good in >= 70% of the
+    # recordings of both age groups: over all 26 pairs the bad-channel mask alone
+    # predicts the group (dyad-grouped logistic regression, 0.773 balanced
+    # accuracy; older participants have more channels without a cardiac
+    # component), over these 9 barely (0.557).  Per participant the mask gives 0.65
+    # here, and the continuous coupling quality of these 9 (+ head circumference,
+    # length) 0.89, a cue no pick set tested removes (0.81-0.94); task page, Controls
+    picks:
+      - S2_D3 760
+      - S2_D3 850
+      - S3_D1 760
+      - S3_D1 850
+      - S3_D3 760
+      - S3_D3 850
+      - S4_D4 760
+      - S4_D4 850
+      - S5_D4 760
+      - S5_D4 850
+      - S5_D5 760
+      - S5_D5 850
+      - S6_D4 760
+      - S6_D4 850
+      - S7_D7 760
+      - S7_D7 850
+      - S13_D2 760
+      - S13_D2 850
+  study:
+    source:
+      name: Moffat2026Longitudinal
+    split:
+      name: SklearnSplit
+      split_by: acquisition  # dyad: partners share every session
+      valid_split_ratio: 0.2
+      test_split_ratio: 0.2
+      valid_random_state: 33
+      test_random_state: 33
+  target:
+    =replace=: true
+    name: LabelEncoder
+    event_types: Fnirs
+    event_field: age_group
+    return_one_hot: true
+    aggregation: trigger
+  trigger_event_type: Fnirs
+  start: 0.0
+  duration: 30.0
+  stride: 30.0
+  stride_drop_incomplete: true
+  summary_columns: [age_group]
+compute_class_weights: true
+# the deposit's two recruited cohorts (18-35 and 69+), not a continuum of ages
+brain_model_output_size: &brain_model_output_size 2
+trainer_config.monitor: val/bal_acc
+trainer_config.mode: max
+loss:
+  name: CrossEntropyLoss
+  kwargs:
+    label_smoothing: 0.1
+metrics: !!python/object/apply:neuralbench.metric_configs.get_classification_metric_configs
+  - *brain_model_output_size

@@ -25,12 +25,14 @@ data:
     event_field: task
     return_one_hot: true
     aggregation: trigger
-  trigger_event_type: Eeg
+  trigger_event_type: Eeg  # one MATB run per level
+  # the run tiled: no trial to lock to
   start: 0.0
   duration: 5.0
   stride: 5.0
   stride_drop_incomplete: true
   summary_columns: [task]
+# MATB easy / medium / difficult: the levels Hinss2023Open runs
 brain_model_output_size: &brain_model_output_size 3
 trainer_config.monitor: val/bal_acc
 trainer_config.mode: max
