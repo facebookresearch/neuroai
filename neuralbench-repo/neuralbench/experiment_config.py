@@ -11,6 +11,7 @@ import collections
 import functools
 import logging
 import os
+import re
 import shutil
 import typing as tp
 from itertools import product
@@ -171,27 +172,85 @@ CV_SCHEMES: dict[str, dict[str, tp.Any]] = {
 }
 
 
-def _apply_cv_overlay(config: ConfDict, cv: str) -> int:
-    """Replace the task's split with the *cv* scheme; return its number of folds.
+def _mentions_split(value: tp.Any) -> bool:
+    """Whether a step's fields name the ``split`` column, e.g. in a query."""
+    if isinstance(value, str):
+        return re.search(r"\bsplit\b", value) is not None
+    if isinstance(value, tp.Mapping):
+        return any(map(_mentions_split, value.values()))
+    return isinstance(value, list | tuple) and any(map(_mentions_split, value))
 
-    The folds are counted on the study's events before the split, loaded as each
-    fold's run loads them, so every dataset gets its own fold axis.  Validation
-    keeps the task split's ratio and seed, and the within-session k-fold is
-    stratified by the split's ``stratify_by``, else by the target's field.
-    """
-    import neuralset as ns
-    from neuralset.events import transforms as _transf
 
-    split = config.get("data", {}).get("study", {}).get("split") or {}
-    target = config.get("data", {}).get("target") or {}
+def _writes_split(step: tp.Mapping[str, tp.Any]) -> bool:
+    """Whether a step, given with its default fields, assigns the ``split`` column."""
+    default = "split" if str(step.get("name")).endswith("Split") else None
+    return "split" in (step.get("column"), step.get("col_name", default))
+
+
+def _order_cv_steps(config: ConfDict, cv: str) -> list[str]:
+    """Move the split of ``data.study`` after the steps that do not depend on it, as
+    the folds are drawn from the events these leave or create; return the other later
+    steps, which read the split. Raises if one rewrites it: the folds would be lost."""
+    from neuralset.events.study import EventsTransform
+
+    steps = config["data.study"]
+    names = list(steps)
+    position = names.index("split")
+    later = names[position + 1 :]
+    # with the defaults, e.g. col_name="split"
+    dumps = {k: EventsTransform(**steps[k]).model_dump() for k in later}
+    if writers := [k for k in later if _writes_split(dumps[k])]:
+        raise ValueError(
+            f"--cv {cv} cannot run on {config.get('task_name')}: its steps {writers} "
+            "rewrite the split after it is drawn, and would overwrite the folds"
+        )
+    readers = [i for i, k in enumerate(later) if _mentions_split(dumps[k])]
+    first = readers[0] if readers else len(later)
+    order = [*names[:position], *later[:first], "split", *later[first:]]
+    config["data.study"] = {"=replace=": True, **{k: steps[k] for k in order}}
+    return later[first:]
+
+
+def _cv_split_params(config: ConfDict, cv: str) -> dict[str, tp.Any]:
+    """The ``CrossValidationSplit`` parameters of scheme *cv*: validation keeps the
+    task split's ratio and seed, except for the ratio of a ``PredefinedSplit``, which
+    is one of the training set only; the within-session k-fold is stratified by the
+    split's ``stratify_by``, else by the class the trials are labelled with."""
+    split = config["data.study"].get("split") or {}
+    target = config["data"].get("target") or {}
+    trigger = config["data.trigger_event_type"]
+    ratio, seed = split.get("valid_split_ratio"), split.get("valid_random_state")
+    if ratio is None or split.get("name") == "PredefinedSplit":
+        ratio = 0.2
     params: dict[str, tp.Any] = {
-        "event_types": config["data.trigger_event_type"],
-        "valid_split_ratio": split.get("valid_split_ratio", 0.2),
-        "valid_random_state": split.get("valid_random_state", 33),
+        "event_types": trigger,
+        "valid_split_ratio": ratio,
+        "valid_random_state": 33 if seed is None else seed,
         **CV_SCHEMES[cv],
     }
     if "n_folds" in params:
-        params["stratify_by"] = split.get("stratify_by") or target.get("event_field")
+        field = target.get("event_field")
+        labelled = (
+            target.get("name") == "LabelEncoder"
+            and target.get("event_types") == trigger
+            and isinstance(field, str)
+        )
+        params["stratify_by"] = split.get("stratify_by") or (field if labelled else None)
+    return params
+
+
+def _apply_cv_overlay(config: ConfDict, cv: str) -> int:
+    """Replace the task's split with the *cv* scheme; return its number of folds.
+
+    The folds are counted on the study's events, loaded as each fold's run loads
+    them, so every dataset gets its own fold axis.
+    """
+    import neuralset as ns
+    from neuralset.events import transforms as _transf
+    from neuralset.events.study import EventsTransform
+
+    params = _cv_split_params(config, cv)
+    readers = _order_cv_steps(config, cv)
     config["data.study.split"] = {
         "=replace=": True,
         "name": "CrossValidationSplit",
@@ -205,6 +264,18 @@ def _apply_cv_overlay(config: ConfDict, cv: str) -> int:
     if not n_folds:
         study = config["data.study.source.name"]
         raise ValueError(f"--cv {cv} gives no fold on the events of {study}")
+    # the steps that read the split can drop all the trials of a set: say so now, not
+    # after the fold has trained
+    for fold in range(n_folds if readers else 0):
+        out = _transf.CrossValidationSplit(**params, fold=fold).run(events)
+        for name in readers:
+            out = EventsTransform(**steps[name]).run(out)
+        sets = set(out.loc[out.type == params["event_types"], "split"])
+        if empty := sorted({"train", "val", "test"} - sets):
+            raise ValueError(
+                f"--cv {cv} leaves no {empty} trials in fold {fold} of "
+                f"{config.get('task_name')} after its steps {readers}"
+            )
     return n_folds
 
 

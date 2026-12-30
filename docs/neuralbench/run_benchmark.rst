@@ -84,8 +84,10 @@ can also use directly.  The folds are counted on each dataset's events when the
 configs are built, so ``--dataset all`` gives each dataset its own folds.  Each
 fold runs once, with the first seed of the grid, so tables report mean ± std
 across folds.  Validation takes the task split's share of the data
-(``valid_split_ratio``), drawn from the training subjects (sessions, trials); the
-test fold is held out whole.
+(``valid_split_ratio``, or 20% if the task's split is predefined), drawn from the
+training subjects (sessions, trials); the test fold is held out whole.  Tasks that
+rewrite their split in later steps, such as held-out music pieces, raise an error:
+the folds would not hold those out.
 
 Results
 -------

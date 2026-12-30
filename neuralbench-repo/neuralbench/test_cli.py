@@ -16,6 +16,7 @@ import pytest
 import torch
 from exca import ConfDict
 
+import neuralset as ns
 from neuralset.base import MissingRequirementError
 
 from . import cli, config_manager, experiment_config, registry
@@ -173,6 +174,90 @@ def test_cv_overlay_counts_the_folds_on_the_events(test2024eeg_path: tp.Any) -> 
     )
     with pytest.raises(ValueError, match="--cv cross_session gives no fold"):
         experiment_config._apply_cv_overlay(config(), "cross_session")  # one session each
+
+
+def _cv_config(path: tp.Any, later: dict[str, tp.Any], **split: tp.Any) -> ConfDict:
+    study = {
+        "source": {"name": "Test2024Eeg", "path": str(path)},
+        "split": {"name": "SklearnSplit", "valid_split_ratio": 0.1, **split},
+        **later,
+    }
+    target = {"name": "LabelEncoder", "event_types": "Word", "event_field": "text"}
+    data = {"trigger_event_type": "Word", "study": study, "target": target}
+    return ConfDict({"task_name": "t", "data": data})
+
+
+def test_cv_folds_are_drawn_after_the_steps_that_do_not_read_the_split(
+    test2024eeg_path: tp.Any,
+) -> None:
+    events = ns.Study(name="Test2024Eeg", path=test2024eeg_path).run()
+    subject = sorted(events.subject.unique())[0]
+    drop = {"name": "QueryEvents", "query": f"subject != {subject!r}"}
+    keep = {"name": "QueryEvents", "query": "split.notna() or type != 'Word'"}
+    config = _cv_config(test2024eeg_path, {"keep": keep})
+    config["data.study"] = {"=replace=": True, **config["data.study"]}
+    assert experiment_config._apply_cv_overlay(config, "cross_subject") == 3
+    config = _cv_config(test2024eeg_path, {"drop": drop, "keep": keep})
+    assert experiment_config._apply_cv_overlay(config, "cross_subject") == 2
+    assert list(config["data.study"]) == ["source", "drop", "split", "keep"]
+
+
+@pytest.mark.parametrize(
+    "step",
+    [
+        {
+            "name": "CreateColumn",
+            "column": "split",
+            "query_row": "type == 'Word'",
+            "query_value": "test",
+        },
+        {"name": "ChronologicalSplit", "event_type": "Word"},  # col_name's default
+    ],
+)
+def test_cv_refuses_tasks_that_rewrite_their_split(
+    test2024eeg_path: tp.Any, step: dict[str, tp.Any]
+) -> None:
+    config = _cv_config(test2024eeg_path, {"rewrite": step})
+    with pytest.raises(ValueError, match=r"\['rewrite'\] rewrite the split"):
+        experiment_config._apply_cv_overlay(config, "cross_subject")
+
+
+def test_cv_refuses_folds_a_later_step_empties(test2024eeg_path: tp.Any) -> None:
+    step = {"name": "QueryEvents", "query": "type != 'Word' or split != 'test'"}
+    config = _cv_config(test2024eeg_path, {"no_test": step})
+    with pytest.raises(ValueError, match=r"no \['test'\] trials in fold 0"):
+        experiment_config._apply_cv_overlay(config, "cross_subject")
+
+
+@pytest.mark.parametrize(
+    "split, ratio",
+    [({}, 0.1), ({"name": "PredefinedSplit", "valid_split_ratio": 0.5}, 0.2)],
+)
+def test_cv_keeps_only_ratios_of_the_whole_data(
+    split: dict[str, tp.Any], ratio: float
+) -> None:
+    params = experiment_config._cv_split_params(
+        _cv_config("unused", {}, **split), "cross_session"
+    )
+    assert params["valid_split_ratio"] == ratio
+
+
+@pytest.mark.parametrize(
+    "target, stratify_by",
+    [
+        ({}, "text"),
+        ({"name": "EventField"}, None),  # continuous
+        ({"event_types": "Sentence"}, None),  # not a field of the trials
+        ({"event_field": ["text", "language"]}, None),
+    ],
+)
+def test_cv_within_session_stratifies_by_class(
+    target: dict[str, tp.Any], stratify_by: str | None
+) -> None:
+    config = _cv_config("unused", {})
+    config.update({"data": {"target": target}})
+    params = experiment_config._cv_split_params(config, "within_session")
+    assert params["stratify_by"] == stratify_by
 
 
 @pytest.mark.parametrize("cluster", [None, "auto"])
