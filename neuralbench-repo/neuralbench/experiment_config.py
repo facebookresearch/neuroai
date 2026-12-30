@@ -452,6 +452,7 @@ def prepare_task_configs(
     quiet: bool = False,
     retry: bool = False,
     max_neuro_hours_per_epoch: float | None = None,
+    overrides: tp.Mapping[str, tp.Any] | None = None,
     cluster: str | None | EllipsisType = ...,
     skip_download_errors: bool = False,
 ) -> list[ConfDict]:
@@ -543,6 +544,8 @@ def prepare_task_configs(
                 if prepare:
                     _apply_prepare_overlay(cell)
                 _apply_mode_cluster(cell, debug=debug, prepare=prepare, cluster=cluster)
+                if overrides:  # for what reads the study here, e.g. its download
+                    cell.update(dict(overrides))
                 if not download:
                     configs.extend(_expand_grid(cell, grid, device, debug or prepare))
                 elif _download_dataset(cell, skip_download_errors):
@@ -639,6 +642,7 @@ def build_experiment_configs(
     prepare: bool = False,
     download: bool = False,
     quiet: bool = False,
+    overrides: tp.Mapping[str, tp.Any] | None = None,
     cluster: str | None | EllipsisType = ...,
     sweep: list[str] | None = None,
 ) -> list[ConfDict]:
@@ -768,6 +772,7 @@ def build_experiment_configs(
                     quiet=quiet,
                     retry=retry,
                     max_neuro_hours_per_epoch=max_neuro_hours_per_epoch,
+                    overrides=overrides,
                     cluster=cluster,
                     skip_download_errors=many_downloads,
                 )
@@ -799,6 +804,11 @@ def build_experiment_configs(
             configs = [c for c in configs if not _cannot_lora(c)]
     if selection and not configs:
         raise ValueError("No experiment left for this selection; see the warnings above.")
+    if overrides:
+        # Last, because the debug and prepare overlays run after a model config
+        # is merged and would otherwise silently revert an override.
+        for config in configs:
+            config.update(dict(overrides))
     return configs
 
 

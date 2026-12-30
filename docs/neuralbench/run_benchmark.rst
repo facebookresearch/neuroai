@@ -61,6 +61,19 @@ unless ``-w`` names others (:ref:`adaptation`):
 
    neuralbench eeg all -m all_fm -w main  # the four presets of the paper
 
+Overriding config values
+------------------------
+
+``--overrides`` takes a YAML file of config keys, dotted or nested, applied last to
+every experiment (after ``--debug`` and ``--prepare``), as ``evaluate_model``'s
+``overrides``.  Overridden values change the cache keys, so the runs are cached
+apart:
+
+.. code-block:: bash
+
+   echo "data.neuro.filter: [4.0, 40.0]" > filter.yaml
+   neuralbench eeg motor_imagery --overrides filter.yaml
+
 Results
 -------
 

@@ -12,6 +12,7 @@ Only what users notice: breaking changes (with what to change), notable features
 ### neuralbench
 
 - AXON, an EEG foundation model (`-m axon`, `neuraltrain.models.axon.NtAxon`); `-m all` doesn't include it (#491).
+- `--overrides YAML` and `run_benchmark(overrides=...)` apply dotted-key or nested config overrides last to every experiment, like `evaluate_model(overrides=...)`, which now goes through the same `build_experiment_configs(overrides=...)` (#358).
 
 ### neuralfetch
 

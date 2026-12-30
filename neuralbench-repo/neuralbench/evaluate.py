@@ -65,13 +65,13 @@ def _experiment_configs(
     cluster: str | None,
     **selection: tp.Any,
 ) -> list[ConfDict]:
-    configs = build_experiment_configs(
-        model=model_overlay, quiet=True, cluster=cluster, **selection
+    return build_experiment_configs(
+        model=model_overlay,
+        quiet=True,
+        cluster=cluster,
+        overrides=overrides,
+        **selection,
     )
-    if overrides:  # last: the debug and prepare overlays would revert them
-        for config in configs:
-            config.update(dict(overrides))
-    return configs
 
 
 def _run(configs: list[ConfDict], debug: bool, device: str) -> tp.Any:
