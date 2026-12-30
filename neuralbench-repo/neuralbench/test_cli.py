@@ -137,6 +137,22 @@ def test_run_benchmark_overrides_survive_the_debug_overlay(
         assert cfg["data.neuro.filter"] == [4.0, 40.0]
 
 
+def test_download_reads_the_overridden_study(
+    monkeypatch: pytest.MonkeyPatch, patch_config: Callable[..., None]
+) -> None:
+    patch_config(WANDB_HOST="", SLURM_PARTITION="dummy")
+    paths: list[str] = []
+
+    def _download(config: ConfDict, skip_errors: bool = False) -> bool:
+        paths.append(config["data.study.source.path"])
+        return True
+
+    monkeypatch.setattr("neuralbench.experiment_config._download_dataset", _download)
+    overrides = {"data.study.source.path": "/elsewhere"}
+    cli.run_benchmark("eeg", "motor_imagery", download=True, overrides=overrides)
+    assert paths == ["/elsewhere"]
+
+
 def test_run_benchmark_cli_reads_overrides_from_yaml(
     monkeypatch: pytest.MonkeyPatch, patch_config: Callable[..., None], tmp_path: Path
 ) -> None:
