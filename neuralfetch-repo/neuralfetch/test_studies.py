@@ -190,7 +190,7 @@ def _write_seed_dv(folder: Path, names: list[str]) -> None:
         (
             Grootswagers2022Human,
             {"subject": "1"},
-            "download/sub-01/eeg/sub-01_task-rsvp_eeg.vhdr",
+            "download/on003825/sub-01/eeg/sub-01_task-rsvp_eeg.vhdr",
         ),
         (
             Gifford2026Large,

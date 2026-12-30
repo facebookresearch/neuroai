@@ -61,7 +61,7 @@ studies:
     comment: "Petit Prince MEG listening sample (Bel et al., 2026) - MEG <-> word/text events from the audiobook."
   eeg-image:
     name: Grootswagers2022HumanSample
-    pip_packages: ["neuralfetch", "pyunpack", "boto3", "osfclient", "openneuro-py"]
+    pip_packages: ["neuralfetch", "nemar-py"]
     comment: "THINGS-EEG sample (Grootswagers et al., 2022) - EEG <-> natural images."
   meg-classification:
     # Built into neuralset (neuralset.events.testing.mne2013sample), so no

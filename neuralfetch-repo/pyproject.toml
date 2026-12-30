@@ -29,6 +29,7 @@ bids = ["pybids"]
 dev = ["praatio"]
 quickstart = [
   "openneuro-py>=2026.7.1",
+  "nemar-py>=0.3.1",
   "praatio",
   "pyunpack",
   "boto3",

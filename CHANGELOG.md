@@ -9,6 +9,10 @@ Only what users notice: breaking changes (with what to change), notable features
 - **Breaking:** Samples are half-open bins `[start + k/f, start + (k+1)/f)` filled by midpoint: outputs can move by one sample at window edges (#470, 473).
 - Audio features are resampled with torchaudio (less memory at drift-corrected rates); their caches are recomputed (#499).
 
+### neuralfetch
+
+- `Grootswagers2022Human` (THINGS-EEG1) and its sample download NEMAR on003825, which ships the THINGS images (~50 GB, no OSF password). The test split comes from the events' `isteststim` column, so `PredefinedSplit` no longer fails for want of a `test_images.csv` that no release ships. The broken `shared_filepath` column is gone; cached timelines are rebuilt (#314).
+
 ### neuralbench
 
 - AXON, an EEG foundation model (`-m axon`, `neuraltrain.models.axon.NtAxon`); `-m all` doesn't include it (#491).
