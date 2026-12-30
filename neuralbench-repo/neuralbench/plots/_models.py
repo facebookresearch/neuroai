@@ -1550,6 +1550,25 @@ _BY_YEAR_MODELS: list[ModelEntry] = [
     ModelEntry(**_BRAINOF, device="meg", cli_name="brainof_meg"),
     ModelEntry(**_BRAINOF, device="fmri", cli_name="brainof_fmri", fmri_space="parcels"),
     ModelEntry(
+        name="BrainCodes",
+        family="foundation",
+        device="eeg",
+        year=2026,
+        release="2026-08-02",
+        bibtex="avramidis2026braincodes",
+        config_name="NtBrainCodes",
+        cli_name="braincodes",
+        variant="Base",
+        pretrain_strategy="Masked code prediction over frozen BioCodec tokens",
+        pretrain_data="HBN-EEG R3, R4, R7, R8",
+        architecture="Transformer",
+        # HBN-EEG releases R3, R4, R7 and R8; NeuralBench tests its HBN tasks on R5
+        pretraining_overlap=frozenset({"Shirazi2024Hbn"}),
+        # the backbone, without the frozen BioCodec codec
+        param_count=1877312,
+        eeg_only=True,
+    ),
+    ModelEntry(
         name="Brain-Semantoks",
         family="foundation",
         device="fmri",
