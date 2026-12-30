@@ -88,7 +88,10 @@ def test_study_identity_is_what_trials_compute_and_their_space(tmp_path: Path) -
         changed.update({k.replace("__", "."): v for k, v in changes.items()})
         return _study_name(changed, space)
 
-    same = dict(infra__mode="retry", data__neuro__infra__cluster="slurm")
+    same: dict[str, tp.Any] = {
+        "infra__mode": "retry",
+        "data__neuro__infra__cluster": "slurm",
+    }
     assert name(**same, wandb_config={"host": "h"}) == name()
     assert name(data__batch_size=16) != name()
     # new choices: a new study, as Optuna refuses them in the old one
