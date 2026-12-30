@@ -73,7 +73,7 @@ class _FmriAudioSegmenter(ns.Segmenter):
                 )
             _check_audio_source(tp.cast(ns.events.etypes.Audio, selected_audio[0]))
             recordings_to_check.append(recording)
-            frame.loc[segment.trigger._index, "nr_recording"] = repr(
+            frame.loc[segment.trigger.index, "nr_recording"] = repr(
                 (recording.subject, _source_id(str(recording.filepath)))
             )
         rate = neuro.frequency

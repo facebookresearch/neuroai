@@ -5,6 +5,7 @@
 # LICENSE file in the root directory of this source tree.
 
 import logging
+import re
 import typing as tp
 from functools import lru_cache
 
@@ -74,8 +75,8 @@ class EnsureTexts(EventsTransform):
     ----------
     punctuation : str or None
         ``"spacy"`` — capitalize first letter of each sentence and add
-        language-appropriate sentence-ending punctuation via spaCy
-        sentence segmentation.
+        language-appropriate sentence-ending punctuation where missing, via
+        spaCy sentence segmentation.
         ``"fullstop"`` — ``oliverguhr/fullstop-punctuation-multilang-large``
         DL punctuation restoration (requires
         ``deepmultilingualpunctuation``), on GPU if available.
@@ -123,17 +124,13 @@ class EnsureTexts(EventsTransform):
         lang = words_df.language.iloc[0] if "language" in words_df.columns else ""
         doc = parse_text(raw, lang)
         period = "\u3002" if is_unspaced(lang) else "."
-        sep = period + _word_separator(lang)
         parts: list[str] = []
         for sent in doc.sents:
             s = sent.text.strip()
             if s:
-                s = s[0].upper() + s[1:]
-            parts.append(s)
-        text = sep.join(parts)
-        if text and not text.endswith(period):
-            text += period
-        return text
+                punctuated = re.search(r"[.!?;:,…。！？；：，、]\W*$", s)
+                parts.append(s[0].upper() + s[1:] + ("" if punctuated else period))
+        return _word_separator(lang).join(parts)
 
 
 @lru_cache
