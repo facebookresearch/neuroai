@@ -70,6 +70,7 @@ from .neuro import (
     MegSpectrogram,
     MneRaw,
     PairedFnirsExtractor,
+    RawTransform,
     SampleTimes,
     SpikesExtractor,
     SurfaceProjector,

@@ -258,6 +258,7 @@ Extractors — Neuro
    MegSpectrogram
    MneRaw
    PairedFnirsExtractor
+   RawTransform
    SampleTimes
    SpectrogramMixin
    SpikesExtractor

@@ -8,6 +8,7 @@ Only what users notice: breaking changes (with what to change), notable features
 
 - **Breaking:** Samples are half-open bins `[start + k/f, start + (k+1)/f)` filled by midpoint: outputs can move by one sample at window edges (#470, 473).
 - Audio features are resampled with torchaudio (less memory at drift-corrected rates); their caches are recomputed (#499).
+- `MneRaw.raw_preprocessing` applies functions, given as `RawTransform`s (a dotted import path and keyword `params`), to each loaded `Raw` before channel picking and the extractor's own steps, e.g. a custom re-reference or `mne.preprocessing.compute_current_source_density`. Each function's source code is part of the cache uid, so editing it re-runs the extraction; extractors without it keep their cache uids (#359).
 
 ### neuralbench
 

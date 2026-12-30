@@ -243,6 +243,47 @@ class FmriTimedArray(TimedArray):
         return nibabel.Nifti1Image(data, affine)
 
 
+class RawTransform(base.BaseModel):
+    """A function applied to a loaded MNE ``Raw``, as ``name(raw, **params) -> raw``.
+
+    Parameters
+    ----------
+    name : str
+        Dotted import path of a module-level function (e.g.
+        ``"mne.preprocessing.compute_current_source_density"``), resolved when
+        the config is built.  To apply a ``Raw`` method, wrap it in a function.
+    params : dict, default={}
+        Keyword arguments passed to the function.
+    code_hash : str
+        Hash of the function's source code, recomputed on validation whatever
+        value is passed.  It is part of the extractor's cache uid, so editing
+        the function re-runs the extraction; editing the helpers it calls does
+        not, so bump the extractor's ``infra.version`` after those.  Functions
+        without Python source (builtins, C extensions) hash their ``name``.
+    """
+
+    name: str
+    params: dict[str, tp.Any] = {}
+    code_hash: str = ""
+    _fn: tp.Callable[..., tp.Any] = pydantic.PrivateAttr()
+
+    @pydantic.model_validator(mode="after")
+    def _resolve(self) -> "RawTransform":
+        self._fn = pydantic.TypeAdapter(pydantic.ImportString).validate_python(self.name)
+        try:
+            source = inspect.getsource(self._fn)
+        except (OSError, TypeError):  # no Python source: see code_hash
+            source = self.name
+        self.code_hash = hashlib.sha256(source.encode()).hexdigest()[:12]
+        return self
+
+    def __call__(self, raw: mne.io.Raw) -> mne.io.Raw:
+        out = self._fn(raw, **self.params)
+        if out is None:
+            raise TypeError(f"raw_preprocessing {self.name} returned None")
+        return out
+
+
 class BaseReference(DiscriminatedModel, discriminator_key="name"):
     """Base class for MNE referencing schemes.
 
@@ -597,6 +638,12 @@ class MneRaw(_ChannelSlots, BaseExtractor):
         Internal Active Shielding (MaxShield). Such recordings contain
         compensation signals that should normally be removed via SSS/tSSS
         (MaxFilter) before analysis. Does not affect the cache uid.
+    raw_preprocessing : list of RawTransform, default=[]
+        Functions applied in order to each loaded ``Raw``, before channel picking
+        and the steps above, e.g.
+        ``[{"name": "mne.preprocessing.compute_current_source_density"}]`` with
+        ``picks=("csd",)``: ``picks`` selects the channel types they return.
+        Their source code is part of the cache uid (see :class:`RawTransform`).
 
     """
 
@@ -629,6 +676,7 @@ class MneRaw(_ChannelSlots, BaseExtractor):
     reference: Reference = None
     channel_order: ChannelOrder = "unique"
     allow_maxshield: bool = False
+    raw_preprocessing: list[RawTransform] = []
 
     _channels: dict[str, int] = {}
     _max_recording_channels: int = 0
@@ -699,6 +747,14 @@ class MneRaw(_ChannelSlots, BaseExtractor):
         else:
             picks = picks_or_regexp  # type: ignore
         return raw.pick(picks, verbose=False)
+
+    def _transform_raw(self, raw: mne.io.Raw) -> mne.io.Raw:
+        """Apply ``raw_preprocessing`` to a loaded recording."""
+        if self.raw_preprocessing:
+            raw.load_data()
+        for transform in self.raw_preprocessing:
+            raw = transform(raw)
+        return raw
 
     def _preprocess_raw(self, raw: mne.io.Raw, event: etypes.MneRaw) -> MneTimedArray:
         if raw.info.get("maxshield", False) and not self.allow_maxshield:
@@ -786,7 +842,7 @@ class MneRaw(_ChannelSlots, BaseExtractor):
     )
     def _get_data(self, events: tp.Sequence[etypes.MneRaw]) -> tp.Iterator[MneTimedArray]:
         for event in events:
-            ta = self._preprocess_raw(event.read(), event)
+            ta = self._preprocess_raw(self._transform_raw(event.read()), event)
             # not in _preprocess_raw, which subclasses override without super()
             if self.store_dtype == "float16":
                 ta.data = quantize.Float16StoredArray(ta.data)  # type: ignore[assignment]
@@ -1283,7 +1339,8 @@ class SpectrogramMixin(base.BaseModel):
         """``MneRaw._get_data``, reading each part once with its context."""
         host: tp.Any = self  # the MneRaw extractor the mixin precedes
         for event in events:
-            ta = self._preprocess_raw(self._read_with_context(event), event)
+            raw = host._transform_raw(self._read_with_context(event))
+            ta = self._preprocess_raw(raw, event)
             if host.store_dtype == "float16":
                 ta.data = quantize.Float16StoredArray(ta.data)
             yield ta
