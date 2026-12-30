@@ -112,6 +112,21 @@ def _distribution(spec: tp.Any) -> tp.Any:
     return d.FloatDistribution(**spec)
 
 
+def _overrides(config: ConfDict, params: dict[str, tp.Any]) -> dict[str, tp.Any]:
+    """The config overrides of a trial's sampled *params*.
+
+    OneCycleLR drives the learning rate from its ``max_lr``, ignoring the
+    optimizer's ``lr``: a sampled ``lr`` has to set it too.
+    """
+    config = config.copy()
+    config.update(params)  # a search space can sample the scheduler too
+    scheduler = config.get("lightning_optimizer_config", {}).get("scheduler")
+    lr = params.get("lightning_optimizer_config.optimizer.lr")
+    if lr is None or not scheduler or scheduler.get("name") != "OneCycleLR":
+        return params
+    return {**params, "lightning_optimizer_config.scheduler.kwargs.max_lr": lr}
+
+
 def tune(
     configs: list[ConfDict],
     space: dict[str, tp.Any],
@@ -174,15 +189,7 @@ def tune(
         trial_configs = []
         for study, config, journal, trial in asked:
             trial_config = config.copy()
-            trial_config.update(trial.params)
-            # OneCycleLR drives the learning rate from its max_lr, ignoring the
-            # optimizer's lr: a sampled lr has to set it too
-            scheduler = trial_config.get("lightning_optimizer_config", {}).get(
-                "scheduler"
-            )
-            lr = trial.params.get("lightning_optimizer_config.optimizer.lr")
-            if lr is not None and scheduler and scheduler.get("name") == "OneCycleLR":
-                trial_config["lightning_optimizer_config.scheduler.kwargs.max_lr"] = lr
+            trial_config.update(_overrides(config, trial.params))
             trial_config["optuna_trial"] = OptunaTrial(
                 storage=journal,
                 study_name=study.study_name,
@@ -201,13 +208,15 @@ def tune(
     for study, config, _ in studies:
         name = f"{config['task_name']} / {config.get('brain_model_name', '?')}"
         if any(t.state == optuna.trial.TrialState.COMPLETE for t in study.trials):
-            # ready to paste into a --config-overlay file
+            # ready to paste into a --overrides file
             LOGGER.info(
                 "Best %s for %s: %.4f with\n%s",
                 config["trainer_config.monitor"],
                 name,
                 study.best_value,
-                yaml.safe_dump(study.best_params, sort_keys=False).rstrip(),
+                yaml.safe_dump(
+                    _overrides(config, study.best_params), sort_keys=False
+                ).rstrip(),
             )
         else:
             LOGGER.warning("No Optuna trial completed for %s", name)

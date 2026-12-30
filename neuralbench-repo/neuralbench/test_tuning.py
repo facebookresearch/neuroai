@@ -10,6 +10,7 @@ from pathlib import Path
 import lightning.pytorch as pl
 import pytest
 import torch
+import yaml
 from exca import ConfDict
 
 from .tuning import OptunaTrial, _storage, load_search_space, tune
@@ -51,7 +52,9 @@ def test_tune_batches_resumes_and_tells_states(tmp_path: Path, mode: str) -> Non
     assert study.user_attrs["uid"] != uid
 
 
-def test_tune_sets_the_onecycle_max_lr_to_the_sampled_lr(tmp_path: Path) -> None:
+def test_tune_sets_the_onecycle_max_lr_to_the_sampled_lr(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
     seen: list[ConfDict] = []
 
     def run_batch(configs: list[ConfDict]) -> list[dict[str, tp.Any] | None]:
@@ -67,11 +70,15 @@ def test_tune_sets_the_onecycle_max_lr_to_the_sampled_lr(tmp_path: Path) -> None
         {"task_name": "t", "trainer_config": monitor, "lightning_optimizer_config": optim}
     )
     key = "lightning_optimizer_config.optimizer.lr"
-    tune(
-        [config], {key: {"low": 1e-5, "high": 1e-2, "log": True}}, run_batch, 2, tmp_path
-    )
+    space = {key: {"low": 1e-5, "high": 1e-2, "log": True}}
+    with caplog.at_level("INFO", logger="neuralbench.tuning"):
+        (study,) = tune([config], space, run_batch, 2, tmp_path)
     max_lr = "lightning_optimizer_config.scheduler.kwargs.max_lr"
     assert all(c[max_lr] == c[key] != 1e-4 for c in seen)
+    # the logged YAML, given to --overrides, reruns the best trial
+    logged = yaml.safe_load(caplog.messages[-1].partition("\n")[2])
+    best = study.best_params[key]
+    assert logged == {key: best, max_lr: best}
 
 
 class _Module(pl.LightningModule):

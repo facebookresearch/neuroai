@@ -82,7 +82,7 @@ Studies are stored as journal files in ``<SAVE_DIR>/optuna``, so re-running the
 command resumes them; ``optuna-dashboard`` can browse them.  The search space is
 ``defaults/search_space.yaml``, whose keys a task's ``search_space.yaml``
 replaces: a list is a categorical choice, ``{low, high, log}`` a range.  The best
-parameters are logged as YAML, ready for ``--config-overlay``; tuned scores are
+parameters are logged as YAML, ready for ``--overrides``; tuned scores are
 not comparable with the suite's.
 
 Results
