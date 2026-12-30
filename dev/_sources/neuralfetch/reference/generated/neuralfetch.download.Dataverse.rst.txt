@@ -1,0 +1,14 @@
+﻿.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`
+
+neuralfetch.download.Dataverse
+==============================
+
+.. currentmodule:: neuralfetch.download
+
+.. autopydantic_model:: Dataverse
+
+.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`

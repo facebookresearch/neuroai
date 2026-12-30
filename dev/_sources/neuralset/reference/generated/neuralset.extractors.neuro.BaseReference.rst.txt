@@ -1,0 +1,14 @@
+﻿.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`
+
+neuralset.extractors.neuro.BaseReference
+========================================
+
+.. currentmodule:: neuralset.extractors.neuro
+
+.. autopydantic_model:: BaseReference
+
+.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`

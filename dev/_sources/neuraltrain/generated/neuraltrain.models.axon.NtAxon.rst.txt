@@ -1,0 +1,14 @@
+﻿.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`
+
+neuraltrain.models.axon.NtAxon
+==============================
+
+.. currentmodule:: neuraltrain.models.axon
+
+.. autopydantic_model:: NtAxon
+
+.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`

@@ -1,0 +1,14 @@
+﻿.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`
+
+neuraltrain.pretrain.encoder.load\_encoder
+==========================================
+
+.. currentmodule:: neuraltrain.pretrain.encoder
+
+.. autofunction:: load_encoder
+
+.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`

@@ -1,0 +1,14 @@
+﻿.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`
+
+neuraltrain.models.diver1.NtDiver1
+==================================
+
+.. currentmodule:: neuraltrain.models.diver1
+
+.. autopydantic_model:: NtDiver1
+
+.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`

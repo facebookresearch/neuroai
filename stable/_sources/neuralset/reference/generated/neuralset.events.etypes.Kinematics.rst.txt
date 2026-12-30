@@ -1,0 +1,14 @@
+﻿.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`
+
+neuralset.events.etypes.Kinematics
+==================================
+
+.. currentmodule:: neuralset.events.etypes
+
+.. autopydantic_model:: Kinematics
+
+.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`

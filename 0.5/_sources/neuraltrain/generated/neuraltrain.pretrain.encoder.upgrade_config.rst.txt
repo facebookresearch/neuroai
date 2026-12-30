@@ -1,0 +1,14 @@
+﻿.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`
+
+neuraltrain.pretrain.encoder.upgrade\_config
+============================================
+
+.. currentmodule:: neuraltrain.pretrain.encoder
+
+.. autofunction:: upgrade_config
+
+.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`

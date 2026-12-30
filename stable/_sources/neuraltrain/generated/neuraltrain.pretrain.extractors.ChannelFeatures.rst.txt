@@ -1,0 +1,14 @@
+﻿.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`
+
+neuraltrain.pretrain.extractors.ChannelFeatures
+===============================================
+
+.. currentmodule:: neuraltrain.pretrain.extractors
+
+.. autopydantic_model:: ChannelFeatures
+
+.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`

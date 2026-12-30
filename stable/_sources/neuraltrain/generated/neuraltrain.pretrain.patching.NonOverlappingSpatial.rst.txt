@@ -1,0 +1,14 @@
+﻿.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`
+
+neuraltrain.pretrain.patching.NonOverlappingSpatial
+===================================================
+
+.. currentmodule:: neuraltrain.pretrain.patching
+
+.. autopydantic_model:: NonOverlappingSpatial
+
+.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`

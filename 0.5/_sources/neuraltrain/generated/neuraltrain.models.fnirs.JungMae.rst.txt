@@ -1,0 +1,14 @@
+﻿.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`
+
+neuraltrain.models.fnirs.JungMae
+================================
+
+.. currentmodule:: neuraltrain.models.fnirs
+
+.. autopydantic_model:: JungMae
+
+.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`

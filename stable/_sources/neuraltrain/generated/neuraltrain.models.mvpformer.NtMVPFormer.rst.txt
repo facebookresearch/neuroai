@@ -1,0 +1,14 @@
+﻿.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`
+
+neuraltrain.models.mvpformer.NtMVPFormer
+========================================
+
+.. currentmodule:: neuraltrain.models.mvpformer
+
+.. autopydantic_model:: NtMVPFormer
+
+.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`

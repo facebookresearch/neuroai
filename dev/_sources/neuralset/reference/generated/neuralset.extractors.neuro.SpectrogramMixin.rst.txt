@@ -1,0 +1,14 @@
+﻿.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`
+
+neuralset.extractors.neuro.SpectrogramMixin
+===========================================
+
+.. currentmodule:: neuralset.extractors.neuro
+
+.. autopydantic_model:: SpectrogramMixin
+
+.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`

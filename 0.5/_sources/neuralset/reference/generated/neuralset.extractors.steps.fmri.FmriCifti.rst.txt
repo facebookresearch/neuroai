@@ -1,0 +1,14 @@
+﻿.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`
+
+neuralset.extractors.steps.fmri.FmriCifti
+=========================================
+
+.. currentmodule:: neuralset.extractors.steps.fmri
+
+.. autopydantic_model:: FmriCifti
+
+.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`

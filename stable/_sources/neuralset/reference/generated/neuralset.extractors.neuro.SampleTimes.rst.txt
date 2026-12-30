@@ -1,0 +1,14 @@
+﻿.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`
+
+neuralset.extractors.neuro.SampleTimes
+======================================
+
+.. currentmodule:: neuralset.extractors.neuro
+
+.. autopydantic_model:: SampleTimes
+
+.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`

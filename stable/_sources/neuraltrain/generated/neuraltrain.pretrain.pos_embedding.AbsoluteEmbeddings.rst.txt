@@ -1,0 +1,14 @@
+﻿.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`
+
+neuraltrain.pretrain.pos\_embedding.AbsoluteEmbeddings
+======================================================
+
+.. currentmodule:: neuraltrain.pretrain.pos_embedding
+
+.. autopydantic_model:: AbsoluteEmbeddings
+
+.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`

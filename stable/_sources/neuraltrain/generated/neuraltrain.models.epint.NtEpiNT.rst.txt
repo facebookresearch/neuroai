@@ -1,0 +1,14 @@
+﻿.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`
+
+neuraltrain.models.epint.NtEpiNT
+================================
+
+.. currentmodule:: neuraltrain.models.epint
+
+.. autopydantic_model:: NtEpiNT
+
+.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`

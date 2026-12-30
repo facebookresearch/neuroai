@@ -1,0 +1,14 @@
+﻿.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`
+
+neuralset.events.study.ConcatStudies
+====================================
+
+.. currentmodule:: neuralset.events.study
+
+.. autopydantic_model:: ConcatStudies
+
+.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`

@@ -1,0 +1,26 @@
+P3 classification
+=================
+
+.. neuralbench-task:: meg p3
+
+Description
+~~~~~~~~~~~
+
+Participants pressed a button for rare target tones among frequent standards in an active auditory oddball [#Nugent2022]_. The task predicts target versus standard; attended targets evoke the P3 [#Polich2007]_. It is the MEG counterpart of :doc:`../eeg/p3`.
+
+Controls
+~~~~~~~~
+
+* Only targets get a button press, which overlaps the P3 in time, so a model can use either.
+* Targets and standards also differ in pitch.
+
+Dataset notes
+~~~~~~~~~~~~~
+
+* White-noise distractors are dropped: they need no response and differ acoustically, so they do not test the target contrast.
+
+References
+~~~~~~~~~~
+
+.. [#Polich2007] Polich, John. "Updating P300: an integrative theory of P3a and P3b." Clinical Neurophysiology 118.10 (2007): 2128-2148. https://doi.org/10.1016/j.clinph.2007.04.019
+.. [#Nugent2022] Nugent, Allison C., et al. "The NIMH intramural healthy volunteer dataset: A comprehensive MEG, MRI, and behavioral resource." Scientific Data 9 (2022): 518. https://doi.org/10.1038/s41597-022-01623-9

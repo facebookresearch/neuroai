@@ -1,0 +1,14 @@
+﻿.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`
+
+neuraltrain.pretrain.callbacks.ReconstructionMonitor
+====================================================
+
+.. currentmodule:: neuraltrain.pretrain.callbacks
+
+.. autopydantic_model:: ReconstructionMonitor
+
+.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`

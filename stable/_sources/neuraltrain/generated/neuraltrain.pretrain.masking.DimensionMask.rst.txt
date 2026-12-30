@@ -1,0 +1,14 @@
+﻿.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`
+
+neuraltrain.pretrain.masking.DimensionMask
+==========================================
+
+.. currentmodule:: neuraltrain.pretrain.masking
+
+.. autopydantic_model:: DimensionMask
+
+.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`

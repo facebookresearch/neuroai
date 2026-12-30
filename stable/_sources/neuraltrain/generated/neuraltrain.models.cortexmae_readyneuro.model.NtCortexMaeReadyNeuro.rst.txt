@@ -1,0 +1,14 @@
+﻿.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`
+
+neuraltrain.models.cortexmae\_readyneuro.model.NtCortexMaeReadyNeuro
+====================================================================
+
+.. currentmodule:: neuraltrain.models.cortexmae_readyneuro.model
+
+.. autopydantic_model:: NtCortexMaeReadyNeuro
+
+.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`

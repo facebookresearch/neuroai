@@ -1,0 +1,14 @@
+﻿.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`
+
+neuraltrain.models.bendr.NtBendr
+================================
+
+.. currentmodule:: neuraltrain.models.bendr
+
+.. autopydantic_model:: NtBendr
+
+.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`

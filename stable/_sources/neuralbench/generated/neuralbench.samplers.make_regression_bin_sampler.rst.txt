@@ -1,0 +1,14 @@
+﻿.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference </neuralbench/api>`
+
+neuralbench.samplers.make\_regression\_bin\_sampler
+===================================================
+
+.. currentmodule:: neuralbench.samplers
+
+.. autofunction:: make_regression_bin_sampler
+
+.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference </neuralbench/api>`

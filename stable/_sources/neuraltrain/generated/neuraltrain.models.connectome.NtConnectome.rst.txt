@@ -1,0 +1,14 @@
+﻿.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`
+
+neuraltrain.models.connectome.NtConnectome
+==========================================
+
+.. currentmodule:: neuraltrain.models.connectome
+
+.. autopydantic_model:: NtConnectome
+
+.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`

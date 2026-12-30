@@ -1,0 +1,14 @@
+﻿.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`
+
+neuraltrain.pretrain.extractors.FnirsHeadPositions
+==================================================
+
+.. currentmodule:: neuraltrain.pretrain.extractors
+
+.. autopydantic_model:: FnirsHeadPositions
+
+.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`

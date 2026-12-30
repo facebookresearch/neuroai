@@ -1,0 +1,14 @@
+﻿.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`
+
+neuraltrain.metrics.base.PearsonCorrCoef
+========================================
+
+.. currentmodule:: neuraltrain.metrics.base
+
+.. autopydantic_model:: PearsonCorrCoef
+
+.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`

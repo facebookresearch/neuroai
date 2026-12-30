@@ -1,0 +1,14 @@
+P3 classification
+=================
+
+.. neuralbench-task:: eeg p3
+
+Description
+~~~~~~~~~~~
+
+Participants performed the active visual oddball of ERP CORE [#Kappenman2021]_. The task predicts whether a stimulus was a target or a non-target, which attended targets mark with the P3.
+
+References
+~~~~~~~~~~
+
+.. [#Kappenman2021] Kappenman, Emily S., Jaclyn L. Farrens, Wendy Zhang, Andrew X. Stewart, and Steven J. Luck. "ERP CORE: An open resource for human event-related potential research." NeuroImage 225 (2021): 117465.

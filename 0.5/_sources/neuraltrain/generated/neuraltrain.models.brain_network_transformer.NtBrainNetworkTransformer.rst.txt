@@ -1,0 +1,14 @@
+﻿.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`
+
+neuraltrain.models.brain\_network\_transformer.NtBrainNetworkTransformer
+========================================================================
+
+.. currentmodule:: neuraltrain.models.brain_network_transformer
+
+.. autopydantic_model:: NtBrainNetworkTransformer
+
+.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`

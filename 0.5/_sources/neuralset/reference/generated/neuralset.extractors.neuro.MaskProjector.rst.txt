@@ -1,0 +1,14 @@
+﻿.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`
+
+neuralset.extractors.neuro.MaskProjector
+========================================
+
+.. currentmodule:: neuralset.extractors.neuro
+
+.. autopydantic_model:: MaskProjector
+
+.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`

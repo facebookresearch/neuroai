@@ -1,0 +1,14 @@
+﻿.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`
+
+neuralfetch.bids.BidsFnirs
+==========================
+
+.. currentmodule:: neuralfetch.bids
+
+.. autopydantic_model:: BidsFnirs
+
+.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`

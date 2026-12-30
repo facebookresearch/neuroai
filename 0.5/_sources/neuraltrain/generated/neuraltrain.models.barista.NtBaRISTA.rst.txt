@@ -1,0 +1,14 @@
+﻿.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`
+
+neuraltrain.models.barista.NtBaRISTA
+====================================
+
+.. currentmodule:: neuraltrain.models.barista
+
+.. autopydantic_model:: NtBaRISTA
+
+.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`

@@ -1,0 +1,14 @@
+﻿.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`
+
+neuraltrain.models.bbl.NtBbl
+============================
+
+.. currentmodule:: neuraltrain.models.bbl
+
+.. autopydantic_model:: NtBbl
+
+.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`

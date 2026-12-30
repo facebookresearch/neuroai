@@ -1,0 +1,14 @@
+﻿.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`
+
+neuralset.extractors.batch\_transforms.Padding
+==============================================
+
+.. currentmodule:: neuralset.extractors.batch_transforms
+
+.. autopydantic_model:: Padding
+
+.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`

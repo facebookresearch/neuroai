@@ -1,0 +1,14 @@
+﻿.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`
+
+neuraltrain.pretrain.transforms.SplitEvents
+===========================================
+
+.. currentmodule:: neuraltrain.pretrain.transforms
+
+.. autopydantic_model:: SplitEvents
+
+.. container:: autosummary-back-link
+
+   :doc:`← Back to API reference <../reference>`
