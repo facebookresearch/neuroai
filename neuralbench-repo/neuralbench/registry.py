@@ -638,7 +638,20 @@ DEVICE_BASELINE_MODELS: dict[str, list[str]] = {
     # log-variance on one lead, as the published ECG numbers; Xdawn needs channels
     "ecg": ["chance", "dummy", "cov_ts_lr", "cov_ts_ridge"],
     # hemodynamic tasks are block / state contrasts
-    "fnirs": ["chance", "dummy", "mean_slope_lr", "cov_ts_lr", "cov_ts_ridge"],
+    "fnirs": [
+        "chance",
+        "dummy",
+        "mean_slope_lr",
+        "cov_ts_lr",
+        "cov_ts_ridge",
+        "mean_slope_lda",
+        "statistical_rbf_svm",
+        "hrf_glm_lr",
+        "hemodynamic_knn",
+        "hemodynamic_rf",
+        "hemodynamic_gbdt",
+        "hemodynamic_nb",
+    ],
     # no sklearn pipeline predicts a pose trajectory or a CTC keystroke sequence
     "emg": ["chance", "dummy"],
 }

@@ -14,6 +14,7 @@ Allen2022Massive: "timeline_index < 4"
 # split of _visual_category_within_subject (subjects 1 and 5 here) has all 24 classes.
 Allen2022MassiveRaw: "(subject_index == 0 and subject_timeline_index < 5) or (subject_index in [3, 4] and subject_timeline_index < 3)"
 Alvarez2022Haaglanden: "subject_index < 5"
+Bak2019Open: "subject_index < 5"
 Brennan2019Hierarchical: "subject_index == 0"
 Broderick2018Electrophysiological: "subject_index == 0"
 Chang2019Bold5000: "timeline_index < 6"

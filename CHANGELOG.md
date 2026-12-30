@@ -9,9 +9,14 @@ Only what users notice: breaking changes (with what to change), notable features
 - **Breaking:** Samples are half-open bins `[start + k/f, start + (k+1)/f)` filled by midpoint: outputs can move by one sample at window edges (#470, 473).
 - Audio features are resampled with torchaudio (less memory at drift-corrected rates); their caches are recomputed (#499).
 
+### neuralfetch
+
+- `Bak2019Open` loads NEMAR nm000891, unilateral finger- and foot-tapping fNIRS (30 subjects, 75 trials each, HbO/HbR at 13.33 Hz), from `sub-*/nirs/` or `sub-*/ses-*/nirs/` (#346).
+
 ### neuralbench
 
 - AXON, an EEG foundation model (`-m axon`, `neuraltrain.models.axon.NtAxon`); `-m all` doesn't include it (#491).
+- Seven classical fNIRS hemodynamic baselines (`mean_slope_lda`, `statistical_rbf_svm`, `hrf_glm_lr`, `hemodynamic_knn`, `hemodynamic_rf`, `hemodynamic_gbdt`, `hemodynamic_nb`) and the `Bak2019Open` dataset variant of `fnirs motor_execution` (#346).
 
 ### neuralfetch
 

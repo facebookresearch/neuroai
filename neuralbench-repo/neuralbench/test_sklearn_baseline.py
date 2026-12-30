@@ -12,10 +12,15 @@ import pydantic
 import pytest
 import torch
 from pytest_mock import MockerFixture
+from sklearn.discriminant_analysis import LinearDiscriminantAnalysis
+from sklearn.ensemble import HistGradientBoostingClassifier, RandomForestClassifier
 from sklearn.linear_model import LogisticRegressionCV, RidgeCV
 from sklearn.multiclass import OneVsRestClassifier
+from sklearn.naive_bayes import GaussianNB
+from sklearn.neighbors import KNeighborsClassifier
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import StandardScaler
+from sklearn.svm import SVC
 
 from neuraltrain.models.base import BaseModelConfig
 from neuraltrain.models.common import INVALID_POS_VALUE
@@ -47,6 +52,17 @@ def _ctx(X: np.ndarray, y: np.ndarray) -> baselines.FitOnceBuildContext:
         n_outputs=None,
         **_fit_kwargs(X, y),
     )
+
+
+_FNIRS_LEAVES: list[type[baselines.SklearnClassifier]] = [
+    baselines.MeanSlopeLDA,
+    baselines.StatisticalRBFSVM,
+    baselines.HRFGLMLR,
+    baselines.HemodynamicKNN,
+    baselines.HemodynamicRF,
+    baselines.HemodynamicGBDT,
+    baselines.HemodynamicNB,
+]
 
 
 def _make_class_signal(
@@ -165,6 +181,34 @@ def test_build_from_context_injects_fit_data() -> None:
     assert isinstance(model, baselines.SklearnBaselineModel)
     out = model(torch.from_numpy(X[:5]))
     assert out.shape == (5, 1)
+
+
+@pytest.mark.parametrize(
+    "cls,expected_head",
+    [
+        (baselines.MeanSlopeLDA, LinearDiscriminantAnalysis),
+        (baselines.StatisticalRBFSVM, SVC),
+        (baselines.HRFGLMLR, LogisticRegressionCV),
+        (baselines.HemodynamicKNN, KNeighborsClassifier),
+        (baselines.HemodynamicRF, RandomForestClassifier),
+        (baselines.HemodynamicGBDT, HistGradientBoostingClassifier),
+        (baselines.HemodynamicNB, GaussianNB),
+    ],
+)
+def test_fnirs_hemodynamic_pipeline_head(
+    cls: type[baselines.SklearnBaseline], expected_head: type
+) -> None:
+    X, y = _synth_for(cls, out_dim=3)
+    config = BaseModelConfig(name=cls.__name__)  # type: ignore[call-arg]
+    assert isinstance(config, cls), "not reachable through the discriminator"
+    model = config.build(**_fit_kwargs(X, y))
+    pipe = model._pipe
+    assert isinstance(pipe.steps[-2][1], StandardScaler)
+    assert isinstance(_unwrap_head(pipe), expected_head)
+    out = model(torch.from_numpy(X[:5]))
+    assert out.shape == (5, 3)
+    assert out.dtype == torch.float32
+    assert torch.allclose(out.sum(dim=-1), torch.ones(5), atol=1e-5)
 
 
 def test_covtsridge_recovers_variance_signal() -> None:
@@ -344,6 +388,57 @@ def test_xdawn_target_class_auto_uses_minority(
 def test_leaf_rejects_unknown_fields() -> None:
     with pytest.raises(pydantic.ValidationError):
         baselines.CovTsLR(xdawn_nfilter=4)  # type: ignore[call-arg]  # a sibling leaf's field
+
+
+@pytest.mark.parametrize("cls", _FNIRS_LEAVES)
+def test_fnirs_classical_baselines_recover_hemodynamic_ramp(
+    cls: type[baselines._HemodynamicClassifier],
+) -> None:
+    """Classical fNIRS baselines recover class-specific hemodynamic slopes/HRFs."""
+    n_fit, n_test, n_classes = 90, 45, 3
+    t = np.linspace(-1.0, 1.0, _T, dtype=np.float32)
+
+    def _make_fnirs(n: int, seed_offset: int) -> tuple[np.ndarray, np.ndarray]:
+        r = np.random.default_rng(_SEED + seed_offset)
+        X = (0.3 * r.standard_normal((n, _C, _T))).astype(np.float32)
+        y = np.arange(n, dtype=np.int64) % n_classes
+        r.shuffle(y)
+        for k in range(n_classes):
+            # Distinct channel-pair mean + linear hemodynamic ramp per class
+            X[y == k, k, :] += 1.2 + 1.5 * t
+            X[y == k, (k + 3) % _C, :] -= 0.8 * t
+        return X, y
+
+    X_fit, y_fit = _make_fnirs(n_fit, 10)
+    X_test, y_test = _make_fnirs(n_test, 20)
+
+    model = cls(n_windows=2).build(**_fit_kwargs(X_fit, y_fit))
+    probs = model(torch.from_numpy(X_test)).numpy()
+    assert probs.shape == (n_test, n_classes)
+    assert np.allclose(probs.sum(axis=-1), 1.0, atol=1e-5)
+    acc = float((probs.argmax(axis=-1) == y_test).mean())
+    assert acc > 0.85, f"{cls.__name__} accuracy {acc:.2f} <= 0.85 on synthetic fNIRS"
+
+
+def test_hemodynamic_features_shapes_and_finite_handling() -> None:
+    """``_hemodynamic_features`` emits expected dimensions and handles NaN samples."""
+    rng = np.random.default_rng(_SEED)
+    X = rng.standard_normal((10, 6, 60)).astype(np.float64)
+    X[0, 2, :15] = np.nan
+
+    f_ms = baselines._hemodynamic_features(X, mode="mean_slope", n_windows=2)
+    assert f_ms.shape == (10, 6 * 2 * 2)
+    assert np.isfinite(f_ms).all()
+
+    f_11 = baselines._hemodynamic_features(X, mode="full_11")
+    assert f_11.shape == (10, 6 * 11)
+    assert np.isfinite(f_11).all()
+    # Channel 2 of sample 0 has 45/60 = 0.75 valid fraction (11th feature of channel 2)
+    assert np.isclose(f_11[0, 2 * 11 + 10], 0.75)
+
+    f_glm = baselines._hemodynamic_features(X, mode="hrf_glm", frequency=10.0)
+    assert f_glm.shape == (10, 6 * 4)
+    assert np.isfinite(f_glm).all()
 
 
 _N_VOLUMES: tp.Final = 8

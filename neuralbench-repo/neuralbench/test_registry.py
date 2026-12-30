@@ -25,6 +25,7 @@ from neuralbench.extractors import PopulationSpikes
 from neuralbench.plots._constants import task_to_category
 from neuralbench.plots.tables import _collapse_feature_based_baselines
 from neuralset.extractors.hf import HuggingFaceMixin
+from neuralset.extractors.neuro import FnirsExtractor
 
 
 @pytest.fixture(autouse=True)
@@ -76,7 +77,20 @@ def test_every_listed_dataset_name_resolves(monkeypatch: pytest.MonkeyPatch) -> 
         ("meg", "image", ["cov_ts_ridge"]),
         ("meg", "typing", ["cov_ts_ridge"]),  # multi-output retrieval
         ("meg", "_emotion", ["cov_ts_lr"]),  # unvalidated
-        ("fnirs", "motor_execution", ["mean_slope_lr"]),  # not EEG's pipeline
+        (
+            "fnirs",
+            "motor_execution",
+            [
+                "mean_slope_lr",
+                "mean_slope_lda",
+                "statistical_rbf_svm",
+                "hrf_glm_lr",
+                "hemodynamic_knn",
+                "hemodynamic_rf",
+                "hemodynamic_gbdt",
+                "hemodynamic_nb",
+            ],
+        ),  # not EEG's pipeline
         ("fmri", "image", []),
         ("emg", "typing", []),  # not MEG typing's pipeline
         ("meg", "__nonexistent_task__", []),
@@ -84,6 +98,35 @@ def test_every_listed_dataset_name_resolves(monkeypatch: pytest.MonkeyPatch) -> 
 )
 def test_task_aware_baseline(device: str, task: str, pipeline: list[str]) -> None:
     assert registry._task_aware_baseline(device, task) == ["chance", "dummy", *pipeline]
+
+
+_FNIRS_BASELINES = {
+    "mean_slope_lda": "MeanSlopeLDA",
+    "statistical_rbf_svm": "StatisticalRBFSVM",
+    "hrf_glm_lr": "HRFGLMLR",
+    "hemodynamic_knn": "HemodynamicKNN",
+    "hemodynamic_rf": "HemodynamicRF",
+    "hemodynamic_gbdt": "HemodynamicGBDT",
+    "hemodynamic_nb": "HemodynamicNB",
+}
+
+
+def test_fnirs_device_lists() -> None:
+    for baseline in _FNIRS_BASELINES:
+        assert baseline in registry._task_aware_baseline("fnirs", "motor_execution")
+
+
+@pytest.mark.parametrize("model,cls_name", _FNIRS_BASELINES.items())
+def test_fnirs_model_config_names_its_class(model: str, cls_name: str) -> None:
+    config = registry.load_yaml_config(registry._resolve_model_config_path(model))
+    assert config is not None
+    assert config["brain_model_config"]["name"] == cls_name
+
+
+def test_fnirs_defaults_build_the_fnirs_extractor() -> None:
+    neuro = dict(registry.load_default_config("fnirs")["data"]["neuro"])
+    assert neuro.pop("name") == "FnirsExtractor"
+    FnirsExtractor(**neuro)
 
 
 def test_fnirs_handcrafted_bar_ignores_task_shared_with_eeg() -> None:

@@ -32,12 +32,12 @@ from neuralbench.config_manager import (
 )
 from neuralbench.registry import (
     ALL_DOWNSTREAM_WRAPPERS,
-    BASELINE_MODELS,
     CLASSIC_MODELS,
     DATASET_INCOMPATIBLE_MODELS,
     DEBUG_STUDY_QUERIES,
     DEFAULT_DOWNSTREAM_WRAPPER,
     DEFAULTS_DIR,
+    DEVICE_BASELINE_MODELS,
     DEVICE_CLASSIC_MODELS,
     DEVICE_LABELS,
     DOWNSTREAM_WRAPPER_GROUPS,
@@ -608,7 +608,7 @@ def _model_kind(model: ModelSpec) -> "ModelKind":
         return "foundation"
     if model is None:
         return "task_specific"
-    if model in BASELINE_MODELS:  # every device's baselines
+    if any(model in models for models in DEVICE_BASELINE_MODELS.values()):
         return "baseline"
     return "foundation" if _adapts_a_backbone(model) else "task_specific"
 

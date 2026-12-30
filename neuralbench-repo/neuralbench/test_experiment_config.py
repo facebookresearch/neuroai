@@ -961,3 +961,36 @@ def test_pooled_source(tmp_path: Path) -> None:
     experiment_config._apply_debug_overlay(config)
     queries = [s["query"] for s in config["data.study.source.steps"].values()]
     assert queries == [registry.DEBUG_STUDY_QUERIES.get(n) for n in source["steps"]]
+
+
+@pytest.mark.parametrize("selection", [{"dataset": "all"}, {"model": "all_classic"}])
+def test_fnirs_motor_execution_configs_validate(
+    selection: dict[str, tp.Any], tmp_path: Path
+) -> None:
+    """All configs of a command are validated together: one bad one stops the others."""
+    configs = experiment_config.build_experiment_configs(
+        "fnirs", "motor_execution", quiet=True, **selection
+    )
+    for config in configs:
+        config["data.neuro.infra.folder"] = str(tmp_path / "cache")
+        config["data.study.source.path"] = str(tmp_path)
+        # not Experiment(**config): exca then breaks later model_construct runs
+        Data(**config["data"])
+        BaseBrainModelConfig(**config["brain_model_config"])
+
+
+def test_bak2019open_reads_haemoglobin_as_released() -> None:
+    (config, *_) = experiment_config.build_experiment_configs(
+        "fnirs", "motor_execution", dataset="bak2019open", quiet=True
+    )
+    neuro = config["data.neuro"]
+    # HbO/HbR already, and no optode coordinates to compute distances from
+    assert neuro["distance_threshold"] is None
+    assert not neuro["compute_optical_density"] and not neuro["compute_heamo_response"]
+
+
+def test_every_device_baseline_is_of_the_baseline_kind() -> None:
+    """So that the learning-rate and batch-size sweeps leave them out."""
+    names = {m for models in registry.DEVICE_BASELINE_MODELS.values() for m in models}
+    kinds = {m: experiment_config._model_kind(m) for m in names}
+    assert set(kinds.values()) == {"baseline"}, kinds
