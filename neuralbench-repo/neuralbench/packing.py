@@ -195,16 +195,17 @@ def submit_packed(
                 infra.timeout_min,
             )
         # tp.Any: the dict is validated into a steps Backend at construction.
-        backend = _backend_config(infra, infra.folder, math.ceil(n / per_job))
-        steps = [_step(e, backend) for e in group]
+        packed: tp.Any = _backend_config(infra, infra.folder, math.ceil(n / per_job))
+        steps = [_step(e, packed) for e in group]
         for step in steps:
             # never the wrapper's marker: the experiment's own TaskInfra is the cache
             if (handle := step.lookup()).status is not None:
                 handle.clear_cache()
-        sweep = _Sweep(steps=steps, infra=backend)
+        sweep = _Sweep(steps=steps, infra=packed)
         jobs.extend(sweep.submit())
         for e in group:  # as TaskInfra.job_array: "force" and "retry" apply once
-            exca.base._fast_state(e.infra).computed = True
+            state: tp.Any = exca.base._fast_state(e.infra)
+            state.computed = True
     return sum(map(len, groups.values())), jobs
 
 
