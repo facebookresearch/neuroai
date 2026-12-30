@@ -12,6 +12,8 @@ Only what users notice: breaking changes (with what to change), notable features
 ### neuralbench
 
 - AXON, an EEG foundation model (`-m axon`, `neuraltrain.models.axon.NtAxon`); `-m all` doesn't include it (#491).
+- With `CLUSTER: null`, `run_benchmark` and the CLI raise once every experiment has run if any of them failed, listing their run folders, instead of exiting 0 (#365).
+- The `dummy` baseline runs on dense targets (`emg pose`), and `--debug` on `p3 hoffmann2008` and `motor_imagery zhou2016` / `wei2022a` (#365).
 
 ### neuralfetch
 

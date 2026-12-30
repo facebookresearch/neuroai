@@ -394,7 +394,8 @@ def test_run_seeds_before_preparing_dataloaders(monkeypatch) -> None:
         seed=seed,
     )
 
-    result = experiment.run()
+    # bypass exca's TaskInfra wrapper: model_construct skips infra binding
+    result = Experiment.run.fget.method(experiment)  # type: ignore[attr-defined]
 
     assert seed_calls == [(seed, True)]
     assert events[:4] == ["seed", "setup_run", "data.prepare", "setup_trainer"], (

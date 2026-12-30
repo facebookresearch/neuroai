@@ -114,6 +114,24 @@ def test_run_benchmark_wandb_host(
         assert all(cfg is None for cfg in wandb), "a blank host must disable wandb"
 
 
+def test_run_benchmark_raises_when_local_runs_fail(
+    monkeypatch: pytest.MonkeyPatch, patch_config: Callable[..., None], tmp_path: Path
+) -> None:
+    """CLUSTER: null runs each experiment in an exca LocalJob, which keeps the
+    exception instead of raising it; all runs go ahead, then run_benchmark raises."""
+    patch_config(CLUSTER=None, SAVE_DIR=str(tmp_path))
+    seeds: list[int] = []
+
+    def _fail(self: tp.Any) -> None:
+        seeds.append(self.seed)
+        raise ValueError("no data")
+
+    monkeypatch.setattr("neuralbench.main.Experiment.setup_run", _fail)
+    with pytest.raises(RuntimeError, match="3 of 3 experiment"):
+        cli.run_benchmark("eeg", "motor_imagery")
+    assert seeds == [33, 34, 35]
+
+
 @pytest.mark.parametrize("cluster", [None, "auto"])
 def test_warn_slurm_partition(
     monkeypatch: pytest.MonkeyPatch,

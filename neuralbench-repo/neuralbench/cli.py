@@ -183,6 +183,12 @@ def run_benchmark(
         One result dict per experiment, with ``plot_cached=True`` only.  Every
         other mode launches experiments and returns an empty list, the results
         being written to the results folder.
+
+    Raises
+    ------
+    RuntimeError
+        If experiments run in-process (``CLUSTER: null``) and any of them
+        failed, once all of them have run.
     """
     setup_logging()
     if plot_cached and (force or retry or prepare):
@@ -232,6 +238,7 @@ def run_benchmark(
         if not plot_cached:
             agg.prepare()
             _log_next_steps(agg.experiments, debug=debug)
+            _raise_failed_local_runs(agg.experiments)
             return []
         logger.info("--- PREPARING GLOBAL PLOTS AND TABLES ---")
         results = agg.run(cached_only=True)
@@ -247,6 +254,21 @@ def run_benchmark(
             path.write_text(json.dumps(info, indent=1) + "\n", "utf8")
             logger.info("Saved the suite and code versions to %s", path)
         return results
+
+
+def _raise_failed_local_runs(experiments: tp.Sequence[tp.Any]) -> None:
+    """With ``CLUSTER: null``, exca runs each experiment in-process in a LocalJob,
+    which stores the exception (and logs it on ``status()``) instead of raising."""
+    failed = [
+        str(exp.infra.uid_folder())
+        for exp in experiments
+        if exp.infra.cluster is None and exp.infra.status() == "failed"
+    ]
+    if failed:
+        raise RuntimeError(
+            f"{len(failed)} of {len(experiments)} experiment(s) failed, see "
+            "the tracebacks logged above (--retry reruns them):\n" + "\n".join(failed)
+        )
 
 
 def _log_next_steps(experiments: tp.Sequence[tp.Any], *, debug: bool) -> None:

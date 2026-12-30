@@ -1253,7 +1253,14 @@ class DummyPredictor(BaseFitOnceModelConfig):
             probs = (y_train > 0).float().mean(dim=0)
             return DummyPredictorModel(probs=probs, random_state=self.random_state)
         if mode == "mean":
-            out = y_train.mean(dim=0)
+            if y_train.ndim == 3 and y_train.shape[1] == 1:
+                y_train = y_train.squeeze(1)  # as BrainModule does
+            if y_train.ndim == 3:
+                # dense (N, C, T) targets: BrainModule scores a time-major (T, C)
+                # prediction and masks NaN (unlabelled) frames
+                out = y_train.nanmean(dim=0).T
+            else:
+                out = y_train.mean(dim=0)
             if log_rate_targets:
                 out = log_mean_count(out, len(y_train))
             return DummyPredictorModel(out=out.float())
@@ -1342,7 +1349,8 @@ class DummyPredictorModel(nn.Module):
 
     def forward(self, X: torch.Tensor) -> torch.Tensor:
         if not self._stratified:
-            return self.out.repeat(X.shape[0], 1)
+            # one copy per sample, (B, *out.shape); a 0-d out still gives (B, 1)
+            return self.out.repeat(X.shape[0], *[1] * max(self.out.ndim, 1))
         probs = self.probs.expand(X.shape[0], -1)
         generator = self._get_generator(probs.device)
         return torch.bernoulli(probs, generator=generator)

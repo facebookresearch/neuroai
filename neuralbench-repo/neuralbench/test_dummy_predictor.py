@@ -55,6 +55,24 @@ def test_dummy_predictor_reg():
     assert torch.allclose(y_pred, expected)
 
 
+def test_dummy_predictor_reg_dense():
+    # Dense (N, C, T) targets, e.g. emg/pose joint angles: BrainModule scores a
+    # time-major (B, T, C) prediction and masks NaN (unlabelled) frames
+    y_train = torch.randn(8, 20, 50)
+    y_train[0, 3, 7] = torch.nan
+
+    predictor = DummyPredictor().build(load_targets=lambda: y_train)
+    y_pred = predictor(torch.randn(4, 16, 50))
+
+    assert y_pred.shape == (4, 50, 20)
+    assert torch.allclose(y_pred[2], y_train.nanmean(dim=0).T)
+
+    # BrainModule squeezes a single-channel target to (B, T)
+    single = y_train[:, 5:6]
+    y_pred = DummyPredictor().build(load_targets=lambda: single)(torch.randn(4, 16, 50))
+    assert torch.allclose(y_pred, single.mean(dim=0).expand(4, 50))
+
+
 def test_dummy_predictor_log_rates():
     # spike counts, a loss reading log rates: the log of the mean count, at least
     # half a spike over the training windows

@@ -77,12 +77,10 @@ class BaseTorchLRScheduler(BaseLRScheduler):
     def build(self, optimizer: Optimizer, **build_kwargs: tp.Any) -> LRScheduler:
         """``build_kwargs`` (e.g. the run's ``total_steps``) override ``kwargs``; those
         the scheduler does not take are dropped."""
-        exca.helpers.validate_kwargs(
-            self._SCHEDULER_CLASS, self.kwargs | {"optimizer": None}
-        )
         accepted = inspect.signature(self._SCHEDULER_CLASS).parameters
-        build_kwargs = {k: v for k, v in build_kwargs.items() if k in accepted}
-        return self._SCHEDULER_CLASS(optimizer, **(self.kwargs | build_kwargs))
+        kwargs = self.kwargs | {k: v for k, v in build_kwargs.items() if k in accepted}
+        exca.helpers.validate_kwargs(self._SCHEDULER_CLASS, kwargs | {"optimizer": None})
+        return self._SCHEDULER_CLASS(optimizer, **kwargs)
 
 
 # Generate config classes for all torch LR schedulers
