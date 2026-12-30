@@ -202,24 +202,24 @@ def test_cv_folds_are_drawn_after_the_steps_that_do_not_read_the_split(
     assert list(config["data.study"]) == ["source", "drop", "split", "keep"]
 
 
-@pytest.mark.parametrize(
-    "step",
-    [
-        {
-            "name": "CreateColumn",
-            "column": "split",
-            "query_row": "type == 'Word'",
-            "query_value": "test",
-        },
-        {"name": "ChronologicalSplit", "event_type": "Word"},  # col_name's default
-    ],
-)
-def test_cv_refuses_tasks_that_rewrite_their_split(
-    test2024eeg_path: tp.Any, step: dict[str, tp.Any]
-) -> None:
+def test_cv_refuses_tasks_that_rewrite_their_split(test2024eeg_path: tp.Any) -> None:
+    step = {
+        "name": "CreateColumn",
+        "column": "split",
+        "query_row": "type == 'Word'",
+        "query_value": "test",
+    }
     config = _cv_config(test2024eeg_path, {"rewrite": step})
     with pytest.raises(ValueError, match=r"\['rewrite'\] rewrite the split"):
         experiment_config._apply_cv_overlay(config, "cross_subject")
+
+
+def test_cv_replaces_the_steps_that_redraw_the_split(test2024eeg_path: tp.Any) -> None:
+    redraw = {"name": "ChronologicalSplit", "event_type": "Word"}  # col_name="split"
+    other = {**redraw, "col_name": "half"}
+    config = _cv_config(test2024eeg_path, {"valid_split": redraw, "half": other})
+    assert experiment_config._order_cv_steps(config, "cross_subject") == []
+    assert list(config["data.study"]) == ["source", "half", "split"]
 
 
 def test_cv_refuses_folds_a_later_step_empties(test2024eeg_path: tp.Any) -> None:

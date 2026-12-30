@@ -181,16 +181,22 @@ def _mentions_split(value: tp.Any) -> bool:
     return isinstance(value, list | tuple) and any(map(_mentions_split, value))
 
 
+def _is_split(step: tp.Mapping[str, tp.Any]) -> bool:
+    return str(step.get("name")).endswith("Split")
+
+
 def _writes_split(step: tp.Mapping[str, tp.Any]) -> bool:
     """Whether a step, given with its default fields, assigns the ``split`` column."""
-    default = "split" if str(step.get("name")).endswith("Split") else None
+    default = "split" if _is_split(step) else None
     return "split" in (step.get("column"), step.get("col_name", default))
 
 
 def _order_cv_steps(config: ConfDict, cv: str) -> list[str]:
     """Move the split of ``data.study`` after the steps that do not depend on it, as
     the folds are drawn from the events these leave or create; return the other later
-    steps, which read the split. Raises if one rewrites it: the folds would be lost."""
+    steps, which read the split. A later ``*Split`` that redraws it, e.g. validation
+    from the training set, is replaced with it; any other step that rewrites it raises:
+    what it holds out (e.g. music pieces) would overwrite the folds."""
     from neuralset.events.study import EventsTransform
 
     steps = config["data.study"]
@@ -199,6 +205,8 @@ def _order_cv_steps(config: ConfDict, cv: str) -> list[str]:
     later = names[position + 1 :]
     # with the defaults, e.g. col_name="split"
     dumps = {k: EventsTransform(**steps[k]).model_dump() for k in later}
+    redraws = [k for k in later if _writes_split(dumps[k]) and _is_split(steps[k])]
+    later = [k for k in later if k not in redraws]
     if writers := [k for k in later if _writes_split(dumps[k])]:
         raise ValueError(
             f"--cv {cv} cannot run on {config.get('task_name')}: its steps {writers} "
