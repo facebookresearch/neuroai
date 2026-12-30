@@ -70,6 +70,54 @@ def test_language_study_documents_its_stimulus_language(name: str) -> None:
     )
 
 
+_EEGMAT_SCALP = "Fp1 Fp2 F3 F4 F7 F8 T3 T4 C3 C4 T5 T6 P3 P4 O1 O2 Fz Cz Pz".split()
+
+
+@pytest.mark.parametrize(
+    "name,timeline,edf,labels,types",
+    [
+        (
+            "Alvarez2022Haaglanden",
+            {"subject": "SN001"},
+            "download/hmc-sleep-staging/1.1/recordings/SN001.edf",
+            ["EEG F4-M1", "EEG C4-M1", "EEG O2-M1", "EEG C3-M2", "EMG chin"]
+            + ["EOG E1-M2", "EOG E2-M2", "ECG"],
+            4 * ["eeg"] + ["emg", "eog", "eog", "ecg"],
+        ),
+        (
+            "Zyma2019Electroencephalograms",
+            {"subject": "Subject00", "run": "1"},
+            "download/eegmat/1.0.0/Subject00_1.edf",
+            [f"EEG {ch}" for ch in _EEGMAT_SCALP] + ["EEG A2-A1", "ECG ECG"],
+            19 * ["eeg"] + ["misc", "ecg"],
+        ),
+    ],
+)
+def test_physionet_edf_channel_types(
+    name: str,
+    timeline: dict[str, tp.Any],
+    edf: str,
+    labels: list[str],
+    types: list[str],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The EDF is read where download.Physionet writes it, and only scalp
+    channels are typed EEG (MNE reads every EDF channel as EEG)."""
+    study: tp.Any = ns.Study.catalog()[name](path=tmp_path)
+    read: list[Path] = []
+
+    def read_raw_edf(fname: Path, **kwargs: tp.Any) -> mne.io.RawArray:
+        read.append(Path(fname))
+        info = mne.create_info(labels, 256.0, "eeg")
+        return mne.io.RawArray(np.zeros((len(labels), 10)), info)
+
+    monkeypatch.setattr(mne.io, "read_raw_edf", read_raw_edf)
+    raw = study._load_eeg(timeline)  # noqa: SLF001
+    assert read == [study.path / edf]
+    assert raw.get_channel_types() == types
+
+
 @pytest.mark.parametrize("name", INFO_STUDIES)
 def test_study_info(name: str, tmp_path: Path) -> None:
     try:
@@ -421,3 +469,21 @@ def test_emd_videos_are_a_manual_step(
     (study._stimuli_dir() / "train").mkdir(parents=True)  # videos unzipped by hand
     study._download()
     assert calls == ["ds008257"] * 2
+
+
+@pytest.mark.parametrize(
+    "name,edf",
+    [
+        ("Lopez2017Tuab", "train/normal/01_tcp_ar/aaaaaaav_s001_t000.edf"),
+        ("Harati2015Tuev", "train/aaaaaaar/aaaaaaar_00000001.edf"),
+        ("VonWeltin2017Tusl", "aaaaaaju/s005_2010/01_tcp_ar/aaaaaaju_s005_t000.edf"),
+        ("Shah2018Tusz", "train/aaaaaaac/s001_2002/02_tcp_le/aaaaaaac_s001_t000.edf"),
+    ],
+)
+def test_tuh_skips_files_in_edf_folder(name: str, edf: str, tmp_path: Path) -> None:
+    """A file next to the TUH split/subject folders (e.g. an rsync'd .htaccess)."""
+    study = ns.Study.catalog()[name](path=tmp_path)
+    (study.path / "edf" / edf).parent.mkdir(parents=True)
+    (study.path / "edf" / edf).touch()
+    (study.path / "edf" / ".htaccess").touch()
+    assert len(list(study.iter_timelines())) == 1

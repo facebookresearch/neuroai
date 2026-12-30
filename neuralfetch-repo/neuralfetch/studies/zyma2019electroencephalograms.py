@@ -27,7 +27,7 @@ class Zyma2019Electroencephalograms(study.Study):
     group, and number of subtractions performed.
 
     Experimental Design:
-        - EEG recordings (20-channel, 500 Hz, Neurocom)
+        - EEG recordings (19-channel, 500 Hz, Neurocom)
         - 36 participants
         - 2 runs per participant
             * Run 1: resting-state baseline
@@ -141,7 +141,7 @@ class Zyma2019Electroencephalograms(study.Study):
             "misc"  # the two ear references' difference, not a scalp site
         )
         ch_names = {ch: ch.split(" ")[1] for ch in raw.ch_names}
-        raw.set_channel_types(ch_types)
+        raw.set_channel_types(ch_types, on_unit_change="ignore")
         raw.rename_channels(ch_names)
         montage = mne.channels.make_standard_montage("standard_1020")
         raw.set_montage(montage, on_missing="ignore")

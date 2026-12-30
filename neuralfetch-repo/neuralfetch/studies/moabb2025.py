@@ -420,7 +420,8 @@ class _BaseMoabb(studies.Study):
         data = _get_cached_moabb_data(self.aliases[0], dl_path, subject, kw)
         sessions = data[subject]
         runs = self._dict_get(sessions, tl["session"])
-        return self._dict_get(runs, tl["run"])
+        # copy: callers preprocess the raw in place, which would alter the cached one
+        return self._dict_get(runs, tl["run"]).copy()
 
 
 class _TemplatePositionsMoabb(_BaseMoabb):
@@ -455,7 +456,7 @@ class _ChannelFixMoabb(_BaseMoabb):
         return self._load_eeg_raw
 
     def _load_eeg_raw(self, timeline: dict[str, tp.Any]) -> mne.io.RawArray:
-        raw = self._load_raw(timeline).copy()  # _load_raw returns MOABB's cached object
+        raw = self._load_raw(timeline)
         names = set(raw.ch_names)
         raw.rename_channels(
             {k: v for k, v in self._channel_renames.items() if k in names}
@@ -3144,7 +3145,7 @@ class Romani2025Brainform(_BaseMoabb):
         cache_key = (str(bids), tl["subject"], ses)
         if cache_key in _moabb_data_cache:
             _moabb_data_cache.move_to_end(cache_key)
-            return _moabb_data_cache[cache_key]
+            return _moabb_data_cache[cache_key].copy()
 
         eeg_dir = bids / f"sub-{label}" / f"ses-{ses}" / "eeg"
         prefix = f"sub-{label}_ses-{ses}_task-ERP"
@@ -3211,7 +3212,7 @@ class Romani2025Brainform(_BaseMoabb):
         while len(_moabb_data_cache) > _MOABB_CACHE_MAXSIZE:
             _moabb_data_cache.popitem(last=False)
 
-        return raw
+        return raw.copy()
 
 
 class Schaeff2012Exploring(_BaseMoabb):
@@ -3716,7 +3717,7 @@ class Scherer2012Brain(_BaseMoabb):
         return events
 
     def _load_eeg_raw(self, timeline: dict[str, tp.Any]) -> mne.io.RawArray:
-        raw = self._load_raw(timeline).copy()  # _load_raw returns MOABB's cached object
+        raw = self._load_raw(timeline)
         eeg = [raw.ch_names[k] for k in mne.pick_types(raw.info, eeg=True)]
         if eeg != list(self._channel_renames):
             raise RuntimeError(f"Unexpected MOABB channel order: {eeg}")

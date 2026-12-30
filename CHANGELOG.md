@@ -9,6 +9,11 @@ Only what users notice: breaking changes (with what to change), notable features
 - **Breaking:** Samples are half-open bins `[start + k/f, start + (k+1)/f)` filled by midpoint: outputs can move by one sample at window edges (#470, 473).
 - Audio features are resampled with torchaudio (less memory at drift-corrected rates); their caches are recomputed (#499).
 
+### neuralfetch
+
+- MOABB studies return a copy of their cached recording: preprocessing one in place altered the later reads of the same process (#363).
+- `Alvarez2022Haaglanden` reads its recordings from where they download, `download/hmc-sleep-staging/1.1/recordings/`: move a copy kept in `download/recordings/` (#363).
+
 ### neuralbench
 
 - AXON, an EEG foundation model (`-m axon`, `neuraltrain.models.axon.NtAxon`); `-m all` doesn't include it (#491).

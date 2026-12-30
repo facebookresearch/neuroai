@@ -110,7 +110,7 @@ class Alvarez2022Haaglanden(study.Study):
             yield dict(subject=sub_id)
 
     def _load_timeline_events(self, timeline: dict[str, tp.Any]) -> pd.DataFrame:
-        sub_dir = self.path / "download" / "recordings"
+        sub_dir = self.path / "download" / "hmc-sleep-staging" / "1.1" / "recordings"
         fname_events = sub_dir / f"{timeline['subject']}_sleepscoring.edf"
         annots_df = mne.read_annotations(fname_events).to_data_frame(time_format=None)
         annots_df.rename(columns={"onset": "start"}, inplace=True)
@@ -160,7 +160,7 @@ class Alvarez2022Haaglanden(study.Study):
         return eeg_events
 
     def _load_eeg(self, timeline: dict[str, tp.Any]) -> mne.io.BaseRaw:
-        sub_dir = self.path / "download" / "recordings"
+        sub_dir = self.path / "download" / "hmc-sleep-staging" / "1.1" / "recordings"
         fname_eeg = sub_dir / f"{timeline['subject']}.edf"
 
         raw = mne.io.read_raw_edf(fname_eeg)
