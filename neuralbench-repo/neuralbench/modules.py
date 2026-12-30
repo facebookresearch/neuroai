@@ -8,6 +8,7 @@
 (``ChannelProjection``, ``DownstreamWrapper``) with the module they build
 (``DownstreamWrapperModel``)."""
 
+import functools
 import inspect
 import logging
 import typing as tp
@@ -561,7 +562,8 @@ class DownstreamWrapper(pydantic.BaseModel):
     layers_to_unfreeze : list[str] | None, optional
         Top-level submodules to keep trainable, freezing all others (``[""]``
         freezes the whole model). Cannot be used together with layers_to_freeze.
-        Default is None.
+        A model left with nothing to train runs in eval mode: no dropout, and its
+        BatchNorm statistics stay fixed. Default is None.
     aggregation : {"flatten", "mean", "first"} or int, optional
         Parameter-free reduction of the model output before the probe.
         ``"flatten"`` flattens all dimensions except batch;
@@ -831,6 +833,9 @@ class DownstreamWrapper(pydantic.BaseModel):
                     p for p in wrapper_model.wrapped_model.parameters() if p.requires_grad
                 ]
 
+        # puts a frozen backbone in eval mode; Lightning >= 2.2 keeps it when fitting
+        wrapper_model.train()
+
         # Sanity check (wrapper handles preprocessing internally)
         wrapper_output = wrapper_model(**dummy_batch)
         assert wrapper_output.shape[-1] == n_outputs
@@ -870,6 +875,10 @@ class DownstreamWrapper(pydantic.BaseModel):
             capture_input=self.probe_layer_input,
         )
         return capture.movedim(batch_dim, 0), batch_dim
+
+
+def _keep_last(buffer: list[torch.Tensor], value: torch.Tensor) -> None:
+    buffer[:] = [value]
 
 
 class DownstreamWrapperModel(nn.Module):
@@ -933,23 +942,17 @@ class DownstreamWrapperModel(nn.Module):
             probe_config, n_inputs, wrapper_n_outputs, brain_model_output_size
         )
 
-        # The hook holds a weakref (a closure over self would be a reference cycle
-        # keeping the wrapper and its GPU activations alive) and is detached on GC,
-        # so a shared backbone keeps no stale hooks; it stores the last fire only.
+        # The hook holds only the buffer, which copy.deepcopy rebinds to the copy (a
+        # closure over self would be a reference cycle keeping the wrapper and its GPU
+        # activations alive), and is detached on GC, so a shared backbone keeps no
+        # stale hooks; it stores the last fire only.
         self._probed_activation: list[torch.Tensor] = []
         self._probe_handle: torch.utils.hooks.RemovableHandle | None = None
         self._probe_batch_dim = probe_batch_dim  # moved to batch-first, as unprobed
         if probe_layer is not None:
-            self_ref = weakref.ref(self)
-
-            def _capture(value, _ref=self_ref):
-                s = _ref()
-                if s is not None:
-                    s._probed_activation[:] = [value]
-
             self._probe_handle = utils.register_probe_hook(
                 self.wrapped_model.get_submodule(probe_layer),
-                _capture,
+                functools.partial(_keep_last, self._probed_activation),
                 capture_input=probe_layer_input,
             )
             weakref.finalize(self, self._probe_handle.remove)
@@ -971,6 +974,23 @@ class DownstreamWrapperModel(nn.Module):
         """Freeze or unfreeze the parameters the freeze pattern froze, and only those."""
         for param in self._pattern_frozen:
             param.requires_grad = not frozen
+        self.train(self.training)
+
+    def train(self, mode: bool = True) -> tp.Self:
+        """Set the training mode, keeping a backbone with nothing to train in eval.
+
+        A frozen backbone (probing, or LP-FT before it unfreezes) then runs no
+        dropout and leaves its BatchNorm statistics as they are. Its RNNs without
+        dropout compute the same in both modes and stay in training mode: cuDNN
+        refuses their backward in eval mode, which a trainable channel adapter needs.
+        """
+        super().train(mode)
+        if mode and not any(p.requires_grad for p in self.wrapped_model.parameters()):
+            self.wrapped_model.eval()
+            for module in self.wrapped_model.modules():
+                if isinstance(module, nn.RNNBase) and not module.dropout:
+                    module.train()
+        return self
 
     def _build_aggregation(
         self,

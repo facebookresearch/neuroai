@@ -41,6 +41,17 @@ def test_downstream_wrapper_probe_layer():
     assert wrapped(**dummy_batch).shape == (B, Fp)
 
 
+@pytest.mark.parametrize("probe_layer_input", [False, True])
+def test_downstream_wrapper_probe_layer_survives_deepcopy(probe_layer_input: bool):
+    # ResetPerStream deep-copies the model at each evaluation stream
+    model = nn.Sequential(nn.Linear(10, 16), nn.Linear(16, 4))
+    batch = {"input": torch.randn(8, 10)}
+    wrapped = modules.DownstreamWrapper(
+        probe_layer="1", probe_layer_input=probe_layer_input
+    ).build(model, batch, 3)
+    torch.testing.assert_close(copy.deepcopy(wrapped)(**batch), wrapped(**batch))
+
+
 class _ResidualNet(nn.Module):
     """Residual sums in the parent's forward, as in REVE: no submodule outputs
     the stream between blocks."""
@@ -363,6 +374,41 @@ def test_attention_probe_is_trainable_on_frozen_backbone(ndim):
     assert not any(p.requires_grad for p in wrapped.wrapped_model.parameters())
     assert probe_params and all(p.requires_grad for p in probe_params)
     assert wrapped(**dummy).shape == (B, Fp)
+
+
+def test_frozen_backbone_runs_in_eval_mode():
+    # the head is fitted on fixed features: no dropout, no BatchNorm updates
+    backbone = nn.Sequential(nn.Linear(4, 8), nn.BatchNorm1d(8), nn.Dropout())
+    batch = {"input": torch.randn(8, 4)}
+    wrapped = modules.DownstreamWrapper(layers_to_unfreeze=[""]).build(backbone, batch, 2)
+    running_mean = backbone[1].running_mean.clone()
+    wrapped(**batch)  # Lightning >= 2.2 keeps the mode the build left
+    wrapped.train()  # earlier versions call train() when fitting starts
+    wrapped(**batch)
+    assert wrapped.probe.training and not any(m.training for m in backbone.modules())
+    torch.testing.assert_close(backbone[1].running_mean, running_mean)
+
+
+def test_frozen_rnn_backbone_can_pass_gradients_to_an_adapter():
+    # cuDNN refuses the backward of an RNN in eval mode, which a trainable channel
+    # adapter in front of the frozen backbone needs
+    class _Rnn(nn.Module):
+        def __init__(self) -> None:
+            super().__init__()
+            self.rnn = nn.GRU(4, 8, batch_first=True)
+            self.drop = nn.Dropout()
+
+        def forward(self, x: torch.Tensor) -> torch.Tensor:
+            return self.drop(self.rnn(x)[0])
+
+    backbone = _Rnn()
+    batch = {"x": torch.randn(2, 5, 4)}
+    wrapped = modules.DownstreamWrapper(layers_to_unfreeze=[""]).build(backbone, batch, 2)
+    assert backbone.rnn.training and not backbone.drop.training
+    wrapped.eval()
+    assert not backbone.rnn.training
+    wrapped.train()
+    assert backbone.rnn.training and not backbone.drop.training
 
 
 @pytest.mark.parametrize(

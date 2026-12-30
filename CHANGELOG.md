@@ -12,6 +12,8 @@ Only what users notice: breaking changes (with what to change), notable features
 ### neuralbench
 
 - AXON, an EEG foundation model (`-m axon`, `neuraltrain.models.axon.NtAxon`); `-m all` doesn't include it (#491).
+- **Breaking:** Frozen probes run the backbone in eval mode (no dropout, fixed BatchNorm statistics): every frozen-probe score changes, but not the experiment uids, so rerun cached ones with `--force` (#364).
+- **Breaking:** BENDR reads microvolts, the unit of its relative-amplitude channel, which was constant: its scores are not comparable with earlier runs (#364).
 
 ### neuralfetch
 

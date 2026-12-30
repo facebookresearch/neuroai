@@ -32,6 +32,11 @@ from neuralset.extractors import ChannelPositions, neuro
 from neuralset.extractors.hf import HuggingFaceMixin
 from neuraltrain.losses import BaseLoss
 from neuraltrain.models.base import BaseBrainModelConfig
+from neuraltrain.models.bendr import (
+    BENDR_N_EEG_CHANNELS,
+    NtBendr,
+    _BendrAllTokensWrapper,
+)
 from neuraltrain.optimizers.base import LightningOptimizer
 
 
@@ -406,6 +411,26 @@ def test_task_headline_metric_is_computed(
     assert base in full["metrics"], f"the headline {metric} is not logged by the task"
     if aggregate or name != base:
         assert "instance" in full["aggregate_by"]
+
+
+def test_bendr_reads_microvolts() -> None:
+    # NtBendr divides each window's range by its 4861 uV pretraining range, so
+    # volts would pin the relative-amplitude channel at -1 whatever the window
+    configs = experiment_config.build_experiment_configs(
+        "eeg", "motor_imagery", model="bendr", quiet=True
+    )
+    tiny = dict(
+        encoder_h=32, contextualizer_hidden=64, transformer_layers=1, transformer_heads=2
+    )
+    model = NtBendr(kwargs=tiny).build(
+        n_spatial_locations=BENDR_N_EEG_CHANNELS, n_temporal_samples=256, n_outputs=1
+    )
+    assert isinstance(model, _BendrAllTokensWrapper)
+    volts = torch.zeros(2, BENDR_N_EEG_CHANNELS, 256)
+    volts[:, 0, 0] = torch.tensor([486.1e-6, 972.2e-6])  # a tenth, a fifth of it
+    scaled = volts * (configs[0]["data.neuro.scale_factor"] or 1.0)
+    amplitude = model._prepare_input(scaled)[:, -1, 0]
+    torch.testing.assert_close(amplitude, torch.tensor([-0.8, -0.6]))
 
 
 @pytest.mark.parametrize("preset", list(registry.ALL_DOWNSTREAM_WRAPPERS))

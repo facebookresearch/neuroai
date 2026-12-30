@@ -10,6 +10,7 @@ import logging
 import random
 import typing as tp
 from copy import copy
+from functools import partial
 from hashlib import sha1
 from pathlib import Path
 
@@ -52,6 +53,21 @@ def model_hash(model: nn.Module) -> str:
     return hasher.hexdigest()
 
 
+def _call_on_output(
+    capture: tp.Callable[[tp.Any], None], module: nn.Module, args: tp.Any, output: tp.Any
+) -> None:
+    capture(output)
+
+
+def _call_on_input(
+    capture: tp.Callable[[tp.Any], None],
+    module: nn.Module,
+    args: tuple[tp.Any, ...],
+    kwargs: dict[str, tp.Any],
+) -> None:
+    capture(args[0] if args else next(iter(kwargs.values()), None))
+
+
 def register_probe_hook(
     submodule: nn.Module,
     capture: tp.Callable[[tp.Any], None],
@@ -59,14 +75,13 @@ def register_probe_hook(
 ) -> torch.utils.hooks.RemovableHandle:
     """Call ``capture`` with ``submodule``'s output on every forward, or with its
     input (first positional argument, else first keyword argument) when
-    ``capture_input``."""
+    ``capture_input``.  The hooks are partials, not closures: ``copy.deepcopy`` of
+    the model copies what ``capture`` holds."""
     if not capture_input:
-        return submodule.register_forward_hook(lambda _m, _i, out: capture(out))
-
-    def _pre_hook(_m, args, kwargs):
-        capture(args[0] if args else next(iter(kwargs.values()), None))
-
-    return submodule.register_forward_pre_hook(_pre_hook, with_kwargs=True)
+        return submodule.register_forward_hook(partial(_call_on_output, capture))
+    return submodule.register_forward_pre_hook(
+        partial(_call_on_input, capture), with_kwargs=True
+    )
 
 
 def run_probe_hook(

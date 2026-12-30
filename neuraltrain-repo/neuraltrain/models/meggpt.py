@@ -91,7 +91,8 @@ class _MegGptEncoder(nn.Module):
             0, 1
         )
         h = m.drop(h + m.time_embedding[:, None] + m.channel_embedding)
-        recompute = self.training and torch.is_grad_enabled()  # the adapter's backward
+        # whenever a backward comes, also through a frozen encoder (in eval mode)
+        recompute = torch.is_grad_enabled() and h.requires_grad
         for layer in m.layers:  # as MEGGPT._encode_prepared_tokens
             h = checkpoint(layer, h, use_reentrant=False) if recompute else layer(h)
         return h.reshape(B, len(ends) * _N_DECODED, C, -1).transpose(1, 2)

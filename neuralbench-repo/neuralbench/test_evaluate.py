@@ -250,3 +250,9 @@ def test_check_model_probes_the_shapes_the_run_will_use() -> None:
     msg = "cvep's variants cut its 4 s window to 2 s and 1 s"
     assert set(rows["n_temporal_samples"]) == {480, 240, 120}, msg
     assert set(rows["status"]) == {"ok"}
+
+
+def test_check_model_skips_a_native_sampling_rate() -> None:
+    # "native" keeps each recording's own rate, so the window has no fixed width
+    rows = check_model(AdaptiveFm(), "eeg", "_sleep_onset_stream")
+    assert rows["status"].tolist() == ["skipped: no fixed window or sampling rate"]

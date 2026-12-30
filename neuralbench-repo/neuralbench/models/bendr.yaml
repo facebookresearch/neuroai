@@ -19,7 +19,7 @@ data:
       - 60.0
     baseline: null
     scaler: null  # NtBendr scales each window to [-1, 1], one min/max over channels
-    scale_factor: null
+    scale_factor: 1.0e+6  # V -> uV, the unit of NtBendr's amplitude_range
     clamp: null
 brain_model_config:
   =replace=: true
