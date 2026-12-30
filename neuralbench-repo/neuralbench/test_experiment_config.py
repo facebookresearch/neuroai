@@ -965,17 +965,18 @@ def test_pooled_source(tmp_path: Path) -> None:
 
 @pytest.mark.parametrize("selection", [{"dataset": "all"}, {"model": "all_classic"}])
 def test_fnirs_motor_execution_configs_validate(
-    selection: dict[str, tp.Any], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    selection: dict[str, tp.Any], tmp_path: Path
 ) -> None:
     """All configs of a command are validated together: one bad one stops the others."""
     configs = experiment_config.build_experiment_configs(
         "fnirs", "motor_execution", quiet=True, **selection
     )
     for config in configs:
-        for key in ("infra", "data.neuro.infra"):
-            config[f"{key}.folder"] = str(tmp_path / "cache")
+        config["data.neuro.infra.folder"] = str(tmp_path / "cache")
         config["data.study.source.path"] = str(tmp_path)
-        Experiment(**config)
+        # not Experiment(**config): exca then breaks later model_construct runs
+        Data(**config["data"])
+        BaseBrainModelConfig(**config["brain_model_config"])
 
 
 def test_bak2019open_reads_haemoglobin_as_released() -> None:
