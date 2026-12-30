@@ -62,6 +62,7 @@ from .data import Data as Data  # noqa: F401
 from .model_factory import build_brain_model, reads_log_rates
 from .modules import DownstreamWrapper
 from .pl_module import BrainModule
+from .tuning import OptunaTrial
 from .utils import TrainerConfig, compute_class_weights_from_dataset
 
 LOGGER = logging.getLogger(__name__)
@@ -159,6 +160,9 @@ class Experiment(BaseExperiment):
     # When True, raw per-window test predictions/targets are folded into the
     # cached ``run`` result (see ``WindowPredictionCollector``).
     save_test_predictions: bool = False
+    # Set by ``--optuna``: the trial this run reports its validation monitor to,
+    # so the study's pruner can stop it early
+    optuna_trial: OptunaTrial | None = None
 
     # Weights & Biases
     csv_config: CsvLoggerConfig | None = None
@@ -315,7 +319,8 @@ class Experiment(BaseExperiment):
         msg = "Prepare the BrainModule first with self.prepare_pl_module()"
         assert self._brain_module is not None, msg
 
-        if self.validate_before_training:
+        # its score would reach the trial as epoch 0's, and could prune it untrained
+        if self.validate_before_training and self.optuna_trial is None:
             LOGGER.info("Validating once before starting training...")
             trainer.validate(model=self._brain_module, dataloaders=[valid_loader])
 
@@ -403,6 +408,13 @@ class Experiment(BaseExperiment):
                 callbacks.append(PlotRegressionScatter())
         else:
             callbacks.append(LearningRateMonitor(logging_interval="step"))
+            if self.optuna_trial is not None:
+                if (self.infra.gpus_per_node or 0) > 1:
+                    # optuna-integration prunes under DDP only with an RDB storage
+                    LOGGER.warning("Optuna pruning is off for multi-GPU runs")
+                else:
+                    monitor = self.trainer_config.monitor
+                    callbacks.append(self.optuna_trial.pruning_callback(monitor))
             callbacks.append(
                 EarlyStopping(
                     monitor=self.trainer_config.monitor,
@@ -481,11 +493,13 @@ class Experiment(BaseExperiment):
         """Delete the checkpoint and finish the W&B run."""
         best_model_path = getattr(trainer.checkpoint_callback, "best_model_path", None)
         # rank zero only: another rank could delete it before rank zero tests with it
+        # empty when no epoch was checkpointed, e.g. a run pruned at its first
+        # validation; Path("") would be the working directory
         if (
             trainer.global_rank == 0
             and self.delete_checkpoints_on_exit
             and not self.eval_only
-            and best_model_path is not None
+            and best_model_path
         ):
             Path(best_model_path).unlink(missing_ok=True)
             LOGGER.info("Deleted checkpoint: %s", best_model_path)
@@ -548,13 +562,20 @@ class Experiment(BaseExperiment):
         training_time_s: float | None = None
         peak_gpu_memory_mb: float | None = None
         peak_cpu_memory_mb: float | None = None
+        best_val_score: float | None = None
 
         if not self.eval_only:
             if torch.cuda.is_available():
                 torch.cuda.reset_peak_memory_stats()
 
             t0 = time.perf_counter()
-            self.fit(trainer, loaders["train"], loaders["val"])
+            try:
+                self.fit(trainer, loaders["train"], loaders["val"])
+            except Exception as error:
+                if self.optuna_trial is None or not self.optuna_trial.pruned(error):
+                    raise
+                self._cleanup(trainer)
+                return {"optuna_pruned": True}  # cached as a pruned trial, not a failure
             training_time_s = time.perf_counter() - t0
             budget_limited = stopped_by_max_time(trainer)
             if budget_limited:
@@ -587,6 +608,8 @@ class Experiment(BaseExperiment):
                 )
                 best_epoch = best_ckpt["epoch"]
                 LOGGER.info("Best epoch: %i", best_epoch)
+                score = trainer.checkpoint_callback.best_model_score
+                best_val_score = None if score is None else float(score)
                 for logger in [self._wandb_logger, self._csv_logger]:
                     if logger is not None:
                         logger.log_metrics({"best_epoch": best_epoch})
@@ -616,6 +639,10 @@ class Experiment(BaseExperiment):
                 "peak_cpu_memory_mb": peak_cpu_memory_mb,
             }
         )
+        if best_val_score is not None:
+            # the checkpointed epoch's monitor (e.g. val/bal_acc): what model
+            # selection, such as --optuna, ranks runs by instead of a test metric
+            test_results[self.trainer_config.monitor] = best_val_score
         return test_results
 
     # uid-folder subfolder where WindowPredictionCollector streams the test predictions

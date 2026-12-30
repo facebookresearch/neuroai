@@ -12,6 +12,7 @@ Only what users notice: breaking changes (with what to change), notable features
 ### neuralbench
 
 - AXON, an EEG foundation model (`-m axon`, `neuraltrain.models.axon.NtAxon`); `-m all` doesn't include it (#491).
+- `--optuna N [--optuna-batch K]` (`run_benchmark(optuna_trials=...)`) tunes each task/model/dataset with `N` Optuna TPE trials over `defaults/search_space.yaml` (a task's `search_space.yaml` overrides keys), run and cached as ordinary experiments, ranked on the validation monitor and pruned early through optuna-integration's `PyTorchLightningPruningCallback`; studies are journal files under `<SAVE_DIR>/optuna` and resume on re-run. `optuna` is a new optional extra. Experiment results carry the best validation score under the `trainer_config.monitor` key (#357).
 
 ### neuralfetch
 

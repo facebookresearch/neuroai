@@ -50,6 +50,10 @@ dependencies = [
     wandb = [
         "wandb>=0.15.11",
     ]
+    optuna = [  # neuralbench --optuna
+        "optuna>=4.0",
+        "optuna-integration>=4.0",
+    ]
     # fMRI: pybids reads the BIDS fMRI datasets (e.g. NSD), nilearn and templateflow the spaces
     fmri = [
         "neuralfetch[bids]~=0.5.0",
@@ -58,6 +62,8 @@ dependencies = [
     ]
     dev = [
         # Test
+        "optuna>=4.0",
+        "optuna-integration>=4.0",
         "pytest>=4.3.0",
         "pytest-markdown-docs",
         "pytest-mock",
@@ -106,7 +112,7 @@ namespaces = false
   plugins = ['pydantic.mypy']
   show_error_codes = true
 [[tool.mypy.overrides]]
-  module = ['pytest', 'setuptools', 'mne', 'cloudpickle', 'torchvision', 'spacy', 'spacy.cli', 'osfclient', 'botocore', 'botocore.*', 'boto3', 'wordfreq', 'transformers', 'sklearn.*', 'scipy.*', 'torchmetrics', 'torchmetrics.*', 'braindecode', 'braindecode.*', 'lightning.pytorch.*', 'seaborn', 'seaborn.*', 'wandb', 'wandb.*', 'pyriemann', 'pyriemann.*', 'safetensors', 'safetensors.*', 'huggingface_hub', 'h5py']
+  module = ['pytest', 'setuptools', 'mne', 'cloudpickle', 'torchvision', 'spacy', 'spacy.cli', 'osfclient', 'botocore', 'botocore.*', 'boto3', 'wordfreq', 'transformers', 'sklearn.*', 'scipy.*', 'torchmetrics', 'torchmetrics.*', 'braindecode', 'braindecode.*', 'lightning.pytorch.*', 'seaborn', 'seaborn.*', 'wandb', 'wandb.*', 'pyriemann', 'pyriemann.*', 'safetensors', 'safetensors.*', 'huggingface_hub', 'h5py', 'optuna_integration', 'optuna_integration.*']
   ignore_missing_imports = true
 
 [tool.pydantic-mypy]
