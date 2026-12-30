@@ -198,10 +198,12 @@ def test_cv_counts_its_folds_after_the_download(
     monkeypatch.setattr(
         "neuralbench.evaluate._download_dataset", lambda config: calls.append("download")
     )
-    monkeypatch.setattr(
-        "neuralbench.experiment_config._apply_cv_overlay",
-        lambda config, cv: calls.append("count") or 2,
-    )
+
+    def _count(config: ConfDict, cv: str) -> int:
+        calls.append("count")
+        return 2
+
+    monkeypatch.setattr("neuralbench.experiment_config._apply_cv_overlay", _count)
     evaluate_model(
         AdaptiveFm(),
         "eeg",
