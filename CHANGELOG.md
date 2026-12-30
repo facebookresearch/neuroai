@@ -12,6 +12,7 @@ Only what users notice: breaking changes (with what to change), notable features
 ### neuralbench
 
 - AXON, an EEG foundation model (`-m axon`, `neuraltrain.models.axon.NtAxon`); `-m all` doesn't include it (#491).
+- `--experiments-per-job N` (or `all`) packs pending experiments into `ceil(n / N)` scheduler jobs, one sweep per resource request; each experiment still caches on its own (#360).
 
 ### neuralfetch
 

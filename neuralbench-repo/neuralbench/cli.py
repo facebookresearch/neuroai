@@ -112,6 +112,7 @@ def run_benchmark(
     download: bool = False,
     plot_cached: bool = False,
     sweep: list[str] | None = None,
+    experiments_per_job: int | tp.Literal["all"] = 1,
 ) -> list[dict[str, tp.Any]]:
     """Run one or more NeuralBench experiments from Python.
 
@@ -176,6 +177,11 @@ def run_benchmark(
         axes (``"train_qty"``, ``"snr"``, ``"channels"``, ``"spatial"`` for fMRI) are
         reduced to robustness scores, sensitivity axes compared with the unchanged run
         (``neuralbench.sweep``).
+    experiments_per_job : int or "all"
+        Experiments run one after the other in each scheduler job, so a large
+        grid needs fewer jobs; ``"all"`` packs every pending experiment into one.
+        Each experiment still caches on its own; those of a job share its time
+        limit (``infra.timeout_min``).
 
     Returns
     -------
@@ -228,6 +234,7 @@ def run_benchmark(
             debug=debug,
             device=device,
             sweep_axes=sweep or [],
+            experiments_per_job=experiments_per_job,
         )
         if not plot_cached:
             agg.prepare()
@@ -424,6 +431,15 @@ def run_benchmark_cli() -> None:
         help="Plot from cached results only, without running any experiments.",
     )
     parser.add_argument(
+        "--experiments-per-job",
+        default=1,  # an int or "all", validated by BenchmarkAggregator
+        metavar="N",
+        help=(
+            "Experiments per scheduler job, or 'all' for a single job (default: 1); "
+            "they share the job's time limit."
+        ),
+    )
+    parser.add_argument(
         "--dataset",
         type=str,
         default=None,
@@ -494,6 +510,7 @@ def run_benchmark_cli() -> None:
             download=args.download,
             plot_cached=args.plot_cached,
             sweep=args.sweep,
+            experiments_per_job=args.experiments_per_job,
         )
     # what the user fixes, not the code: a message, not a traceback
     except (UnreleasedDatasetError, MissingRequirementError, ConfigNotFoundError) as err:
