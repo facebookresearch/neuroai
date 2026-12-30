@@ -15,10 +15,12 @@ run), and told their best validation score, the config's
 Each run reports its validation monitor to its trial every epoch through
 optuna-integration's ``PyTorchLightningPruningCallback``, which reaches the trial
 in the journal file from the training job; a median pruner stops unpromising
-trials early.  Re-running the same command resumes the studies.
+trials early.  Re-running the same command resumes the studies, whatever its cluster
+and logger settings; a new search space starts new ones.
 """
 
 import hashlib
+import json
 import logging
 import typing as tp
 import uuid
@@ -29,6 +31,7 @@ from exca import ConfDict
 
 import neuralset as ns
 from neuralbench.registry import DEFAULTS_DIR, _resolve_task_dir
+from neuralset.base import MissingRequirementError
 
 LOGGER = logging.getLogger(__name__)
 
@@ -66,6 +69,27 @@ class OptunaTrial(ns.BaseModel):
         import optuna
 
         return isinstance(error, optuna.TrialPruned)
+
+
+def check_installed() -> None:
+    """Raise if a package of the ``optuna`` extra is missing: every trial would fail."""
+    try:
+        import optuna  # noqa: F401
+        import optuna_integration  # noqa: F401
+    except ImportError as error:
+        raise MissingRequirementError(
+            f"--optuna needs {error.name}: pip install 'neuralbench[optuna]'"
+        ) from error
+
+
+def _study_name(config: ConfDict, space: dict[str, tp.Any]) -> str:
+    """Identity of a study: what its trials compute, and the space they are drawn from
+    (Optuna cannot change the choices of a study), not where they run or log."""
+    skipped = {"infra", "wandb_config", "csv_config", "max_time"}
+    flat = {k: v for k, v in config.flat().items() if not skipped & set(k.split("."))}
+    drawn = json.dumps(space, sort_keys=True)
+    digest = hashlib.sha256(drawn.encode()).hexdigest()[:8]
+    return f"{ConfDict(flat).to_uid()}-{digest}"
 
 
 def _pruner() -> tp.Any:
@@ -136,10 +160,11 @@ def tune(
     batch_size: int = 1,
     seed: int = 0,
 ) -> list[tp.Any]:
-    """Run each config's study up to *n_trials* finished trials, *batch_size* at a time.
+    """Run each config's study up to *n_trials* trials, *batch_size* at a time.
 
     *run_batch* runs trial configs and returns their result dicts (``None`` for
-    a failed run).  Returns the studies.
+    a failed run).  Failed trials do not count, so that running again after a fix makes
+    up for them, but one call starts at most *n_trials*.  Returns the studies.
     """
     import optuna
 
@@ -147,7 +172,7 @@ def tune(
     Path(storage_dir).mkdir(parents=True, exist_ok=True)
     studies = []
     for config in configs:
-        name = config.to_uid()
+        name = _study_name(config, space)
         path = (
             Path(storage_dir)
             / f"{hashlib.sha256(name.encode()).hexdigest()[:16]}.journal"
@@ -169,10 +194,11 @@ def tune(
             seed=seed + len(study.trials), constant_liar=True
         )
         studies.append((study, config, str(path)))
-    running = optuna.trial.TrialState.RUNNING
+    running, fail = optuna.trial.TrialState.RUNNING, optuna.trial.TrialState.FAIL
+    started = [0] * len(studies)
     while True:
         asked = []
-        for study, config, journal in studies:
+        for i, (study, config, journal) in enumerate(studies):
             # trials an interrupted run left running go first: their finished
             # experiments come straight from the cache
             trials = [
@@ -180,8 +206,9 @@ def tune(
                 for t in study.trials
                 if t.state == running
             ]
-            n_finished = len(study.trials) - len(trials)
-            n_new = min(batch_size - len(trials), n_trials - n_finished - len(trials))
+            n_missing = n_trials - sum(t.state != fail for t in study.trials)
+            n_new = min(batch_size - len(trials), n_missing, n_trials - started[i])
+            started[i] += max(n_new, 0)
             trials += [study.ask(distributions) for _ in range(max(n_new, 0))]
             asked += [(study, config, journal, trial) for trial in trials]
         if not asked:

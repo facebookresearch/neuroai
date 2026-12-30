@@ -314,7 +314,8 @@ class Experiment(BaseExperiment):
         msg = "Prepare the BrainModule first with self.prepare_pl_module()"
         assert self._brain_module is not None, msg
 
-        if self.validate_before_training:
+        # its score would reach the trial as epoch 0's, and could prune it untrained
+        if self.validate_before_training and self.optuna_trial is None:
             LOGGER.info("Validating once before starting training...")
             trainer.validate(model=self._brain_module, dataloaders=[valid_loader])
 

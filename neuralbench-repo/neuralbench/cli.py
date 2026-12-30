@@ -177,7 +177,8 @@ def run_benchmark(
         dataset, space), on the first seed, over ``defaults/search_space.yaml``
         and the task's ``search_space.yaml``.  Trials maximise (or minimise, per
         ``trainer_config.mode``) the validation ``trainer_config.monitor``; the
-        best parameters are logged.  Tuned scores are not suite results.
+        best parameters are logged.  Tuned scores are not suite results.  Failed
+        trials do not count: running again replaces them.
     optuna_batch : int
         Trials submitted together per round with *optuna_trials*.
     sweep : list of str or None
@@ -240,13 +241,16 @@ def run_benchmark(
                 f"optuna_trials and optuna_batch must be >= 1, got "
                 f"{optuna_trials} and {optuna_batch}"
             )
-        from neuralbench.tuning import load_search_space, tune
+        from neuralbench.tuning import check_installed, load_search_space, tune
+
+        check_installed()
 
         def run_batch(trial_configs: list[tp.Any]) -> list[dict[str, tp.Any] | None]:
             agg = BenchmarkAggregator(
                 experiments=trial_configs, debug=debug, device=device
             )
-            agg.prepare()
+            if not debug:  # which would run them here, outside the try below
+                agg.prepare()
             results: list[dict[str, tp.Any] | None] = []
             for experiment in agg.experiments:
                 try:
@@ -262,6 +266,7 @@ def run_benchmark(
                 "Optuna pruning is off for the multi-GPU runs of this selection"
             )
         first_seed = configs[0]["seed"]
+        without_result: list[str] = []
         for task_name in dict.fromkeys(c["task_name"] for c in configs):
             task_configs = [
                 c
@@ -269,13 +274,22 @@ def run_benchmark(
                 if c["task_name"] == task_name and c["seed"] == first_seed
             ]
             search_space = load_search_space(device, task_name)
-            tune(
+            studies = tune(
                 task_configs,
                 search_space,
                 run_batch,
                 optuna_trials,
                 storage_dir=Path(task_configs[0]["infra.folder"]) / "optuna",
                 batch_size=optuna_batch,
+            )
+            if not all(
+                any(t.state.name == "COMPLETE" for t in s.trials) for s in studies
+            ):
+                without_result.append(task_name)
+        if without_result:
+            raise RuntimeError(
+                f"No Optuna trial completed for a model or dataset of {without_result}, "
+                "see the errors logged above; run the command again once fixed"
             )
         return []
 
@@ -488,7 +502,7 @@ def run_benchmark_cli() -> None:
         metavar="N_TRIALS",
         help=(
             "Tune with N_TRIALS Optuna trials per task/model/dataset instead of the "
-            "grid, on the validation monitor (pip install optuna)."
+            "grid, on the validation monitor (pip install 'neuralbench[optuna]')."
         ),
     )
     parser.add_argument(

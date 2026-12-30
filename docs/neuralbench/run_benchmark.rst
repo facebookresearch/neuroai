@@ -65,7 +65,7 @@ Hyperparameter search
 ---------------------
 
 ``--optuna N`` replaces the grid with ``N`` `Optuna <https://optuna.org>`_ (TPE)
-trials per task, model and dataset (``pip install optuna``):
+trials per task, model and dataset (``pip install 'neuralbench[optuna]'``):
 
 .. code-block:: bash
 
@@ -76,10 +76,11 @@ Each trial is an ordinary experiment on the first seed: rounds of
 the benchmark.  Trials are ranked by the best validation score of the task's
 ``trainer_config.monitor``, never by a test metric.  Every epoch, each run reports
 that score to its trial through optuna-integration's
-``PyTorchLightningPruningCallback`` (``pip install optuna-integration``), and a
+``PyTorchLightningPruningCallback``, and a
 median pruner stops runs that fall below the completed trials (single-GPU runs).
 Studies are stored as journal files in ``<SAVE_DIR>/optuna``, so re-running the
-command resumes them; ``optuna-dashboard`` can browse them.  The search space is
+command resumes them, whatever its cluster settings, and replaces the failed
+trials; ``optuna-dashboard`` can browse them.  The search space is
 ``defaults/search_space.yaml``, whose keys a task's ``search_space.yaml``
 replaces: a list is a categorical choice, ``{low, high, log}`` a range.  The best
 parameters are logged as YAML, ready for ``--overrides``; tuned scores are

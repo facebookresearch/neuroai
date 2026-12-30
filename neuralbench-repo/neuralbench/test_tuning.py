@@ -4,8 +4,10 @@
 # This source code is licensed under the license found in the
 # LICENSE file in the root directory of this source tree.
 
+import sys
 import typing as tp
 from pathlib import Path
+from unittest.mock import Mock
 
 import lightning.pytorch as pl
 import pytest
@@ -13,7 +15,9 @@ import torch
 import yaml
 from exca import ConfDict
 
-from .tuning import OptunaTrial, _storage, load_search_space, tune
+from neuralset.base import MissingRequirementError
+
+from .tuning import OptunaTrial, _storage, _study_name, load_search_space, tune
 
 optuna = pytest.importorskip("optuna")
 pytest.importorskip("optuna_integration")
@@ -43,13 +47,106 @@ def test_tune_batches_resumes_and_tells_states(tmp_path: Path, mode: str) -> Non
         return _run_batch(configs)
 
     uid = study.user_attrs["uid"]
-    (study,) = tune([config], SPACE, counting, 9, tmp_path, batch_size=3)
-    assert sizes == [2] and len(study.trials) == 9 and study.user_attrs["uid"] == uid
+    n_failed = sum(t.state.name == "FAIL" for t in study.trials)
+    assert n_failed, "the case below needs failed trials"
+    n_missing = 9 - (7 - n_failed)  # failed trials do not count
+    (study,) = tune([config], SPACE, counting, 9, tmp_path, batch_size=30)
+    assert sizes[0] == n_missing and study.user_attrs["uid"] == uid
     # a study recreated from scratch gets a new uid, so its runs are cached apart
     for journal in tmp_path.glob("*.journal"):
         journal.unlink()
     (study,) = tune([config], SPACE, _run_batch, 1, tmp_path)
     assert study.user_attrs["uid"] != uid
+
+
+_MONITOR = {"monitor": "val/score", "mode": "max"}
+
+
+def test_tune_starts_at_most_n_trials_and_makes_up_for_failures(tmp_path: Path) -> None:
+    config = ConfDict({"task_name": "t", "trainer_config": _MONITOR})
+    space = {"lr": SPACE["lr"]}
+    (study,) = tune([config], space, lambda cs: [None] * len(cs), 3, tmp_path)
+    assert [t.state.name for t in study.trials] == ["FAIL"] * 3
+    (study,) = tune(
+        [config], space, lambda cs: [{"val/score": 1.0}] * len(cs), 3, tmp_path
+    )
+    assert [t.state.name for t in study.trials] == ["FAIL"] * 3 + ["COMPLETE"] * 3
+
+
+def test_study_identity_is_what_trials_compute_and_their_space(tmp_path: Path) -> None:
+    config = ConfDict(
+        {
+            "task_name": "t",
+            "trainer_config": _MONITOR,
+            "infra": {"mode": "cached"},
+            "data": {"batch_size": 8, "neuro": {"infra": {"cluster": None}}},
+        }
+    )
+
+    def name(space: dict[str, tp.Any] = SPACE, **changes: tp.Any) -> str:
+        changed = config.copy()
+        changed.update({k.replace("__", "."): v for k, v in changes.items()})
+        return _study_name(changed, space)
+
+    same = dict(infra__mode="retry", data__neuro__infra__cluster="slurm")
+    assert name(**same, wandb_config={"host": "h"}) == name()
+    assert name(data__batch_size=16) != name()
+    # new choices: a new study, as Optuna refuses them in the old one
+    fewer = {**SPACE, "batch": [32]}
+    assert name(fewer) != name()
+    for space in (SPACE, fewer):
+        (study,) = tune([config], space, _run_batch, 2, tmp_path)
+        assert len(study.trials) == 2 and all(len(t.params) == 2 for t in study.trials)
+
+
+def test_optuna_runs_do_not_validate_before_training() -> None:
+    """The pruner would take the untrained score for the first epoch's."""
+    from .main import Experiment
+
+    ref = OptunaTrial(storage="s", study_name="n", study_uid="u", trial_id=0)
+    for trial, n_validations in ((None, 1), (ref, 0)):
+        experiment = Experiment.model_construct(  # type: ignore[call-arg]
+            validate_before_training=True, optuna_trial=trial
+        )
+        object.__setattr__(experiment, "_brain_module", Mock())
+        trainer = Mock()
+        Experiment.fit(experiment, trainer, Mock(), Mock())
+        assert trainer.validate.call_count == n_validations
+        assert trainer.fit.call_count == 1
+
+
+def test_optuna_needs_its_extra(
+    monkeypatch: pytest.MonkeyPatch, patch_config: tp.Callable[..., None]
+) -> None:
+    from .cli import run_benchmark
+
+    patch_config(WANDB_HOST="", SLURM_PARTITION="dummy")
+    monkeypatch.setitem(sys.modules, "optuna_integration", None)
+    with pytest.raises(MissingRequirementError, match=r"neuralbench\[optuna\]"):
+        run_benchmark("eeg", "motor_imagery", optuna_trials=1)
+
+
+def test_a_search_without_any_completed_trial_raises(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, patch_config: tp.Callable[..., None]
+) -> None:
+    from .cli import run_benchmark
+
+    patch_config(WANDB_HOST="", SLURM_PARTITION="dummy", SAVE_DIR=str(tmp_path))
+
+    class _Failing:
+        def run(self) -> None:
+            raise ValueError("no data")
+
+    class _FakeAggregator:
+        def __init__(self, experiments: list[tp.Any], **_: tp.Any) -> None:
+            self.experiments = [_Failing() for _ in experiments]
+
+        def prepare(self) -> None:  # with --debug, runs them all in this process
+            self.experiments[0].run()
+
+    monkeypatch.setattr("neuralbench.main.BenchmarkAggregator", _FakeAggregator)
+    with pytest.raises(RuntimeError, match=r"No Optuna trial completed .*motor_imagery"):
+        run_benchmark("eeg", "motor_imagery", optuna_trials=2, debug=True)
 
 
 def test_tune_sets_the_onecycle_max_lr_to_the_sampled_lr(
