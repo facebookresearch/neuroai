@@ -66,10 +66,7 @@ window.CB_DATA = {
       "name": "Grootswagers2022HumanSample",
       "pip_packages": [
         "neuralfetch",
-        "pyunpack",
-        "boto3",
-        "osfclient",
-        "openneuro-py"
+        "nemar-py"
       ],
       "comment": "THINGS-EEG sample (Grootswagers et al., 2022) - EEG <-> natural images."
     },
