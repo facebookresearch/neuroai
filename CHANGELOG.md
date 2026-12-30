@@ -15,7 +15,7 @@ Only what users notice: breaking changes (with what to change), notable features
 ### neuralbench
 
 - AXON, an EEG foundation model (`-m axon`, `neuraltrain.models.axon.NtAxon`); `-m all` doesn't include it (#491).
-- Seven classical fNIRS hemodynamic baselines (`mean_slope_lda`, `statistical_rbf_svm`, `hrf_glm_lr`, `hemodynamic_knn`, `hemodynamic_rf`, `hemodynamic_gbdt`, `hemodynamic_nb`), four additional braindecode fNIRS classic models (`fnirsstatnet`, `fnirslstm`, `fnirsmlp`, `fnirsgcn`), and the `Bak2019Open` dataset variant of `fnirs motor_execution` (#346).
+- Seven classical fNIRS hemodynamic baselines (`mean_slope_lda`, `statistical_rbf_svm`, `hrf_glm_lr`, `hemodynamic_knn`, `hemodynamic_rf`, `hemodynamic_gbdt`, `hemodynamic_nb`) and the `Bak2019Open` dataset variant of `fnirs motor_execution` (#346).
 
 ## [0.5.0] - 2026-12-09
 

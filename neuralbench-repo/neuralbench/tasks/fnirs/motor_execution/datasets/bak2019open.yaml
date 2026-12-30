@@ -7,10 +7,15 @@
 # Right-finger, left-finger and foot tapping in 10 s blocks (Bak2019Open, NEMAR nm000891).
 
 data:
+  neuro:  # released as HbO / HbR
+    distance_threshold: null
+    compute_optical_density: false
+    compute_heamo_response: false
   study:
     source:
       name: Bak2019Open
-    filter_left_right_taps: null
+    filter_left_right_taps:
+      query: null  # keep the foot
   # nm000891 ships no optode coordinates (optodes.tsv: n/a)
   channel_positions: null
   target:

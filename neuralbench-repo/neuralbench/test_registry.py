@@ -100,12 +100,6 @@ def test_task_aware_baseline(device: str, task: str, pipeline: list[str]) -> Non
     assert registry._task_aware_baseline(device, task) == ["chance", "dummy", *pipeline]
 
 
-_FNIRS_EXTRA_NETS = {
-    "fnirsstatnet": "FNIRSStatNet",
-    "fnirslstm": "FNIRSLSTM",
-    "fnirsmlp": "FNIRSMLP",
-    "fnirsgcn": "FNIRSGCN",
-}
 _FNIRS_BASELINES = {
     "mean_slope_lda": "MeanSlopeLDA",
     "statistical_rbf_svm": "StatisticalRBFSVM",
@@ -118,15 +112,11 @@ _FNIRS_BASELINES = {
 
 
 def test_fnirs_device_lists() -> None:
-    for model in _FNIRS_EXTRA_NETS:
-        assert model in registry.DEVICE_CLASSIC_MODELS["fnirs"]
     for baseline in _FNIRS_BASELINES:
         assert baseline in registry._task_aware_baseline("fnirs", "motor_execution")
 
 
-@pytest.mark.parametrize(
-    "model,cls_name", {**_FNIRS_EXTRA_NETS, **_FNIRS_BASELINES}.items()
-)
+@pytest.mark.parametrize("model,cls_name", _FNIRS_BASELINES.items())
 def test_fnirs_model_config_names_its_class(model: str, cls_name: str) -> None:
     config = registry.load_yaml_config(registry._resolve_model_config_path(model))
     assert config is not None
@@ -137,19 +127,6 @@ def test_fnirs_defaults_build_the_fnirs_extractor() -> None:
     neuro = dict(registry.load_default_config("fnirs")["data"]["neuro"])
     assert neuro.pop("name") == "FnirsExtractor"
     FnirsExtractor(**neuro)
-
-
-@pytest.mark.parametrize("cls_name", _FNIRS_EXTRA_NETS.values())
-def test_fnirs_braindecode_model_forward(cls_name: str) -> None:
-    bdm = pytest.importorskip("braindecode.models")
-    if not hasattr(bdm, cls_name):
-        pytest.skip(f"installed braindecode has no {cls_name}")
-    torch.manual_seed(0)
-    model = getattr(bdm, cls_name)(n_outputs=2, n_times=150, sfreq=5.0, n_chans=40)
-    with torch.no_grad():
-        out = model.eval()(torch.randn(2, 40, 150))
-    assert out.shape == (2, 2)
-    assert torch.isfinite(out).all()
 
 
 def test_fnirs_handcrafted_bar_ignores_task_shared_with_eeg() -> None:

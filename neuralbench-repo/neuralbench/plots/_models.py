@@ -650,25 +650,6 @@ _DIVER1: dict[str, Any] = dict(
 )
 
 
-def _fnirs_entry(
-    name: str,
-    family: Literal["classic", "foundation"],
-    year: int,
-    release: str,
-    architecture: str,
-) -> ModelEntry:
-    return ModelEntry(
-        name=name,
-        family=family,
-        device="fnirs",
-        year=year,
-        release=release,
-        config_name=name,
-        cli_name=name.lower(),
-        architecture=architecture,
-    )
-
-
 # ---------------------------------------------------------------------------
 # The registry, year-sorted within each (family, device) group: the paper tables'
 # row order (the plots sort by release date)
@@ -1027,11 +1008,6 @@ MODELS: list[ModelEntry] = [
         builder=_build_reve,
         backbone_subtract=("final_layer",),
     ),
-    # Additional braindecode fNIRS classic architectures
-    _fnirs_entry("FNIRSStatNet", "classic", 2016, "2016-01", "MLP"),
-    _fnirs_entry("FNIRSLSTM", "classic", 2020, "2020-01", "Recurrent"),
-    _fnirs_entry("FNIRSMLP", "classic", 2023, "2023-01", "MLP"),
-    _fnirs_entry("FNIRSGCN", "classic", 2023, "2023-01", "Graph"),
     ModelEntry(
         name="AXON",
         family="foundation",
