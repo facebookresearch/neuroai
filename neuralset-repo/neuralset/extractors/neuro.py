@@ -641,7 +641,8 @@ class MneRaw(_ChannelSlots, BaseExtractor):
     raw_preprocessing : list of RawTransform, default=[]
         Functions applied in order to each loaded ``Raw``, before channel picking
         and the steps above, e.g.
-        ``[{"name": "mne.preprocessing.compute_current_source_density"}]``.
+        ``[{"name": "mne.preprocessing.compute_current_source_density"}]`` with
+        ``picks=("csd",)``: ``picks`` selects the channel types they return.
         Their source code is part of the cache uid (see :class:`RawTransform`).
 
     """
@@ -747,6 +748,14 @@ class MneRaw(_ChannelSlots, BaseExtractor):
             picks = picks_or_regexp  # type: ignore
         return raw.pick(picks, verbose=False)
 
+    def _transform_raw(self, raw: mne.io.Raw) -> mne.io.Raw:
+        """Apply ``raw_preprocessing`` to a loaded recording."""
+        if self.raw_preprocessing:
+            raw.load_data()
+        for transform in self.raw_preprocessing:
+            raw = transform(raw)
+        return raw
+
     def _preprocess_raw(self, raw: mne.io.Raw, event: etypes.MneRaw) -> MneTimedArray:
         if raw.info.get("maxshield", False) and not self.allow_maxshield:
             raise ValueError(
@@ -833,12 +842,7 @@ class MneRaw(_ChannelSlots, BaseExtractor):
     )
     def _get_data(self, events: tp.Sequence[etypes.MneRaw]) -> tp.Iterator[MneTimedArray]:
         for event in events:
-            raw = event.read()
-            if self.raw_preprocessing:
-                raw.load_data()
-            for transform in self.raw_preprocessing:
-                raw = transform(raw)
-            ta = self._preprocess_raw(raw, event)
+            ta = self._preprocess_raw(self._transform_raw(event.read()), event)
             # not in _preprocess_raw, which subclasses override without super()
             if self.store_dtype == "float16":
                 ta.data = quantize.Float16StoredArray(ta.data)  # type: ignore[assignment]
@@ -1335,7 +1339,8 @@ class SpectrogramMixin(base.BaseModel):
         """``MneRaw._get_data``, reading each part once with its context."""
         host: tp.Any = self  # the MneRaw extractor the mixin precedes
         for event in events:
-            ta = self._preprocess_raw(self._read_with_context(event), event)
+            raw = host._transform_raw(self._read_with_context(event))
+            ta = self._preprocess_raw(raw, event)
             if host.store_dtype == "float16":
                 ta.data = quantize.Float16StoredArray(ta.data)
             yield ta

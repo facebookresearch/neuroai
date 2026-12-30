@@ -631,6 +631,38 @@ def test_raw_preprocessing(tmp_path: Path) -> None:
         next(iter(bad._get_data([event])))
 
 
+def _eeg_event(tmp_path: Path, montage: str | None = None) -> etypes.Eeg:
+    names = ["Fz", "Cz", "Pz", "C3", "C4", "Oz"]
+    info = mne.create_info(names, sfreq=100.0, ch_types="eeg")
+    raw = mne.io.RawArray(np.random.default_rng(0).normal(size=(6, 300)), info)
+    if montage is not None:
+        raw.set_montage(montage)
+    fif = tmp_path / "x-raw.fif"
+    raw.save(fif)
+    fields = dict(start=0.0, duration=3.0, timeline="t", type="Eeg", subject="s")
+    return etypes.Eeg.from_dict({**fields, "filepath": str(fif)})
+
+
+def test_raw_preprocessing_applies_to_spectrograms(tmp_path: Path) -> None:
+    event = _eeg_event(tmp_path)
+    step: tp.Any = {"name": f"{__name__}._scale_raw", "params": {"factor": 3.0}}
+    kwargs: tp.Any = dict(frequency=10.0, raw_frequency=100.0, log=False)
+    plain = ns.extractors.EegSpectrogram(**kwargs)
+    scaled = ns.extractors.EegSpectrogram(raw_preprocessing=[step], **kwargs)
+    ref = next(iter(plain._get_data([event]))).data
+    out = next(iter(scaled._get_data([event]))).data
+    np.testing.assert_allclose(out, 9 * ref, rtol=1e-4)  # power of the scaled signal
+
+
+def test_raw_preprocessing_documented_csd_example(tmp_path: Path) -> None:
+    # CSD changes the channels' type, which the default picks would leave out
+    event = _eeg_event(tmp_path, montage="standard_1020")
+    csd: tp.Any = {"name": "mne.preprocessing.compute_current_source_density"}
+    assert "picks" in (ns.extractors.MneRaw.__doc__ or "").split(csd["name"])[1][:200]
+    extractor = ns.extractors.EegExtractor(picks=("csd",), raw_preprocessing=[csd])
+    assert next(iter(extractor._get_data([event]))).data.shape[0] == 6
+
+
 def test_iir_filter_has_no_minimum_length(tmp_path: Path) -> None:
     # a 0.1 Hz FIR highpass needs 33 s, longer than both segments; an IIR has no minimum
     sfreq = 200.0
