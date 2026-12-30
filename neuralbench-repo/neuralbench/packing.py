@@ -17,11 +17,13 @@ from __future__ import annotations
 
 import logging
 import math
+import time
 import typing as tp
 
+import exca
 import pydantic
-from exca.steps import backends
-from exca.steps.base import Step
+from exca.steps import backends, identity, items, utils
+from exca.steps.base import Runner, Step
 from exca.steps.helpers import Parallel
 
 from neuraltrain.utils import BaseExperiment
@@ -82,9 +84,9 @@ def _backend_config(infra: tp.Any, folder: tp.Any, max_jobs: int) -> dict[str, t
     Resources come from a single infra (group by resources before packing if they
     differ). Keeps every infra field the backend also accepts — ``TaskInfra``
     prefixes slurm-only fields (``slurm_partition``), the backend does not.
-    ``mode="force"`` makes the wrapper marker never the cache authority: every
-    pending variant is dispatched and the experiment's own ``TaskInfra`` decides
-    what recomputes.
+    The mode stays ``"cached"``: exca's ``"force"`` cancels the whole array of any
+    job recorded for a step, even a dead one whose siblings still run.
+    ``submit_packed`` clears the wrappers' own markers instead.
     """
     cluster = getattr(infra, "cluster", None)
     if cluster not in _BACKENDS:
@@ -96,46 +98,121 @@ def _backend_config(infra: tp.Any, folder: tp.Any, max_jobs: int) -> dict[str, t
         for k, v in infra.model_dump(exclude_defaults=True).items()
     }
     cfg = {k: v for k, v in shared.items() if k in fields}
-    cfg |= {"backend": name, "folder": folder, "mode": "force"}
+    cfg |= {"backend": name, "folder": folder, "mode": "cached"}
     if name != "Cached":  # Cached runs in-process; no packing knob
         cfg["max_jobs"] = max_jobs
     return cfg
 
 
+class _Sweep(Parallel):
+    """A ``Parallel`` whose jobs can be submitted without waiting for them."""
+
+    def submit(self) -> list[tp.Any]:
+        """Submit and return the jobs; none if the backend ran the steps in-process."""
+        assert self.infra is not None
+        runs = []
+        for variant in self.steps:
+            step = utils.resolved_step(variant)
+            uid = identity.materialize_uid(step, identity.NoValue())
+            batch = items.StepItems(source={uid: identity.NoValue()}, uids=[uid])
+            runs.append((Runner(outer_step=variant), step, batch))
+        submission = backends.CacheDispatch(self.infra, runs).submit()
+        return [] if submission is None else submission._jobs
+
+
+def _step(experiment: BaseExperiment, backend: tp.Any) -> _ExperimentStep:
+    # cluster=None so run() computes in-process in the worker (not a nested
+    # submission); cluster is excluded from the uid, so caching is unchanged.
+    return _ExperimentStep(exp_uid=experiment.infra.uid(), infra=backend).bind(
+        experiment.infra.clone_obj({"infra.cluster": None})
+    )
+
+
+class _InFlight:
+    """A packed experiment that an earlier submission is running, as a job."""
+
+    POLL_S: tp.ClassVar[float] = 30.0
+
+    def __init__(self, step: _ExperimentStep) -> None:
+        self.step = step
+
+    def done(self) -> bool:
+        # its TaskInfra reads "not submitted" until a packed experiment finishes
+        return self.step.lookup().status != "running"
+
+    def result(self) -> None:
+        while not self.done():
+            time.sleep(self.POLL_S)
+
+
 def submit_packed(
     experiments: tp.Sequence[BaseExperiment],
     experiments_per_job: int | tp.Literal["all"] = "all",
-) -> int:
-    """Dispatch pending experiments as ``Parallel`` sweeps; return the count.
+) -> tuple[int, list[tp.Any]]:
+    """Submit pending experiments as packed jobs; return their count and the jobs.
 
-    One sweep per distinct resource request (gpus, time, partition, ...), each
-    run on those resources.  ``experiments_per_job``: ``"all"`` packs a sweep
-    into one job; int ``N`` caps it at ``ceil(n / N)`` array elements.  Returns
-    0 when every runnable experiment is already cached.
+    Like the unpacked path, returns once every job is submitted; see
+    :func:`wait_packed`.  One sweep per distinct resource request (gpus, time,
+    partition, ...), each run on those resources.  ``experiments_per_job``:
+    ``"all"`` packs a sweep into one job; int ``N`` caps it at ``ceil(n / N)``
+    array elements.  An experiment that a packed job is already running is left to
+    it, unless its mode is ``"force"``, which cancels the job array it is in.
     """
     # each uid once: two sweep levels can share a config, as in aggregator._by_submission
     unique = {e.infra.uid(): e for e in experiments}
-    pending = [e for e in unique.values() if _should_submit_experiment(e)]
     # one sweep per resource request, so no experiment runs on another's resources
     groups: dict[str, list[BaseExperiment]] = {}
-    for e in pending:
-        if e.infra.folder is None:
+    jobs: list[tp.Any] = []
+    for e in unique.values():
+        if not _should_submit_experiment(e):
+            continue
+        infra = e.infra
+        if infra.folder is None:
             raise RuntimeError("experiments need infra.folder set to pack")
-        key = repr(sorted(_backend_config(e.infra, e.infra.folder, 1).items()))
-        groups.setdefault(key, []).append(e)
+        if (infra.tasks_per_node or 1) * (infra.nodes or 1) > 1:
+            raise ValueError(
+                "Cannot pack experiments that run several tasks (infra.tasks_per_node="
+                f"{infra.tasks_per_node}, infra.nodes={infra.nodes}): every rank would "
+                "cache its own result. Use one experiment per job."
+            )
+        backend = _backend_config(infra, infra.folder, 1)
+        if infra.mode != "force":
+            in_flight = _InFlight(_step(e, backend))
+            if not in_flight.done():
+                LOGGER.info("Experiment %s is already in a packed job", infra.uid())
+                jobs.append(in_flight)
+                continue
+        groups.setdefault(repr(sorted(backend.items())), []).append(e)
     for group in groups.values():
         n = len(group)
         per_job = n if experiments_per_job == "all" else int(experiments_per_job)
         infra = group[0].infra
-        # tp.Any: the dict is validated into a steps Backend at construction.
-        backend: tp.Any = _backend_config(infra, infra.folder, math.ceil(n / per_job))
-        variants = [
-            # cluster=None so run() computes in-process in the worker (not a nested
-            # submission); cluster is excluded from the uid, so caching is unchanged.
-            _ExperimentStep(exp_uid=e.infra.uid(), infra=backend).bind(
-                e.infra.clone_obj({"infra.cluster": None})
+        if infra.cluster is not None and min(n, per_job) > 1 and infra.timeout_min:
+            LOGGER.warning(
+                "Up to %d experiments share each job's time limit of %d min "
+                "(infra.timeout_min): those it cuts off run when you submit again",
+                min(n, per_job),
+                infra.timeout_min,
             )
-            for e in group
-        ]
-        Parallel(steps=variants, infra=backend).run()
-    return len(pending)
+        # tp.Any: the dict is validated into a steps Backend at construction.
+        backend = _backend_config(infra, infra.folder, math.ceil(n / per_job))
+        steps = [_step(e, backend) for e in group]
+        for step in steps:
+            # never the wrapper's marker: the experiment's own TaskInfra is the cache
+            if (handle := step.lookup()).status is not None:
+                handle.clear_cache()
+        sweep = _Sweep(steps=steps, infra=backend)
+        jobs.extend(sweep.submit())
+        for e in group:  # as TaskInfra.job_array: "force" and "retry" apply once
+            exca.base._fast_state(e.infra).computed = True
+    return sum(map(len, groups.values())), jobs
+
+
+def wait_packed(jobs: tp.Iterable[tp.Any]) -> None:
+    """Wait for every packed job; one that died (time limit, out of memory) is logged,
+    and leaves the experiments it did not finish without a result."""
+    for job in jobs:
+        try:
+            job.result()
+        except Exception:
+            LOGGER.exception("Packed job %s failed", getattr(job, "job_id", job))

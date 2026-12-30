@@ -172,6 +172,7 @@ class BenchmarkAggregator(ns.BaseModel):
     max_workers: int = 256
     # >1 (or "all") packs pending experiments into ceil(n / N) scheduler jobs
     experiments_per_job: tp.Annotated[int, Field(ge=1)] | tp.Literal["all"] = 1
+    _packed_jobs: list[tp.Any] = []
     collect_max_workers: int = 32
     debug: bool = False
 
@@ -221,9 +222,14 @@ class BenchmarkAggregator(ns.BaseModel):
         elif self.experiments_per_job != 1:
             from .packing import submit_packed
 
-            n = submit_packed(self.experiments, self.experiments_per_job)
+            n, self._packed_jobs = submit_packed(
+                self.experiments, self.experiments_per_job
+            )
             LOGGER.info(
-                "Packed %d experiment(s), %s per job", n, self.experiments_per_job
+                "Packed %d experiment(s), %s per job; each reads 'not submitted' until "
+                "it finishes",
+                n,
+                self.experiments_per_job,
             )
         else:
             # a job array takes the resources of its first job: one array per request,
@@ -283,6 +289,12 @@ class BenchmarkAggregator(ns.BaseModel):
         )
         return out, task, model, "completed"
 
+    def wait_packed(self) -> None:
+        """Wait for the packed jobs :meth:`prepare` submitted, if any."""
+        from .packing import wait_packed
+
+        wait_packed(self._packed_jobs)
+
     def collect(self, cached_only: bool = True) -> list[dict[str, tp.Any]]:
         """Gather results, without the plots, tables and stats files :meth:`run` writes.
 
@@ -303,6 +315,7 @@ class BenchmarkAggregator(ns.BaseModel):
                 )
                 results = self._tally(future.result() for future in outcomes)
         else:
+            self.wait_packed()
             results = self._tally(
                 self._process_one_experiment(exp, False) for exp in self.experiments
             )

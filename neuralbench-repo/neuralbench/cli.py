@@ -180,7 +180,8 @@ def run_benchmark(
     experiments_per_job : int or "all"
         Experiments run one after the other in each scheduler job, so a large
         grid needs fewer jobs; ``"all"`` packs every pending experiment into one.
-        Each experiment still caches on its own.
+        Each experiment still caches on its own; those of a job share its time
+        limit (``infra.timeout_min``).
 
     Returns
     -------
@@ -433,7 +434,10 @@ def run_benchmark_cli() -> None:
         "--experiments-per-job",
         default=1,  # an int or "all", validated by BenchmarkAggregator
         metavar="N",
-        help="Experiments per scheduler job, or 'all' for a single job (default: 1).",
+        help=(
+            "Experiments per scheduler job, or 'all' for a single job (default: 1); "
+            "they share the job's time limit."
+        ),
     )
     parser.add_argument(
         "--dataset",
