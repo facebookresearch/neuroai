@@ -763,7 +763,7 @@ def build_experiment_configs(
                 raise ValueError(f"Sweep axis {axis!r} is for {devices}, not {device!r}")
         degradation = [a for a in axes if a not in sensitivity]
         grids = [load_sweep_grid(axis) for axis in degradation]
-        if not (prepare or debug):  # which keep one seed
+        if not (prepare or debug or cv is not None):  # which keep one seed
             for axis_grid in grids:
                 axis_grid["seed"] = list(SEEDS)
         sweep_grids = list(grids)

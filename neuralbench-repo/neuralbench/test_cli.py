@@ -142,6 +142,19 @@ def test_run_benchmark_cv_sweeps_each_datasets_folds_on_one_seed(
     assert {e["seed"] for e in exps} == {33}
 
 
+def test_cv_folds_run_once_per_sweep_level(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(experiment_config, "_apply_cv_overlay", lambda config, cv: 3)
+    configs = experiment_config.build_experiment_configs(
+        "eeg", "motor_imagery", cv="cross_subject", sweep=["snr"], quiet=True
+    )
+    levels = [
+        (c["data.neuro.batch_transform.target_snr_db"], c["data.study.split.fold"])
+        for c in configs
+    ]
+    assert len(levels) == len(set(levels)) == 4 * 3  # SNR levels x folds
+    assert {c["seed"] for c in configs} == {33}
+
+
 def test_cv_overlay_counts_the_folds_on_the_events(test2024eeg_path: tp.Any) -> None:
     def config() -> ConfDict:
         source = {"name": "Test2024Eeg", "path": str(test2024eeg_path)}
