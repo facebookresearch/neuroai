@@ -216,6 +216,7 @@ class TextPreprocessor(_transf.EventsTransform):
 
 
 SklearnSplit = _transf.SklearnSplit
+CrossValidationSplit = _transf.CrossValidationSplit
 DeterministicSplit = _transf.DeterministicSplit
 PredefinedSplit = _transf.PredefinedSplit
 ChronologicalSplit = _transf.ChronologicalSplit

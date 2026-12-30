@@ -184,12 +184,13 @@ def evaluate_model(
         debug=debug,
         **selection,
     )
-    configs = _experiment_configs(overlay, **phase)
-
     if download:
+        # Without cv, whose folds are counted on the events this downloads.
+        configs = _experiment_configs(overlay, **{**phase, "cv": None})
         # Several configs share a study, and downloading is the same work for each.
         for cfg in {source_label(c["data.study.source"]): c for c in configs}.values():
             _download_dataset(cfg)
+    configs = _experiment_configs(overlay, **phase)
     if prepare:
         warming = _run(_experiment_configs(overlay, prepare=True, **phase), debug, device)
         if cluster is not None and any(

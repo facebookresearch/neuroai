@@ -97,6 +97,7 @@ Event transforms
    :nosignatures:
 
    SklearnSplit
+   CrossValidationSplit
    DeterministicSplit
    SimilaritySplit
    PredefinedSplit

@@ -189,6 +189,32 @@ def test_phases_run_in_order(
     assert epochs[0] == 1 and epochs[1] != 1, "prepare pass, then the real one"
 
 
+def test_cv_counts_its_folds_after_the_download(
+    monkeypatch: pytest.MonkeyPatch, patch_config: Callable[..., None]
+) -> None:
+    patch_config(SLURM_PARTITION="dummy")
+    calls: list[str] = []
+    _stub_aggregator(monkeypatch, [])
+    monkeypatch.setattr(
+        "neuralbench.evaluate._download_dataset", lambda config: calls.append("download")
+    )
+
+    def _count(config: ConfDict, cv: str) -> int:
+        calls.append("count")
+        return 2
+
+    monkeypatch.setattr("neuralbench.experiment_config._apply_cv_overlay", _count)
+    evaluate_model(
+        AdaptiveFm(),
+        "eeg",
+        "motor_imagery",
+        dataset="_schalk2004bci2000",
+        cv="cross_subject",
+        prepare=False,
+    )
+    assert calls == ["download", "count"]
+
+
 def test_a_queued_cache_warm_up_holds_the_experiments_back(
     monkeypatch: pytest.MonkeyPatch, patch_config: Callable[..., None], tmp_path: Path
 ) -> None:

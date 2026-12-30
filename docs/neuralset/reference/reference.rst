@@ -124,6 +124,7 @@ Transforms
    DeterministicSplit
    PredefinedSplit
    SklearnSplit
+   CrossValidationSplit
 
 .. currentmodule:: neuralset.events.transforms.audio
 
