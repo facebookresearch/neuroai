@@ -77,23 +77,21 @@ def test_list_segments_overlap(reloaded: bool, tmp_path: Path) -> None:
     # not "c": same type, start and timeline as "b"
     actual_segments = seg.list_segments(events, events.text != "c", duration=0.1)
     for act, exp in zip(actual_segments, expected_list):
-        sub = events.loc[[e._index for e in act.ns_events]]
+        sub = events.loc[[e.index for e in act.ns_events]]
         assert sub.timeline.nunique() == 1
         assert "".join(sub.text) == exp
     assert isinstance(actual_segments[0].trigger, ns.events.Event)
 
 
 @pytest.mark.parametrize("index_offset", (0, 12))
-def test_trigger(index_offset: int) -> None:
-    events = standardize_events(
-        pd.DataFrame(
-            [
-                dict(type="Word", start=42.0, duration=1, text="table", timeline="blu"),
-                dict(type="Phoneme", start=42.0, duration=1, text="t", timeline="blu"),
-                dict(type="Phoneme", start=42.0, duration=1, text="t", timeline="blublu"),
-            ]
-        )
-    )
+@pytest.mark.parametrize("num_events", (2, 3))  # extract_events: iloc / itertuples
+def test_trigger(index_offset: int, num_events: int) -> None:
+    rows = [
+        dict(type="Word", start=42.0, duration=1, text="table", timeline="blu"),
+        dict(type="Phoneme", start=42.0, duration=1, text="t", timeline="blu"),
+        dict(type="Phoneme", start=42.0, duration=1, text="t", timeline="blublu"),
+    ]
+    events = standardize_events(pd.DataFrame(rows[:num_events]))
     events.index = events.index + index_offset
     with pytest.raises(ValueError):
         _ = seg.list_segments(events, events.type == "wrong")
@@ -101,8 +99,10 @@ def test_trigger(index_offset: int) -> None:
     assert len(segs) == 1
     assert len(segs[0].ns_events) == 2, "only the trigger timeline's events"  # type: ignore
     assert segs[0].trigger.type == "Word"  # type: ignore
-    indices = {e._index for e in segs[0].ns_events}
+    indices = {e.index for e in segs[0].ns_events}
     assert not indices - set(events.index), "Indices should be in the original dataframe"
+    ds = dl.SegmentDataset({"pulse": ns.extractors.Pulse(frequency=10.0)}, segs)
+    assert ds.triggers.index.tolist() == [index_offset]
     string = pickle.dumps(segs[0])
     pickle.loads(string)
 
@@ -386,13 +386,13 @@ def test_segment_list_queries_match_segments() -> None:
     for segments in (cut, shuffled, shuffled[:20]):  # the last with gaps
         distinct, inverse = segments.unique_triggers()
         bulk = {
-            "events": {e._index for e in segments.ns_events},
-            "triggers": [distinct[k]._index for k in inverse],
+            "events": {e.index for e in segments.ns_events},
+            "triggers": [distinct[k].index for k in inverse],
             **{t.__name__: segments.has_events(t).tolist() for t in types},
         }
         per_window = {
-            "events": {e._index for s in segments for e in s.ns_events},
-            "triggers": [s.trigger._index for s in segments],
+            "events": {e.index for s in segments for e in s.ns_events},
+            "triggers": [s.trigger.index for s in segments],
             **{
                 t.__name__: [any(isinstance(e, t) for e in s.ns_events) for s in segments]
                 for t in types

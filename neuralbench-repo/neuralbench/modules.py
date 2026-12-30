@@ -15,6 +15,7 @@ import weakref
 
 import pydantic
 import torch
+import torch.nn.functional as F
 from torch import nn
 
 from neuraltrain.models.common import ChannelMerger, Mlp, SubjectLayers
@@ -223,6 +224,55 @@ def _flatten_tokens(x: torch.Tensor) -> torch.Tensor:
     if x.ndim <= 2:
         return x.unsqueeze(1)
     return x.reshape(x.shape[0], -1, x.shape[-1])
+
+
+class TimeSteps(nn.Module):
+    """Cut a brain model's output into *n_steps* time steps or more:
+    ``(B, ..., emb)`` to ``(B, n_steps, n_tokens, step_emb)``.
+
+    A model with several tokens per step along its time axis *dim* gives each step its
+    own, zero-padding the last one's; one with fewer tokens splits each token's embedding
+    into consecutive steps, as many as divide it evenly.
+    """
+
+    def __init__(self, output_size: torch.Size, dim: int, n_steps: float) -> None:
+        super().__init__()
+        if not 1 <= dim < len(output_size):
+            raise ValueError(
+                f"time_dim={dim} is no token axis of the brain model's (batch, "
+                f"{', '.join(map(str, output_size))}) output"
+            )
+        self.dim = dim
+        n_tokens, emb = output_size[dim - 1], output_size[-1]
+        self.n_group = max(1, int(n_tokens / n_steps))
+        splits = [
+            n for n in range(1, emb + 1) if emb % n == 0 and n * n_tokens >= n_steps
+        ]
+        if not splits:
+            raise ValueError(
+                f"{n_tokens} tokens of {emb} features cannot be split into "
+                f"{n_steps:g} time steps"
+            )
+        self.n_split = splits[0]
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        x = x.movedim(self.dim, 1)
+        x = x.reshape(*x.shape[:2], -1, x.shape[-1])  # (B, time, other tokens, emb)
+        if self.n_split > 1:
+            return x.unflatten(-1, (self.n_split, -1)).transpose(2, 3).flatten(1, 2)
+        x = F.pad(x, (0, 0, 0, 0, 0, -x.shape[1] % self.n_group))
+        return x.unflatten(1, (-1, self.n_group)).flatten(2, 3)
+
+
+def _n_shared_steps(n_times: int, target_bins: int | None) -> int:
+    """The time steps of both a model's *n_times* and the target's bins: the coarser of
+    the two, which the other must divide evenly."""
+    if target_bins is None or max(n_times, target_bins) % min(n_times, target_bins):
+        raise ValueError(
+            f"The model's {n_times} time steps and the target's {target_bins} time bins "
+            "do not divide evenly: the task cannot read an output per time step"
+        )
+    return min(n_times, target_bins)
 
 
 class AttentivePool(nn.Module):
@@ -553,6 +603,13 @@ class DownstreamWrapper(pydantic.BaseModel):
         ``["to_q", "to_k", "to_v", "to_out"]``), usually set per foundation
         model in its YAML.  Overridden by ``lora_config.target_modules``,
         ignored when :attr:`lora_config` is None.  Default is None.
+    time_dim : int | None, optional
+        Time axis of the model output the probe reads (batch is axis 0), set per
+        foundation model in its YAML.  Required on the tasks that need an output per
+        time step (``output_per_time_step``), where the aggregation and the probe apply
+        to each step (:class:`TimeSteps`) instead of the whole window.  Default is None.
+    ctc_frequency : float, optional
+        Lowest number of time steps per second under a CTC loss.  Default is 12.5.
     unfreeze_at_epoch : int | None, optional
         If set, the parameters frozen by ``layers_to_freeze`` /
         ``layers_to_unfreeze`` become trainable at the start of this epoch, i.e.
@@ -579,6 +636,8 @@ class DownstreamWrapper(pydantic.BaseModel):
     probe_layer_input: bool = False
     lora_config: LoraConfig | None = None
     lora_target_modules: list[str] | None = None
+    time_dim: pydantic.PositiveInt | None = None
+    ctc_frequency: pydantic.PositiveFloat = 12.5
     unfreeze_at_epoch: pydantic.PositiveInt | None = None
 
     @property
@@ -645,7 +704,14 @@ class DownstreamWrapper(pydantic.BaseModel):
         dummy_batch: dict[str, tp.Any],
         n_outputs: int,
         input_channel_names: list[str] | None = None,
+        output_per_time_step: bool = False,
+        target_bins: int | None = None,
+        ctc_duration: float | None = None,
     ) -> "DownstreamWrapperModel":
+        """Wrap *model*. With *output_per_time_step*, the probe reads each time step
+        apart: as many as fit *target_bins*, the time bins of a target flat over time
+        (``n_outputs`` = bins x outputs per bin), or under a CTC loss *ctc_duration*,
+        the input window's duration in seconds."""
         preprocessor = None
         if self.on_the_fly_preprocessor is not None:
             preprocessor = self.on_the_fly_preprocessor.build()
@@ -695,16 +761,35 @@ class DownstreamWrapper(pydantic.BaseModel):
                 orig_output = orig_output[self.model_output_key]
             model.train()
 
+        output_size = orig_output.shape[1:]
+        time_steps, n_probe_outputs = None, n_outputs
+        if output_per_time_step and self.probe_config is not None:  # else its own head
+            if self.time_dim is None:
+                raise ValueError(
+                    f"The task needs an output per time step: name the time axis of "
+                    f"{type(model).__name__}'s output, downstream_model_wrapper.time_dim, "
+                    "in the model YAML."
+                )
+            if ctc_duration is not None:
+                n_steps = ctc_duration * self.ctc_frequency
+            else:
+                n_steps = _n_shared_steps(output_size[self.time_dim - 1], target_bins)
+            time_steps = TimeSteps(output_size, self.time_dim, n_steps)
+            steps = time_steps(orig_output)
+            output_size = steps.shape[2:]
+            if ctc_duration is None:  # each step reads out the target bins it spans
+                n_probe_outputs = n_outputs // steps.shape[1]
+
         wrapper_model = DownstreamWrapperModel(
             model,
-            orig_output.shape[1:],
+            output_size,
             preprocessor=preprocessor,
             channel_adapter=channel_adapter,
             adapter_needs_positions=adapter_needs_positions,
             adapter_needs_subject=adapter_needs_subject,
             preprocess_after_adapter=self.preprocess_after_adapter,
             model_output_key=self.model_output_key,
-            wrapper_n_outputs=n_outputs,
+            wrapper_n_outputs=n_probe_outputs,
             layers_to_freeze=self.layers_to_freeze,
             layers_to_unfreeze=self.layers_to_unfreeze,
             aggregation=self.aggregation,
@@ -712,6 +797,8 @@ class DownstreamWrapper(pydantic.BaseModel):
             probe_layer=self.probe_layer,
             probe_layer_input=self.probe_layer_input,
             probe_batch_dim=probe_batch_dim,
+            time_steps=time_steps,
+            ctc=ctc_duration is not None,
             unfreeze_at_epoch=self.unfreeze_at_epoch,
         )
 
@@ -790,7 +877,9 @@ class DownstreamWrapperModel(nn.Module):
 
     Handles the full pipeline: optional preprocessing -> channel adapter ->
     model -> output key selection -> aggregation -> probe (preprocessing
-    follows the adapter when ``preprocess_after_adapter``).
+    follows the adapter when ``preprocess_after_adapter``).  With ``time_steps``, the
+    aggregation and the probe act on each time step, whose outputs are returned flat
+    over time, or with ``ctc`` as log-probabilities, ``(B, n_steps, n_outputs)``.
     """
 
     def reset_state(self) -> None:
@@ -816,11 +905,14 @@ class DownstreamWrapperModel(nn.Module):
         probe_layer: str | None = None,
         probe_layer_input: bool = False,
         probe_batch_dim: int = 0,
+        time_steps: TimeSteps | None = None,
+        ctc: bool = False,
         unfreeze_at_epoch: int | None = None,
     ):
         super().__init__()
 
         self.unfreeze_at_epoch = unfreeze_at_epoch
+        self.time_steps, self.ctc = time_steps, ctc
         self.preprocessor = preprocessor
         self.channel_adapter = channel_adapter
         self._adapter_needs_positions = adapter_needs_positions
@@ -1013,4 +1105,9 @@ class DownstreamWrapperModel(nn.Module):
                 out = out.movedim(self._probe_batch_dim, 0)
         if self.model_output_key is not None:
             out = out[self.model_output_key]
+        if self.time_steps is not None:
+            steps = self.time_steps(out)
+            out = self.probe(self.aggregation(steps.flatten(0, 1)))
+            out = out.unflatten(0, steps.shape[:2])
+            return out.log_softmax(-1) if self.ctc else out.flatten(1)
         return self.probe(self.aggregation(out))

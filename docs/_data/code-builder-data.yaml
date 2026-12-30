@@ -207,7 +207,7 @@ axes:
         # MelSpectrum is a lightweight FFT/Mel extractor — no model download.
         # Listed explicitly rather than via `neuralset[all]` so users see only
         # the audio-specific deps.
-        pip_packages: ["julius", "torchaudio", "soundfile"]
+        pip_packages: ["torchaudio", "soundfile"]
         is_classification: false
         kwargs:
           - "n_mels=40"
@@ -217,8 +217,8 @@ axes:
         label: "Video"
         cls: HuggingFaceVideo
         # HuggingFaceVideo pulls `transformers` + `torchvision` for the model
-        # and `julius` + `moviepy` for video/audio decoding.
-        pip_packages: ["transformers", "torchvision", "julius", "moviepy"]
+        # and `moviepy` for video decoding.
+        pip_packages: ["transformers", "torchvision", "moviepy"]
         event_type: Video
         is_classification: false
         # Default model: MCG-NJU/videomae-base. Tied to upstream transformers'

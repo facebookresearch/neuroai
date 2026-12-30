@@ -8,14 +8,19 @@ import itertools
 import types
 import typing as tp
 from pathlib import Path
+from unittest import mock
 
 import numpy as np
 import pytest
+import scipy
 import torch
 import transformers
 
+from neuralset.events import etypes
+
 from . import hf
-from .omni import QwenOmni, _media_tokens, _round, _windows
+from .base import ContextWindow
+from .omni import QwenOmni, _media_tokens, _windows
 
 
 def test_windows() -> None:
@@ -29,10 +34,6 @@ def test_windows() -> None:
     assert windows == expected, "overlaps split in the middle, off the 10 s grid"
     windows = _windows(25.0, context=30.0, stride=10.0, token_rate=25.0, causal=True)
     assert windows == [(0, 25.0, 0, 25.0)]
-
-
-def test_round() -> None:
-    assert [_round(x) for x in (0.5, 1.5, 2.5, 2.4999, -0.5)] == [1, 2, 3, 2, 0]
 
 
 @pytest.mark.parametrize("causal", [True, False])
@@ -54,6 +55,21 @@ def test_windows_partition(
             assert keep_stop == stop
         else:
             assert stop - keep_stop >= min(duration - keep_stop, margin)
+
+
+def test_audio_tokens_do_not_drift(tmp_path: Path) -> None:
+    fs = 15992.3  # 16 kHz with clock drift, read as 16 kHz: 58 ms off after 120 s
+    fp = tmp_path / "times.wav"
+    scipy.io.wavfile.write(fp, 16_000, np.arange(110 * fs, dtype=np.float32) / fs)
+    event = etypes.Audio(start=0, timeline="t", filepath=fp, frequency=fs, duration=120)
+    # windows meeting between two tokens (22.5 s, 37.5 s, ...)
+    context = ContextWindow(duration=30.0, overlap=0.5, causal=False)
+    with hf.HuggingFaceMixin.no_snapshot_download():
+        extractor = QwenOmni(frequency=25.0, context=context)
+    with mock.patch.object(QwenOmni, "_embed_window") as embed:
+        embed.side_effect = lambda _, wav: (wav.reshape(1, 1, 750, 640).mean(-1),)
+        out = extractor(event, start=0, duration=109)
+    np.testing.assert_allclose(out[0], (np.arange(109 * 25) + 0.5) / 25, atol=0.02)
 
 
 def test_media_tokens() -> None:

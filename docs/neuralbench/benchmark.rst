@@ -146,6 +146,17 @@ and the headline of every leaderboard, is ``lpft_no-agg_attentive``.
 - **probe**: ``linear`` or ``attentive`` (attention pooling, then a linear
   layer; tokens only).
 
+The aggregation and the probe read the whole window, except on the tasks whose
+YAML sets ``output_per_time_step: true``, as their target varies over the window.
+They then apply to each time step, along the axis that the model's YAML names
+(``downstream_model_wrapper.time_dim``, required there):
+
+- **time bins** (e.g. a velocity every 20 ms): each step reads out the bins it
+  spans;
+- **a label sequence** (CTC loss): 12.5 steps per second or more give class
+  log-probabilities. Consecutive tokens are grouped into a step, or the embedding
+  of a model with fewer tokens is split into several.
+
 Figures and tables name the two-phase approaches after the probe they fit
 first: ``lpft_no-agg_attentive`` is AP-FT (the LP-FT of Kumar et al., 2022,
 with an attentive probe) and ``lplora-r8_no-agg_attentive`` AP-LoRA r8; with a

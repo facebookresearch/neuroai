@@ -191,12 +191,17 @@ def test_tfidf() -> None:
 
     mock_events_df = pd.DataFrame(mock_events)
 
-    extractor = text.TfidfEmbedding()
-    extractor.prepare(mock_events_df)
-    events_list = extract_events(mock_events_df, types=extractor.event_types)
-    out = extractor.get_static(events_list[0])  # type: ignore
-
-    assert isinstance(out, torch.Tensor)
+    reused = text.TfidfEmbedding(allow_missing=True, frequency=1)
+    reused.prepare(mock_events_df)
+    events: list[tp.Any] = extract_events(mock_events_df, types=reused.event_types)
+    assert isinstance(reused.get_static(events[0]), torch.Tensor)
+    fresh = text.TfidfEmbedding(allow_missing=True, frequency=1)
+    for extractor in (reused, fresh):
+        extractor.prepare(events[:2])
+    msg = "embeddings must follow the last events prepared"
+    assert torch.equal(reused.get_static(events[0]), fresh.get_static(events[0])), msg
+    missing = [e([], start=0, duration=1).shape for e in (reused, fresh)]
+    assert missing[0] == missing[1], msg
 
 
 GPT2: dict[str, tp.Any] = dict(model_name="openai-community/gpt2", device="cpu")
@@ -357,14 +362,20 @@ def test_bart() -> None:
 def test_llm_pretrained() -> None:
     word = etypes.Word(text="Hello", start=0, duration=1, timeline="foo")
     device: tp.Literal["cuda", "cpu"] = "cuda" if torch.cuda.is_available() else "cpu"
-    outputs = [
-        text.HuggingFaceWord(aggregation="sum", device=device, pretrained=pretrained)(
-            word, 0, 1
+    outputs = []
+    for pretrained in [True, False, False]:
+        extractor = text.HuggingFaceWord(
+            aggregation="sum",
+            device=device,
+            pretrained=pretrained,
+            hf_config={"model_kwargs": {"revision": "main"}},  # type: ignore
         )
-        for pretrained in [True, False]
-    ]
+        extractor.infra.keep_in_ram = False
+        torch.rand(1)  # another random state, as in another job
+        outputs.append(extractor(word, 0, 1))
     with pytest.raises(AssertionError):
         np.testing.assert_array_almost_equal(outputs[0], outputs[1])
+    np.testing.assert_array_equal(outputs[1], outputs[2], "other random weights")
 
 
 def test_batched_output_excludes_pads() -> None:

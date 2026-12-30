@@ -104,7 +104,7 @@ namespaces = false  # to disable scanning PEP 420 namespaces (true by default)
   plugins = ['pydantic.mypy']
   show_error_codes = true
 [[tool.mypy.overrides]]
-  module = ['pytest', 'setuptools', 'av', 'mne', 'mne.surface', 'torchvision', 'julius', 'spacy', 'spacy.cli', 'osfclient', 'botocore', 'botocore.*', 'boto3', 'wordfreq', 'transformers', 'pyunpack', 'moviepy', 'moviepy.*', 'torchvision.*', 'mne_bids', 'torchaudio', 'torchaudio.*', 'raft.*', 'cloudpickle', 'plotext', 'sklearn.*', 'scipy.*', 'torchmetrics', 'torchmetrics.*', 'braindecode', 'braindecode.*', 'lightning.pytorch.*', 'torchtitan', 'torchtitan.*', 'clip', 'dalle2_pytorch', 'dalle2_pytorch.dalle2_pytorch', 'vit_pytorch.*', 'vector_quantize_pytorch', 'vector_quantize_pytorch.*', 'timm', 'timm.*', 'gdown', 'mamba_ssm', 'mamba_ssm.*', 'nilearn', 'nilearn.*', 'nitransforms', 'nitransforms.*', 'templateflow', 'templateflow.*']
+  module = ['pytest', 'setuptools', 'av', 'mne', 'mne.surface', 'torchvision', 'spacy', 'spacy.cli', 'osfclient', 'botocore', 'botocore.*', 'boto3', 'wordfreq', 'transformers', 'pyunpack', 'moviepy', 'moviepy.*', 'torchvision.*', 'mne_bids', 'torchaudio', 'torchaudio.*', 'raft.*', 'cloudpickle', 'plotext', 'sklearn.*', 'scipy.*', 'torchmetrics', 'torchmetrics.*', 'braindecode', 'braindecode.*', 'lightning.pytorch.*', 'torchtitan', 'torchtitan.*', 'clip', 'dalle2_pytorch', 'dalle2_pytorch.dalle2_pytorch', 'vit_pytorch.*', 'vector_quantize_pytorch', 'vector_quantize_pytorch.*', 'timm', 'timm.*', 'gdown', 'mamba_ssm', 'mamba_ssm.*', 'nilearn', 'nilearn.*', 'nitransforms', 'nitransforms.*', 'templateflow', 'templateflow.*']
   ignore_missing_imports = true
 
 

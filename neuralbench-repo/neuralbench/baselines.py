@@ -48,9 +48,6 @@ class FitOnceBuildContext(BrainModelBuildContext):
 
     Attributes
     ----------
-    ctc_blank_idx : int or None
-        Blank-token index of a CTC loss (``None`` for other tasks), for
-        :class:`DummyPredictor`'s most-frequent-character baseline.
     log_rate_targets : bool
         Whether the loss reads the predictions as log rates of count targets
         (``PoissonNLLLoss(log_input=True)``), for :class:`DummyPredictor`'s mean.
@@ -64,7 +61,6 @@ class FitOnceBuildContext(BrainModelBuildContext):
         pool is ~220 GiB on the iEEG contact union).
     """
 
-    ctc_blank_idx: int | None = None
     log_rate_targets: bool = False
     load_targets: tp.Callable[[], torch.Tensor] | None = None
     load_neuro_targets: tp.Callable[[], tuple[torch.Tensor, torch.Tensor]] | None = None

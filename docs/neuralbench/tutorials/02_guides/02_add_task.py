@@ -70,6 +70,12 @@ folders, so nothing else needs registering for it to run.
 #   The output width of the model.  The YAML anchor passes it to the metric
 #   factory.
 #
+# ``output_per_time_step: true``
+#   For a target that varies over the window, e.g. a velocity every 20 ms or a
+#   label sequence (CTC loss): a foundation model's probe reads each time step
+#   apart, not the whole window, and a model with its own head gets the target's
+#   time bins.
+#
 # ``=replace=: true``
 #   Replaces the default subtree instead of merging into it.  A dotted key
 #   such as ``trainer_config.monitor`` sets one nested value.

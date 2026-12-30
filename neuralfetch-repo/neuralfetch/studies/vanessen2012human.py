@@ -316,13 +316,10 @@ class _BaseHCP(study.Study):
         self.version = "v2"
 
     def _get_phenotype(self, subject: str) -> dict[str, tp.Any]:
-        """Return a dict of available BALSA phenotype columns for *subject*.
+        """Return the family group and available BALSA phenotype columns of *subject*.
 
-        Returns an empty dict (silently) when the CSV is missing entirely —
-        that case is already surfaced by :func:`_load_behavioral_csv` and the
-        post-download warning in :meth:`_download`, so we don't double-log it
-        per timeline. The subject-missing case logs at ``DEBUG`` so individual
-        gaps are discoverable without flooding the default logger.
+        The BALSA columns are left out when the CSV is missing (logged once by
+        :func:`_load_behavioral_csv`) or has no row for *subject* (logged at ``DEBUG``).
         """
         pheno: dict[str, tp.Any] = {}
         group = self._read_family_groups(self.path).get(subject)

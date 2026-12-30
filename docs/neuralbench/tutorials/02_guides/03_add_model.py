@@ -52,8 +52,9 @@ class MyModel(BaseBrainModelConfig):
 # (``n_spatial_locations``, ``n_temporal_samples``, ``n_outputs``,
 # ``frequency``, ``ch_names``, ...), which NeuralBench fills from the data.
 # The model receives ``(batch, channels, time)``, plus ``channel_positions``,
-# ``subject_ids`` or ``ch_names`` when its ``forward`` names them.  A quick
-# check with a made-up context:
+# ``subject_ids`` or ``ch_names`` when its ``forward`` names them, and
+# ``session_ids`` when its config also sets ``data.group_ids.session_id``.  A
+# quick check with a made-up context:
 
 ctx = BrainModelBuildContext(n_spatial_locations=60, n_temporal_samples=120, n_outputs=4)
 model = MyModel(hidden_size=64).build_from_context(ctx)

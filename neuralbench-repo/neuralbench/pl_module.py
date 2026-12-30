@@ -116,6 +116,7 @@ class BrainModule(pl.LightningModule):
         self._requires_subject = (
             "subject_ids" in forward_sig.parameters or adapter_needs_subject
         )
+        self._takes_sessions = "session_ids" in forward_sig.parameters
         positions = forward_sig.parameters.get("channel_positions")
         self._requires_channel_positions = (
             (positions is not None and positions.default is inspect.Parameter.empty)
@@ -134,6 +135,8 @@ class BrainModule(pl.LightningModule):
         inputs: dict[str, tp.Any] = {self._input_name: batch.data["neuro"]}
         if self._requires_subject:
             inputs["subject_ids"] = batch.data["subject_id"]
+        if self._takes_sessions and "session_id" in batch.data:
+            inputs["session_ids"] = batch.data["session_id"]
         if self._requires_channel_positions:
             inputs["channel_positions"] = batch.data["channel_positions"]
         if self._requires_ch_names and self._ch_names is not None:

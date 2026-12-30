@@ -7,12 +7,17 @@ Only what users notice: breaking changes (with what to change), notable features
 ### neuralset
 
 - **Breaking:** Samples are half-open bins `[start + k/f, start + (k+1)/f)` filled by midpoint: outputs can move by one sample at window edges (#470, 473).
+- Audio features are resampled with torchaudio (less memory at drift-corrected rates); their caches are recomputed (#499).
 - `CrossValidationSplit` materializes one fold of a cross-validation as the `split` column: leave-one-group-out or (stratified) k-fold over the values of `split_by`, optionally within groups of other columns (`within`), with validation drawn from the training values, `valid_split_ratio` being a ratio of the fold's group as in `SklearnSplit` (#356).
 
 ### neuralbench
 
 - AXON, an EEG foundation model (`-m axon`, `neuraltrain.models.axon.NtAxon`); `-m all` doesn't include it (#491).
 - `--cv {cross_subject,cross_session,within_session}` (`run_benchmark(cv=...)`) evaluates on the folds of MOABB's cross-subject, cross-session or within-session splitters instead of the task's split, as `CrossValidationSplit` presets: the folds are counted on each dataset's events when the configs are built, each runs once on the first grid seed, results carry a `fold` column and tables report the spread across folds (#356).
+
+### neuralfetch
+
+- `Bel2026PetitListen`: audio and stimulus events follow the MEG clock (they drifted by up to 1.7 s); cached events are recomputed (#498).
 
 ## [0.5.0] - 2026-12-09
 

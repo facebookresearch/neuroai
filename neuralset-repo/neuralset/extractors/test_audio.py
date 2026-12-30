@@ -72,32 +72,13 @@ def test_query_selects_the_sounds(tmp_path: Path) -> None:
     }, "video soundtracks are read whatever the query"
 
 
-@pytest.mark.parametrize("channels", (None, 1, 2))
-def test_mel_spectrum(tmp_path: Path, channels: int | None) -> None:
-    fp = tmp_path / "noise.wav"
-    create_wav(fp, fs=44100, duration=10, channels=channels)
-    event = etypes.Audio(start=0, timeline="whatever", filepath=fp)
-    feat = audio.MelSpectrum(frequency=50)
-    out = feat(event, start=8, duration=4)
-    assert out.shape == (40, 200)
-
-
-def test_mel_spectrum_no_freq(tmp_path: Path) -> None:
-    fp = tmp_path / "noise.wav"
-    create_wav(fp, fs=44100, duration=10)
-    event = etypes.Audio(start=0, timeline="whatever", filepath=fp)
-    feat = audio.MelSpectrum()
-    assert feat.frequency == "native"
-    out = feat(event, start=8, duration=4)
-    assert feat._effective_frequency == 125
-    assert out.shape == (40, 500)
-
-
 def test_context_windows(tmp_path: Path) -> None:
     fp = tmp_path / "noise.wav"
-    create_wav(fp, fs=16_000, duration=10)
-    event = etypes.Audio(start=0, timeline="whatever", filepath=fp)
+    create_wav(fp, duration=10, channels=2)
+    fs = 44078.499  # clock drift: 160000.2 samples at 16 kHz
+    event = etypes.Audio(start=0, timeline="t", filepath=fp, frequency=fs, duration=10)
     full = audio.MelSpectrum()(event, start=0, duration=10)
+    assert full.shape == (40, 1250), "native 125 Hz"
     # 1 s stride = 125 hops of 128 samples (odd): splits between frames, rounding matters
     feat = audio.MelSpectrum(context=base.ContextWindow(duration=4.0, overlap=0.75))
     windowed = feat(event, start=0, duration=10)
@@ -199,22 +180,10 @@ def test_mel_spectrum_size_issue(tmp_path: Path) -> None:
         melspec(event, start=1.0 + rng.uniform(), duration=rng.uniform())
 
 
-@pytest.mark.parametrize("fs", [16000, 44100])
-def test_speech_envelope_basic(tmp_path: Path, fs: int) -> None:
-    fp = tmp_path / "noise.wav"
-    create_wav(fp, fs=fs, duration=2.0)
-    event = etypes.Audio(start=0, timeline="whatever", filepath=fp)
-    feat = audio.SpeechEnvelope(frequency=100)
-    out = feat(event, start=0, duration=1.0)
-    assert out.shape == (1, 100), f"1 s at 100 Hz = 100 samples, got {out.shape}"
-    assert out.mean() > 0, "envelope mean must be positive"
-    assert (out > -0.5).all(), "filtering may only add small negative values"
-
-
 @pytest.mark.parametrize("lowpass_freq", [10.0, 30.0, 50.0])
-def test_speech_envelope_different_lowpass(tmp_path: Path, lowpass_freq: float) -> None:
+def test_speech_envelope(tmp_path: Path, lowpass_freq: float) -> None:
     fp = tmp_path / "noise.wav"
-    create_wav(fp, fs=16000, duration=2.0)
+    create_wav(fp, duration=2.0)
     event = etypes.Audio(start=0, timeline="whatever", filepath=fp)
 
     feat = audio.SpeechEnvelope(lowpass_freq=lowpass_freq, frequency=100)
@@ -222,3 +191,4 @@ def test_speech_envelope_different_lowpass(tmp_path: Path, lowpass_freq: float) 
 
     assert out.shape == (1, 100)
     assert out.mean() > 0, "filtering may add small negative values, not a negative mean"
+    assert out.min() > -0.5

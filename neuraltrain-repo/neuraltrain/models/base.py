@@ -58,13 +58,17 @@ class BrainModelBuildContext:
         Time bins of a target binned flat (a ``TimeAggregatedExtractor``'s
         ``n_groups_concat``): ``n_outputs`` is then bins x outputs per bin,
         bin-major.  ``None`` when the target is not one (e.g. one label per
-        window).  Only the models declaring it read it.
+        window), or when the task needs no output per time step.  Only the models
+        declaring it read it.
+    ctc_blank_idx : int or None
+        Blank-token index of a CTC loss, whose target is a label sequence: a model
+        emits class log-probabilities over time, ``(B, steps, n_outputs)``.  ``None``
+        for other losses.
 
     Notes
     -----
     Model-family-specific build inputs (e.g. the fit-once baselines' lazy
-    fit-data materializers and CTC blank index) live on subclasses of this
-    context, not here.
+    fit-data materializers) live on subclasses of this context, not here.
     """
 
     n_spatial_locations: int
@@ -74,6 +78,7 @@ class BrainModelBuildContext:
     ch_names: list[str] | None = None
     mesh: str | None = None
     target_bins: int | None = None
+    ctc_blank_idx: int | None = None
 
     def __post_init__(self) -> None:
         # Channel names, when present, must line up with the spatial axis -- a

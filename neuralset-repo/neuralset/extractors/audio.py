@@ -8,6 +8,7 @@
 import typing as tp
 import warnings
 from abc import abstractmethod
+from fractions import Fraction
 
 import numpy as np
 import pydantic
@@ -54,10 +55,7 @@ class BaseAudio(BaseExtractor, _ContextMixin):
     """
 
     event_types: str | tuple[str, ...] = "Audio"
-    requirements: tp.ClassVar[tuple[str, ...]] = (
-        "julius>=0.2.7",
-        "pillow>=9.2.0",
-    )
+    requirements: tp.ClassVar[tuple[str, ...]] = ("torchaudio",)
     frequency: tp.Literal["native"] | float = "native"
     norm_audio: bool = True
     context: ContextWindow = ContextWindow()
@@ -68,7 +66,7 @@ class BaseAudio(BaseExtractor, _ContextMixin):
         gpus_per_node=1,
         cpus_per_task=8,
         min_samples_per_job=4096,
-        version="v8",
+        version="v9",
     )
 
     @property
@@ -117,23 +115,45 @@ class BaseAudio(BaseExtractor, _ContextMixin):
         return parts[0] if len(parts) == 1 else torch.cat(parts, dim=-1)
 
     def _preprocess_wav(self, wav: torch.Tensor) -> torch.Tensor:
-        wav = torch.mean(wav, dim=1)  # stereo to mono
         if self.norm_audio:
             wav = (wav - wav.mean()) / (1e-8 + wav.std())
         return wav
 
+    @staticmethod
     def _resample_wav(
-        self, wav: torch.Tensor, old_frequency: float, new_frequency: float
+        wav: torch.Tensor, old_frequency: float, new_frequency: float
     ) -> torch.Tensor:
-        # drift-corrected rates (e.g. MEG-SCANS, 44078.8 Hz): rounding stretches by < 1e-5
-        old_frequency, new_frequency = round(old_frequency), round(new_frequency)
-        import julius  # noqa
+        """The output rate is approximate: ``len(output) / duration``."""
+        import torchaudio  # heavy optional dep
 
-        wav = julius.resample.ResampleFrac(
-            old_sr=old_frequency,
-            new_sr=new_frequency,  # type: ignore
-        )(wav.T).T
-        return wav
+        # filters grow with the ratio terms: 11 GB for 44079 / 16000
+        ratio = Fraction(old_frequency / new_frequency).limit_denominator(1000)
+        n_samples = int(len(wav) / ratio)  # torchaudio rounds up
+        return torchaudio.functional.resample(
+            wav,
+            ratio.numerator,
+            ratio.denominator,
+            lowpass_filter_width=48,  # sharp: 90% kept at 7.5 kHz, 0% at 8.25 kHz
+            rolloff=0.96,
+            resampling_method="sinc_interp_kaiser",
+            beta=8.0,
+        )[:n_samples]
+
+    @staticmethod
+    def _resample_latents(latents: np.ndarray, n_times: int) -> np.ndarray:
+        """Resample the last (time) axis: average below the native rate, repeat above."""
+        if latents.shape[-1] == n_times:
+            return latents
+        mode = "area" if n_times < latents.shape[-1] else "nearest"
+        flat = torch.from_numpy(latents).reshape(1, -1, latents.shape[-1])
+        out = F.interpolate(flat, size=n_times, mode=mode)
+        return out.reshape(*latents.shape[:-1], n_times).numpy()
+
+    def _get_timed_arrays(
+        self, events: list[etypes.Event], start: float, duration: float
+    ) -> tp.Iterable[nsbase.TimedArray]:
+        for event, ta in zip(events, self._get_data(events)):
+            yield ta.copy(start=event.start)
 
     @infra.apply(
         item_uid=lambda e: e._splittable_event_uid(),
@@ -162,6 +182,7 @@ class BaseAudio(BaseExtractor, _ContextMixin):
                 raise ValueError(
                     f"Unsupported event type for Audio extractor: {type(event)}"
                 )
+            wav = wav.mean(dim=1)  # stereo to mono
             wav = self._resample_wav(wav, sfreq, self._input_frequency)
             wav = self._preprocess_wav(wav)
             try:
@@ -182,13 +203,7 @@ class BaseAudio(BaseExtractor, _ContextMixin):
                 freq = float(self.frequency)
                 # at least one sample, as the image and video extractors
                 timepoints = max(1, nsbase.Frequency(freq).to_ind(event.duration))
-                if abs(timepoints - latents.shape[-1]) > 0:
-                    mode = "area" if timepoints < latents.shape[-1] else "nearest"
-                    if len(latents.shape) == 2:  # d, t
-                        latents = F.interpolate(latents[None], timepoints, mode=mode)[0]
-                    else:  # n_layers, d, t
-                        latents = F.interpolate(latents, timepoints, mode=mode)
-                data = latents.numpy()
+                data = self._resample_latents(latents.numpy(), timepoints)
             yield nsbase.TimedArray(
                 data=data,
                 frequency=freq,
@@ -226,7 +241,6 @@ class MelSpectrum(BaseAudio):
     use_log_scale: bool = True
     log_scale_eps: float = 1e-5
     _transform: tp.Any = pydantic.PrivateAttr()
-    requirements: tp.ClassVar[tuple[str, ...]] = ("torchaudio",)
 
     @property
     def _input_frequency(self) -> float:
@@ -253,12 +267,6 @@ class MelSpectrum(BaseAudio):
         if self.use_log_scale:
             melspec = torch.log10(melspec + self.log_scale_eps)
         return melspec
-
-    def _get_timed_arrays(
-        self, events: list[etypes.Event], start: float, duration: float
-    ) -> tp.Iterable[nsbase.TimedArray]:
-        for event, ta in zip(events, self._get_data(events)):
-            yield ta.copy(start=event.start)
 
 
 class SpeechEnvelope(BaseAudio):
@@ -301,12 +309,6 @@ class SpeechEnvelope(BaseAudio):
             envelope = scipy.signal.filtfilt(b, a, envelope)
 
         return torch.from_numpy(np.ascontiguousarray(envelope)).float().unsqueeze(0)
-
-    def _get_timed_arrays(
-        self, events: list[etypes.Event], start: float, duration: float
-    ) -> tp.Iterable[nsbase.TimedArray]:
-        for event, ta in zip(events, self._get_data(events)):
-            yield ta.copy(start=event.start)
 
 
 class SonarAudio(BaseAudio):

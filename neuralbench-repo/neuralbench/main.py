@@ -131,6 +131,10 @@ class Experiment(BaseExperiment):
     data: Data
     target_scaler: StandardScaler | None = None
     compute_class_weights: bool = False
+    # The target varies over the window (time bins, a label sequence): the model gets its
+    # bins, and a downstream probe reads each time step apart, not the whole window
+    # (DownstreamWrapper.time_dim)
+    output_per_time_step: bool = False
 
     # Model
     brain_model_config: BaseModelConfig
@@ -274,6 +278,7 @@ class Experiment(BaseExperiment):
             wandb_logger=self._wandb_logger,
             loss=self.loss,
             target_scaler=self.target_scaler,
+            output_per_time_step=self.output_per_time_step,
         )
 
         loss_kwargs: dict[str, tp.Any] = {}

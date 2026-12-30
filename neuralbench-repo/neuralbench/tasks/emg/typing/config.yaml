@@ -84,6 +84,7 @@ data:
   stride: 4.0
   stride_drop_incomplete: true
   summary_columns: [text]
+output_per_time_step: true
 trainer_config.monitor: val/CER
 trainer_config.mode: min
 loss:

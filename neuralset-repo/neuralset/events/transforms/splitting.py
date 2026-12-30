@@ -865,6 +865,8 @@ class SimilaritySplitter(base.BaseModel):
             embeddings = torch.from_numpy(embeddings)
             embeddings = F.layer_norm(embeddings, (embeddings.size(-1),)).numpy()
 
+        if len(embeddings) == 1:  # AgglomerativeClustering needs two
+            return [0]
         similarity_matrix = cosine_similarity(embeddings)
         distance_matrix = 1 - similarity_matrix
 
@@ -955,13 +957,15 @@ class SimilaritySplitter(base.BaseModel):
             events["type"].isin(ev.EventTypesHelper(self.extractor.event_types).names)
         ].copy()
 
-        embedding_list = []
+        embeddings = []
         for _, row in splitted_events.iterrows():
             e = ev.Event.from_dict(row.to_dict())
-            embedding_list.append(self.extractor.get_static(e).flatten())
-
-        embeddings = torch.stack(embedding_list).numpy()
-        clusters = self._cached_clustering(embeddings)
+            embeddings.append(self.extractor.get_static(e).flatten().numpy())
+        # in order of appearance: np.unique would change the stored clusters
+        distinct = {x.tobytes(): x for x in embeddings}
+        cluster_ids = self._cached_clustering(np.stack(list(distinct.values())))
+        mapping = dict(zip(distinct, cluster_ids))
+        clusters = [mapping[x.tobytes()] for x in embeddings]
 
         counts = pd.Series(clusters).value_counts().values
         if max(counts) / min(counts) >= 10.0:

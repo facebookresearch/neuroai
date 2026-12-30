@@ -117,39 +117,32 @@ class WordFrequency(BaseText):
         return np.array([value])
 
 
-class TfidfEmbedding(BaseText):
+class TfidfEmbedding(BaseStatic):
     """
-    Get TF-IDF embeddings for Sentence events.
+    Get TF-IDF embeddings for Sentence events, fitted on the events passed to ``prepare``.
     """
 
     event_types: str | tuple[str, ...] = "Sentence"
+    language: str = "english"
     max_features: int = 5000
-    _vectorizer: None = pydantic.PrivateAttr(None)
-
-    @property
-    def vectorizer(self) -> tp.Any:
-        from sklearn.feature_extraction.text import TfidfVectorizer
-
-        if self._vectorizer is None:
-            self._vectorizer = TfidfVectorizer(
-                max_features=self.max_features, stop_words=self.language
-            )
-        return self._vectorizer
+    _vectorizer: tp.Any = pydantic.PrivateAttr(None)
 
     def prepare(self, obj: DataframeOrEventsOrSegments) -> None:
-        events: list[_ev.etypes.Word]
+        from sklearn.feature_extraction.text import TfidfVectorizer
+
+        events: list[_ev.etypes.Text]
         events = self._event_types_helper.extract(obj)  # type: ignore
-        texts = [event.text for event in events]
-        self.vectorizer.fit_transform(texts)
+        self._vectorizer = TfidfVectorizer(
+            max_features=self.max_features, stop_words=self.language
+        ).fit([event.text for event in events])
+        self._missing_default = {}  # sized by the vocabulary
         super().prepare(events)
 
-    # pylint: disable=unused-argument
-    def get_embedding(self, text: str, language: str = "") -> np.ndarray:
+    def get_static(self, event: _ev.etypes.Text) -> torch.Tensor:  # type: ignore[override]
         if self._vectorizer is None:
             msg = f"{self.name} vectorizer is not fitted: call prepare first"
             raise ValueError(msg)
-        vector = self.vectorizer.transform([text]).toarray()
-        return vector.squeeze(0)
+        return torch.from_numpy(self._vectorizer.transform([event.text]).toarray()[0])
 
 
 class SpacyEmbedding(BaseText):
