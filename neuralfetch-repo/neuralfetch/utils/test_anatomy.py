@@ -7,13 +7,18 @@
 import re
 from pathlib import Path
 
+import h5py
 import mne
 import nibabel as nib
 import numpy as np
 import pytest
 
 from neuralfetch.utils import anatomy, dkt_crosswalk
-from neuralset.extractors.channels import _parse_ch_regions
+from neuralset.extractors.channels import (
+    _nwb_unit_locations,
+    _parse_ch_regions,
+    _unit_positions,
+)
 
 
 def test_surface_ras_to_mni152_inverts_the_registration() -> None:
@@ -132,6 +137,48 @@ def test_set_channel_regions_is_what_channel_regions_reads() -> None:
     assert _parse_ch_regions(raw.info["description"]) == {"A1": "Left-Hippocampus"}
     with pytest.raises(ValueError, match="absent from the recording"):
         anatomy.set_channel_regions(raw, {"B1": "Left-Hippocampus"})
+
+
+def test_nwb_units_carry_their_electrodes_montage_and_regions(tmp_path: Path) -> None:
+    path = tmp_path / "units.nwb"
+    with h5py.File(path, "w") as nwb:
+        nwb["units/id"] = [0, 1, 2]
+        nwb["units/spike_times"] = [0.1, 0.2, 0.3, 0.4]
+        nwb["units/spike_times_index"] = [1, 3, 4]
+        nwb["units/electrodes"] = [0, 1, 2]
+        nwb["units/electrodes_index"] = [1, 2, 3]
+        nwb["units/waveform_mean"] = np.zeros((3, 40))
+        table = nwb.create_group("general/extracellular_ephys/electrodes")
+        table["id"] = [0, 1, 2]
+        for axis in "xyz":  # millimetres, as some deposits store them
+            table[axis] = [10.0, 20.0, 30.0]
+        table["location"] = np.array(["hippocampus_left"] * 3, dtype=h5py.string_dtype())
+        # object references, as a deposit's electrode groups and units' table region
+        group = nwb.create_group("general/extracellular_ephys/shank")
+        table.create_dataset("group", data=[group.ref] * 3, dtype=h5py.ref_dtype)
+        nwb["units/electrodes"].attrs["table"] = table.ref
+
+    def set_anatomy(wires: mne.io.BaseRaw) -> mne.io.BaseRaw:
+        # electrode 1 placed and labelled, 0 labelled only, 2 neither
+        montage = mne.channels.make_dig_montage(
+            ch_pos={"e1": np.array([0.01, -0.02, 0.03])}, coord_frame="mni_tal"
+        )
+        wires.set_montage(montage, on_missing="ignore", verbose="ERROR")
+        regions = {"e0": "Left-Amygdala", "e1": "Left-Hippocampus"}
+        return anatomy.set_channel_regions(wires, regions)
+
+    units = anatomy.nwb_units(path, set_anatomy)
+    names = [f"unit_{i}_{i}" for i in range(3)]
+    np.testing.assert_allclose(
+        _unit_positions(units, names), [[np.nan] * 3, [0.01, -0.02, 0.03], [np.nan] * 3]
+    )
+    units = anatomy.nwb_units(path, set_anatomy)
+    assert _nwb_unit_locations(units, names) == ["Left-Amygdala", "Left-Hippocampus", ""]
+    units = anatomy.nwb_units(path, set_anatomy)
+    np.testing.assert_array_equal(units["units/spike_times"], [0.1, 0.2, 0.3, 0.4])
+    assert "waveform_mean" not in units["units"]
+    with pytest.raises(ValueError, match="must keep the 3 channels"):
+        anatomy.nwb_units(path, lambda wires: wires.drop_channels(["e0"]))
 
 
 def test_channel_regions(tmp_path: Path) -> None:

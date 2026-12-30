@@ -220,6 +220,7 @@ TASK_DISPLAY_NAMES: dict[str, str] = {
     "mental_workload": "Mental workload",
     "word_generation": "Word generation vs. rest",
     "_memory": "Old vs. new object",
+    "memory": "Probe in memory set",
     "_recall_rate": "Recall rate",
     "_memory_load": "Memory load",
     "sleep_stage": "Sleep stage",
@@ -555,6 +556,8 @@ TASK_CATEGORIES: dict[str, list[str]] = {
         "n2pc",
         "ern",
         "_memory",
+        # whether a Sternberg probe is among the pictures just held in memory
+        "memory",
         # a session's free-recall performance: the fraction of its words recalled
         "_recall_rate",
         # how many items are held in working memory (Sternberg set size)

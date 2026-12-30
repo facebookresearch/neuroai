@@ -44,6 +44,8 @@ class Keles2024Multimodal(study.Study):
           an MNI152NLin2009cAsym montage and, as regions, the fsaverage
           ``aparc+aseg`` parcel nearest each contact (the NWB ``location`` is the
           shaft's target, the same for all its contacts)
+        - Spikes: the NWB units, each placed as the macroelectrodes are, at its
+          microwire bundle's position
         - ``download/stimuli`` holds the movie (``short.avi``, 11971 frames at
           25 Hz) and the 80 recognition frames (``newold/{new,old}NNN.png``)
 
@@ -118,7 +120,7 @@ class Keles2024Multimodal(study.Study):
         "with drug-resistant epilepsy watching an 8-minute movie excerpt and "
         "performing a recognition memory test on movie frames"
     )
-    requirements: tp.ClassVar[tuple[str, ...]] = ("dandi", "h5py", "moviepy")
+    requirements: tp.ClassVar[tuple[str, ...]] = ("dandi", "moviepy")
 
     DANDISET_ID: tp.ClassVar[str] = "000623"
     DANDISET_VERSION: tp.ClassVar[str] = "0.240227.2023"
@@ -185,7 +187,7 @@ class Keles2024Multimodal(study.Study):
             Ieeg.frequency        # file: ElectricalSeries `rate`, 1000 Hz for every session
             Ieeg.duration         # file: macroelectrode sample count / rate, pre-roll included
             Spikes.start          # file: movie onset, where the spike-time origin lands
-            Spikes.filepath       # file: the session NWB, read through `units/spike_times`
+            Spikes.filepath       # SpecialLoader -> _load_units (the session NWB's units)
             Spikes.duration       # file: movie onset to the end of the Ieeg span
             Spikes.frequency      # INFERRED: 50 Hz, the rate SpikesExtractor bins spikes at
             Video.start           # file: movie onset; the movie trial's `start_time` is 0 in every session
@@ -228,7 +230,9 @@ class Keles2024Multimodal(study.Study):
                 dict(
                     type="Spikes",
                     start=onset,
-                    filepath=str(nwb_path),
+                    filepath=study.SpecialLoader(
+                        method=self._load_units, timeline=timeline
+                    ).to_json(),
                     frequency=self.SFREQ_SPIKES,
                     duration=duration - onset,
                     subject=timeline["subject"],
@@ -265,9 +269,22 @@ class Keles2024Multimodal(study.Study):
             cal=conversion,
             orig_format="double",
         )
+        return self._set_anatomy(raw, xyz)
+
+    def _load_units(self, timeline: dict[str, tp.Any]) -> h5py.File:
+        """The session's units, each on its microwire's position and region."""
+        nwb_path = self._get_nwb_path(timeline)
+        with h5py.File(nwb_path, "r") as nwb:
+            table = nwb["general/extracellular_ephys/electrodes"]
+            xyz = np.stack([table[axis][:] for axis in "xyz"], axis=1)
+        return anatomy.nwb_units(nwb_path, lambda wires: self._set_anatomy(wires, xyz))
+
+    def _set_anatomy(self, raw: mne.io.BaseRaw, xyz: np.ndarray) -> mne.io.BaseRaw:
+        """The montage of *raw*'s channels at *xyz* (mm, MNI), and as regions the
+        fsaverage parcel nearest each."""
         raw.set_montage(
             mne.channels.make_dig_montage(
-                ch_pos={name: pos * 1e-3 for name, pos in zip(names, xyz)},  # mm -> m
+                ch_pos={name: pos * 1e-3 for name, pos in zip(raw.ch_names, xyz)},
                 coord_frame="mni_tal",
             ),
             on_missing="ignore",

@@ -5,6 +5,7 @@
 # LICENSE file in the root directory of this source tree.
 
 import hashlib
+import json
 import os
 import stat
 import subprocess
@@ -14,10 +15,13 @@ import typing as tp
 from pathlib import Path
 from unittest.mock import MagicMock, Mock, patch
 
+import h5py
+import numpy as np
 import pytest
 
 from neuralfetch import bids, download
 from neuralfetch.studies import allen2022massive
+from neuralset.base import MissingRequirementError
 
 from .utils.test_runner import _accepts_overwrite
 
@@ -543,7 +547,85 @@ def test_datalad_selected_paths(tmp_path: Path) -> None:
     )
 
 
-@pytest.mark.parametrize("name", ["Dandi", "Synapse", "Eegdash", "Donders"])
+def test_dandi_selection_leaves_the_voltages_out(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source = tmp_path / "source.nwb"
+    with h5py.File(source, "w") as f:
+        f["units/spike_times"] = np.arange(5.0)
+        f["units"].attrs["colnames"] = ["spike_times"]
+        f["units"].attrs["table"] = f["units"].ref
+        f["acquisition/ElectricalSeries/data"] = np.zeros(1000)
+        f["acquisition/running/data"] = np.ones(3)
+        f["stimulus"] = h5py.SoftLink("/acquisition/running")
+
+    names = ["sub-a/a_ecephys.nwb", "sub-a/a_probe-0.nwb", "sub-a/notes.txt"]
+    assets = [Mock(path=name) for name in names]
+    for asset in assets:
+        asset.get_content_url.return_value = f"file://{source}"
+    client = MagicMock()
+    dandiset = client.return_value.__enter__.return_value.get_dandiset.return_value
+    dandiset.get_assets.return_value = assets
+    whole = Mock()
+    api = types.SimpleNamespace(DandiAPIClient=client)
+    down = types.SimpleNamespace(download=whole)
+    dandi = types.SimpleNamespace(dandiapi=api, download=down)
+    for name, module in [("", dandi), (".dandiapi", api), (".download", down)]:
+        monkeypatch.setitem(sys.modules, f"dandi{name}", module)
+    monkeypatch.setattr("importlib.util.find_spec", lambda name: True)
+
+    def fetch(*without: str) -> h5py.File:
+        download.Dandi(
+            study="000001",
+            dset_dir=tmp_path / "s",
+            exclude=["*probe*"],
+            without=list(without),
+        ).download()
+        return h5py.File(tmp_path / "s/download/000001/sub-a/a_ecephys.nwb")
+
+    with fetch("acquisition/ElectricalSeries*") as f:
+        assert f["units/spike_times"][:].tolist() == [0, 1, 2, 3, 4]
+        assert list(f["units"].attrs) == ["colnames"]
+        assert list(f["acquisition"]) == ["running"]
+        assert f["stimulus/data"][:].tolist() == [1, 1, 1]
+    # the other file is taken whole, by dandi and its checksums
+    assert whole.call_args.args == (["dandi://DANDI/000001@draft/sub-a/notes.txt"],)
+    with fetch("acquisition") as f:
+        assert "acquisition" not in f, "a file trimmed otherwise is transferred again"
+    assert not list(tmp_path.rglob("*probe*"))
+
+
+def test_dandi_streams_over_http_only_without(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # fsspec comes with other packages, not its HTTP part
+    monkeypatch.setattr(
+        "importlib.util.find_spec", lambda name: name != "aiohttp" or None
+    )
+    obj = download.Dandi(study="000001", dset_dir=tmp_path / "s", without=["acquisition"])
+    with pytest.raises(MissingRequirementError, match=r"fsspec\[http\]"):
+        obj._download()
+
+
+def test_figshare_retries_a_corrupt_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    md5 = hashlib.md5(b"good").hexdigest()
+    listing = Mock(text=json.dumps([{"name": "a.h5", "id": 7, "computed_md5": md5}]))
+    responses = [listing]
+    for status, content in [(429, b""), (200, b"error page"), (200, b"good")]:
+        response = MagicMock(status_code=status)
+        response.__enter__.return_value = response
+        response.iter_content.return_value = [content[:2], content[2:]]
+        responses.append(response)
+    monkeypatch.setattr("requests.get", Mock(side_effect=responses))
+    obj = download.Figshare(study="1", dset_dir=tmp_path / "s")
+    obj._download()
+    assert [path.name for path in obj._dl_dir.iterdir()] == ["a.h5"]
+    assert (obj._dl_dir / "a.h5").read_bytes() == b"good"
+
+
+@pytest.mark.parametrize("name", ["Synapse", "Eegdash", "Donders"])
 def test_backend_rejects_selection_filters(name: str, tmp_path: Path) -> None:
     cls = getattr(download, name)
     extra = _EXTRA_KWARGS.get(name, {})

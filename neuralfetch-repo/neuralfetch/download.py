@@ -6,6 +6,7 @@
 
 import contextlib
 import fnmatch
+import importlib.util
 import json
 import logging
 import os
@@ -25,7 +26,7 @@ import mne
 import pydantic
 from tqdm import tqdm
 
-from neuralset.base import PathLike, _Module
+from neuralset.base import MissingRequirementError, PathLike, _Module
 
 logger = logging.getLogger(__name__)
 
@@ -684,6 +685,29 @@ class S3(BaseDownload):
         run_parallel(_fetch, jobs, self.nworkers)
 
 
+def _copy_hdf5(
+    source: tp.Any, target: tp.Any, without: list[str], path: str = ""
+) -> None:
+    """Copy an open HDF5 group into another, except the members whose path matches a
+    *without* glob."""
+    import h5py
+
+    for name, value in source.attrs.items():
+        if h5py.check_ref_dtype(source.attrs.get_id(name).dtype) is None:
+            target.attrs[name] = value  # a reference would point outside the file
+    for name in source:
+        relpath = f"{path}/{name}".lstrip("/")
+        if _globs_match(without, relpath):
+            continue
+        link = source.get(name, getlink=True)
+        if isinstance(link, h5py.SoftLink):
+            target[name] = h5py.SoftLink(link.path)
+        elif isinstance(source[name], h5py.Group):
+            _copy_hdf5(source[name], target.create_group(name), without, relpath)
+        else:
+            source.copy(name, target, name=name)
+
+
 class Dandi(BaseDownload):
     """Download a Dandiset from the DANDI Archive (dandiarchive.org).
 
@@ -696,18 +720,95 @@ class Dandi(BaseDownload):
         identifier shown in the archive URL.
     version : str
         Dandiset version to download (default: ``"draft"`` for the latest).
+    without : list of str
+        Globs of HDF5 paths to leave out of the NWB files, whose other contents alone
+        are transferred: e.g. ``["acquisition/ElectricalSeries*", "*/LFP"]`` for files
+        holding terabytes of voltages beside their spikes. The files
+        lose their object references: h5py reads them, pynwb may not. For whole files
+        again, download with ``overwrite=True``.
+    nworkers : int
+        Files transferred in parallel.
     """
 
     requirements: tp.ClassVar[tuple[str, ...]] = ("dandi",)
     version: str = "draft"
+    without: list[str] = []
+    nworkers: int = 8
+
+    def _selection_marker(self) -> str:
+        marker = json.loads(super()._selection_marker())
+        if self.without:
+            marker["without"] = sorted(set(self.without))
+        return json.dumps(marker)
 
     def _download(self, overwrite: bool = False) -> None:
-        self._reject_selection_filters()
+        needed = ("fsspec", "aiohttp") if self.without else ()
+        if any(importlib.util.find_spec(name) is None for name in needed):
+            raise MissingRequirementError(
+                "Dandi's without streams the NWB files over HTTP.\n"
+                "  pip install 'fsspec[http]'"
+            )
         import dandi.download  # type: ignore[import-not-found,import-untyped]
 
-        url = f"https://dandiarchive.org/dandiset/{self.study}/{self.version}"
-        existing = "overwrite" if overwrite else "skip"
-        dandi.download.download([url], output_dir=str(self._dl_dir), existing=existing)
+        selects = bool(self.include or self.exclude or self.without)
+        urls = [f"https://dandiarchive.org/dandiset/{self.study}/{self.version}"]
+        if selects:
+            urls = self._download_trimmed(overwrite)
+        if urls:
+            dandi.download.download(
+                urls,
+                output_dir=str(self._dl_dir),
+                existing="overwrite" if overwrite else "skip",
+                jobs=self.nworkers,
+                preserve_tree=True,
+                get_metadata=not selects,
+            )
+
+    def _download_trimmed(self, overwrite: bool) -> list[str]:
+        """Transfer the selected NWB files *without* the contents to leave out, and give
+        the URLs of the selected files to take whole."""
+        import joblib  # type: ignore[import-untyped]
+        from dandi.dandiapi import (  # type: ignore[import-not-found,import-untyped]
+            DandiAPIClient,
+        )
+
+        urls, jobs = [], []
+        with DandiAPIClient() as client:
+            for asset in client.get_dandiset(self.study, self.version).get_assets():
+                if not self._selects(asset.path):
+                    continue
+                if self.without and asset.path.endswith(".nwb"):
+                    url = asset.get_content_url(follow_redirects=1, strip_query=True)
+                    jobs.append((asset.path, url, overwrite))
+                else:
+                    urls.append(f"dandi://DANDI/{self.study}@{self.version}/{asset.path}")
+        # processes: HDF5 reads one file at a time in a process, whatever the threads
+        fetch = joblib.delayed(self._fetch_trimmed)
+        n_jobs = max(1, min(self.nworkers, len(jobs)))
+        joblib.Parallel(n_jobs=n_jobs)(fetch(*job) for job in jobs)
+        return urls
+
+    def _fetch_trimmed(self, path: str, url: str, overwrite: bool) -> None:
+        import fsspec
+        import h5py
+
+        target = self._dl_dir / self.study / path
+        key, without = "neuralfetch_without", json.dumps(sorted(set(self.without)))
+        if target.exists() and not overwrite:
+            with h5py.File(target, "r") as f:
+                if f.attrs.get(key, without) == without:  # not trimmed otherwise
+                    return
+        target.parent.mkdir(parents=True, exist_ok=True)
+        part = target.with_name(f"{target.name}.part")  # renamed once complete
+        cache = dict(cache_type="blockcache", cache_options={"maxblocks": 256})
+        with (
+            fsspec.open(url, "rb", block_size=2**22, **cache) as remote,
+            h5py.File(remote, "r") as source,
+            h5py.File(part, "w") as out,
+        ):
+            _copy_hdf5(source, out, self.without)
+            out.attrs[key] = without
+        part.replace(target)
 
 
 class Datalad(BaseDownload):
@@ -1319,8 +1420,6 @@ class Figshare(BaseDownload):
         return h.hexdigest()
 
     def _download(self, overwrite: bool = False) -> None:
-        import hashlib
-
         import requests
 
         # ``overwrite`` re-downloads every file, including checksum-matching ones.
@@ -1345,27 +1444,26 @@ class Figshare(BaseDownload):
                 )
 
             last_err: str | None = None
+            tmp = dest.with_name(dest.name + ".part")
             for _ in range(self.max_retries):
-                response = requests.get(f"{BASE_URL}/file/download/{k['id']}")
-                # A failed/expired download often returns a small XML/HTML error
-                # page with a 2xx-on-redirect body; validate before trusting it.
-                if response.status_code != 200:
-                    last_err = f"HTTP {response.status_code}"
-                    continue
-                content = response.content
-                if (
-                    expected_md5 is not None
-                    and hashlib.md5(content).hexdigest() != expected_md5
-                ):
-                    last_err = (
-                        f"checksum mismatch (got {len(content)} bytes, "
-                        f"expected md5 {expected_md5})"
-                    )
-                    continue
-                tmp = dest.with_name(dest.name + ".part")
-                tmp.write_bytes(content)
-                tmp.replace(dest)
-                break
+                url = f"{BASE_URL}/file/download/{k['id']}"
+                with requests.get(url, stream=True) as response:
+                    # A failed/expired download often returns a small XML/HTML error
+                    # page with a 2xx-on-redirect body; validate before trusting it.
+                    if response.status_code != 200:
+                        last_err = f"HTTP {response.status_code}"
+                        continue
+                    with tmp.open("wb") as f:
+                        for chunk in response.iter_content(1 << 20):
+                            f.write(chunk)
+                if expected_md5 is None or self._md5(tmp) == expected_md5:
+                    tmp.replace(dest)
+                    break
+                last_err = (
+                    f"checksum mismatch (got {tmp.stat().st_size} bytes, "
+                    f"expected md5 {expected_md5})"
+                )
+                tmp.unlink()
             else:
                 raise RuntimeError(
                     f"Failed to download {k['name']} from Figshare article "

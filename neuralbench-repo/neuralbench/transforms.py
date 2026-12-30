@@ -1300,11 +1300,11 @@ def with_channel_subset(dataset: ns.SegmentDataset) -> ns.SegmentDataset:
     (subset,) = subsets
     positions = tp.cast(ns.extractors.ChannelPositions, positions)
     neuro = tp.cast(ns.extractors.MneRaw, dataset.extractors["neuro"])
-    from .extractors import TriggerChannelIeeg  # which uses events defined here
+    from .extractors import TriggerChannel  # which uses events defined here
 
-    if isinstance(neuro, TriggerChannelIeeg):
+    if isinstance(neuro, TriggerChannel):
         raise ValueError(
-            "ChannelSubset keeps channels of each recording, but TriggerChannelIeeg "
+            "ChannelSubset keeps channels of each recording, but TriggerChannel "
             "emits one channel per segment: leave this task out of the channels sweep"
         )
     own = ns.extractors.ChannelPositions(n_spatial_dims=3, normalize=None).build(neuro)

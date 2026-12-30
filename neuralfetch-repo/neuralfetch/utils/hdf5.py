@@ -50,6 +50,11 @@ class H5Raw(mne.io.BaseRaw):
         stored as NaN.
     block_samples : int
         Samples per HDF5 read, capping what a preload adds above its result.
+    stored_dtype : str, optional
+        For reading only: the type that the bytes of a 2-D ``dataset`` really are, where
+        the file declares another one (e.g. ``"<i2"`` voltages declared as float64). Its
+        rows, over time, are read as consecutive samples of the channels of ``info``,
+        which ``window`` and ``block_samples`` count.
     orig_format : str
         Precision of the stored signal, as reported by :attr:`mne.io.Raw.orig_format`.
     verbose : bool | str | int | None
@@ -67,12 +72,16 @@ class H5Raw(mne.io.BaseRaw):
         cal: float = 1.0,
         fill_nan: bool = False,
         block_samples: int = 1 << 21,
+        stored_dtype: str | None = None,
         orig_format: str = "single",
         verbose: bool | str | int | None = None,
     ) -> None:
         if time_axis not in (0, 1):
             raise ValueError(f"time_axis={time_axis}: expected 0 (rows) or 1 (columns)")
         datasets: str | list[str] = dataset if isinstance(dataset, str) else list(dataset)
+        if stored_dtype is not None and (time_axis or not isinstance(datasets, str)):
+            raise ValueError("stored_dtype needs one 2-D dataset with time_axis=0")
+        samples_per_row = 1
         with h5py.File(path, "r") as h5:
             if isinstance(datasets, str):
                 shape = h5[datasets].shape
@@ -82,6 +91,16 @@ class H5Raw(mne.io.BaseRaw):
                         "dataset must be 2-D, else pass one name per channel"
                     )
                 n_samples, n_channels = shape[time_axis], shape[1 - time_axis]
+                if stored_dtype is not None:
+                    row = h5[datasets].dtype.itemsize * n_channels
+                    sample = np.dtype(stored_dtype).itemsize * info["nchan"]
+                    samples_per_row, rest = divmod(row, sample)
+                    if rest or not samples_per_row:
+                        raise ValueError(
+                            f"{path}: rows of {row} bytes do not hold whole samples of "
+                            f"{info['nchan']} {stored_dtype} channels"
+                        )
+                    n_samples, n_channels = n_samples * samples_per_row, info["nchan"]
             else:
                 if not datasets:
                     raise ValueError(f"{path}: no dataset names given")
@@ -120,6 +139,8 @@ class H5Raw(mne.io.BaseRaw):
                     "fill_nan": fill_nan,
                     "block_samples": block_samples,
                     "offset": offset,
+                    "stored_dtype": stored_dtype,
+                    "samples_per_row": samples_per_row,
                 },
             ),
             orig_format=orig_format,
@@ -142,6 +163,8 @@ class H5Raw(mne.io.BaseRaw):
         time_axis = tp.cast(int, extras["time_axis"])
         fill_nan = tp.cast(bool, extras["fill_nan"])
         block_samples = tp.cast(int, extras["block_samples"])
+        stored_dtype = tp.cast(str | None, extras["stored_dtype"])
+        per_row = tp.cast(int, extras["samples_per_row"])
         picks: list[int] = []
         if not isinstance(datasets, str):
             picks = (
@@ -154,7 +177,13 @@ class H5Raw(mne.io.BaseRaw):
             for lo in range(start, stop, block_samples):
                 hi = min(lo + block_samples, stop)
                 at, to = offset + lo, offset + hi
-                if isinstance(datasets, str):
+                if stored_dtype is not None:
+                    first = at // per_row
+                    rows = h5[datasets][first : -(-to // per_row)]
+                    samples = rows.view(stored_dtype).reshape(len(rows) * per_row, -1)
+                    block = samples[at - first * per_row : to - first * per_row].T
+                    block_idx = idx
+                elif isinstance(datasets, str):
                     signal = h5[datasets]
                     block = signal[at:to].T if time_axis == 0 else signal[:, at:to]
                     block_idx = idx
@@ -164,7 +193,7 @@ class H5Raw(mne.io.BaseRaw):
                         block[row] = h5[datasets[pick]][at:to]
                     block_idx = slice(None)
                 if fill_nan:
-                    block = np.nan_to_num(block, copy=False)
+                    block = np.nan_to_num(block, copy=False, posinf=0.0, neginf=0.0)
                 _mult_cal_one(
                     data[:, lo - start : hi - start], block, block_idx, cals, mult
                 )

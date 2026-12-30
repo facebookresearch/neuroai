@@ -395,6 +395,71 @@ class SubjectLayersModel(nn.Module):
         return f"SubjectLayersModel({C}, {D}, {S})"
 
 
+class SubjectSessionLayers(SubjectLayers):
+    """:class:`SubjectLayers` plus a correction of each session's weights and bias. For
+    an input ``x`` of subject ``s`` and session ``k``::
+
+        y = x @ (W[s] + dW[k]) + b[s] + db[k]
+
+    The corrections start at zero, drawing no random numbers: the layer starts as
+    :class:`SubjectLayers`. A session with training windows learns its correction; one
+    without reads its subject's weights alone. Within-, cross- and mixed-session tasks
+    thus take the same layer.
+
+    Parameters
+    ----------
+    n_sessions : int
+        Number of sessions to allocate corrections for.
+    """
+
+    n_sessions: int = 128
+
+    def build(self, in_channels: int, out_channels: int | None = None) -> nn.Module:
+        kwargs = self.model_dump()
+        del kwargs["name"], kwargs["n_output_channels"]
+        out_channels = self._resolve_out_channels(out_channels)
+        return SubjectSessionLayersModel(in_channels, out_channels, **kwargs)
+
+
+class SubjectSessionLayersModel(SubjectLayersModel):
+    """:class:`SubjectLayersModel` plus a correction per session, starting at zero (see
+    :class:`SubjectSessionLayers`)."""
+
+    def __init__(
+        self, in_channels: int, out_channels: int, *, n_sessions: int, **kwargs: tp.Any
+    ):
+        super().__init__(in_channels, out_channels, **kwargs)
+        self.session_weights = nn.Parameter(
+            torch.zeros(n_sessions, in_channels, out_channels)
+        )
+        self.session_bias = (
+            None
+            if self.bias is None
+            else nn.Parameter(torch.zeros(n_sessions, out_channels))
+        )
+
+    def forward(  # type: ignore[override]
+        self,
+        x: torch.Tensor,  # (batch_size, in_channels) or (batch_size, in_channels, n_times)
+        subjects: torch.Tensor,  # (batch_size,)
+        sessions: torch.Tensor,  # (batch_size,)
+    ) -> torch.Tensor:
+        n_sessions = len(self.session_weights)
+        if sessions.min() < 0 or sessions.max() >= n_sessions:
+            raise ValueError(
+                f"{n_sessions} session corrections, got session ids "
+                f"{int(sessions.min())} to {int(sessions.max())}: raise n_sessions"
+            )
+        out = super().forward(x, subjects)
+        index = sessions.flatten()
+        weights = self.session_weights[index, : x.shape[1]]
+        correction = torch.einsum("bc...,bcd->bd...", x, weights)
+        if self.session_bias is not None:
+            bias = self.session_bias[index]
+            correction = correction + bias.view(*bias.shape, *(1,) * (x.ndim - 2))
+        return out + correction
+
+
 class LowRankSubjectLayers(SubjectLayers):
     """:class:`SubjectLayers` factorized as RaBBIT's shared-idiosyncratic decomposition
     (Moussa & Toneva, 2026, arXiv:2607.05171). For an input ``x`` of subject ``s``::

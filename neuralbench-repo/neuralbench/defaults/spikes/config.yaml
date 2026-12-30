@@ -20,7 +20,7 @@ data:
     # slot i holds each recording's i-th unit: recordings hold different units, in
     # different numbers
     channel_order: per_recording
-  # as iEEG's; units without a position (all, in the current studies) get zero
+  # as iEEG's: each unit at its electrode's MNI position, in metres; zero without one
   channel_positions:
     n_spatial_dims: 3
     # ``normalize`` min-maxes per recording and per axis; ``factor`` instead
@@ -31,11 +31,18 @@ data:
     factor: 4.348
     include_ref_eeg: false
     zero_unknown: true
-# one linear layer per subject, shared by its days: units to 100 channels
+  # each window's session, which the channel adapter corrects its subject's layer for
+  group_ids.session_id:
+    name: LabelEncoder
+    event_types: Spikes
+    event_field: [subject, session]
+# one linear layer per subject, units to 100 channels, plus a correction per session
+# starting at zero: a session without training windows reads its subject's layer
 downstream_model_wrapper:
   channel_adapter_config:
-    name: SubjectLayers
-    n_subjects: 20  # at most, per dataset
+    name: SubjectSessionLayers
+    n_subjects: 64  # at most, per dataset (Daume2024Control has 36)
+    n_sessions: 128  # at most, per dataset (motor_execution has 84)
     n_output_channels: 100
   # probe-less: the brain model keeps its own head and the task's output size.
   # Models with their own head override these; models carrying an internal

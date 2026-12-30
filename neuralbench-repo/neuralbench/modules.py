@@ -10,6 +10,7 @@
 
 import inspect
 import logging
+import math
 import typing as tp
 import weakref
 
@@ -18,7 +19,7 @@ import torch
 import torch.nn.functional as F
 from torch import nn
 
-from neuraltrain.models.common import ChannelMerger, Mlp, SubjectLayers
+from neuraltrain.models.common import ChannelMerger, Mlp, SubjectSessionLayers
 from neuraltrain.models.preprocessor import OnTheFlyPreprocessor
 
 from . import utils
@@ -264,15 +265,33 @@ class TimeSteps(nn.Module):
         return x.unflatten(1, (-1, self.n_group)).flatten(2, 3)
 
 
-def _n_shared_steps(n_times: int, target_bins: int | None) -> int:
-    """The time steps of both a model's *n_times* and the target's bins: the coarser of
-    the two, which the other must divide evenly."""
-    if target_bins is None or max(n_times, target_bins) % min(n_times, target_bins):
-        raise ValueError(
-            f"The model's {n_times} time steps and the target's {target_bins} time bins "
-            "do not divide evenly: the task cannot read an output per time step"
-        )
-    return min(n_times, target_bins)
+def _n_shared_steps(
+    n_times: int, target_bins: int | None, step_span: float | None = None
+) -> tuple[int, int]:
+    """The time steps of both a model's *n_times* and the target's bins, and the bins
+    each step reads out. Steps that tile the window: the coarser of the two counts,
+    which the other must divide evenly. Steps of *step_span* of the window each, the
+    window zero-padded to whole steps: the whole bins of each step's time, the last
+    step's cropped at the target's end (a single step reads them all)."""
+    if target_bins is not None:
+        if step_span is not None and n_times > 1:
+            per_step = round(step_span * target_bins)
+            # whole bins, and no step wholly past the target's end
+            if (
+                per_step >= 1
+                and math.isclose(step_span * target_bins, per_step)
+                and (n_times - 1) * per_step < target_bins <= n_times * per_step
+            ):
+                return n_times, per_step
+        elif n_times % target_bins == 0:
+            return target_bins, 1
+        elif target_bins % n_times == 0:
+            return n_times, target_bins // n_times
+    span = "" if step_span is None else f" of {step_span:.3g} of the window each"
+    raise ValueError(
+        f"The model's {n_times} time steps{span} and the target's {target_bins} time "
+        "bins do not fit: the task cannot read an output per time step"
+    )
 
 
 class AttentivePool(nn.Module):
@@ -541,12 +560,13 @@ class DownstreamWrapper(pydantic.BaseModel):
     on_the_fly_preprocessor : OnTheFlyPreprocessor | None, optional
         On-the-fly preprocessing applied to the input before the model forward pass.
         Typically model-specific (e.g. QuantileAbsScaler for BIOT). Default is None.
-    channel_adapter_config : ChannelMerger | ChannelProjection | SubjectLayers | None
+    channel_adapter_config : ChannelMerger | ChannelProjection | SubjectSessionLayers | None
         Configuration for a channel adapter that projects from arbitrary input
         channels to a fixed number of target channels.  Supply a ``ChannelMerger``
         for position-based spatial attention, a ``ChannelProjection`` for a
-        simple Conv1d(kernel_size=1) linear mixing, or ``SubjectLayers`` for one
-        linear mixing per subject.  Default is None.
+        simple Conv1d(kernel_size=1) linear mixing, or ``SubjectSessionLayers`` for
+        one linear mixing per subject corrected per session (it reads
+        ``subject_ids`` and ``session_ids``).  Default is None.
     preprocess_after_adapter : bool, optional
         If True, ``on_the_fly_preprocessor`` runs on the channel adapter's output
         instead of its input, e.g. when the model expects scaling of the derived
@@ -623,9 +643,9 @@ class DownstreamWrapper(pydantic.BaseModel):
 
     model_config = pydantic.ConfigDict(extra="forbid")
     on_the_fly_preprocessor: OnTheFlyPreprocessor | None = None
-    channel_adapter_config: ChannelMerger | ChannelProjection | SubjectLayers | None = (
-        None
-    )
+    channel_adapter_config: (
+        ChannelMerger | ChannelProjection | SubjectSessionLayers | None
+    ) = None
     preprocess_after_adapter: bool = False
     model_output_key: str | int | None = None
     layers_to_freeze: list[str] | None = None
@@ -645,7 +665,7 @@ class DownstreamWrapper(pydantic.BaseModel):
         """Target channel count of the adapter, or ``None`` if no adapter is configured."""
         if self.channel_adapter_config is None:
             return None
-        if isinstance(self.channel_adapter_config, SubjectLayers):
+        if isinstance(self.channel_adapter_config, SubjectSessionLayers):
             return self.channel_adapter_config.n_output_channels
         if isinstance(self.channel_adapter_config, ChannelMerger):
             return self.channel_adapter_config.n_virtual_channels
@@ -660,10 +680,10 @@ class DownstreamWrapper(pydantic.BaseModel):
             )
 
         if (
-            isinstance(self.channel_adapter_config, SubjectLayers)
+            isinstance(self.channel_adapter_config, SubjectSessionLayers)
             and self.channel_adapter_config.n_output_channels is None
         ):
-            raise ValueError("A SubjectLayers adapter requires n_output_channels.")
+            raise ValueError("A SubjectSessionLayers adapter requires n_output_channels.")
 
         if self.preprocess_after_adapter and (
             self.on_the_fly_preprocessor is None or self.channel_adapter_config is None
@@ -711,7 +731,9 @@ class DownstreamWrapper(pydantic.BaseModel):
         """Wrap *model*. With *output_per_time_step*, the probe reads each time step
         apart: as many as fit *target_bins*, the time bins of a target flat over time
         (``n_outputs`` = bins x outputs per bin), or under a CTC loss *ctc_duration*,
-        the input window's duration in seconds."""
+        the input window's duration in seconds. A model that zero-pads its window to
+        whole time steps gives the input samples of one as ``step_samples``, so that each
+        step reads out the bins of its own time."""
         preprocessor = None
         if self.on_the_fly_preprocessor is not None:
             preprocessor = self.on_the_fly_preprocessor.build()
@@ -725,7 +747,7 @@ class DownstreamWrapper(pydantic.BaseModel):
             if isinstance(self.channel_adapter_config, ChannelMerger):
                 channel_adapter = self.channel_adapter_config.build()
                 adapter_needs_positions = True
-            elif isinstance(self.channel_adapter_config, SubjectLayers):
+            elif isinstance(self.channel_adapter_config, SubjectSessionLayers):
                 channel_adapter = self.channel_adapter_config.build(x.shape[1])
                 adapter_needs_subject = True
             else:
@@ -744,7 +766,9 @@ class DownstreamWrapper(pydantic.BaseModel):
                     ch_pos = dummy_batch.get("channel_positions")
                     x_adapted = channel_adapter(x, subject_ids, ch_pos)
                 elif adapter_needs_subject:
-                    x_adapted = channel_adapter(x, dummy_batch["subject_ids"])
+                    x_adapted = channel_adapter(
+                        x, dummy_batch["subject_ids"], dummy_batch["session_ids"]
+                    )
                 else:
                     x_adapted = channel_adapter(x)
                 model_batch = {input_key: x_adapted}
@@ -771,14 +795,19 @@ class DownstreamWrapper(pydantic.BaseModel):
                     "in the model YAML."
                 )
             if ctc_duration is not None:
-                n_steps = ctc_duration * self.ctc_frequency
-            else:
-                n_steps = _n_shared_steps(output_size[self.time_dim - 1], target_bins)
+                n_steps: float = ctc_duration * self.ctc_frequency
+            else:  # each step reads out the target bins of its time
+                step_samples = getattr(model, "step_samples", None)
+                n_steps, bins_per_step = _n_shared_steps(
+                    output_size[self.time_dim - 1],
+                    target_bins,
+                    None if step_samples is None else step_samples / x.shape[-1],
+                )
+                assert target_bins is not None
+                n_probe_outputs = n_outputs // target_bins * bins_per_step
             time_steps = TimeSteps(output_size, self.time_dim, n_steps)
             steps = time_steps(orig_output)
             output_size = steps.shape[2:]
-            if ctc_duration is None:  # each step reads out the target bins it spans
-                n_probe_outputs = n_outputs // steps.shape[1]
 
         wrapper_model = DownstreamWrapperModel(
             model,
@@ -798,6 +827,7 @@ class DownstreamWrapper(pydantic.BaseModel):
             probe_layer_input=self.probe_layer_input,
             probe_batch_dim=probe_batch_dim,
             time_steps=time_steps,
+            n_step_outputs=n_outputs,
             ctc=ctc_duration is not None,
             unfreeze_at_epoch=self.unfreeze_at_epoch,
         )
@@ -831,8 +861,10 @@ class DownstreamWrapper(pydantic.BaseModel):
                     p for p in wrapper_model.wrapped_model.parameters() if p.requires_grad
                 ]
 
-        # Sanity check (wrapper handles preprocessing internally)
-        wrapper_output = wrapper_model(**dummy_batch)
+        # Sanity check (wrapper handles preprocessing internally), without a graph, which
+        # long windows would fill the CPU with; in train mode, dropout draws as before
+        with torch.no_grad():
+            wrapper_output = wrapper_model(**dummy_batch)
         assert wrapper_output.shape[-1] == n_outputs
 
         return wrapper_model
@@ -879,7 +911,8 @@ class DownstreamWrapperModel(nn.Module):
     model -> output key selection -> aggregation -> probe (preprocessing
     follows the adapter when ``preprocess_after_adapter``).  With ``time_steps``, the
     aggregation and the probe act on each time step, whose outputs are returned flat
-    over time, or with ``ctc`` as log-probabilities, ``(B, n_steps, n_outputs)``.
+    over time, cropped to ``n_step_outputs``, or with ``ctc`` as log-probabilities,
+    ``(B, n_steps, n_outputs)``.
     """
 
     def reset_state(self) -> None:
@@ -906,6 +939,7 @@ class DownstreamWrapperModel(nn.Module):
         probe_layer_input: bool = False,
         probe_batch_dim: int = 0,
         time_steps: TimeSteps | None = None,
+        n_step_outputs: int | None = None,
         ctc: bool = False,
         unfreeze_at_epoch: int | None = None,
     ):
@@ -913,6 +947,7 @@ class DownstreamWrapperModel(nn.Module):
 
         self.unfreeze_at_epoch = unfreeze_at_epoch
         self.time_steps, self.ctc = time_steps, ctc
+        self.n_step_outputs = n_step_outputs
         self.preprocessor = preprocessor
         self.channel_adapter = channel_adapter
         self._adapter_needs_positions = adapter_needs_positions
@@ -1071,8 +1106,8 @@ class DownstreamWrapperModel(nn.Module):
             )
             ch_pos = kwargs.get("channel_positions")
             x = self.channel_adapter(x, subject_ids, ch_pos)
-        elif self._adapter_needs_subject:
-            x = self.channel_adapter(x, kwargs["subject_ids"])
+        elif self._adapter_needs_subject:  # SubjectSessionLayers
+            x = self.channel_adapter(x, kwargs["subject_ids"], kwargs["session_ids"])
         else:
             x = self.channel_adapter(x)
         return {**kwargs, input_key: x}
@@ -1109,5 +1144,7 @@ class DownstreamWrapperModel(nn.Module):
             steps = self.time_steps(out)
             out = self.probe(self.aggregation(steps.flatten(0, 1)))
             out = out.unflatten(0, steps.shape[:2])
-            return out.log_softmax(-1) if self.ctc else out.flatten(1)
+            if self.ctc:
+                return out.log_softmax(-1)
+            return out.flatten(1)[:, : self.n_step_outputs].contiguous()
         return self.probe(self.aggregation(out))

@@ -8,6 +8,7 @@
 fsaverage parcellation and surfaces, ``DKT_ATLAS`` regions and contact midpoints."""
 
 import functools
+import io
 import json
 import re
 import shutil
@@ -15,6 +16,7 @@ import typing as tp
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
+import h5py
 import mne
 import nibabel as nib
 import numpy as np
@@ -491,6 +493,50 @@ def set_channel_regions(raw: mne.io.BaseRaw, regions: dict[str, str]) -> mne.io.
     if regions:
         raw.info["description"] = json.dumps({"ch_regions": regions})
     return raw
+
+
+def nwb_units(
+    path: Path, set_anatomy: tp.Callable[[mne.io.BaseRaw], mne.io.BaseRaw]
+) -> h5py.File:
+    """The units of an NWB file, without their waveforms, and its electrodes table, in
+    memory: what ``SpikesExtractor``, ``ChannelPositions`` and ``ChannelRegions`` read.
+
+    *set_anatomy* gives an empty ``seeg`` Raw, one channel per electrodes-table row (``e0``,
+    ``e1``...), the montage and regions the study gives its iEEG. Each electrode's
+    ``x``, ``y``, ``z`` and ``location`` become its channel's position (meters, NaN
+    where none) and ``ch_regions`` region (``""`` where none). The spike times are
+    copied unchanged.
+    """
+    out = h5py.File(io.BytesIO(), "w")
+    with h5py.File(path, "r") as nwb:
+        units = out.create_group("units")
+        for name in nwb["units"]:
+            if not name.startswith("waveform"):
+                nwb.copy(nwb["units"][name], units, name=name)
+        ephys = out.require_group("general/extracellular_ephys")
+        nwb.copy(nwb["general/extracellular_ephys/electrodes"], ephys, name="electrodes")
+    table = out["general/extracellular_ephys/electrodes"]
+    names = [f"e{i}" for i in range(len(table["id"]))]
+    info = mne.create_info(names, 1.0, "seeg")
+    wires = set_anatomy(mne.io.RawArray(np.zeros((len(names), 1)), info, verbose=False))
+    if wires.ch_names != names:
+        raise ValueError(
+            f"{path}: set_anatomy must keep the {len(names)} channels it is given, one "
+            f"per electrodes-table row, got {len(wires.ch_names)}"
+        )
+    positions = np.array([ch["loc"][:3] for ch in wires.info["chs"]], dtype=float)
+    positions[~positions.any(axis=1)] = np.nan  # an all-zero loc is MNE's unset one
+    description = wires.info["description"]
+    regions = json.loads(description).get("ch_regions", {}) if description else {}
+    for axis, column in zip("xyz", positions.T):
+        if axis in table:
+            del table[axis]
+        table[axis] = column
+    if "location" in table:
+        del table["location"]
+    locations = [regions.get(name, "") for name in names]
+    table["location"] = np.array(locations, dtype=h5py.string_dtype())
+    return out
 
 
 def _on_side(region: str, side: str | None) -> str:
