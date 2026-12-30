@@ -19,7 +19,7 @@ from neuralset.extractors.batch_transforms import BraindecodeAugmentation
 
 from .config_manager import _ensure_initialized
 from .experiment_config import merge_task_config
-from .extractors import TriggerChannelIeeg, follow_trigger_channel
+from .extractors import TriggerChannel, follow_trigger_channel
 from .registry import _validate_inputs
 from .samplers import BaseSampler
 from .transforms import _chained, _steps, with_channel_subset
@@ -208,7 +208,7 @@ class Data(ns.BaseModel):
             for name in ("channel_positions", *CHANNEL_FEATURES):
                 per_channel = getattr(self, name)
                 if per_channel is not None:
-                    if isinstance(self.neuro, TriggerChannelIeeg):
+                    if isinstance(self.neuro, TriggerChannel):
                         per_channel = follow_trigger_channel(per_channel)
                     extractors[name] = per_channel.build(self.neuro)
         if self.sample_times is not None:

@@ -432,6 +432,44 @@ def test_reduced_leaf_fit_forward(
         assert torch.allclose(out.sum(dim=-1), torch.ones(5), atol=1e-5)
 
 
+def test_channel_mean_ridge_predicts_log_rates_of_count_targets() -> None:
+    # behavior's licks: counts the loss reads as log rates (PoissonNLLLoss)
+    rng = np.random.default_rng(0)
+    X = rng.normal(size=(300, 4, 6)) + 1.0
+    rates = np.exp(0.5 * X.mean((1, 2), keepdims=True)[..., 0] * np.ones((1, 2)))
+    y = rng.poisson(rates).astype(np.float64)
+    config = baselines.ChannelMeanRidge(n_brain_volumes=1)
+    fit = _reduced_fit_kwargs(X, y)
+    ridge, poisson = config.build(**fit), config.build(**fit, log_rate_targets=True)
+    x = torch.from_numpy(X)
+    for model in (ridge, poisson):
+        assert model(x, _all_recorded(X)).shape == (300, 2)
+    log_rates = poisson(x, _all_recorded(X)).double().numpy()
+    assert np.corrcoef(log_rates.ravel(), np.log(rates).ravel())[0, 1] > 0.8
+    counts = ridge(x, _all_recorded(X)).double().numpy()
+    likelihood = [float(np.mean(y * p - np.exp(p))) for p in (log_rates, counts)]
+    assert likelihood[0] > likelihood[1]
+
+
+def test_reduced_leaf_reads_withheld_positions_as_unknown() -> None:
+    # data.dont_include: [channel_positions] (spikes/anatomical_region, where a
+    # position gives the label away): every real channel in one volume, and the
+    # zero-padded slots of channel_order per_recording left out of the mean
+    x = torch.rand(4, 3, 10) + 0.1
+    padded = torch.cat([x, torch.zeros(4, 2, 10)], 1)
+    positions = baselines.unknown_positions(padded)
+    assert (positions[:, :3] == 0).all()
+    assert (positions[:, 3:] == baselines.INVALID_POS_VALUE).all()
+    reduced = baselines.channel_mean(padded, positions, n_volumes=1)
+    torch.testing.assert_close(reduced, x.mean(1, keepdim=True))
+    X, y = _synth_for(baselines.ChannelMeanLR, out_dim=3)
+    model = baselines.ChannelMeanLR(n_brain_volumes=_N_VOLUMES).build(
+        **_reduced_fit_kwargs(X, y)
+    )
+    x = torch.from_numpy(X[:5])
+    torch.testing.assert_close(model(x), model(x, baselines.unknown_positions(x)))
+
+
 def test_reduced_leaf_pools_whole_brain_when_the_fit_trials_mix_positions() -> None:
     X, y = _make_bandpower_signal(n=64)
     x = torch.from_numpy(X)

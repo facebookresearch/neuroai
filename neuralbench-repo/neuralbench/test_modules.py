@@ -15,7 +15,13 @@ from exca import ConfDict
 from torch import nn
 from torch.nn import functional as F
 
-from neuraltrain.models.common import ChannelMerger, FourierEmb, SubjectLayers
+from neuraltrain.models.common import (
+    ChannelMerger,
+    FourierEmb,
+    SubjectLayersModel,
+    SubjectSessionLayers,
+    SubjectSessionLayersModel,
+)
 from neuraltrain.models.preprocessor import OnTheFlyPreprocessor
 
 from . import modules
@@ -271,8 +277,8 @@ def test_ctc_reads_out_each_group_of_tokens(aggregation, probe):
 
 
 # 10 time steps of 2 tokens: 2 steps per target bin, or 3 target bins per step
-@pytest.mark.parametrize("target_bins, n_group", [(5, 2), (30, 1)])
-def test_time_bins_are_read_out_from_their_own_tokens(target_bins, n_group):
+@pytest.mark.parametrize("target_bins, n_group, n_bins", [(5, 2, 1), (30, 1, 3)])
+def test_time_bins_are_read_out_from_their_own_tokens(target_bins, n_group, n_bins):
     x = torch.randn(3, 10, 2, 8)
     dummy = {"x": x.flatten(1)}
     config = modules.DownstreamWrapper(aggregation="mean", time_dim=1)
@@ -285,10 +291,69 @@ def test_time_bins_are_read_out_from_their_own_tokens(target_bins, n_group):
     ).eval()
     out = wrapped(**dummy)
     out.view(-1)  # contiguous, as torchmetrics' MeanAbsoluteError needs
-    n_steps = 10 // n_group
-    for step, read in enumerate(out.unflatten(1, (n_steps, -1)).unbind(1)):
+    assert out.shape == (3, 4 * target_bins)
+    reads = out.split(4 * n_bins, 1)
+    assert len(reads) == 10 // n_group
+    for step, read in enumerate(reads):
         tokens = x[:, n_group * step : n_group * (step + 1)].flatten(1, 2)
-        torch.testing.assert_close(read, wrapped.probe(tokens.mean(1)))
+        expected = wrapped.probe(tokens.mean(1))[:, : read.shape[1]]
+        torch.testing.assert_close(read, expected)
+
+
+class _PaddedSteps(nn.Module):
+    """``(B, C, T)`` to a token per channel and *step_samples* samples, the window
+    zero-padded to whole steps (as NuCLR): ``(B, steps, C, emb)``."""
+
+    def __init__(self, step_samples: int) -> None:
+        super().__init__()
+        self.step_samples = step_samples
+        self.read_in = nn.Linear(step_samples, 8)
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        x = F.pad(x, (0, -x.shape[-1] % self.step_samples))
+        return self.read_in(x.unflatten(-1, (-1, self.step_samples))).transpose(1, 2)
+
+
+# steps of 50 samples, the last zero-padded: at the target's 1 bin a sample (DMFC_RSG's
+# 1.5 s at 50 Hz: 50 + 25), at 2 samples a bin (25 + 13), tiling the window, or a single
+# step (NLB's 0.7 s)
+@pytest.mark.parametrize(
+    "n_samples, target_bins, n_bins",
+    [(75, 75, [50, 25]), (76, 38, [25, 13]), (100, 100, [50, 50]), (35, 35, [35])],
+)
+def test_time_bins_are_read_out_from_the_step_covering_their_time(
+    n_samples, target_bins, n_bins
+):
+    x = torch.randn(3, 4, n_samples)
+    model = _PaddedSteps(50)
+    config = modules.DownstreamWrapper(aggregation="mean", time_dim=1)
+    wrapped = config.build(
+        model,
+        {"x": x},
+        2 * target_bins,
+        output_per_time_step=True,
+        target_bins=target_bins,
+    ).eval()
+    with torch.no_grad():
+        out, tokens = wrapped(x=x), model(x)
+        reads = out.split([2 * n for n in n_bins], 1)
+        for step, read in enumerate(reads):
+            torch.testing.assert_close(
+                read, wrapped.probe(tokens[:, step].mean(1))[:, : read.shape[1]]
+            )
+
+
+def test_padded_steps_of_part_of_a_bin_are_refused():
+    # steps of 20 samples, bins of 25: a step would read out a bin it covers in part
+    config = modules.DownstreamWrapper(aggregation="mean", time_dim=1)
+    with pytest.raises(ValueError, match="of 0.4 of the window each .* do not fit"):
+        config.build(
+            _PaddedSteps(20),
+            {"x": torch.randn(3, 4, 50)},
+            4,
+            output_per_time_step=True,
+            target_bins=2,
+        )
 
 
 def test_the_whole_window_is_read_unless_the_task_needs_an_output_per_time_step():
@@ -304,8 +369,10 @@ def test_the_whole_window_is_read_unless_the_task_needs_an_output_per_time_step(
     "time_dim, target_bins, match",
     [
         (None, 5, "name the time axis"),
-        (1, None, "do not divide evenly"),
-        (1, 4, "do not divide evenly"),
+        (1, None, "do not fit"),
+        (1, 4, "do not fit"),
+        (1, 25, "do not fit"),  # 3 bins per step: 9 steps would do
+        (1, 28, "do not fit"),  # 2.8 bins per step: steps that tile cut bins
     ],
 )
 def test_output_per_time_step_needs_matching_steps(time_dim, target_bins, match):
@@ -461,12 +528,33 @@ def test_downstream_wrapper_with_channel_merger():
     assert not torch.allclose(out, out_other), "the merger ignores channel positions"
 
 
+def test_downstream_wrapper_corrects_each_session() -> None:
+    B, C, T = 4, 6, 10
+    x, sessions = torch.randn(B, C, T), torch.tensor([0, 1, 0, 1])
+    batch = {"input": x, "subject_ids": torch.zeros(B, dtype=torch.long)}
+    batch["session_ids"] = sessions
+    adapter = SubjectSessionLayers(n_subjects=1, n_sessions=2, n_output_channels=5)
+    wrapped = modules.DownstreamWrapper(
+        channel_adapter_config=adapter, aggregation=None, probe_config=None
+    ).build(nn.Identity(), batch, T)
+    layer = wrapped.channel_adapter
+    assert isinstance(layer, SubjectSessionLayersModel) and wrapped._adapter_needs_subject
+    with torch.no_grad():
+        layer.session_weights[1] += 1.0
+    out, alone = (
+        wrapped(**batch),
+        SubjectLayersModel.forward(layer, x, batch["subject_ids"]),
+    )
+    torch.testing.assert_close(out[sessions == 0], alone[sessions == 0])
+    assert not torch.allclose(out[sessions == 1], alone[sessions == 1])
+
+
 @pytest.mark.parametrize(
     "adapter",
     [
         ChannelMerger(n_virtual_channels=8),
         modules.ChannelProjection(n_target_channels=8),
-        SubjectLayers(n_subjects=8, n_output_channels=5),
+        SubjectSessionLayers(n_subjects=8, n_output_channels=5),
     ],
 )
 def test_downstream_wrapper_uid_holds_the_channel_adapter(adapter) -> None:

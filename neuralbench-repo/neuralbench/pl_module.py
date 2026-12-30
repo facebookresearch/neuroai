@@ -99,15 +99,15 @@ class BrainModule(pl.LightningModule):
         inner_model = model
         has_preprocessor = False
         adapter_needs_positions = False
-        adapter_needs_subject = False
+        adapter_needs_subject = adapter_needs_session = False
         if isinstance(model, DownstreamWrapperModel):
             has_preprocessor = model.preprocessor is not None
             adapter_needs_positions = (
                 model.channel_adapter is not None and model._adapter_needs_positions
             )
-            adapter_needs_subject = (
-                adapter_needs_positions or model._adapter_needs_subject
-            )
+            # a SubjectSessionLayers adapter reads each window's subject and session
+            adapter_needs_session = model._adapter_needs_subject
+            adapter_needs_subject = adapter_needs_positions or adapter_needs_session
             inner_model = model.wrapped_model
         # PeftModel.forward is a (*args, **kwargs) delegator: unwrap for the real signature
         sig_model = getattr(inner_model, "get_base_model", lambda: inner_model)()
@@ -116,7 +116,9 @@ class BrainModule(pl.LightningModule):
         self._requires_subject = (
             "subject_ids" in forward_sig.parameters or adapter_needs_subject
         )
-        self._takes_sessions = "session_ids" in forward_sig.parameters
+        self._takes_sessions = (
+            "session_ids" in forward_sig.parameters or adapter_needs_session
+        )
         positions = forward_sig.parameters.get("channel_positions")
         self._requires_channel_positions = (
             (positions is not None and positions.default is inspect.Parameter.empty)
@@ -186,6 +188,7 @@ class BrainModule(pl.LightningModule):
         metric_pred, metric_true = y_pred, y_true
         loss_pred, loss_true = y_pred, y_true
         metric_groups = {field: batch.data[field] for field in self._group_fields}
+        input_lengths = None
         if y_pred.ndim == 3 and y_true.ndim == 3:
             # A dense prediction is time-major (B, T, C) -- braindecode's
             # convention -- while an extracted target is channel-major (B, C, T).
@@ -222,12 +225,10 @@ class BrainModule(pl.LightningModule):
             blank = self.loss.blank
             y_true = y_true.long()
             target_lengths = (y_true != blank).sum(dim=-1)
-            input_lengths = torch.full(
-                (y_true.shape[0],),
-                y_pred.shape[1],
-                dtype=torch.long,
-                device=y_pred.device,
-            )
+            # padding past the trigger's end
+            ends = [(s.trigger.stop - s.start) / s.duration for s in batch.segments]
+            shares = torch.tensor(ends, device=y_pred.device).clamp(0, 1)
+            input_lengths = (shares * y_pred.shape[1]).round().long()
             loss = self.loss(
                 y_pred.transpose(0, 1), y_true, input_lengths, target_lengths
             )
@@ -255,6 +256,8 @@ class BrainModule(pl.LightningModule):
             if metric_name.startswith(f"{step_name}/") and metric_true.numel():
                 if isinstance(metric, _GROUPED_METRICS):
                     metric.update(metric_pred, metric_true, metric_groups)
+                elif isinstance(metric, nt_metrics.CharacterErrorRates):
+                    metric.update(metric_pred, metric_true, input_lengths)
                 else:
                     metric.update(metric_pred, metric_true)
 

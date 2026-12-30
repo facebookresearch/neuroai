@@ -155,6 +155,18 @@ def test_dummy_predictor_auto_mode(y_train, expected_mode):
     assert torch.allclose(auto_predictor(X_test), explicit_predictor(X_test))
 
 
+def test_dummy_predictor_ctc_sequence():
+    blank = 3
+    y_train = torch.tensor([[1, 1, 0, 3], [1, 2, 3, 3], [1, 1, 2, 3]])
+    predictor = DummyPredictor().build(
+        load_targets=lambda: y_train, ctc_blank_idx=blank, n_outputs=4
+    )
+    y_pred = predictor(torch.randn(2, 5, 40))
+    assert y_pred.shape == (2, 40, 4), "a frame per sample"
+    modal = [1, blank, 1, blank, 1]  # the median length: 3
+    assert y_pred.argmax(-1).tolist() == [modal + [blank] * 35] * 2
+
+
 def test_dummy_predictor_auto_mode_unsupported_dtype():
     y_train = torch.tensor([True, False, True])
     with pytest.raises(ValueError, match="Unsupported dtype"):

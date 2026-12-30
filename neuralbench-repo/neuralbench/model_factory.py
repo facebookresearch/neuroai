@@ -26,7 +26,7 @@ from neuraltrain.models.base import (
     BaseModelConfig,
     BrainModelBuildContext,
 )
-from neuraltrain.models.common import ChannelMerger, SubjectLayers
+from neuraltrain.models.common import ChannelMerger, SubjectSessionLayers
 from neuraltrain.utils import StandardScaler
 
 from . import data
@@ -34,6 +34,7 @@ from .baselines import (
     BaseFitOnceModelConfig,
     ChannelReduction,
     FitOnceBuildContext,
+    unknown_positions,
 )
 from .modules import DownstreamWrapper
 from .transforms import ChannelSubsetDataset
@@ -135,13 +136,20 @@ def build_dummy_batch(
             )
 
     # inputs of the adapter itself, even if the inner model doesn't require them
-    if isinstance(adapter, (ChannelMerger, SubjectLayers)):
+    if isinstance(adapter, (ChannelMerger, SubjectSessionLayers)):
         if isinstance(adapter, ChannelMerger) and "channel_positions" not in dummy_batch:
             dummy_batch["channel_positions"] = batch.data["channel_positions"][:1].to(
                 "cpu"
             )
         if "subject_ids" not in dummy_batch:
             dummy_batch["subject_ids"] = batch.data["subject_id"][:1].to("cpu")
+        if isinstance(adapter, SubjectSessionLayers) and "session_ids" not in dummy_batch:
+            if "session_id" not in batch.data:
+                raise ValueError(
+                    "A SubjectSessionLayers adapter reads each window's session: set "
+                    f"data.group_ids.session_id, got batch fields {sorted(batch.data)}"
+                )
+            dummy_batch["session_ids"] = batch.data["session_id"][:1].to("cpu")
 
     # The preprocessor may resize the input (``min_temporal_samples``), so both the
     # lazy-layer init and the wrapper's output-shape probe have to see its output;
@@ -393,13 +401,17 @@ def build_brain_model(
             dataset.extractors = {
                 name: data._without_augmentations(dataset.extractors[name])
                 for name in ("neuro", "target", "channel_positions")
+                if name in dataset.extractors  # positions: unless the task withholds them
             }
             sequential = dataset.build_dataloader(
                 batch_size=loader.batch_size, num_workers=loader.num_workers
             )
             for batch in sequential:
-                positions = batch.data["channel_positions"]
-                features.append(reduce_fn(batch.data["neuro"], positions).detach().cpu())
+                neuro = batch.data["neuro"]
+                positions = batch.data.get("channel_positions")
+                if positions is None:
+                    positions = unknown_positions(neuro)
+                features.append(reduce_fn(neuro, positions).detach().cpu())
                 targets.append(batch.data["target"].detach().cpu())
         X, y = torch.cat(features, dim=0), _scaled_targets(torch.cat(targets, dim=0))
         LOGGER.info(
@@ -457,7 +469,7 @@ def build_brain_model(
         brain_model, batch, downstream_model_wrapper, ch_names
     )
     if downstream_model_wrapper is not None and isinstance(
-        downstream_model_wrapper.channel_adapter_config, SubjectLayers
+        downstream_model_wrapper.channel_adapter_config, SubjectSessionLayers
     ):  # sized on the dummy batch, which must be as wide as the widest recording
         n_missing = n_dataset_channels - dummy_batch[input_name].shape[1]
         dummy_batch[input_name] = F.pad(dummy_batch[input_name], (0, 0, 0, n_missing))

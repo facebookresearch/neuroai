@@ -18,22 +18,25 @@ from neuralset.events import etypes
 from neuralset.events.utils import extract_events
 
 
-class TriggerChannelIeeg(ns.extractors.IeegExtractor):
-    """``IeegExtractor`` emitting, as ``(1, T)``, only the channel its trigger names.
+class TriggerChannel:
+    """Mixin emitting, as ``(1, T)``, only the channel its trigger names, for events
+    of one channel of a multichannel recording, such as an HFO.
 
-    For events detected on one contact of a multichannel recording, such as an
-    HFO.  The recording is preprocessed and cached whole, as by the parent.
-    The channel is looked up among its recording's, so ``channel_order:
+    The recording is preprocessed and cached whole, as by the extractor it is mixed
+    into.  The channel is looked up among its recording's, so ``channel_order:
     per_recording`` holds a window to the recording's own channels rather than
     every channel of the study.
 
     Parameters
     ----------
     channel_field : str
-        Trigger field holding the name of an ``Ieeg`` channel.
+        Trigger field holding the name of a channel of the recording.
     """
 
     channel_field: str = "channel"
+
+    def _max_channel_slots(self) -> int:  # the width models are built for
+        return 1
 
     def extract(
         self,
@@ -42,12 +45,12 @@ class TriggerChannelIeeg(ns.extractors.IeegExtractor):
         duration: float,
         trigger: tp.Any = None,
     ) -> dict[str, torch.Tensor]:
-        out = super().extract(events, start, duration, trigger)
+        out = super().extract(events, start, duration, trigger)  # type: ignore[misc]
         index = self._trigger_channel(events, start, duration, trigger)
         return out if index is None else {k: v[index : index + 1] for k, v in out.items()}
 
     def _trigger_channel(
-        self, events: tp.Any, start: float, duration: float, trigger: tp.Any
+        self: tp.Any, events: tp.Any, start: float, duration: float, trigger: tp.Any
     ) -> int | None:
         """Row of the channel *trigger* names, ``None`` for the recording itself."""
         if trigger is None:
@@ -59,7 +62,7 @@ class TriggerChannelIeeg(ns.extractors.IeegExtractor):
             [trigger] if isinstance(trigger, etypes.Event) else extract_events(trigger)
         )
         # ``prepare`` warms the cache with the recording itself as trigger
-        if isinstance(event, etypes.MneRaw):
+        if isinstance(event, (etypes.MneRaw, etypes.Spikes)):
             return None
         name = str(event._get_field_or_extra(self.channel_field))
         recordings = self._get_relevant_events(
@@ -68,7 +71,7 @@ class TriggerChannelIeeg(ns.extractors.IeegExtractor):
         if not recordings:  # allow_missing: any row of the zero default
             return 0
         (recording,) = recordings
-        ch_names = next(self._get_data([tp.cast(etypes.MneRaw, recording)])).ch_names
+        ch_names = ns.extractors.channels._ch_names(next(self._get_data([recording])))
         if name not in ch_names:
             # a name another recording has would otherwise give a zero signal
             raise ValueError(
@@ -79,9 +82,13 @@ class TriggerChannelIeeg(ns.extractors.IeegExtractor):
         return self._get_channels(ch_names)[ch_names.index(name)]
 
 
+class TriggerChannelIeeg(TriggerChannel, ns.extractors.IeegExtractor):
+    """``IeegExtractor`` of the one contact its trigger names (:class:`TriggerChannel`)."""
+
+
 class _TriggerChannelRows:
-    """Mixin keeping, of a per-channel extractor's rows, the one channel
-    :class:`TriggerChannelIeeg` emits."""
+    """Mixin keeping, of a per-channel extractor's rows, the one channel a
+    :class:`TriggerChannel` emits."""
 
     _neuro: tp.Any
 
@@ -93,9 +100,9 @@ class _TriggerChannelRows:
         trigger: tp.Any = None,
     ) -> dict[str, torch.Tensor]:
         rows = super().extract(events, start, duration, trigger)  # type: ignore[misc]
-        if not isinstance(self._neuro, TriggerChannelIeeg):
+        if not isinstance(self._neuro, TriggerChannel):
             raise ValueError(
-                f"{type(self).__name__} follows a TriggerChannelIeeg, got "
+                f"{type(self).__name__} follows a TriggerChannel, got "
                 f"{type(self._neuro).__name__}; use its parent class instead"
             )
         index = self._neuro._trigger_channel(events, start, duration, trigger)
@@ -105,20 +112,20 @@ class _TriggerChannelRows:
 
 
 class TriggerChannelPositions(_TriggerChannelRows, ns.extractors.ChannelPositions):
-    """``ChannelPositions`` of the one channel :class:`TriggerChannelIeeg` emits, as ``(1, D)``."""
+    """``ChannelPositions`` of the one channel a :class:`TriggerChannel` emits, as ``(1, D)``."""
 
 
 class TriggerChannelTypes(_TriggerChannelRows, ns.extractors.ChannelType):
-    """``ChannelType`` of the one channel :class:`TriggerChannelIeeg` emits, as ``(1,)``."""
+    """``ChannelType`` of the one channel a :class:`TriggerChannel` emits, as ``(1,)``."""
 
 
 class TriggerChannelRegions(_TriggerChannelRows, ns.extractors.ChannelRegions):
-    """``ChannelRegions`` of the one channel :class:`TriggerChannelIeeg` emits, as
+    """``ChannelRegions`` of the one channel a :class:`TriggerChannel` emits, as
     ``(1, MAX_CODES)``."""
 
 
 class TriggerChannelSpectra(_TriggerChannelRows, ns.extractors.ChannelSpectra):
-    """``ChannelSpectra`` of the one channel :class:`TriggerChannelIeeg` emits, as
+    """``ChannelSpectra`` of the one channel a :class:`TriggerChannel` emits, as
     ``(1, 2, n_bins)``."""
 
 
@@ -131,7 +138,7 @@ _TRIGGER_CHANNEL_ROWS: dict[type, type] = {
 
 
 def follow_trigger_channel(extractor: ns.extractors.BaseExtractor) -> tp.Any:
-    """*extractor*'s counterpart for the one channel :class:`TriggerChannelIeeg`
+    """*extractor*'s counterpart for the one channel a :class:`TriggerChannel`
     emits, e.g. :class:`TriggerChannelTypes` for a ``ChannelType``.
 
     Models name per-channel features in their own config, which knows nothing
@@ -142,7 +149,7 @@ def follow_trigger_channel(extractor: ns.extractors.BaseExtractor) -> tp.Any:
     counterpart = _TRIGGER_CHANNEL_ROWS.get(type(extractor))
     if counterpart is None:
         raise ValueError(
-            f"{type(extractor).__name__} has no TriggerChannelIeeg counterpart, so "
+            f"{type(extractor).__name__} has no TriggerChannel counterpart, so "
             f"its rows would not line up with the one channel emitted; pick from "
             f"{[cls.__name__ for cls in _TRIGGER_CHANNEL_ROWS]}"
         )

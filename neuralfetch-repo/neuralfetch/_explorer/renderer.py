@@ -665,7 +665,7 @@ class StudyInfoSummaries(ns.BaseModel):
                 f'data-description="{escape(description)}" '
                 f'data-subjects="{int(row.n_subjects)}" '
                 f'data-timelines="{int(row.n_timelines)}" '
-                f'data-hours="{float(row.n_hours)}" '
+                f'data-hours="{round(float(row.n_hours), 3)}" '
                 f'data-frequency="{float(row.frequency) if pd.notna(row.frequency) else 0}" '
                 f'data-channels="{_channel_count(row.data_shape)}" '
                 f'data-requirements="{escape(_data_list(row.requirements))}">'
@@ -678,11 +678,9 @@ class StudyInfoSummaries(ns.BaseModel):
                 f'<td class="num">{int(row.n_timelines):,}</td>',
                 f'<td class="num">{escape(_format_number(float(row.n_hours)))}</td>',
             ]
-            # empty cells without their optional end tag: the docs page stays under 1 MB
+            # without their optional end tag: the docs page stays under 1 MB
             cells.extend(
-                '<td class="tick">&#10003;</td>'
-                if event_type in row_event_types
-                else "<td>"
+                '<td class="tick">&#10003;' if event_type in row_event_types else "<td>"
                 for event_type in (*neuro_event_types, *other_event_types)
             )
             body_rows.append(
@@ -691,7 +689,7 @@ class StudyInfoSummaries(ns.BaseModel):
                 f'data-package="{escape(row.package)}" '
                 f'data-subjects="{int(row.n_subjects)}" '
                 f'data-timelines="{int(row.n_timelines)}" '
-                f'data-hours="{float(row.n_hours)}">' + "".join(cells) + "</tr>"
+                f'data-hours="{round(float(row.n_hours), 3)}">' + "".join(cells) + "</tr>"
             )
         return (
             '<div class="table-wrap"><table>'

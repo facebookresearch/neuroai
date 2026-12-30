@@ -1086,6 +1086,8 @@ class CharacterErrorRates(torchmetrics.text.CharErrorRate):
     y_true : ``(B, max_target_length)``
         Integer labels padded with ``blank_idx``.  Per-row label counts
         are recovered as ``(y_true != blank_idx).sum(-1)``.
+    input_lengths : ``(B,)``, optional
+        Frames of each row to decode, all by default, as :class:`torch.nn.CTCLoss`'s.
     """
 
     def __init__(self, blank_idx: int = 0) -> None:
@@ -1093,9 +1095,15 @@ class CharacterErrorRates(torchmetrics.text.CharErrorRate):
         self._blank = blank_idx
 
     def update(  # type: ignore[override]
-        self, y_pred: torch.Tensor, y_true: torch.Tensor
+        self,
+        y_pred: torch.Tensor,
+        y_true: torch.Tensor,
+        input_lengths: torch.Tensor | None = None,
     ) -> None:
         argmax = y_pred.argmax(dim=-1).long()
+        if input_lengths is not None:
+            frames = torch.arange(argmax.shape[1], device=argmax.device)
+            argmax[frames >= input_lengths[:, None]] = self._blank
         blank = self._blank
         targets = y_true.long()
         # Coalesce the per-row sync into a single D2H copy.

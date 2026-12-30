@@ -2359,6 +2359,22 @@ def test_spikes_extractor_rebins_pre_binned_data() -> None:
     assert not out[:, ::2].any()
 
 
+def test_spikes_extractor_picks_channels_of_pre_binned_data(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    names = ["a", "b", "a_sbp", "b_sbp"]
+    data = np.arange(40.0).reshape(4, 10)
+    info = mne.create_info(names, 10.0, "misc")
+    monkeypatch.setattr(
+        ns.events.etypes.Spikes, "_read", lambda self: mne.io.RawArray(data, info)
+    )
+    event = dict(type="Spikes", start=0.0, duration=1.0, frequency=10.0)
+    event |= dict(timeline="t", subject="s", filepath="counts")
+    for picks, kept in [("~name.str.endswith('_sbp')", [0, 1]), ("name == 'b'", [1])]:
+        out = ns.extractors.SpikesExtractor(picks=picks)(event, 0.0, 1.0)
+        np.testing.assert_array_equal(out, data[kept])
+
+
 def test_spikes_extractor(tmp_path: Path) -> None:
     n_units = 5
     sfreq = 50.0

@@ -1417,6 +1417,8 @@ def _nwb_unit_names(nwb_file: tp.Any) -> list[str]:
     """The channel name of each unit of an open NWB file, ``unit_<id>``, with its
     electrode's id (``unit_<id>_<electrode id>``) where the file names one."""
     units_id = nwb_file["units/id"][:]
+    if units_id.dtype.kind in "SO":
+        units_id = units_id.astype(str)
     if (
         "units/electrodes" in nwb_file
         and "general/extracellular_ephys/electrodes" in nwb_file
@@ -1447,7 +1449,7 @@ class SpikesExtractor(_ChannelSlots, BaseExtractor):
 
     Preprocessing steps, if specified, run in this order:
 
-    1. Unit selection (``picks``, NWB only)
+    1. Unit selection (``picks``)
     2. Spike binning, or rebinning of pre-binned data, at the target frequency
     3. Scaling
     4. Scale factor (applied on segments)
@@ -1459,7 +1461,9 @@ class SpikesExtractor(_ChannelSlots, BaseExtractor):
     picks : str, optional
         Units kept: a query on the columns of the NWB ``units`` table, as
         :meth:`pandas.DataFrame.eval` reads it, e.g. ``"~heldout"`` for the units
-        the Neural Latents Benchmark holds in. All units if None.
+        the Neural Latents Benchmark holds in. For pre-binned data, on the column
+        ``name`` alone, e.g. ``"~name.str.endswith('_sbp')"`` to leave out the
+        spike-band power that a study gives beside the counts. All units if None.
     frequency : "native" or float, default="native"
         Target sampling frequency (Hz). If ``"native"``, uses the Spikes event's
         ``frequency``, for both formats.
@@ -1525,7 +1529,9 @@ class SpikesExtractor(_ChannelSlots, BaseExtractor):
             )
 
     @staticmethod
-    def _bin_spikes(nwb_file: tp.Any, sfreq: float) -> tuple[np.ndarray, list[str]]:
+    def _bin_spikes(
+        nwb_file: tp.Any, sfreq: float, keep: np.ndarray | None = None
+    ) -> tuple[np.ndarray, list[str]]:
         """Bin spike times from an open HDF5/NWB file into a dense array.
 
         Parameters
@@ -1535,31 +1541,34 @@ class SpikesExtractor(_ChannelSlots, BaseExtractor):
             (``units/id``, ``units/spike_times``, ``units/spike_times_index``).
         sfreq : float
             Sampling frequency for binning (Hz).
+        keep : np.ndarray, optional
+            Mask of the units to bin. All units if None.
 
         Returns
         -------
         data : np.ndarray of shape (n_units, n_bins)
-            Dense spike-count array.
+            Dense spike-count array, as long whatever the units kept.
         ch_names : list of str
             One name per unit.
         """
-        units_id = nwb_file["units/id"][:]
+        names = _nwb_unit_names(nwb_file)
+        kept = np.arange(len(names)) if keep is None else np.flatnonzero(keep)
         spikes = nwb_file["units/spike_times"][:]
         spike_times_index = nwb_file["units/spike_times_index"][:]
 
         max_time = float(np.max(spikes))
         n_bins = int(np.ceil(max_time * sfreq))
-        data = np.zeros((len(units_id), n_bins), dtype=np.float32)
+        data = np.zeros((len(kept), n_bins), dtype=np.float32)
 
-        for row_idx in range(len(units_id)):
-            start_idx = 0 if row_idx == 0 else int(spike_times_index[row_idx - 1])
-            stop_idx = int(spike_times_index[row_idx])
+        for row_idx, unit in enumerate(kept):
+            start_idx = 0 if unit == 0 else int(spike_times_index[unit - 1])
+            stop_idx = int(spike_times_index[unit])
             unit_spikes = spikes[start_idx:stop_idx]
             bin_indices = np.floor(unit_spikes * sfreq).astype(int)
             bin_indices = np.clip(bin_indices, 0, n_bins - 1)
             np.add.at(data[row_idx, :], bin_indices, 1)
 
-        return data, _nwb_unit_names(nwb_file)
+        return data, [names[unit] for unit in kept]
 
     @staticmethod
     def _rebin(raw: mne.io.BaseRaw, sfreq: float) -> np.ndarray:
@@ -1626,8 +1635,12 @@ class SpikesExtractor(_ChannelSlots, BaseExtractor):
                 continue
             column = values[:]
             columns[name] = column.astype(str) if column.dtype.kind in "SO" else column
-        keep = np.asarray(pd.DataFrame(columns).eval(picks), dtype=bool)
-        if keep.shape != (n_units,):
+        return SpikesExtractor._query(pd.DataFrame(columns), picks)
+
+    @staticmethod
+    def _query(units: pd.DataFrame, picks: str) -> np.ndarray:
+        keep = np.asarray(units.eval(picks, engine="python"), dtype=bool)
+        if keep.shape != (len(units),):
             raise ValueError(f"picks={picks!r} gives no boolean per unit: {keep.shape}")
         return keep
 
@@ -1642,14 +1655,18 @@ class SpikesExtractor(_ChannelSlots, BaseExtractor):
 
         h5py_or_raw = event.read()
         if isinstance(h5py_or_raw, h5py.File):
-            data, ch_names = self._bin_spikes(h5py_or_raw, sfreq)
+            keep = None
             if self.picks is not None:
                 keep = self._pick_units(h5py_or_raw, self.picks)
-                data, ch_names = data[keep], list(compress(ch_names, keep))
+            data, ch_names = self._bin_spikes(h5py_or_raw, sfreq, keep)
             h5py_or_raw.close()
-        elif self.picks is not None:
-            raise ValueError("picks selects units of an NWB file, not of a Raw")
         elif isinstance(h5py_or_raw, mne.io.RawArray):
+            if self.picks is not None:
+                keep = self._query(
+                    pd.DataFrame({"name": h5py_or_raw.ch_names}), self.picks
+                )
+                names = list(compress(h5py_or_raw.ch_names, keep))
+                h5py_or_raw = h5py_or_raw.pick(names)
             ch_names = h5py_or_raw.ch_names
             data = self._rebin(h5py_or_raw, sfreq)
         else:

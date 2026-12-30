@@ -181,6 +181,45 @@ def test_low_rank_subject_layers_match_dense(
         common.LowRankSubjectLayers(init_id=True)
 
 
+def test_subject_session_layers_start_as_subject_layers(fake_meg: torch.Tensor) -> None:
+    in_channels = fake_meg.shape[1]
+    torch.manual_seed(0)
+    plain = common.SubjectLayers(n_subjects=3).build(in_channels, 5)
+    after_plain = torch.rand(1)
+    torch.manual_seed(0)
+    layer = common.SubjectSessionLayers(n_subjects=3, n_sessions=4).build(in_channels, 5)
+    assert isinstance(layer, common.SubjectSessionLayersModel)
+    assert torch.equal(torch.rand(1), after_plain)  # its corrections draw nothing
+    subjects, sessions = torch.arange(4) % 3, torch.arange(4)
+    for x in [fake_meg, fake_meg[:, :5], fake_meg.mean(dim=2)]:
+        torch.testing.assert_close(layer(x, subjects, sessions), plain(x, subjects))
+
+
+def test_subject_session_layers_correct_the_sessions_trained_on(
+    fake_meg: torch.Tensor,
+) -> None:
+    # sessions 0 and 1 in training, 2 never: it reads its subject's layer alone
+    layer = common.SubjectSessionLayers(n_subjects=2, n_sessions=3).build(8, 5)
+    assert isinstance(layer, common.SubjectSessionLayersModel)
+    assert layer.session_bias is not None
+    subjects, seen = torch.arange(4) % 2, torch.tensor([0, 1, 1, 0])
+    optimizer = torch.optim.AdamW(layer.parameters(), lr=0.1, weight_decay=0.1)
+    for _ in range(2):
+        optimizer.zero_grad()
+        layer(fake_meg, subjects, seen).square().sum().backward()
+        for grad in (layer.session_weights.grad, layer.session_bias.grad):
+            assert grad is not None
+            assert grad.flatten(1).any(1).tolist() == [True, True, False]
+        optimizer.step()
+    unseen = torch.full_like(subjects, 2)
+    for x in [fake_meg, fake_meg[:, :5]]:
+        alone = common.SubjectLayersModel.forward(layer, x, subjects)
+        assert torch.equal(layer(x, subjects, unseen), alone)
+        assert not torch.allclose(layer(x, subjects, seen), alone)
+    with pytest.raises(ValueError, match="3 session corrections, got session ids 3 to 3"):
+        layer(fake_meg, subjects, unseen + 1)
+
+
 def test_fourier_emb() -> None:
     D = 288
     emb = common.FourierEmb(

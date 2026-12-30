@@ -224,3 +224,31 @@ def test_brain_module_passes_neuro_variants_to_models_reading_them():
         torch.testing.assert_close(
             module.model_forward(batch), torch.full((2, 2), expected)
         )
+
+
+def test_ctc_reads_each_window_up_to_its_trigger_end():
+    # triggers of 0.5 s in 1 s windows: two of the four steps, then padding
+    probs = [[0.8, 0.1, 0.1], [0.1, 0.1, 0.8], [0.1, 0.8, 0.1], [0.1, 0.8, 0.1]]
+    log_probs = torch.tensor([probs] * 2).log()
+    target = torch.tensor([[0, 2]] * 2)  # one character, then the blank
+    batch = Batch(
+        segments=_make_segments()[[0, 1]],
+        data={
+            "neuro": log_probs.unsqueeze(1),
+            "target": target,
+            "subject_id": torch.zeros(2, 1, dtype=torch.long),
+        },
+    )
+    loss = nn.CTCLoss(blank=2)
+    module = BrainModule(
+        model=_Model(),
+        loss=loss,
+        metrics=_test_metrics(
+            [{"name": "CharacterErrorRates", "log_name": "CER", "blank_idx": 2}]
+        ),
+        lightning_optimizer_config=None,
+    )
+    loader = torch.utils.data.DataLoader([batch], batch_size=None)
+    test = _trainer().test(module, loader, verbose=False)[0]
+    expected = loss(log_probs[:, :2].transpose(0, 1), target, [2, 2], [1, 1])
+    assert test == {"test/loss": pytest.approx(expected.item()), "test/CER": 0.0}

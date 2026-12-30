@@ -540,7 +540,8 @@ def _ctc_y_true(seqs, null_class, max_len=8):
     return labels
 
 
-def test_character_error_rates_perfect_predictions():
+@pytest.mark.parametrize("cut", (False, True))
+def test_character_error_rates_perfect_predictions(cut):
     seqs = ("hey", "world")
     null_class = 26  # after the 26 letters
 
@@ -549,10 +550,11 @@ def test_character_error_rates_perfect_predictions():
     for i, s in enumerate(seqs):
         for t, c in enumerate(s):
             y_pred[i, t, ord(c) - ord("a")] = 0.0
-        y_pred[i, len(s) :, null_class] = 0.0
+        y_pred[i, len(s) :, 0 if cut else null_class] = 0.0
+    input_lengths = torch.tensor([len(s) for s in seqs]) if cut else None
 
     metric = metrics.CharacterErrorRates(blank_idx=null_class)
-    metric.update(torch.log_softmax(y_pred, dim=-1), y_true)
+    metric.update(torch.log_softmax(y_pred, dim=-1), y_true, input_lengths)
     assert float(metric.compute()) == 0.0
 
 

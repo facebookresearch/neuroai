@@ -14,7 +14,7 @@ from torch import nn
 
 import neuralset as ns
 from neuraltrain.models.base import BaseBrainModelConfig
-from neuraltrain.models.common import SubjectLayers, SubjectLayersModel
+from neuraltrain.models.common import SubjectSessionLayers, SubjectSessionLayersModel
 from neuraltrain.utils import StandardScaler
 
 from . import baselines
@@ -119,7 +119,7 @@ def test_build_brain_model_feeds_channel_features_to_a_model_that_reads_them(
 
     for adapter in (
         ChannelProjection(n_target_channels=2),
-        SubjectLayers(n_output_channels=2),
+        SubjectSessionLayers(n_output_channels=2),
     ):
         wrapper = DownstreamWrapper(channel_adapter_config=adapter)
         with pytest.raises(ValueError, match="adapter mixes the channels"):
@@ -168,20 +168,27 @@ def test_build_brain_model_channel_names(build_data: Callable[..., Data]) -> Non
     )
 
 
-def test_build_brain_model_projects_each_window_with_its_subject_s_weights(
+def test_build_brain_model_projects_each_window_with_its_subject_and_session_s_weights(
     build_data: Callable[..., Data], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     neuro = {"name": "MneRaw", "event_types": "Eeg", "channel_order": "per_recording"}
-    loader = build_data(seed=0, neuro=neuro).prepare()["train"]
+    session_key = {
+        "name": "LabelEncoder",
+        "event_types": "Eeg",
+        "event_field": "timeline",
+    }
+    data = build_data(seed=0, neuro=neuro, group_ids={"session_id": session_key})
+    loader = data.prepare()["train"]
     batch = next(iter(loader))
     x, subjects = batch.data["neuro"], batch.data["subject_id"]
+    sessions = batch.data["session_id"]
     assert len(subjects.unique()) > 1, "fixture no longer mixes subjects"
     # a recording with 2 channels more than this batch's
     n_channels = x.shape[1] + 2
     extractor = loader.dataset.extractors["neuro"]  # type: ignore[attr-defined]
     monkeypatch.setattr(type(extractor), "_max_channel_slots", lambda _: n_channels)
 
-    adapter = SubjectLayers(n_subjects=3, n_output_channels=5)
+    adapter = SubjectSessionLayers(n_subjects=3, n_sessions=4, n_output_channels=5)
     _RECORDED_N_SPATIAL.clear()
     model, _, _, returned = build_brain_model(
         brain_model_config=_WidthRecorderConfig(),
@@ -191,9 +198,15 @@ def test_build_brain_model_projects_each_window_with_its_subject_s_weights(
     )
 
     layer = model.channel_adapter
-    assert isinstance(layer, SubjectLayersModel)
+    assert isinstance(layer, SubjectSessionLayersModel)
     assert layer.weights.shape == (3, n_channels, 5)
+    assert layer.session_weights.shape == (4, n_channels, 5)
     assert _RECORDED_N_SPATIAL == [5] and returned is None
+    torch.manual_seed(0)
+    with torch.no_grad():  # the corrections start at zero: some to see
+        layer.session_weights.normal_()
+        assert layer.session_bias is not None
+        layer.session_bias.normal_()
     adapted = []
     layer.register_forward_hook(lambda *args: adapted.append(args[-1]))
     BrainModule(
@@ -202,10 +215,16 @@ def test_build_brain_model_projects_each_window_with_its_subject_s_weights(
         metrics={},
         lightning_optimizer_config=tp.cast(tp.Any, None),
     ).model_forward(batch)
-    weights = layer.weights[subjects.flatten(), : x.shape[1]]
+    subjects, sessions = subjects.flatten(), sessions.flatten()
     assert layer.bias is not None
-    expected = torch.einsum("bct,bcd->bdt", x, weights)
-    expected = expected + layer.bias[subjects.flatten()][..., None]
+    expected = torch.zeros_like(adapted[0])
+    # as the layer: its subject's projection, then its session's correction
+    for weights, bias in [
+        (layer.weights[subjects], layer.bias[subjects]),
+        (layer.session_weights[sessions], layer.session_bias[sessions]),
+    ]:
+        projected = torch.einsum("bct,bcd->bdt", x, weights[:, : x.shape[1]])
+        expected = expected + projected + bias[..., None]
     torch.testing.assert_close(adapted[0], expected)
 
 

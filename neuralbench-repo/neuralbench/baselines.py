@@ -16,6 +16,7 @@ import dataclasses
 import functools
 import logging
 import typing as tp
+import warnings
 
 import numpy as np
 import pydantic
@@ -23,14 +24,17 @@ import torch
 from pyriemann.estimation import CoSpectra, Covariances, Shrinkage, XdawnCovariances
 from pyriemann.tangentspace import TangentSpace
 from sklearn.base import BaseEstimator, TransformerMixin
-from sklearn.linear_model import LogisticRegressionCV, RidgeCV
+from sklearn.exceptions import ConvergenceWarning
+from sklearn.linear_model import LogisticRegressionCV, PoissonRegressor, RidgeCV
+from sklearn.model_selection import GridSearchCV
 from sklearn.multiclass import OneVsRestClassifier
+from sklearn.multioutput import MultiOutputRegressor
 from sklearn.pipeline import Pipeline, make_pipeline
 from sklearn.preprocessing import StandardScaler
 from torch import nn
 
 from neuraltrain.models.base import BaseBrainModelConfig, BrainModelBuildContext
-from neuraltrain.models.common import INVALID_POS_VALUE
+from neuraltrain.models.common import INVALID_POS_VALUE, real_channels
 from neuraltrain.models.utils import inject_from_context
 
 from .utils import log_mean_count
@@ -132,6 +136,8 @@ class SklearnBaseline(BaseFitOnceModelConfig):
 
     # Each kind-specific base sets this to ``"classifier"`` / ``"regressor"``.
     _kind: tp.ClassVar[tp.Literal["classifier", "regressor"]]
+    # whether the loss reads the predictions as log rates of counts (see build)
+    _log_rates: bool = pydantic.PrivateAttr(default=False)
 
     def build(
         self,
@@ -139,11 +145,13 @@ class SklearnBaseline(BaseFitOnceModelConfig):
             tp.Callable[[], tuple[torch.Tensor, torch.Tensor]] | None
         ) = None,
         frequency: float | None = None,
+        log_rate_targets: bool = False,
     ) -> "SklearnBaselineModel":
         """Fit the pipeline on the context's ``load_neuro_targets`` and wrap it."""
         assert load_neuro_targets is not None, (
             "SklearnBaseline requires `load_neuro_targets` in the build context."
         )
+        self._log_rates = log_rate_targets
         X_train, y_train = load_neuro_targets()
         return self._build_from_arrays(X_train, y_train, frequency=frequency)
 
@@ -650,6 +658,31 @@ class MeanSlopeLR(SklearnClassifier):
         )
 
 
+class LogRatePoisson(PoissonRegressor):
+    """``PoissonRegressor`` predicting log rates (its linear predictor), as the loss
+    reads them (``PoissonNLLLoss(log_input=True)``), without its convergence warnings
+    (one per output and fit). An output never counted in training fits a ``-inf``
+    intercept: log rates are floored at ``log(0.5 / n)``, the dummy predictor's floor
+    (:func:`~neuralbench.utils.log_mean_count`)."""
+
+    def fit(self, X: tp.Any, y: tp.Any, sample_weight: tp.Any = None) -> tp.Any:
+        self.min_log_rate_ = float(np.log(0.5 / len(y)))
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", ConvergenceWarning)
+            return super().fit(X, y, sample_weight=sample_weight)
+
+    def predict(self, X: tp.Any) -> np.ndarray:
+        log_rates = np.asarray(X) @ self.coef_ + self.intercept_
+        return np.clip(log_rates, self.min_log_rate_, 20.0)
+
+
+def _log_rate_likelihood(estimator: tp.Any, X: tp.Any, y: np.ndarray) -> float:
+    """Mean Poisson log-likelihood of *y*'s counts under *estimator*'s log rates, up
+    to its constant."""
+    log_rates = np.asarray(estimator.predict(X)).reshape(y.shape)
+    return float(np.mean(y * log_rates - np.exp(log_rates)))
+
+
 class SklearnRegressor(SklearnBaseline):
     """Abstract regressor base.
 
@@ -661,24 +694,41 @@ class SklearnRegressor(SklearnBaseline):
         alpha via closed-form leave-one-out CV (effectively free on top of a
         single ``Ridge.fit``).  A length-one grid degenerates to a fixed-alpha
         fit.
+    poisson_alphas
+        L2 penalties of the Poisson GLMs (``PoissonRegressor.alpha``) that replace the
+        ridge where the loss reads the predictions as log rates of counts
+        (``PoissonNLLLoss(log_input=True)``): one per output, the penalty chosen by
+        3-fold cross-validation on their Poisson likelihood.
     """
 
     ridge_alphas: tuple[float, ...] = tuple(10.0**k for k in range(-3, 4))
+    poisson_alphas: tuple[float, ...] = (0.001, 0.01, 0.1, 1.0)
     _kind: tp.ClassVar[tp.Literal["classifier", "regressor"]] = "regressor"
 
     def _normalise_targets(
         self, y_train: np.ndarray | torch.Tensor
     ) -> tuple[np.ndarray, dict[str, tp.Any]]:
         y = _normalise_regression_targets(y_train)
-        return y, {}
+        return y, {"log_rates": self._log_rates, "n_outputs": y.shape[1:]}
 
     def _compute_output_dim(self, y: np.ndarray, target_info: dict[str, tp.Any]) -> int:
         return 1 if y.ndim == 1 else int(y.shape[1])
 
     def _describe_target(self, target_info: dict[str, tp.Any]) -> str:
-        return "regression"
+        return "log rates of counts" if target_info.get("log_rates") else "regression"
 
     def _head(self, target_info: dict[str, tp.Any]) -> tp.Any:
+        if target_info.get("log_rates"):
+            glm, key = LogRatePoisson(max_iter=300), "alpha"
+            if target_info.get("n_outputs"):  # (N, D) targets
+                glm, key = MultiOutputRegressor(glm), "estimator__alpha"
+            return GridSearchCV(
+                glm,
+                {key: list(self.poisson_alphas)},
+                scoring=_log_rate_likelihood,
+                cv=3,
+                n_jobs=-1,
+            )
         return RidgeCV(alphas=list(self.ridge_alphas))
 
 
@@ -784,6 +834,15 @@ def _recorded_channels(
             f"the (B, C) of x{tuple(x.shape)}; got {tuple(channel_positions.shape)}"
         )
     return ~(channel_positions == INVALID_POS_VALUE).all(dim=-1)
+
+
+def unknown_positions(x: torch.Tensor) -> torch.Tensor:
+    """``(B, C, 3)`` positions for ``(B, C, T)`` inputs whose task withholds them
+    (``data.dont_include``): every real channel at the origin, a position unknown, as
+    ``ChannelPositions(zero_unknown=True)`` writes it, and the padding
+    (``real_channels``) unrecorded."""
+    positions = torch.zeros(*x.shape[:2], 3, dtype=x.dtype, device=x.device)
+    return positions.masked_fill(~real_channels(x)[..., None], INVALID_POS_VALUE)
 
 
 def _localised_trials(channel_positions: torch.Tensor) -> torch.Tensor:
@@ -945,9 +1004,11 @@ class ReducedBaselineModel(SklearnBaselineModel):
     def forward(  # type: ignore[override]
         self,
         x: torch.Tensor,
-        channel_positions: torch.Tensor,
+        channel_positions: torch.Tensor | None = None,
         **kwargs: tp.Any,
     ) -> torch.Tensor:
+        if channel_positions is None:  # withheld by the task
+            channel_positions = unknown_positions(x)
         return super().forward(self._reduce_fn(x, channel_positions), **kwargs)
 
 
@@ -990,11 +1051,13 @@ class _ReducedBaseline(SklearnBaseline):
             tp.Callable[[ChannelReduction], tuple[torch.Tensor, torch.Tensor]] | None
         ) = None,
         frequency: float | None = None,
+        log_rate_targets: bool = False,
     ) -> SklearnBaselineModel:
         assert load_reduced_neuro_targets is not None, (
             f"{type(self).__name__} requires `load_reduced_neuro_targets` in the "
             "build context."
         )
+        self._log_rates = log_rate_targets
         volumes, whole_brain = self._reduction(self.n_brain_volumes), self._reduction(1)
         localised: list[torch.Tensor] = []
         pooled: list[torch.Tensor] = []
@@ -1351,14 +1414,14 @@ class DummyPredictorModel(nn.Module):
 class DummyCtcSequenceModel(nn.Module):
     """Constant CTC emitter for the most-frequent-character baseline.
 
-    Emits input-independent per-frame scores of shape
-    ``(batch, n_frames, n_classes)`` whose greedy CTC decode (collapse
+    Emits input-independent scores, a frame per input sample, of shape
+    ``(batch, n_samples, n_classes)``, whose greedy CTC decode (collapse
     consecutive repeats + drop the blank, as
     :class:`neuraltrain.metrics.CharacterErrorRates` does) is exactly
     ``modal_char`` repeated ``length`` times.  The modal character is
-    interleaved with the blank class (``[c, blank, c, blank, ..., c]``) so
-    the repeats survive consecutive-collapse and the decoded length stays
-    ``length`` even when ``modal_char`` would otherwise merge.
+    interleaved with the blank class (``[c, blank, c, blank, ..., c]``, then
+    blanks) so the repeats survive consecutive-collapse and the decoded length
+    stays ``length`` even when ``modal_char`` would otherwise merge.
 
     The non-target classes are filled with a large negative score so the
     emissions double as valid (near one-hot) log-probabilities for
@@ -1366,6 +1429,7 @@ class DummyCtcSequenceModel(nn.Module):
     """
 
     emissions: torch.Tensor
+    blank: torch.Tensor
 
     def __init__(
         self, modal_char: int, length: int, blank_idx: int, n_classes: int
@@ -1377,6 +1441,12 @@ class DummyCtcSequenceModel(nn.Module):
             cls = modal_char if t % 2 == 0 else blank_idx
             emissions[t, cls] = 0.0
         self.register_buffer("emissions", emissions)
+        blank = torch.full((1, n_classes), -30.0).index_fill(
+            1, torch.tensor([blank_idx]), 0.0
+        )
+        self.register_buffer("blank", blank)
 
     def forward(self, X: torch.Tensor) -> torch.Tensor:
-        return self.emissions.to(X.device).unsqueeze(0).expand(X.shape[0], -1, -1)
+        n_blanks = max(X.shape[-1] - len(self.emissions), 0)
+        frames = torch.cat([self.emissions, self.blank.expand(n_blanks, -1)])
+        return frames.to(X.device).expand(X.shape[0], -1, -1)

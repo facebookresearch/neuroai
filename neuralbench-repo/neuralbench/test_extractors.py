@@ -83,7 +83,7 @@ def test_channel_features_follow_the_trigger_channel(tmp_path) -> None:
         )
     )
     signal = neuro(recording, start=trigger.start, duration=0.5, trigger=trigger)
-    assert signal.shape[0] == 1
+    assert signal.shape[0] == neuro._max_channel_slots() == 1
     # one study and recording for all: preparing them is the slow part
     for per_channel, counterpart in [
         (ns.extractors.ChannelPositions(n_spatial_dims=3), "TriggerChannelPositions"),

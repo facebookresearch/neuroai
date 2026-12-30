@@ -6,6 +6,7 @@
 import typing as tp
 from pathlib import Path
 
+import h5py
 import mne
 import numpy as np
 import pandas as pd
@@ -68,6 +69,11 @@ class Boran2020Dataset(study.Study):
           (+x posterior, +y inferior, +z right) and rotated to RAS for the montage
         - Regions: the electrodes table's Brainnetome ``location`` crosswalked to
           DKT, else (``unspecific``) the fsaverage voxel nearest the position
+        - Spikes: each unit, typed ``seeg``, takes the position and region of its
+          wire's shaft's tip contact (``AHL1`` for wire ``AHL3``: the wires carry
+          their shaft's macro-contact labels and leave it at the tip, as
+          Boran2022Persistent describes), as that contact's iEEG
+          (``_set_anatomy``)
 
     Notes:
         - Letter identities are not usable: `set_letters` reads "not available"
@@ -112,7 +118,7 @@ class Boran2020Dataset(study.Study):
         "recordings from 9 participants with drug-resistant focal epilepsy "
         "performing a modified Sternberg verbal working memory task."
     )
-    requirements: tp.ClassVar[tuple[str, ...]] = ("dandi", "h5py")
+    requirements: tp.ClassVar[tuple[str, ...]] = ("dandi",)
     _info: tp.ClassVar[study.StudyInfo] = study.StudyInfo(
         num_timelines=37,
         num_subjects=9,
@@ -180,8 +186,6 @@ class Boran2020Dataset(study.Study):
         self, timeline: dict[str, tp.Any], acquisition: str, trial: int
     ) -> mne.io.BaseRaw:
         """Return one trial's segment of a session acquisition."""
-        import h5py
-
         path = self._nwb_path(timeline)
         with h5py.File(path, "r") as nwb:
             group = nwb[f"acquisition/ecephys.{acquisition}"]
@@ -202,15 +206,25 @@ class Boran2020Dataset(study.Study):
             cal=1e-6,
             orig_format="double",
         )
+        return self._set_anatomy(raw, acquisition, xyz, locations)
+
+    def _set_anatomy(
+        self,
+        raw: mne.io.BaseRaw,
+        acquisition: str,
+        xyz: np.ndarray,
+        locations: tp.Sequence[str],
+    ) -> mne.io.BaseRaw:
+        """The montage and regions of *raw*'s channels, at *xyz* in *locations*."""
         raw.set_montage(
-            self._montage(acquisition, names, xyz),
+            self._montage(acquisition, raw.ch_names, xyz),
             match_case=False,
             on_missing="ignore",
         )
         regions = anatomy.channel_regions(  # Brainnetome locations ("unspecific": none)
             raw,
             anatomy.fsaverage_parcellation(self.path),
-            labels=dict(zip(names, locations)),
+            labels=dict(zip(raw.ch_names, locations)),
             candidates=dkt_crosswalk.BRAINNETOME_DKT,
         )
         return anatomy.set_channel_regions(raw, regions)
@@ -226,10 +240,9 @@ class Boran2020Dataset(study.Study):
             ch_pos=dict(zip(names, ras)), coord_frame="mni_tal"
         )
 
-    def _load_spikes(self, timeline: dict[str, tp.Any], trial: int) -> mne.io.RawArray:
-        """Return one trial's sorted units as spike counts binned on the trial clock."""
-        import h5py
-
+    def _load_units(self, timeline: dict[str, tp.Any], trial: int) -> mne.io.RawArray:
+        """Return one trial's sorted units as spike counts binned on the trial clock,
+        each on its wire's shaft's tip contact."""
         with h5py.File(self._nwb_path(timeline), "r") as nwb:
             start = float(nwb["intervals/trials/start_time"][trial])
             stop = float(nwb["intervals/trials/stop_time"][trial])
@@ -238,7 +251,10 @@ class Boran2020Dataset(study.Study):
             spike_times = units["spike_times"][:]
             bounds = units["spike_times_index"][:]
             wires = units["electrodes"][:][np.r_[0, units["electrodes_index"][:-1]]]
-            labels = nwb["general/extracellular_ephys/electrodes/label"][:]
+            electrodes = nwb["general/extracellular_ephys/electrodes"]
+            labels = electrodes["label"][:]
+            locations = electrodes["location"].asstr()[:]
+            xyz = np.stack([electrodes[a][:] for a in ("x", "y", "z")], axis=1)
 
         n_samples = round((stop - start) * self.SPIKE_BIN_FREQUENCY)
         counts = np.zeros((len(ids), n_samples))
@@ -251,8 +267,13 @@ class Boran2020Dataset(study.Study):
             f"{session}_unit_{uid}_{labels[wire].decode()}"
             for uid, wire in zip(ids, wires)
         ]
-        info = mne.create_info(names, self.SPIKE_BIN_FREQUENCY)
-        return mne.io.RawArray(counts, info, verbose=False)
+        info = mne.create_info(names, self.SPIKE_BIN_FREQUENCY, "seeg")
+        raw = mne.io.RawArray(counts, info, verbose=False)
+        names_ = [label.decode() for label in labels]
+        tips = tip_contacts(names_, [names_[wire] for wire in wires])
+        tip_xyz = np.array([xyz[t] if t is not None else [np.nan] * 3 for t in tips])
+        tip_locations = [locations[t] if t is not None else "" for t in tips]
+        return self._set_anatomy(raw, "ieeg", tip_xyz, tip_locations)
 
     def _load_timeline_events(self, timeline: dict[str, tp.Any]) -> pd.DataFrame:
         """Return an iEEG, a scalp EEG, the spikes and a workload label per trial.
@@ -266,7 +287,7 @@ class Boran2020Dataset(study.Study):
                                     #   autoloaded so build() opens no recording.
             Spikes.start            # file: intervals/trials/start_time (one event per
                                     #   trial == per units/obs_intervals span)
-            Spikes.filepath         # SpecialLoader -> _load_spikes (units/spike_times
+            Spikes.filepath         # SpecialLoader -> _load_units (units/spike_times
                                     #   binned onto the trial window)
             Spikes.duration         # file: intervals/trials stop_time - start_time
             Spikes.frequency        # constant: SPIKE_BIN_FREQUENCY (binning rate)
@@ -286,8 +307,6 @@ class Boran2020Dataset(study.Study):
 
         No Ieeg event for _FLAT_IEEG_SESSIONS, whose deposited iEEG is all zero.
         """
-        import h5py
-
         path = self._nwb_path(timeline)
         rows: list[dict[str, tp.Any]] = []
         with h5py.File(path, "r") as nwb:
@@ -329,7 +348,7 @@ class Boran2020Dataset(study.Study):
                         duration=stop - start,
                         frequency=self.SPIKE_BIN_FREQUENCY,
                         filepath=study.SpecialLoader(
-                            method=self._load_spikes, timeline=timeline, trial=index
+                            method=self._load_units, timeline=timeline, trial=index
                         ).to_json(),
                     )
                     for index, (start, stop) in enumerate(
@@ -359,3 +378,11 @@ class Boran2020Dataset(study.Study):
                     for index, start in enumerate(starts)
                 ]
         return pd.DataFrame(rows)
+
+
+def tip_contacts(labels: tp.Sequence[str], wires: tp.Sequence[str]) -> list[int | None]:
+    """Row in *labels* (the electrodes table's) of each wire's shaft's tip contact,
+    ``AHL1`` for wire ``AHL3``: the microwires carry their shaft's macro-contact labels
+    and leave the shaft at its tip. None where the shaft has no tip contact."""
+    rows = {label: i for i, label in enumerate(labels)}
+    return [rows.get(wire.rstrip("0123456789") + "1") for wire in wires]
