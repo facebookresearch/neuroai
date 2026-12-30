@@ -80,9 +80,9 @@ def test_projector_applied_on_read(tmp_path: Path, layout: str) -> None:
 @pytest.mark.parametrize("fill_nan", [True, False])
 def test_fill_nan(tmp_path: Path, fill_nan: bool) -> None:
     signal = _signal()
-    signal[:, 10:20] = np.nan
+    signal[:, 10:20] = [np.nan, np.inf, -np.inf, np.nan, np.nan] * 2
     gap = _raw(tmp_path, "time_major", signal, fill_nan=fill_nan).get_data()[:, 10:20]
-    assert not gap.any() if fill_nan else np.isnan(gap).all()
+    assert not gap.any() if fill_nan else not np.isfinite(gap).any()
 
 
 def test_cal_scales_volt_channels_only(tmp_path: Path) -> None:

@@ -57,7 +57,7 @@ class Event(_Module):
     extra: dict[str, tp.Any] = {}
     type: tp.ClassVar[str] = "Event"
     _CLASSES: tp.ClassVar[dict[str, tp.Type["Event"]]] = {}  # noqa: UP006 (`type` is a field)
-    _index: int | None = None  # records index in dataframe for debugging
+    _index: int | None = None
 
     def __init_subclass__(cls) -> None:
         super().__init_subclass__()
@@ -91,8 +91,6 @@ class Event(_Module):
         -----
         - NaN values in the input are ignored
         - fields not in the event class schema are grouped under ``extra``
-        - a named tuple's ``Index`` (from ``itertuples``) is stored in :code:`_index`
-          for debugging
 
         Examples
         --------
@@ -101,10 +99,9 @@ class Event(_Module):
             data = {'type': 'Word', 'start': 1.0, 'timeline': 'exp1', 'text': 'hello'}
             event = Event.from_dict(data)  # returns a Word instance
         """
-        index: int | None = None
         if hasattr(row, "_asdict"):
-            index = getattr(row, "Index", None)
             row = row._asdict()  # supports named tuples
+            row.pop("Index", None)  # itertuples' row label, not an event field
         cls_ = cls._CLASSES[row["type"]]
         if not issubclass(cls_, cls):
             raise TypeError(f"{cls_} is not a subclass of {cls}")
@@ -130,8 +127,17 @@ class Event(_Module):
                 e,
             )
             raise
-        out._index = index
         return out
+
+    @property
+    def index(self) -> int:
+        """Row label of the event in the dataframe it was extracted from."""
+        if self._index is None:
+            raise ValueError(
+                f"{self!r} has no row label: only events of extract_events(dataframe) "
+                "have one"
+            )
+        return self._index
 
     def to_dict(self) -> dict[str, tp.Any]:
         """Export the event as a dictionary usable for CSV dump.

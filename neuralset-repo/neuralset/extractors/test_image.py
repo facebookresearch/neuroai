@@ -314,7 +314,7 @@ def test_image_and_video_event_types(tmp_path: Path) -> None:
     "name,deps,lengths",
     [
         ("HOG", ("skimage",), (149152, 127008)),
-        ("LBP", ("skimage", "cv2"), (10, 10)),
+        ("LBP", ("skimage",), (10, 10)),
         ("ColorHistogram", ("cv2",), (512, 512)),
     ],
 )

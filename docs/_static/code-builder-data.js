@@ -237,7 +237,6 @@ window.CB_DATA = {
           "cls": "MelSpectrum",
           "event_type": "Audio",
           "pip_packages": [
-            "julius",
             "torchaudio",
             "soundfile"
           ],
@@ -253,7 +252,6 @@ window.CB_DATA = {
           "pip_packages": [
             "transformers",
             "torchvision",
-            "julius",
             "moviepy"
           ],
           "event_type": "Video",

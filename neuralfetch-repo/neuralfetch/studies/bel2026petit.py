@@ -6,11 +6,11 @@
 
 import string
 import typing as tp
-import warnings
 from itertools import product
 from pathlib import Path
 
 import mne
+import numpy as np
 import pandas as pd
 
 from neuralfetch import download, utils
@@ -44,7 +44,6 @@ TOL_MISSING_DICT = {
     (21, 6): (200, 5),
     (21, 8): (30, 5),
     (22, 4): (30, 5),
-    (33, 2): (40, 40),
     (39, 5): (45, 5),
     (40, 2): (80, 5),
     (41, 1): (40, 5),
@@ -57,13 +56,42 @@ TOL_MISSING_DICT = {
 # Handle the runs that are particularly bad:
 # - sub21 run 8
 # - sub23 run 1-4
+# - sub33 run 2: word times jump by up to 4.5 s after 427 s
 BAD_RUNS_LIST_LISTEN = [
     (21, 8),
     (23, 1),
     (23, 2),
     (23, 3),
     (23, 4),
+    (33, 2),
 ]
+
+#: s from a word's trigger to its sound, by the first subject of each setup
+AUDIO_DELAYS = {1: -0.019, 2: -0.004, 27: -0.029, 28: -0.014, 56: -0.020}
+#: (subject, run) off their setup's delay
+RUN_AUDIO_DELAYS = {(18, 1): -0.014, (27, 7): 0.002}
+
+
+def _follow_words(
+    heard: np.ndarray,
+    played: np.ndarray,
+    tolerance: float = 0.01,
+    min_duration: float = 1.0,
+) -> list[tuple[int, int]]:
+    """First and last word of each piece of audio, given the times the words are ``heard``
+    in the recording and ``played`` in the wav: a piece starts on a word and lasts until
+    one is off by more than ``tolerance`` s, for ``min_duration`` s at least."""
+    pieces, first = [], 0
+    while first < len(heard) - 1:
+        lag = np.abs((heard - played) - (heard - played)[first])
+        late = (heard >= heard[first] + min_duration) & (
+            heard <= heard[-1] - min_duration
+        )
+        off = np.flatnonzero(late & (lag > tolerance))
+        last = int(off[0]) if len(off) else len(heard) - 1
+        pieces.append((first, last))
+        first = last
+    return pieces
 
 
 def _clean_text(text: str) -> str:
@@ -74,22 +102,6 @@ def _clean_text(text: str) -> str:
     text = text.translate(str.maketrans("", "", string.punctuation))
     text = text.replace("-", " ").replace("–", " ").replace("—", " ")
     return " ".join(text.split())
-
-
-def _add_word_metadata(
-    events: pd.DataFrame,
-    metadata: pd.DataFrame,
-    events_idx: pd.Index,
-    metadata_idx: pd.Index,
-    by_position: bool = False,
-) -> None:
-    """Copy ``sequence_id``, ``n_closing``, ``is_last_word`` and ``pos`` of the matched
-    metadata rows to the events, in place. By default a value lands on the event whose
-    index label is its metadata row's label (Bel2026PetitListen's published behavior);
-    ``by_position`` pairs ``events_idx[k]`` with ``metadata_idx[k]``."""
-    for col in ["sequence_id", "n_closing", "is_last_word", "pos"]:
-        values = metadata.loc[metadata_idx, col]
-        events.loc[events_idx, col] = values.to_numpy() if by_position else values
 
 
 class _Bel2026PetitBase(study.Study):
@@ -220,12 +232,11 @@ class Bel2026PetitListen(_Bel2026PetitBase):
     Notes:
         - Some runs are excluded due to poor trigger alignment (see BAD_RUNS_LIST_LISTEN).
         - The wavs are stereo: channel 1 holds a 6.8 ms pulse at each word onset (the
-          source of the STI008 word triggers), which the audio extractors average into
-          the sound unless ``drop_audio_trigger_channel`` is set.
-        - By default, each word takes the ``extra_info.tsv`` row with its index label, not
-          its matched row, so ``sequence_id``, ``pos``, ``n_closing`` and ``is_last_word``
-          (and the Sentence events built from ``sequence_id``) belong to another word for
-          most words. Set ``word_metadata_by_position`` to use the matched rows.
+          source of the STI008 word triggers), so the Audio events read channel 0 only.
+        - The sound drifts from the MEG, by more than 0.25 s in a third of the runs and up to
+          1.7 s: it is cut into Audio events that follow the word triggers. Every stimulus
+          event is shifted by the acoustic delay of the recording, and the words without a
+          trigger are dropped.
     """
 
     aliases: tp.ClassVar[tuple[str, ...]] = ("LPP-Listen", "LPP MEG Listen")
@@ -252,31 +263,21 @@ class Bel2026PetitListen(_Bel2026PetitBase):
     )
 
     task: tp.ClassVar[str] = "listen"
-    #: Audio events read the wav's channel 0 only: channel 1 is a click at every word onset
-    drop_audio_trigger_channel: bool = False
-    #: each word takes its matched extra_info.tsv row (default: the row with its index label)
-    word_metadata_by_position: bool = False
 
-    # 58 subjects × 1 session × 9 runs - bad runs = 516 timelines
+    # 58 subjects × 1 session × 9 runs - bad runs = 515 timelines
     # Events: Meg + Audio + Word + Phoneme + Text + Sentence (via add_sentences)
     _info: tp.ClassVar[study.StudyInfo] = study.StudyInfo(
-        num_timelines=516,
+        num_timelines=515,
         num_subjects=58,
-        num_events_in_query=1775,
+        num_events_in_query=1776,
         event_types_in_query={"Meg", "Audio", "Word", "Text", "Sentence"},
         data_shape=(306, 623000),
         frequency=1000.0,
     )
 
-    def _cls_kwargs(self) -> dict[str, tp.Any]:
-        # loading fixes, not timelines: the timeline names stay those of the default study
-        options = {
-            "drop_audio_trigger_channel": False,
-            "word_metadata_by_position": False,
-        }
-        if any(getattr(self, name) for name in options):
-            return self.model_copy(update=options)._cls_kwargs()
-        return super()._cls_kwargs()
+    def model_post_init(self, log__: tp.Any) -> None:
+        super().model_post_init(log__)
+        self.version = "v5"  # audio and words on the MEG clock, matched word metadata
 
     def _download(self, overwrite: bool = False) -> None:
         dataset_id = "ds007523"
@@ -292,7 +293,6 @@ class Bel2026PetitListen(_Bel2026PetitBase):
 
         meg = self._make_meg_event(tl)
         raw = meg.read()
-        sound_triggers = mne.find_events(raw, stim_channel="STI001", shortest_event=1)
 
         # Load events from TSV file
         events: list[dict[str, tp.Any]] = []
@@ -318,26 +318,6 @@ class Bel2026PetitListen(_Bel2026PetitBase):
                 }
             )
 
-        # extract sound annotation
-        sound_triggers = sound_triggers[sound_triggers[:, 2] == 5]
-        if len(sound_triggers) != 2:
-            warnings.warn(
-                f"No sound triggers found for subject {tl['subject']}, run {tl['run']}"
-            )
-        else:
-            start, stop = sound_triggers[:, 0] / raw.info["sfreq"]
-            events.append(
-                dict(
-                    type="Audio",
-                    start=start,
-                    duration=stop - start,
-                    filepath=self.path
-                    / "sourcedata/stimuli/audio"
-                    / CHAPTER_PATHS[int(tl["run"]) - 1],
-                    **({"channel": 0} if self.drop_audio_trigger_channel else {}),
-                )
-            )
-
         events_df = pd.DataFrame(events)
 
         # Remove empty words that were included in the metadata files...
@@ -360,9 +340,8 @@ class Bel2026PetitListen(_Bel2026PetitBase):
 
         # Adding the information about sequence_id and n_closing
         events_df["word"] = events_df["text"]
-        _add_word_metadata(
-            events_df, metadata, events_idx, metadata_idx, self.word_metadata_by_position
-        )
+        for col in ["sequence_id", "n_closing", "is_last_word", "pos"]:
+            events_df.loc[events_idx, col] = metadata.loc[metadata_idx, col].to_numpy()
 
         # add train/test/val splits
         events_df = utils.add_sentences(events_df)
@@ -383,6 +362,8 @@ class Bel2026PetitListen(_Bel2026PetitBase):
             max_missing=max_missing,
         )
 
+        # some words without a trigger are 1.8 s off
+        events_df = events_df.drop(words.index.difference(words.index[i]))
         words = words.iloc[i, :]
 
         events_df.loc[:, "unaligned_start"] = events_df.loc[:, "start"]
@@ -390,11 +371,43 @@ class Bel2026PetitListen(_Bel2026PetitBase):
 
         events_df = pd.concat([pd.DataFrame([meg.to_dict()]), events_df])
         events_df = self._add_text_context(tl, events_df)
+        events_df = self._align_audio(tl, events_df, metadata)
 
         events_df.loc[events_df.type.isin(["Word", "Sentence", "Text"]), "modality"] = (
             "heard"
         )
         return events_df.sort_values(by="start").reset_index(drop=True)
+
+    def _align_audio(
+        self, timeline: dict[str, tp.Any], events: pd.DataFrame, metadata: pd.DataFrame
+    ) -> pd.DataFrame:
+        words = events[events.type == "Word"].sort_values("start")
+        metadata = metadata.dropna(subset=["word", "onset"])
+        i, j = nutils.match_list(words.text.tolist(), metadata.word.astype(str).tolist())
+        heard, played = words.start.to_numpy()[i], metadata.onset.to_numpy()[j]
+        wav = (
+            self.path
+            / "sourcedata/stimuli/audio"
+            / CHAPTER_PATHS[int(timeline["run"]) - 1]
+        )
+        ends = heard.copy()
+        ends[-1] += words.duration.to_numpy()[i[-1]]  # the last word's sound
+        audio = [
+            {
+                "type": "Audio",
+                "start": heard[first],
+                "duration": ends[last] - heard[first],
+                "offset": played[first],
+                "filepath": wav,
+                "channel": 0,
+            }
+            for first, last in _follow_words(heard, played)
+        ]
+        events = pd.concat([events, pd.DataFrame(audio)])
+        subject, run = int(timeline["subject"]), int(timeline["run"])
+        setup = max(first for first in AUDIO_DELAYS if first <= subject)
+        delay = RUN_AUDIO_DELAYS.get((subject, run), AUDIO_DELAYS[setup])
+        return events.assign(start=events.start + delay * (events.type != "Meg"))
 
 
 class Bel2026PetitRead(_Bel2026PetitBase):
@@ -618,7 +631,7 @@ class Bel2026PetitListenSample(Bel2026PetitListen):
     _info: tp.ClassVar[study.StudyInfo] = study.StudyInfo(
         num_timelines=1,
         num_subjects=1,
-        num_events_in_query=1775,
+        num_events_in_query=1834,
         event_types_in_query={"Audio", "Meg", "Sentence", "Text", "Word"},
         data_shape=(306, 617000),
         frequency=1000.0,

@@ -478,12 +478,12 @@ def test_ensure_texts_ends_unspaced_sentences_with_their_full_stop(
 ) -> None:
     rows = [
         dict(type="Word", text=w, start=float(k), duration=0.5, timeline="t")
-        for k, w in enumerate(["我", "喜欢", "猫"])
+        for k, w in enumerate(["你", "呢", "？", "我", "喜欢", "猫"])
     ]
     df = ns.events.standardize_events(pd.DataFrame(rows).assign(language=language))
     (text,) = ns.events.utils.extract_events(_transf.EnsureTexts()(df), types="Text")
     assert isinstance(text, etypes.Text)
-    assert text.text == "我喜欢猫。"
+    assert text.text == "你呢？我喜欢猫。"
 
 
 @pytest.mark.parametrize(
@@ -540,7 +540,7 @@ def test_aligned_texts_keep_the_last_word_of_an_ensured_text() -> None:
 
 
 def test_ensure_texts() -> None:
-    _, df = _make_test_events()
+    words, df = _make_test_events()
     df = ns.events.standardize_events(df)
     assert "Text" not in df.type.values
     result = _transf.EnsureTexts(punctuation=None)(df)
@@ -548,9 +548,11 @@ def test_ensure_texts() -> None:
     text_row = result[result.type == "Text"].iloc[0]
     assert text_row.timeline == "foo"
     assert len(_transf.EnsureTexts()(result)) == len(result), "a Text exists already"
-    spacy_result = _transf.EnsureTexts(punctuation="spacy")(df)
+    words[7] = 'tests?"'
+    raw = df.assign(text=["this", *words[1:-1], "tests"])
+    spacy_result = _transf.EnsureTexts(punctuation="spacy")(raw)
     spacy_text = spacy_result[spacy_result.type == "Text"].iloc[0].text
-    assert spacy_text[0].isupper(), "spacy capitalizes"
+    assert spacy_text == " ".join(words), "capitals and periods only where missing"
     df2 = df.copy()
     df2["timeline"] = "bar"
     both = ns.events.standardize_events(pd.concat([df, df2], ignore_index=True))
@@ -618,7 +620,10 @@ def test_event_aligner(
         assert "{'cond'}" in caplog.text
     out = enh(df)
     out = ns.events.standardize_events(out)
-    assert all(x in ["tl1", "tl2"] for x in out.origin_timeline)
+    origin = df.loc[out.origin_index, ["type", "duration", "timeline"]]
+    aligned = out[["type", "duration", "origin_timeline"]]
+    msg = "origin_index: the input row of each aligned event"
+    assert origin.values.tolist() == aligned.values.tolist(), msg
     segments = {
         seg.trigger.text: seg  # type: ignore[attr-defined]
         for seg in ns.segments.list_segments(out, out.type == "Word")
@@ -990,6 +995,8 @@ def test_sentences_dataset():
         "I have a dog",
         "I want to play with the beautiful cat",
         "I am living in Brooklyn",
+        "How are you",  # stop words only: null TF-IDF embedding
+        "How are you",
     ]
 
     for sentence in sentences:
@@ -1028,6 +1035,10 @@ def test_sentences_dataset():
     splits = mock_events["split"]
     assert splits[0] == splits[2], "Similar sentences should be grouped"
     assert splits[0] != splits[3], "Dissimilar sentences should not be grouped"
+    clusters = splitter.compute_clusters(mock_events)["cluster_id"]
+    assert clusters[4] == clusters[5], "Identical sentences must be grouped"
+    copies = splitter.compute_clusters(mock_events.iloc[[0, 0]])
+    assert copies["cluster_id"].to_list() == [0, 0]
 
 
 def test_similarity_splitter_cache(
@@ -1111,7 +1122,8 @@ def test_similarity_splitter(image_fpaths: list[Path]) -> None:
     assert splits[0] != splits[2], "Dissimilar images should not be grouped"
 
     splitted_events = splitter.compute_clusters(mock_events)
-    assert splitted_events["cluster_id"].to_list() == [0, 0, 1, 2]
+    clusters = splitted_events["cluster_id"].to_list()
+    assert clusters[0] == clusters[1] and len(set(clusters)) == 3, clusters
     assert (splitted_events.type == "Image").all()
     assert splitted_events.shape[0] == 4
 

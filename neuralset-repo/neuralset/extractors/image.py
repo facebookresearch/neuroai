@@ -372,7 +372,7 @@ class BaseClassicImageExtractor(extractor_base.BaseStatic):
 
     event_types: tp.Literal["Image"] = "Image"
     imsize: int | None = None
-    infra: MapInfra = MapInfra(version="v5", **CLUSTER_DEFAULTS)
+    infra: MapInfra = MapInfra(version="v6", **CLUSTER_DEFAULTS)
 
     @infra.apply(
         item_uid=lambda event: event.study_relative_path(),
@@ -512,10 +512,7 @@ class LBP(BaseClassicImageExtractor):
     See https://scikit-image.org/docs/stable/auto_examples/features_detection/plot_local_binary_pattern.html
     """
 
-    requirements: tp.ClassVar[tuple[str, ...]] = (
-        "opencv-python>=4.8.1",
-        "scikit-image>=0.22.0",
-    )
+    requirements: tp.ClassVar[tuple[str, ...]] = ("scikit-image>=0.22.0",)
     _P: tp.ClassVar[int] = 8
     _R: tp.ClassVar[int] = 1
     _method: tp.ClassVar[str] = "uniform"
@@ -523,10 +520,10 @@ class LBP(BaseClassicImageExtractor):
     _bin_range: tp.ClassVar[tuple[int, int]] = (0, 10)
 
     def _get_image_features(self, image: np.ndarray) -> np.ndarray:
-        import cv2  # noqa
+        import PIL.Image  # noqa
         from skimage.feature import local_binary_pattern  # noqa
 
-        gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)  # requires grayscale
+        gray = np.array(PIL.Image.fromarray(image).convert("L"))
         lbp = local_binary_pattern(gray, P=self._P, R=self._R, method=self._method)
         counts, _ = np.histogram(lbp.ravel(), bins=self._n_bins, range=self._bin_range)
         hist = counts.astype(np.float64) / (counts.sum() + 1e-7)

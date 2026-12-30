@@ -19,6 +19,7 @@ from neuralset import utils
 from neuralset.events import etypes as evts
 
 from . import hf
+from .audio import BaseAudio
 from .base import BaseExtractor, ContextWindow, _ContextMixin
 from .image import _VideoImage
 
@@ -29,12 +30,6 @@ _SYSTEM_PROMPT = (
 )
 
 
-def _round(x: float) -> int:
-    """Round half up (``round`` rounds half to even, which drops or duplicates
-    samples at boundaries falling exactly between two of them)."""
-    return math.floor(x + 0.5)
-
-
 def _windows(
     duration: float, context: float, stride: float, token_rate: float, causal: bool
 ) -> list[tuple[float, float, float, float]]:
@@ -43,7 +38,8 @@ def _windows(
     seconds, so that they start on the token grids (both durations are multiples
     of the token durations, e.g. ``1 / token_rate``). The last window is cut at
     the end of the event."""
-    context_tokens, stride_tokens = (_round(d * token_rate) for d in (context, stride))
+    freq = nsbase.Frequency(token_rate)
+    context_tokens, stride_tokens = freq.to_ind(context), freq.to_ind(stride)
     unit_tokens = math.gcd(context_tokens, stride_tokens)
     # windows of whole units, but bidirectional splits in the middle of overlaps
     half_unit = unit_tokens / token_rate / 2
@@ -79,16 +75,6 @@ def _event_uid(event: evts.Video | evts.Audio | evts.Image) -> str:
     if isinstance(event, evts.Image):
         return event.study_relative_path()
     return event._splittable_event_uid()
-
-
-def _resample(latents: np.ndarray, n_times: int) -> np.ndarray:
-    """Resample the last (time) axis: average below the native rate, repeat above."""
-    if latents.shape[-1] == n_times:
-        return latents
-    mode = "area" if n_times < latents.shape[-1] else "nearest"
-    flat = torch.from_numpy(latents).reshape(1, -1, latents.shape[-1])
-    out = functional.interpolate(flat, size=n_times, mode=mode)
-    return out.reshape(*latents.shape[:-1], n_times).numpy()
 
 
 class QwenOmni(BaseExtractor, hf.HuggingFaceMixin, _ContextMixin):
@@ -147,7 +133,7 @@ class QwenOmni(BaseExtractor, hf.HuggingFaceMixin, _ContextMixin):
     event_types: str | tuple[str, ...] = ("Video", "Audio", "Image")
     requirements: tp.ClassVar[tuple[str, ...]] = (
         "transformers>=5.23",
-        "julius>=0.2.7",
+        "torchaudio",
         "pillow>=9.2.0",
     )
     model_name: str = "Qwen/Qwen2.5-Omni-7B"
@@ -168,7 +154,7 @@ class QwenOmni(BaseExtractor, hf.HuggingFaceMixin, _ContextMixin):
         gpus_per_node=1,
         cpus_per_task=8,
         min_samples_per_job=1,
-        version="v2",
+        version="v3",
     )
 
     _SAMPLING_RATE: tp.ClassVar[int] = 16_000
@@ -216,8 +202,8 @@ class QwenOmni(BaseExtractor, hf.HuggingFaceMixin, _ContextMixin):
     def _stride_duration(self) -> float:
         """Duration (s) between window starts, in whole video time steps."""
         step = self._TEMPORAL_PATCH_SIZE / self.fps
-        n_steps = _round((1 - self.context.overlap) * self._duration / step)
-        return max(1, n_steps) * step
+        stride = (1 - self.context.overlap) * self._duration
+        return max(1, nsbase.Frequency(1 / step).to_ind(stride)) * step
 
     @property
     def _family(self) -> tuple[str, float]:
@@ -336,13 +322,18 @@ class QwenOmni(BaseExtractor, hf.HuggingFaceMixin, _ContextMixin):
             )
             desc = f"Encoding {event.__class__.__name__.lower()}"
             for start, stop, keep_start, keep_stop in tqdm(windows, desc=desc):
-                samples = slice(*(_round(t * self._SAMPLING_RATE) for t in (start, stop)))
-                wav_window = None if wav is None else wav[samples]
+                wav_window = None
+                if wav is not None:
+                    # 16 kHz up to the resampling ratio
+                    sfreq = nsbase.Frequency(len(wav) / event.duration)
+                    n_samples = nsbase.Frequency(self._SAMPLING_RATE).to_ind(stop - start)
+                    wav_window = wav[sfreq.to_ind(start) :][:n_samples]
+                    wav_window = np.pad(wav_window, (0, n_samples - len(wav_window)))
                 if video is None:
                     latents = self._embed_window(None, wav_window)
                 else:
                     # frames of overlapping windows are read once
-                    first = _round(start * self.fps)
+                    first = nsbase.Frequency(self.fps).to_ind(start)
                     n_steps = math.ceil((stop - start) * video_rate)
                     indices = range(first, first + n_steps * self._TEMPORAL_PATCH_SIZE)
                     frames = {i: f for i, f in frames.items() if i >= first}
@@ -353,17 +344,20 @@ class QwenOmni(BaseExtractor, hf.HuggingFaceMixin, _ContextMixin):
                         np.stack([frames[i] for i in indices]), wav_window
                     )
                 for modality_parts, states, rate in zip(parts, latents, rates):
-                    crop = slice(
-                        *(_round((t - start) * rate) for t in (keep_start, keep_stop))
-                    )
-                    states = states[..., crop]
+                    freq = nsbase.Frequency(rate)
+                    # absolute indices: a boundary is rounded the same in both windows
+                    first, keep, end = map(freq.to_ind, (start, keep_start, keep_stop))
+                    states = states[..., keep - first : end - first]
                     if self.cache_n_layers is None:
                         states = self._aggregate_layers(states)
                     modality_parts.append(states)
             if video is not None:
                 video.close()
             n_times = max(1, nsbase.Frequency(self.frequency).to_ind(event.duration))
-            resampled = [_resample(np.concatenate(p, axis=-1), n_times) for p in parts]
+            resampled = [
+                BaseAudio._resample_latents(np.concatenate(p, axis=-1), n_times)
+                for p in parts
+            ]
             if wav is None:  # silent video
                 resampled.append(np.full_like(resampled[0], np.nan))
             data = np.stack(resampled, axis=-3)
@@ -385,19 +379,11 @@ class QwenOmni(BaseExtractor, hf.HuggingFaceMixin, _ContextMixin):
         return self._mono_wav(wav, video.audio.fps, video.duration)
 
     def _mono_wav(self, wav: torch.Tensor, sfreq: float, duration: float) -> np.ndarray:
-        """Mono 16 kHz version of a (time, channels) waveform, padded or cropped
+        """Mono ~16 kHz version of a (time, channels) waveform, padded or cropped
         to ``duration``."""
-        import julius
-
-        n_samples = _round(duration * self._SAMPLING_RATE)
-        wav = wav.float().reshape(len(wav), -1).mean(dim=1)
-        if int(sfreq) != self._SAMPLING_RATE:
-            resample = julius.resample.ResampleFrac(
-                old_sr=int(sfreq), new_sr=self._SAMPLING_RATE
-            )
-            wav = resample(wav)
-        wav_np = wav.numpy()[:n_samples]
-        return np.pad(wav_np, (0, n_samples - len(wav_np)))
+        n_samples = nsbase.Frequency(sfreq).to_ind(duration)
+        wav = functional.pad(wav.mean(dim=1), (0, n_samples - len(wav)))
+        return BaseAudio._resample_wav(wav, sfreq, self._SAMPLING_RATE).numpy()
 
     def _prompt(self, media: tp.Literal["video", "audio"]) -> str:
         conversation = [

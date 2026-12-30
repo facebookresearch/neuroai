@@ -309,13 +309,12 @@ class _SimpleStudy(base.Study):
         yield from self._timelines
 
     def _load_timeline_events(self, timeline: dict[str, tp.Any]) -> pd.DataFrame:
-        # timeline and subject: overwritten
         event: dict[str, tp.Any] = {
             "type": "Motor",
             "start": 0,
             "duration": 1,
             "timeline": "BOGUS",
-            "subject": "BOGUS",
+            "subject": 12,
         }
         if self._event_condition is not None:
             event["condition"] = self._event_condition
@@ -343,6 +342,9 @@ def _build_simple(tmp_path: Path, **overrides: tp.Any) -> pd.DataFrame:
 
 def test_timeline_dict_auto_columns(tmp_path: Path) -> None:
     df = _build_simple(tmp_path)
+    assert df.loc[0, "subject"] == "_SimpleStudy/s1"
+    timeline = "_SimpleStudy:block=3,condition=rest,run=0,subject=s1"
+    assert df.loc[0, "timeline"] == timeline
     assert df.loc[0, "condition"] == "rest"
     assert str(df.loc[0, "block"]) == "3"
     assert df.loc[0, "task"] == _events.utils.BIDS_ENTITY_DEFAULT

@@ -159,14 +159,14 @@ class AlignEvents(EventsTransform):
                         msg = "Seemingly applying AlignEvents a 2nd time. "
                         msg += "This is not currently supported, please discuss your needs with maintainers."
                         raise RuntimeError(msg)
+                    origin_index = e.index
                     e = ev.Event.from_dict(e.to_dict())
                     e.start -= ref.start
+                    e.extra["origin_index"] = origin_index
                     e.extra["origin_timeline"] = e.timeline
                     e.timeline = f"{type(self).__name__}:{uid}"
                     new_events.append(e)
-        out = pd.DataFrame([e.to_dict() for e in new_events])
-        out = out.rename(columns={"Index": "origin_index"})
-        return out
+        return pd.DataFrame([e.to_dict() for e in new_events])
 
 
 class QueryEvents(EventsTransform):

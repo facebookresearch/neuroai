@@ -204,12 +204,20 @@ class _PositionsEcho(nn.Module):
         return x if channel_positions is None else channel_positions
 
 
+class _SessionEcho(nn.Module):
+    def forward(
+        self, x: torch.Tensor, session_ids: torch.Tensor | None = None
+    ) -> torch.Tensor:
+        return x if session_ids is None else session_ids
+
+
 @pytest.mark.parametrize(
     "field, model",
     [
         ("channel_types", _TypeEcho),
         ("sample_times", _TimeEcho),
         ("channel_positions", _PositionsEcho),
+        ("session_id", _SessionEcho),
     ],
 )
 @pytest.mark.parametrize("with_field", [True, False])

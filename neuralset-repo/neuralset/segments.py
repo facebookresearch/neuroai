@@ -154,7 +154,7 @@ class _EventStore:
         self.timelines = list(timeline_index)
         codes = {name: k for k, name in enumerate(self.timelines)}
         self._timeline_codes = np.array([codes[e.timeline] for e in events], np.int32)
-        self._index = pd.Index([e._index for e in events])  # DataFrame index
+        self._index = pd.Index([e.index for e in events])  # DataFrame index
         _EventStore._REGISTRY[self._id] = self
 
     def __setstate__(self, state: dict[str, tp.Any]) -> None:
@@ -534,9 +534,7 @@ def list_segments(
 def _events_frame(events: list[Event]) -> pd.DataFrame:
     """``events`` as a DataFrame indexed by their original indices."""
     records = [e.to_dict() for e in events]
-    for record in records:
-        record.pop("Index", None)
-    indices = [e._index for e in events]
+    indices = [e.index for e in events]
     return pd.DataFrame(data=records, index=indices).sort_index()
 
 
