@@ -888,11 +888,16 @@ class DownstreamWrapperModel(nn.Module):
         """Set the training mode, keeping a backbone with nothing to train in eval.
 
         A frozen backbone (probing, or LP-FT before it unfreezes) then runs no
-        dropout and leaves its BatchNorm statistics as they are.
+        dropout and leaves its BatchNorm statistics as they are. Its RNNs without
+        dropout compute the same in both modes and stay in training mode: cuDNN
+        refuses their backward in eval mode, which a trainable channel adapter needs.
         """
         super().train(mode)
         if mode and not any(p.requires_grad for p in self.wrapped_model.parameters()):
             self.wrapped_model.eval()
+            for module in self.wrapped_model.modules():
+                if isinstance(module, nn.RNNBase) and not module.dropout:
+                    module.train()
         return self
 
     def _build_aggregation(

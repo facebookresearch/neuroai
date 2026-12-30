@@ -274,6 +274,28 @@ def test_frozen_backbone_runs_in_eval_mode():
     torch.testing.assert_close(backbone[1].running_mean, running_mean)
 
 
+def test_frozen_rnn_backbone_can_pass_gradients_to_an_adapter():
+    # cuDNN refuses the backward of an RNN in eval mode, which a trainable channel
+    # adapter in front of the frozen backbone needs
+    class _Rnn(nn.Module):
+        def __init__(self) -> None:
+            super().__init__()
+            self.rnn = nn.GRU(4, 8, batch_first=True)
+            self.drop = nn.Dropout()
+
+        def forward(self, x: torch.Tensor) -> torch.Tensor:
+            return self.drop(self.rnn(x)[0])
+
+    backbone = _Rnn()
+    batch = {"x": torch.randn(2, 5, 4)}
+    wrapped = modules.DownstreamWrapper(layers_to_unfreeze=[""]).build(backbone, batch, 2)
+    assert backbone.rnn.training and not backbone.drop.training
+    wrapped.eval()
+    assert not backbone.rnn.training
+    wrapped.train()
+    assert backbone.rnn.training and not backbone.drop.training
+
+
 @pytest.mark.parametrize(
     "pool",
     [modules.Mean(dim=(1, 2)), modules.AttentivePool(emb_dim=8, num_heads=2)],

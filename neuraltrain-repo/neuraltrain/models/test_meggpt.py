@@ -4,6 +4,7 @@
 # This source code is licensed under the license found in the
 # LICENSE file in the root directory of this source tree.
 
+import typing as tp
 
 import numpy as np
 import pytest
@@ -45,6 +46,23 @@ def test_straight_through_trains_an_adapter() -> None:
     model(adapter(torch.randn(1, 10, 40))).mean().backward()
     assert adapter.weight.grad is not None and adapter.weight.grad.abs().sum() > 0
     assert all(p.grad is None for p in model.model.tokenizer.parameters())
+
+
+@pytest.mark.parametrize("needs_grad", [True, False])
+def test_frozen_layers_are_recomputed_for_the_adapter_backward(
+    monkeypatch: pytest.MonkeyPatch, needs_grad: bool
+) -> None:
+    """A frozen encoder is in eval mode: memory is saved whenever a backward comes."""
+    model = _build().eval().requires_grad_(False)
+    calls: list[int] = []
+
+    def _checkpoint(layer: tp.Any, h: torch.Tensor, **_: tp.Any) -> torch.Tensor:
+        calls.append(1)
+        return layer(h)
+
+    monkeypatch.setattr(meggpt, "checkpoint", _checkpoint)
+    model(torch.randn(1, 52, 40, requires_grad=needs_grad))
+    assert len(calls) == (len(model.model.layers) if needs_grad else 0)
 
 
 def test_tokenizer_chunks_the_gru_beyond_cudnn_bound(
