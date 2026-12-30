@@ -98,9 +98,8 @@ class SegmentsMixin:
     def triggers(self) -> pd.DataFrame:
         """Trigger event of each segment, indexed by its original index."""
         triggers, inverse = self.segments.unique_triggers()
-        df = pd.DataFrame([t.to_dict() for t in triggers]).iloc[inverse]
-        df.index = df.pop("Index")  # type: ignore
-        return df
+        records = [t.to_dict() for t in triggers]
+        return pd.DataFrame(records, index=[t.index for t in triggers]).iloc[inverse]
 
     @property
     def events(self) -> pd.DataFrame:

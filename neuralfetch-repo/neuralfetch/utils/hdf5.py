@@ -164,7 +164,7 @@ class H5Raw(mne.io.BaseRaw):
                         block[row] = h5[datasets[pick]][at:to]
                     block_idx = slice(None)
                 if fill_nan:
-                    block = np.nan_to_num(block, copy=False)
+                    block = np.nan_to_num(block, copy=False, posinf=0.0, neginf=0.0)
                 _mult_cal_one(
                     data[:, lo - start : hi - start], block, block_idx, cals, mult
                 )

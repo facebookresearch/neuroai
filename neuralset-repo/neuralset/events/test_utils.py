@@ -9,6 +9,7 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
+import pytest
 from exca import cachedict
 
 from neuralset import segments
@@ -26,7 +27,9 @@ def test_extract_events(tmp_path: Path) -> None:
     actions = utils.extract_events(out, types="Action")
     assert len(all_events) == len(actions) + len(utils.extract_events(out, types="Image"))
     assert len(utils.extract_events(all_events[0])) == 1
-    assert len(utils.extract_events(all_events[0].to_dict())) == 1
+    (rebuilt,) = utils.extract_events(all_events[0].to_dict())
+    with pytest.raises(ValueError, match="no row label"):
+        rebuilt.index
     assert len(utils.extract_events(all_events)) == len(all_events)
     # from segments (includes trigger + neighboring events)
     segs = segments.list_segments(out, out.type == "Action")
