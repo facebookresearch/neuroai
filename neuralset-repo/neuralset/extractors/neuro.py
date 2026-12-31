@@ -109,14 +109,20 @@ def _fir_n_samples(sfreq: float, l_freq: float | None, h_freq: float | None) -> 
     return len(mne.filter.create_filter(None, sfreq, l_freq, h_freq, verbose=False))
 
 
-def _scaler_header(scaler: tp.Any) -> dict[str, np.ndarray | None]:
-    """Fitted per-channel stats, such that ``x = x_scaled * scale + center``."""
-    if scaler is None:
-        return {"scaler_center": None, "scaler_scale": None}
-    center = scaler.center_ if hasattr(scaler, "center_") else scaler.mean_
+def _scale(data: np.ndarray, scaler: str) -> dict[str, np.ndarray]:
+    """Normalize each channel in place. Returns the fitted stats, such that
+    ``x = x_scaled * scale + center``."""
+    centers, scales = [], []
+    # by blocks: sklearn makes several copies, but is slow per channel
+    size = 1 + 1_000_000 // max(1, data.shape[1])
+    for k in range(0, len(data), size):
+        fitted = getattr(sklearn.preprocessing, scaler)()
+        data[k : k + size] = fitted.fit_transform(data[k : k + size].T).T
+        centers.append(fitted.center_ if hasattr(fitted, "center_") else fitted.mean_)
+        scales.append(fitted.scale_)
     return {
-        "scaler_center": np.asarray(center, dtype=np.float32),
-        "scaler_scale": np.asarray(scaler.scale_, dtype=np.float32),
+        "scaler_center": np.concatenate(centers, dtype=np.float32),
+        "scaler_scale": np.concatenate(scales, dtype=np.float32),
     }
 
 
@@ -140,7 +146,8 @@ class MneTimedArray(TimedArray):
         start : float, optional
             Timeline start. Defaults to ``raw.first_samp / sfreq``.
         """
-        data = raw.get_data().astype(np.float32)
+        # get_data copies a preloaded Raw
+        data = (raw._data if raw.preload else raw.get_data()).astype(np.float32)
         if any("," in name for name in raw.ch_names):
             raise ValueError("Channel names must not contain commas")
         ch_locs = np.array([ch["loc"] for ch in raw.info["chs"]])
@@ -746,20 +753,23 @@ class MneRaw(_ChannelSlots, BaseExtractor):
             raw.load_data()
             raw = raw.apply_hilbert(picks="all", envelope=True)
 
+        return self._resample_and_scale(raw, event)
+
+    def _resample_and_scale(self, raw: mne.io.Raw, event: etypes.MneRaw) -> MneTimedArray:
+        """Last preprocessing steps on the Raw, and its conversion."""
         if self.frequency not in ("native", event.frequency):
             raw.load_data()
             raw = raw.resample(float(self.frequency), n_jobs=self.mne_cpus, verbose=False)
 
-        scaler = None
+        stats: dict[str, np.ndarray] = {}
         if self.scaler is not None:
             raw.load_data()
-            scaler = getattr(sklearn.preprocessing, self.scaler)()
-            raw._data = scaler.fit_transform(raw._data.T).T
+            stats = _scale(raw._data, self.scaler)
 
         self._fill_non_finite(raw, event)  # values made non-finite by the steps above
 
         ta = MneTimedArray.from_native(raw)
-        ta.header.update(_scaler_header(scaler))
+        ta.header.update(stats)
         return ta
 
     def _fill_non_finite(self, raw: mne.io.Raw, event: etypes.MneRaw) -> None:
@@ -767,18 +777,17 @@ class MneRaw(_ChannelSlots, BaseExtractor):
         if self.fill_non_finite is None:
             return
         raw.load_data()
-        if not np.all(np.isfinite(raw._data)):
-            n_nonfinite = np.count_nonzero(~np.isfinite(raw._data))
-            val = self.fill_non_finite
+        finite = np.isfinite(raw._data)
+        if n_nonfinite := finite.size - np.count_nonzero(finite):
             logger.warning(
                 "Non-finite values (NaN/inf) detected in %s data for "
                 "event %s (%d values). Replacing with %s before caching.",
                 self.event_types,
                 event,
                 n_nonfinite,
-                val,
+                self.fill_non_finite,
             )
-            raw._data = np.nan_to_num(raw._data, nan=val, posinf=val, neginf=val)
+            raw._data[~finite] = self.fill_non_finite
 
     @infra.apply(
         item_uid=lambda e: e._splittable_event_uid(),
@@ -1556,16 +1565,15 @@ class SpikesExtractor(_ChannelSlots, BaseExtractor):
         spikes = nwb_file["units/spike_times"][:]
         spike_times_index = nwb_file["units/spike_times_index"][:]
 
-        max_time = float(np.max(spikes))
-        n_bins = int(np.ceil(max_time * sfreq))
+        freq = base.Frequency(sfreq)
+        n_bins = freq.to_ind(float(np.max(spikes)), mode="bin") + 1
         data = np.zeros((len(kept), n_bins), dtype=np.float32)
 
         for row_idx, unit in enumerate(kept):
             start_idx = 0 if unit == 0 else int(spike_times_index[unit - 1])
             stop_idx = int(spike_times_index[unit])
             unit_spikes = spikes[start_idx:stop_idx]
-            bin_indices = np.floor(unit_spikes * sfreq).astype(int)
-            bin_indices = np.clip(bin_indices, 0, n_bins - 1)
+            bin_indices = np.maximum(freq.to_ind(unit_spikes, mode="bin"), 0)
             np.add.at(data[row_idx, :], bin_indices, 1)
 
         return data, [names[unit] for unit in kept]
@@ -1672,13 +1680,9 @@ class SpikesExtractor(_ChannelSlots, BaseExtractor):
         else:
             raise ValueError(f"Unsupported spike data type: {type(h5py_or_raw)}")
 
-        scaler = None
-        if self.scaler is not None:
-            scaler = getattr(sklearn.preprocessing, self.scaler)()
-            data = scaler.fit_transform(data.T).T
-
         header: dict[str, tp.Any] = {"ch_names": ",".join(ch_names)}
-        header.update(_scaler_header(scaler))
+        if self.scaler is not None:
+            header.update(_scale(data, self.scaler))
         return TimedArray(data=data, frequency=sfreq, start=event.start, header=header)
 
     @infra.apply(
@@ -1870,22 +1874,7 @@ class FnirsExtractor(MneRaw):
 
             raw = mne_nirs.signal_enhancement.enhance_negative_correlation(raw)
 
-        if self.frequency not in ("native", event.frequency):
-            raw.load_data()
-            raw = raw.resample(float(self.frequency), n_jobs=self.mne_cpus, verbose=False)
-
-        scaler = None
-        if self.scaler is not None:
-            raw.load_data()
-            scaler = getattr(sklearn.preprocessing, self.scaler)()
-            raw._data = scaler.fit_transform(raw._data.T).T
-
-        # non-finite intensities, or zero ones, leave non-finite channels
-        self._fill_non_finite(raw, event)
-
-        ta = MneTimedArray.from_native(raw)
-        ta.header.update(_scaler_header(scaler))
-        return ta
+        return self._resample_and_scale(raw, event)
 
 
 class PairedFnirsExtractor(FnirsExtractor):

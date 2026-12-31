@@ -120,6 +120,7 @@ class Keles2024Multimodal(study.Study):
         "with drug-resistant epilepsy watching an 8-minute movie excerpt and "
         "performing a recognition memory test on movie frames"
     )
+    species: tp.ClassVar[study.Species] = "human"
     requirements: tp.ClassVar[tuple[str, ...]] = ("dandi", "moviepy")
 
     DANDISET_ID: tp.ClassVar[str] = "000623"
