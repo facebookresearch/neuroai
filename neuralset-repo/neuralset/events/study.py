@@ -203,6 +203,9 @@ class EventsTransform(base.Step):
 # STUDY
 STUDY_PATHS: dict[str, Path] = {}
 STUDIES: dict[str, type["Study"]] = {}
+Species = tp.Literal[
+    "human", "macaque", "mouse", "rat", "marmoset", "ferret", "salamander", "zebra finch"
+]
 
 
 def _dict_to_kv(d: dict[str, tp.Any]) -> str:
@@ -294,6 +297,8 @@ class Study(patterns.Scatter, base.Step):  # type: ignore[misc]
     bibtex: tp.ClassVar[str] = ""
     licence: tp.ClassVar[str] = ""
     description: tp.ClassVar[str] = ""
+    # of the subjects, a column of study_summary and of all events; "" if not given
+    species: tp.ClassVar[Species | tp.Literal[""]] = ""
 
     @classmethod
     def catalog(cls) -> dict[str, type["Study"]]:
@@ -404,6 +409,12 @@ class Study(patterns.Scatter, base.Step):  # type: ignore[misc]
             return pd.DataFrame([event])
         """
         raise NotImplementedError
+
+    def _timeline_species(self, timeline: dict[str, tp.Any]) -> Species | tp.Literal[""]:
+        """Species of a timeline's subject: :attr:`species`, unless overridden by a study
+        of several species. Read before loading (:meth:`study_summary`), so keep it cheap.
+        """
+        return self.species
 
     def _add_fmri_derivatives(
         self, timeline: dict[str, tp.Any], events: pd.DataFrame
@@ -528,6 +539,9 @@ class Study(patterns.Scatter, base.Step):  # type: ignore[misc]
 
     def __init_subclass__(cls, *, register: bool = True, **kwargs: tp.Any) -> None:
         name = cls.__name__
+        if cls.species and cls.species not in tp.get_args(Species):  # before registering
+            msg = f"{name}.species={cls.species!r} is not one of {tp.get_args(Species)}"
+            raise ValueError(msg)
         super().__init_subclass__(**kwargs)
         cls._register_study = register
         if register and not name.startswith("_"):
@@ -570,6 +584,9 @@ class Study(patterns.Scatter, base.Step):  # type: ignore[misc]
             timeline=self._to_timeline_string(timeline),
             study=cls_name,
         )
+        species = self._timeline_species(timeline)
+        if species:
+            out = out.assign(species=species)
         # Extra columns from timeline dict: conflict-check then set
         extra: dict[str, str] = {}
         for key, value in timeline.items():
@@ -673,8 +690,9 @@ class Study(patterns.Scatter, base.Step):  # type: ignore[misc]
         return self.run()
 
     def study_summary(self, apply_query: bool = True) -> pd.DataFrame:
-        """One row per timeline (sorted by subject), with its dict keys and ``timeline``
-        as columns; :code:`query` selects timelines on this dataframe.
+        """One row per timeline (sorted by subject), with its dict keys, ``timeline`` and
+        ``species`` (if the study gives one) as columns; :code:`query` selects timelines
+        on this dataframe.
 
         Parameters
         ----------
@@ -697,6 +715,9 @@ class Study(patterns.Scatter, base.Step):  # type: ignore[misc]
         out = pd.DataFrame(tls)
         out["subject"] = out["subject"].apply(lambda x: f"{name}/{x}")
         out["timeline"] = [self._to_timeline_string(tl) for tl in tls]
+        species = [self._timeline_species(tl) for tl in tls]
+        if any(species):
+            out["species"] = species
         out = out.sort_values("subject", kind="stable")
         if apply_query and self.query is not None:
             out = utils.query_with_index(out, self.query)

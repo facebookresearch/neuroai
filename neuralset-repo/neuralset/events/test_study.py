@@ -363,6 +363,38 @@ def test_query_allows_partial_download(tmp_path: Path) -> None:
     assert _PartialStudy(path=tmp_path, query="subject == '01'")._all_timelines()
 
 
+class _SpeciesStudy(base.Study):
+    """A macaque and a rat (by timeline), with a single non-Spikes event each."""
+
+    species: tp.ClassVar[base.Species] = "macaque"
+
+    def iter_timelines(self) -> tp.Iterator[dict[str, tp.Any]]:
+        yield from ({"subject": "m1"}, {"subject": "r1"})
+
+    def _timeline_species(self, timeline: dict[str, tp.Any]) -> base.Species:
+        return "rat" if timeline["subject"] == "r1" else self.species
+
+    def _load_timeline_events(self, timeline: dict[str, tp.Any]) -> pd.DataFrame:
+        return pd.DataFrame([{"type": "Motor", "start": 0, "duration": 1}])
+
+
+def test_study_species(tmp_path: Path) -> None:
+    summary = _SpeciesStudy(path=tmp_path).study_summary()
+    assert summary.species.tolist() == ["macaque", "rat"]
+    study = _SpeciesStudy(path=tmp_path, query="species == 'rat'")
+    assert study.study_summary().subject.tolist() == ["_SpeciesStudy/r1"]
+    events = study.run()
+    assert events.species.tolist() == ["rat"], "every event, not only Spikes"
+    assert events.timeline.tolist() == ["_SpeciesStudy:subject=r1"], "not a timeline key"
+    fake = FakeData2025(path=tmp_path)
+    assert "species" not in fake.study_summary().columns, "no species, no column"
+    assert "species" not in fake._load_one(next(fake.iter_timelines())).columns
+    with pytest.raises(ValueError, match="'Macaque' is not one of"):
+
+        class _Bad(base.Study):  # pylint: disable=unused-variable
+            species = "Macaque"  # type: ignore[assignment]
+
+
 def test_study_v2_param(tmp_path: Path) -> None:
     infra: tp.Any = {"folder": tmp_path}
     study = FakeData2025(path=tmp_path / "data", infra=infra, myparam=13)

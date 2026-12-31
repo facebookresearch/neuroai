@@ -118,6 +118,7 @@ class Boran2020Dataset(study.Study):
         "recordings from 9 participants with drug-resistant focal epilepsy "
         "performing a modified Sternberg verbal working memory task."
     )
+    species: tp.ClassVar[study.Species] = "human"
     requirements: tp.ClassVar[tuple[str, ...]] = ("dandi",)
     _info: tp.ClassVar[study.StudyInfo] = study.StudyInfo(
         num_timelines=37,

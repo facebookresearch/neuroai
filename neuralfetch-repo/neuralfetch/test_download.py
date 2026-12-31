@@ -12,6 +12,7 @@ import subprocess
 import sys
 import types
 import typing as tp
+import zipfile
 from pathlib import Path
 from unittest.mock import MagicMock, Mock, patch
 
@@ -216,7 +217,6 @@ def test_dryad_files_follow_pagination(tmp_path: Path) -> None:
 def test_dataverse_lists_downloads_checks_and_extracts(tmp_path: Path) -> None:
     import io
     import json
-    import zipfile
 
     dataverse = download.Dataverse(
         study="test",
@@ -605,6 +605,45 @@ def test_dandi_streams_over_http_only_without(
     obj = download.Dandi(study="000001", dset_dir=tmp_path / "s", without=["acquisition"])
     with pytest.raises(MissingRequirementError, match=r"fsspec\[http\]"):
         obj._download()
+
+
+def test_fetch_zip_member_resumes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pytest.importorskip("aiohttp")
+    files = pytest.importorskip("fsspec").get_filesystem_class("file")
+    opened, answers = files.open, iter([False, True, False])
+    read, cuts = files.cat_file, iter([True])
+
+    def disconnect(*args: tp.Any, **kwargs: tp.Any) -> tp.Any:
+        if not next(answers, True):  # as the zip is opened, then in a range
+            raise FileNotFoundError("disconnected")
+        return opened(*args, **kwargs)
+
+    def cut_short(*args: tp.Any, **kwargs: tp.Any) -> bytes:
+        data = read(*args, **kwargs)
+        return data[:-1] if next(cuts, False) else data  # the first range's answer
+
+    monkeypatch.setattr(files, "open", disconnect)
+    monkeypatch.setattr(files, "cat_file", cut_short)
+    monkeypatch.setattr("time.sleep", lambda _: None)
+    source, target = str(tmp_path / "source.zip"), tmp_path / "out/data.bin"
+    content = np.random.default_rng(0).bytes(2**23 + 1000)  # two ranges
+    with zipfile.ZipFile(source, "w") as archive:
+        archive.writestr("other.bin", b"other")
+        archive.writestr("sub/data.bin", content)
+        archive.writestr("compressed.bin", content, zipfile.ZIP_DEFLATED)
+    part = target.with_name("data.bin.part")
+    part.parent.mkdir()
+    part.write_bytes(content[:500])
+    download.fetch_zip_member(source, "sub/data.bin", target)
+    assert target.read_bytes() == content and next(cuts, None) is None
+    part.write_bytes(bytes(500))
+    with pytest.raises(RuntimeError, match="CRC"):
+        download.fetch_zip_member(source, "sub/data.bin", target, overwrite=True)
+    assert target.read_bytes() == content and not part.exists()
+    with pytest.raises(ValueError, match="compressed"):
+        download.fetch_zip_member(source, "compressed.bin", tmp_path / "other")
 
 
 def test_figshare_retries_a_corrupt_file(

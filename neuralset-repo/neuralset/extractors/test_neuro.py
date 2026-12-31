@@ -1050,18 +1050,21 @@ def test_meg_whitening() -> None:
 
 
 def test_proj_before_scaling() -> None:
-    names = ["MEG 0111", "MEG 0121"]
+    names = ["MEG 0111", "MEG 0121", "MEG 0131"]
     # sensors of different sizes, so that scaling before projecting changes the result
-    data = np.random.default_rng(0).normal(size=(2, 100)) * [[1.0], [5.0]]
+    n_times = 1_100_000  # one block per channel in _scale
+    data = np.random.default_rng(0).normal(size=(3, n_times)) * [[1], [5], [9]]
     raw = mne.io.RawArray(data, mne.create_info(names, sfreq=100.0, ch_types="mag"))
-    proj = dict(nrow=1, ncol=2, row_names=None, col_names=names, data=np.ones((1, 2)))
-    raw.add_proj(mne.Projection(data=proj))  # removes the signal common to both sensors
+    proj = dict(nrow=1, ncol=3, row_names=None, col_names=names, data=np.ones((1, 3)))
+    raw.add_proj(mne.Projection(data=proj))  # removes the signal common to all sensors
     projected = raw.copy().apply_proj().get_data()
-    expected = sklearn.preprocessing.StandardScaler().fit_transform(projected.T).T
+    scaler = sklearn.preprocessing.StandardScaler()
+    expected = scaler.fit_transform(projected.T).T
     extractor = ns.extractors.MegExtractor(apply_proj=True, scaler="StandardScaler")
     fake_event = SimpleNamespace(frequency=100.0)
-    out = extractor._preprocess_raw(raw, fake_event).data  # type: ignore[arg-type]
-    np.testing.assert_allclose(out, expected, atol=1e-6)
+    out = extractor._preprocess_raw(raw, fake_event)  # type: ignore[arg-type]
+    np.testing.assert_allclose(out.data, expected, atol=1e-6)
+    np.testing.assert_allclose(out.header["scaler_scale"], scaler.scale_, rtol=1e-6)
 
 
 @pytest.mark.parametrize("channel_order", ["unique", "per_recording"])
@@ -1319,23 +1322,26 @@ def test_scaler_stats_in_header(test_data_path: Path, tmp_path: Path) -> None:
     events = ns.Study(name="Test2023Meg", path=test_data_path, query="timeline_index<1")
     event = etypes.Meg.from_dict(events.run().query('type=="Meg"').iloc[0])
     tas = {}
-    for scaler in (None, "RobustScaler"):
+    for scaler in (None, "RobustScaler", "StandardScaler"):
         infra: tp.Any = {"folder": tmp_path / str(scaler), "cluster": None}
         extractor = ns.extractors.MegExtractor(
             frequency=100.0, scaler=scaler, infra=infra
         )
         next(extractor._get_data([event]))  # writes the cache
         tas[scaler] = next(extractor._get_data([event]))  # reads it back
-    assert tas[None].header["scaler_scale"] is None
-    assert tas[None].header["scaler_center"] is None
-    header = tas["RobustScaler"].header
-    scale = np.asarray(header["scaler_scale"])[:, None]
-    center = np.asarray(header["scaler_center"])[:, None]
-    unscaled = np.asarray(tas["RobustScaler"].data) * scale + center
-    expected = np.asarray(tas[None].data)
-    np.testing.assert_allclose(
-        unscaled, expected, rtol=1e-4, atol=np.abs(expected).max() * 1e-5
-    )
+    assert "scaler_scale" not in tas[None].header
+    expected = np.asarray(tas.pop(None).data)
+    for scaler, ta in tas.items():
+        scale = np.asarray(ta.header["scaler_scale"])[:, None]
+        center = np.asarray(ta.header["scaler_center"])[:, None]
+        unscaled = np.asarray(ta.data) * scale + center
+        np.testing.assert_allclose(
+            unscaled,
+            expected,
+            rtol=1e-4,
+            atol=np.abs(expected).max() * 1e-5,
+            err_msg=str(scaler),
+        )
 
 
 def test_first_samp() -> None:
@@ -2375,6 +2381,18 @@ def test_spikes_extractor_picks_channels_of_pre_binned_data(
         np.testing.assert_array_equal(out, data[kept])
 
 
+@pytest.mark.parametrize("sfreq", [50.0, 1000.0])
+def test_spikes_extractor_bins_spikes_on_edges(sfreq: float) -> None:
+    n_bins = 10_000
+    nwb = {
+        "units/id": np.array([0]),
+        "units/spike_times": np.arange(n_bins) / sfreq,
+        "units/spike_times_index": np.array([n_bins]),
+    }
+    data, _ = ns.extractors.SpikesExtractor._bin_spikes(nwb, sfreq)
+    np.testing.assert_array_equal(data, np.ones((1, n_bins)))
+
+
 def test_spikes_extractor(tmp_path: Path) -> None:
     n_units = 5
     sfreq = 50.0
@@ -2425,6 +2443,11 @@ def test_spikes_extractor(tmp_path: Path) -> None:
     extractor = ns.extractors.SpikesExtractor(baseline=(0.0, 1.0))
     data_bl = extractor(event, start=1.0, duration=3.0)
     assert data_bl.shape == (n_units, int(3.0 * sfreq))
+
+    extractor = ns.extractors.SpikesExtractor(scaler="StandardScaler")
+    scaled = extractor(event, start=0.0, duration=duration).numpy()
+    np.testing.assert_allclose(scaled.mean(1), 0, atol=0.01)
+    np.testing.assert_allclose(scaled.std(1), 1, atol=0.01)
 
     extractor = ns.extractors.SpikesExtractor(clamp=0.5)
     data_cl = extractor(event, start=0.0, duration=5.0)

@@ -6,19 +6,23 @@
 
 import contextlib
 import fnmatch
+import functools
 import importlib.util
 import json
 import logging
 import os
 import shutil
 import stat
+import struct
 import subprocess
 import tempfile
+import time
 import typing as tp
 import urllib.parse
 import urllib.request
 import uuid
 import zipfile
+import zlib
 from abc import abstractmethod
 from pathlib import Path, PurePosixPath
 
@@ -374,6 +378,99 @@ def download_and_extract(
         if tmp_path.exists():
             tmp_path.unlink()
         raise
+
+
+def _retry(fetch: tp.Callable[[], tp.Any], name: str, max_attempts: int = 8) -> tp.Any:
+    """What *fetch* returns, called again after a network error."""
+    import aiohttp
+
+    attempt = 1
+    while True:
+        try:
+            return fetch()
+        except (OSError, aiohttp.ClientError) as error:
+            if attempt == max_attempts:
+                raise
+            logger.warning("Retrying %s after %r", name, error)
+            time.sleep(2**attempt)
+            attempt += 1
+
+
+def _find_zip_member(fs: tp.Any, path: str, member: str) -> tuple[int, zipfile.ZipInfo]:
+    """The position of a member's first byte in a remote zip, and its description."""
+    with (
+        fs.open(path, "rb", block_size=2**18) as remote,
+        zipfile.ZipFile(remote) as archive,
+    ):
+        info = archive.getinfo(member)
+        remote.seek(info.header_offset + 26)
+        lengths = struct.unpack("<HH", remote.read(4))  # of the name and extra field
+    return info.header_offset + 30 + sum(lengths), info
+
+
+def _fetch_ranges(
+    fs: tp.Any, path: str, starts: list[int], stops: list[int]
+) -> list[bytes]:
+    """The bytes of ranges of a remote file, each one whole."""
+    chunks = fs.cat_ranges(
+        [path] * len(starts), starts, stops, batch_size=16, on_error="raise"
+    )
+    for start, stop, chunk in zip(starts, stops, chunks):
+        if len(chunk) != stop - start:  # cut short, or the server ignored the range
+            raise OSError(f"{path}: {len(chunk)} bytes for bytes {start} to {stop}")
+    return chunks
+
+
+def fetch_zip_member(
+    url: str, member: str, destination: PathLike, overwrite: bool = False
+) -> None:
+    """Download one file of a remote zip, by parallel ranges.
+
+    A download that stopped goes on from where it was.
+
+    Parameters
+    ----------
+    url : str
+        URL of the zip, on a server that accepts range requests.
+    member : str
+        Name of the file in the zip, where it must be stored uncompressed.
+    destination : PathLike
+        Where to save the file.
+    overwrite : bool, optional
+        Whether to download a file that exists (default: False).
+    """
+    if any(importlib.util.find_spec(name) is None for name in ("fsspec", "aiohttp")):
+        raise MissingRequirementError(
+            "Files of remote zips are read over HTTP.\n  pip install 'fsspec[http]'"
+        )
+    import fsspec
+
+    destination = Path(destination)
+    if destination.exists() and not overwrite:
+        return
+    fs, path = fsspec.core.url_to_fs(url)
+    find = functools.partial(_find_zip_member, fs, path, member)
+    first, info = _retry(find, member)
+    if info.compress_type != zipfile.ZIP_STORED:
+        raise ValueError(f"{member} of {url} is compressed: download the whole zip")
+    last = first + info.file_size
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    part = destination.with_name(f"{destination.name}.part")
+    piece = 2**23
+    with part.open("ab") as out:
+        while (low := first + out.tell()) < last:
+            starts = list(range(low, last, piece)[:64])
+            stops = [min(start + piece, last) for start in starts]
+            fetch = functools.partial(_fetch_ranges, fs, path, starts, stops)
+            out.writelines(_retry(fetch, member))
+    checksum = 0
+    with part.open("rb") as f:
+        while chunk := f.read(2**24):
+            checksum = zlib.crc32(chunk, checksum)
+    if checksum != info.CRC:
+        part.unlink()
+        raise RuntimeError(f"{member} of {url}: CRC {checksum}, expected {info.CRC}")
+    part.replace(destination)
 
 
 def run_parallel(
