@@ -354,9 +354,8 @@ def get_masked_bold_image(
     mask_4d = np.expand_dims(mask_image.get_fdata().astype(bool), -1)
     masked_im_data = bold_image.get_fdata() * mask_4d
     if output_nifti_version is None:
-        output_nifti_version = 2
-        if isinstance(bold_image, nibabel.Nifti1Image):
-            output_nifti_version = 1
+        # Nifti2Image is a subclass of Nifti1Image: check for it first
+        output_nifti_version = 2 if isinstance(bold_image, nibabel.Nifti2Image) else 1
     if output_nifti_version == 1:
         nifti_builder = nibabel.Nifti1Image
     elif output_nifti_version == 2:
